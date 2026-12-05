@@ -11,6 +11,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Afterwards the main window opens from the dock's Zuno button (or a hotkey), anchored above the dock.
 - The main window works like the Windows Start menu "Pinned" grid: apps and **sets shown as
   folders** (2×2 mini-icon tiles). Opening a set expands it in place with its actions.
+- Base structure: **W10 (apps + widgets)**, made dynamic: every section (Pinned, Recent, Running
+  sets, Widgets, All apps) can collapse or be hidden; the widgets panel can collapse to an icon rail.
+- Opening a set shows it **on top of the window**, like a Windows 11 Start folder (inline rename,
+  Launch set, Edit layout). Supersedes the in-place expansion above.
 
 ## Sets
 - A set behaves like a folder of launchable items (apps, folders, scripts).
@@ -27,12 +31,17 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Docked look: notch-style shape with concave "shoulders" where it meets the edge (top, bottom,
   left, right). Bottom dock grows out of the taskbar. Floating look: regular rounded flyout.
 - Auto-hide collapses the dock into a small notch on its edge (or fully invisible, configurable).
+- Shape (v6): concave shoulders 24 px where it meets the edge, outer corners 12 px.
+- Hidden state must be subtle: default **micro notch** (~56×8 px); alternatives hairline or
+  invisible hot zone. Reveal: hidden → peek (section + running apps) → expanded.
+- Dock content structure: **pending** (10 proposals P1–P10 in v6; P10 = modular slots engine).
 
 ## Visual iteration rules
 - Proposals are shown in **light mode, English, Fluent/Mica** until the structure is fixed;
   other themes and Spanish come after.
 - Window radii follow Windows 11 (8 px window, 4 px controls); no exaggerated curves.
-- Each design iteration is a new page in `design/zuno-launcher.fig`; older pages are kept.
+- Each design iteration is a new page in `design/zuno-launcher.fig`; superseded versions are
+  moved (never deleted) into a single **History** page, one labeled row per version.
 
 ## Activation & behavior (all user-configurable)
 - Show via hotkey and/or mouse proximity to the edge.
