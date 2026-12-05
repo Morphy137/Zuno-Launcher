@@ -24,6 +24,15 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   needing a new dock.
 - Floats above other windows (does not reserve screen space).
 - Snapped to a screen edge by default; can be freely positioned anywhere.
+- Docked look: notch-style shape with concave "shoulders" where it meets the edge (top, bottom,
+  left, right). Bottom dock grows out of the taskbar. Floating look: regular rounded flyout.
+- Auto-hide collapses the dock into a small notch on its edge (or fully invisible, configurable).
+
+## Visual iteration rules
+- Proposals are shown in **light mode, English, Fluent/Mica** until the structure is fixed;
+  other themes and Spanish come after.
+- Window radii follow Windows 11 (8 px window, 4 px controls); no exaggerated curves.
+- Each design iteration is a new page in `design/zuno-launcher.fig`; older pages are kept.
 
 ## Activation & behavior (all user-configurable)
 - Show via hotkey and/or mouse proximity to the edge.
