@@ -40,6 +40,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 ## Visual direction
 - Premium, clean, ordered; never obstructs content (translucency, Mica/Acrylic, auto-hide).
 - Prototypes live in `design/` as OpenPencil files.
+- **Themes are a core feature**: the UI reads only theme tokens (surface, text, accent, border,
+  radius, material, font, icon mode); no hardcoded colors. Users can switch, create, import
+  and export themes. Candidate built-ins: Glass Dark, Clean Light, Fluent/Mica, Mono, Warm Paper.
 
 ## Distribution & config
 - Personal use first, intended to be open source; avoid design choices that block public release.
