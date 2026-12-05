@@ -6,6 +6,12 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Windows 11 first. Core written in Rust (`windows-rs` for shell integration).
 - UI stack: **pending** (Tauri 2 + Svelte vs. Slint native).
 
+## App structure
+- Zuno starts by showing the **dock**. On first run it also opens the **main window**.
+- Afterwards the main window opens from the dock's Zuno button (or a hotkey), anchored above the dock.
+- The main window works like the Windows Start menu "Pinned" grid: apps and **sets shown as
+  folders** (2×2 mini-icon tiles). Opening a set expands it in place with its actions.
+
 ## Sets
 - A set behaves like a folder of launchable items (apps, folders, scripts).
 - "Launch set" opens every item at once. Before first launch the user defines each
