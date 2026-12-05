@@ -1,0 +1,43 @@
+# Product & Technical Decisions
+
+Living record of decisions agreed with the project owner. Newest at the bottom of each section.
+
+## Platform
+- Windows 11 first. Core written in Rust (`windows-rs` for shell integration).
+- UI stack: **pending** (Tauri 2 + Svelte vs. Slint native).
+
+## Sets
+- A set behaves like a folder of launchable items (apps, folders, scripts).
+- "Launch set" opens every item at once. Before first launch the user defines each
+  window's position in a **layout editor** with a window preview and snap guides
+  (similar to Windows Snap Layouts). Must support **multiple monitors**.
+
+## Docks
+- One dock by default; users can add more (no hard limit).
+- A dock can switch its content quickly between sets via **sections/tabs** instead of
+  needing a new dock.
+- Floats above other windows (does not reserve screen space).
+- Snapped to a screen edge by default; can be freely positioned anywhere.
+
+## Activation & behavior (all user-configurable)
+- Show via hotkey and/or mouse proximity to the edge.
+- Per-behavior toggles, e.g. whether the dock appears while a fullscreen/maximized app is focused.
+- Replacing the Win key is optional, never forced.
+
+## Taskbar
+- Windows 11 does not allow extending the native taskbar. Integration approach (tray,
+  overlay, or custom bar) to be decided when that feature is built.
+
+## Launchable items
+- Apps (Win32 + Store/UWP), folders, and user scripts. No generic file shortcuts.
+
+## Visual direction
+- Premium, clean, ordered; never obstructs content (translucency, Mica/Acrylic, auto-hide).
+- Prototypes live in `design/` as OpenPencil files.
+
+## Distribution & config
+- Personal use first, intended to be open source; avoid design choices that block public release.
+- No cloud sync. Provide **config export/import** that tolerates different paths across PCs.
+
+## i18n
+- All user-facing strings localized: `en` (default) and `es`.

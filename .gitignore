@@ -1,0 +1,28 @@
+# Rust
+/target/
+**/target/
+
+# Node / frontend
+node_modules/
+dist/
+.svelte-kit/
+
+# Env & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# OS / editors
+Thumbs.db
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Claude local settings
+.claude/settings.local.json
+
+# Design exports (regenerable)
+design/exports/
