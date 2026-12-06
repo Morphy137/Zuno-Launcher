@@ -1,0 +1,309 @@
+//! Main-window data and commands. The UI holds one `HubState` and replaces it whenever Rust
+//! pushes `zuno://hub`; it never polls and keeps no copy of the config.
+
+use std::path::Path;
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use zuno_core::{
+    catalog::lookup::Lookup,
+    config::{HubConfig, Item, Pinned, SectionPrefs, Target},
+    dialog::{self, PickKind},
+};
+
+use crate::{catalog, hotkey, state::AppState, surfaces};
+
+pub const EVENT_HUB: &str = "zuno://hub";
+
+/// Mini icons shown on a set tile (2×2).
+const SET_PREVIEW: usize = 4;
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubState {
+    pinned: Vec<PinnedView>,
+    sets: Vec<SetView>,
+    recent: Vec<ItemView>,
+    apps: Vec<AppView>,
+    hub: HubConfig,
+    hotkey: String,
+    catalog_ready: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemView {
+    id: String,
+    name: String,
+    kind: &'static str,
+    /// Icon file stem; the UI builds `zuno-icon` URLs from it.
+    icon: Option<String>,
+    /// The app is no longer installed, or the folder/script is gone.
+    missing: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum PinnedView {
+    Item { item: ItemView },
+    #[serde(rename_all = "camelCase")]
+    Set { set_id: String, name: String, count: usize, preview: Vec<ItemView> },
+}
+
+#[derive(Clone, Serialize)]
+pub struct SetView {
+    id: String,
+    name: String,
+    items: Vec<ItemView>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct AppView {
+    id: String,
+    name: String,
+    icon: Option<String>,
+    pinned: bool,
+}
+
+pub fn build(state: &AppState) -> HubState {
+    let inner = state.lock();
+    let lookup = Lookup::new(&inner.apps);
+    let catalog_ready = !inner.apps.is_empty();
+    let view = |item: &Item| item_view(item, &lookup, catalog_ready);
+
+    let sets: Vec<SetView> = inner
+        .config
+        .sets
+        .iter()
+        .map(|s| SetView { id: s.id.clone(), name: s.name.clone(), items: s.items.iter().map(view).collect() })
+        .collect();
+    let pinned = inner
+        .config
+        .pinned
+        .iter()
+        .filter_map(|p| match p {
+            Pinned::Item(item) => Some(PinnedView::Item { item: view(item) }),
+            Pinned::Set { set_id } => {
+                let set = sets.iter().find(|s| &s.id == set_id)?;
+                Some(PinnedView::Set {
+                    set_id: set.id.clone(),
+                    name: set.name.clone(),
+                    count: set.items.len(),
+                    preview: inner.config.set(set_id)?.items.iter().take(SET_PREVIEW).map(view).collect(),
+                })
+            }
+        })
+        .collect();
+    HubState {
+        pinned,
+        recent: inner.recent.entries().iter().map(|r| view(&r.item)).collect(),
+        apps: inner
+            .apps
+            .iter()
+            .map(|a| AppView { id: a.id.clone(), name: a.name.clone(), icon: a.icon.clone(), pinned: inner.config.is_pinned(&a.id) })
+            .collect(),
+        sets,
+        hub: inner.config.hub.clone(),
+        hotkey: inner.config.general.hotkey.clone(),
+        catalog_ready,
+    }
+}
+
+fn item_view(item: &Item, lookup: &Lookup<'_>, catalog_ready: bool) -> ItemView {
+    let (kind, icon, missing) = match &item.target {
+        Target::StoreApp { .. } | Target::Win32App { .. } => {
+            let app = lookup.find(item);
+            ("app", app.and_then(|a| a.icon.clone()), catalog_ready && app.is_none())
+        }
+        Target::Folder { path } => ("folder", None, !Path::new(path).is_dir()),
+        Target::Script { path } => ("script", None, !Path::new(path).is_file()),
+    };
+    ItemView { id: item.id.clone(), name: item.name.clone(), kind, icon, missing }
+}
+
+/// Pushes the current state to every window.
+pub fn emit<R: tauri::Runtime>(app: &AppHandle<R>) {
+    let state = app.state::<AppState>();
+    let _ = app.emit(EVENT_HUB, build(&state));
+}
+
+#[tauri::command]
+pub fn hub_state(state: State<'_, AppState>) -> HubState {
+    build(&state)
+}
+
+/// Launches one item and records it for Recent.
+#[tauri::command]
+pub async fn launch_item(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let item = state.find_item(&id).ok_or_else(|| format!("unknown item {id}"))?;
+    zuno_core::launch::launch(&item)?;
+    state.record_recent(&item);
+    emit(&app);
+    Ok(())
+}
+
+/// Launches every item of a set at once (positions come with the layout editor in M4).
+#[tauri::command]
+pub async fn launch_set(state: State<'_, AppState>, set_id: String) -> Result<(), String> {
+    let items = state.lock().config.set(&set_id).map(|s| s.items.clone()).ok_or("unknown set")?;
+    let failures: Vec<String> = std::thread::scope(|scope| {
+        items
+            .iter()
+            .map(|item| scope.spawn(move || zuno_core::launch::launch(item).err()))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .filter_map(|handle| handle.join().ok().flatten())
+            .collect()
+    });
+    if failures.is_empty() { Ok(()) } else { Err(failures.join("; ")) }
+}
+
+#[tauri::command]
+pub fn pin_item(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let item = state.find_item(&id).ok_or_else(|| format!("unknown item {id}"))?;
+    state.edit_config(|c| c.pin(item));
+    emit(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn unpin_item(app: AppHandle, state: State<'_, AppState>, id: String) {
+    state.edit_config(|c| c.unpin(&id));
+    emit(&app);
+}
+
+/// Creates an empty set, pinned as a folder tile; returns its id so the UI can open it.
+#[tauri::command]
+pub fn create_set(app: AppHandle, state: State<'_, AppState>) -> String {
+    let name = state.text("set.new");
+    let id = state.edit_config(|c| c.create_set(&name));
+    emit(&app);
+    id
+}
+
+#[tauri::command]
+pub fn rename_set(app: AppHandle, state: State<'_, AppState>, set_id: String, name: String) {
+    state.edit_config(|c| c.rename_set(&set_id, &name));
+    emit(&app);
+}
+
+#[tauri::command]
+pub fn delete_set(app: AppHandle, state: State<'_, AppState>, set_id: String) {
+    state.edit_config(|c| c.delete_set(&set_id));
+    emit(&app);
+}
+
+#[tauri::command]
+pub fn add_to_set(app: AppHandle, state: State<'_, AppState>, set_id: String, item_id: String) -> Result<(), String> {
+    let item = state.find_item(&item_id).ok_or_else(|| format!("unknown item {item_id}"))?;
+    state.edit_config(|c| c.add_to_set(&set_id, item));
+    emit(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn remove_from_set(app: AppHandle, state: State<'_, AppState>, set_id: String, item_id: String) {
+    state.edit_config(|c| c.remove_from_set(&set_id, &item_id));
+    emit(&app);
+}
+
+/// Where a picked folder or script goes.
+#[derive(serde::Deserialize)]
+#[serde(tag = "to", rename_all = "camelCase")]
+pub enum Destination {
+    Pinned,
+    #[serde(rename_all = "camelCase")]
+    Set {
+        set_id: String,
+    },
+}
+
+/// Asks for a folder or script with the native dialog and adds it. Returns false on cancel.
+#[tauri::command]
+pub async fn add_path(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    kind: String,
+    destination: Destination,
+) -> Result<bool, String> {
+    let (pick_kind, title_key) = match kind.as_str() {
+        "folder" => (PickKind::Folder, "dialog.pick.folder"),
+        "script" => (PickKind::Script, "dialog.pick.script"),
+        other => return Err(format!("unknown kind {other}")),
+    };
+    let owner = window.hwnd().map_or(0, |h| h.0 as isize);
+    let Some(path) = dialog::pick(pick_kind, owner, &state.text(title_key)) else { return Ok(false) };
+    let item = if pick_kind == PickKind::Folder { Item::folder(&path) } else { Item::script(&path) };
+    state.edit_config(|c| match &destination {
+        Destination::Pinned => c.pin(item),
+        Destination::Set { set_id } => c.add_to_set(set_id, item),
+    });
+    emit(&app);
+    Ok(true)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Section {
+    Pinned,
+    Recent,
+    RunningSets,
+    AllApps,
+}
+
+/// Changes one section's visibility and/or collapsed state.
+#[tauri::command]
+pub fn set_section(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    section: Section,
+    visible: Option<bool>,
+    collapsed: Option<bool>,
+) {
+    state.edit_config(|c| {
+        let prefs: &mut SectionPrefs = match section {
+            Section::Pinned => &mut c.hub.pinned,
+            Section::Recent => &mut c.hub.recent,
+            Section::RunningSets => &mut c.hub.running_sets,
+            Section::AllApps => &mut c.hub.all_apps,
+        };
+        if let Some(v) = visible {
+            prefs.visible = v;
+        }
+        if let Some(v) = collapsed {
+            prefs.collapsed = v;
+        }
+    });
+    emit(&app);
+}
+
+#[tauri::command]
+pub fn set_widgets_open(app: AppHandle, state: State<'_, AppState>, open: bool) {
+    state.edit_config(|c| c.hub.widgets_open = open);
+    emit(&app);
+}
+
+/// Validates by registering first; the saved hotkey only changes if Windows accepted it.
+#[tauri::command]
+pub fn set_hotkey(app: AppHandle, state: State<'_, AppState>, accelerator: String) -> Result<(), String> {
+    let previous = state.lock().config.general.hotkey.clone();
+    if let Err(e) = hotkey::register(&app, &accelerator) {
+        let _ = hotkey::register(&app, &previous);
+        return Err(e);
+    }
+    state.edit_config(|c| c.general.hotkey = accelerator);
+    emit(&app);
+    Ok(())
+}
+
+/// Esc with nothing left to close hides Zuno, like the Start menu.
+#[tauri::command]
+pub fn hide_main(app: AppHandle) {
+    surfaces::hide_all(&app);
+}
+
+#[tauri::command]
+pub fn refresh_catalog(app: AppHandle) {
+    catalog::reconcile_in_background(&app, "requested by the UI");
+}

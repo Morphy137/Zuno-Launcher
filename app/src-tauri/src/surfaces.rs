@@ -11,16 +11,23 @@ use zuno_core::{
     theme::Material,
 };
 
-use crate::webview;
+use crate::{catalog, hub, webview};
 
 pub const MAIN: &str = "main";
 pub const DOCK_LABEL: &str = "dock";
 
+/// v6 "App window" frame: 860x440 (Pinned column 580 + widgets panel 279).
+const MAIN_WIDTH: f64 = 860.0;
+const MAIN_HEIGHT: f64 = 440.0;
+
 pub fn create_main<R: Runtime>(app: &AppHandle<R>, title: &str, material: Material) -> tauri::Result<()> {
     let mut builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title(title)
-        .inner_size(800.0, 600.0)
-        .min_inner_size(480.0, 360.0)
+        .inner_size(MAIN_WIDTH, MAIN_HEIGHT)
+        .decorations(false)
+        .resizable(false)
+        .maximizable(false)
+        .skip_taskbar(true)
         .center()
         .visible(false);
     if material == Material::Mica {
@@ -73,6 +80,19 @@ pub fn show_all<R: Runtime>(app: &AppHandle<R>) {
         let _ = main.show();
         let _ = main.unminimize();
         let _ = main.set_focus();
+    }
+    // Fresh data for the page that just woke up, and the safety net for missed notifications.
+    hub::emit(app);
+    catalog::reconcile_if_stale(app);
+}
+
+/// Hotkey behavior: hide when the main window is up, otherwise bring Zuno up.
+pub fn toggle_main<R: Runtime>(app: &AppHandle<R>) {
+    let visible = app.get_webview_window(MAIN).and_then(|w| w.is_visible().ok()).unwrap_or(false);
+    if visible {
+        hide_all(app);
+    } else {
+        show_all(app);
     }
 }
 

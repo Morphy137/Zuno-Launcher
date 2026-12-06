@@ -1,26 +1,40 @@
-//! Process-wide app state: the loaded config, the resolved locale and the active theme.
+//! Process-wide app state: the loaded config, the resolved locale, the active theme, the cached
+//! app catalog and the recent-launch history.
 
-use std::sync::Mutex;
+use std::{
+    path::PathBuf,
+    sync::{Mutex, MutexGuard},
+    time::{Duration, Instant},
+};
 
 use serde::Serialize;
 use zuno_core::{
-    config::{Config, ConfigError, ConfigStore, LoadStatus},
+    catalog::{CatalogApp, CatalogCache},
+    config::{Config, ConfigError, ConfigStore, Item, LoadStatus},
     i18n::{self, LanguagePref, Messages},
     platform,
+    recent::RecentList,
     theme::Theme,
 };
 
 pub struct AppState {
     store: ConfigStore,
     can_save: bool,
+    first_run: bool,
     system_languages: Vec<String>,
     pub theme: Theme,
+    pub cache: CatalogCache,
+    recent_path: PathBuf,
     inner: Mutex<Inner>,
+    reconcile: Mutex<ReconcileFlags>,
 }
 
-struct Inner {
-    config: Config,
-    messages: Messages,
+pub struct Inner {
+    pub config: Config,
+    pub messages: Messages,
+    pub apps: Vec<CatalogApp>,
+    pub recent: RecentList,
+    last_reconcile: Instant,
 }
 
 /// Locale as sent to the UI: resolved language, the user's preference and all messages.
@@ -29,6 +43,13 @@ pub struct LocalePayload {
     pub language: &'static str,
     pub pref: LanguagePref,
     pub entries: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Default)]
+struct ReconcileFlags {
+    running: bool,
+    /// A change arrived while the helper was running: go again once it finishes.
+    rerun: bool,
 }
 
 impl AppState {
@@ -43,13 +64,32 @@ impl AppState {
         let system_languages = platform::user_ui_languages();
         let config = loaded.config;
         let messages = Messages::new(i18n::resolve(config.general.language, &system_languages));
+        let cache_dir = CatalogCache::default_dir().unwrap_or_else(|| std::env::temp_dir().join("Zuno"));
+        let cache = CatalogCache::new(cache_dir);
+        let recent_path = cache.dir().join("recent.json");
+        // The cached catalog is read synchronously (a few ms) so the first paint already has apps.
+        let apps = cache.load().apps;
         Self {
             theme: Theme::resolve(&config.appearance.theme),
             can_save: loaded.status.allows_save(),
+            first_run: loaded.status == LoadStatus::Missing,
             store,
             system_languages,
-            inner: Mutex::new(Inner { config, messages }),
+            recent_path: recent_path.clone(),
+            cache,
+            inner: Mutex::new(Inner {
+                config,
+                messages,
+                apps,
+                recent: RecentList::load(&recent_path),
+                last_reconcile: Instant::now(),
+            }),
+            reconcile: Mutex::new(ReconcileFlags::default()),
         }
+    }
+
+    pub fn is_first_run(&self) -> bool {
+        self.first_run
     }
 
     pub fn text(&self, key: &str) -> String {
@@ -78,7 +118,84 @@ impl AppState {
         Ok(self.locale())
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+    /// Runs `edit` on the config and persists the result. A config written by a newer Zuno is
+    /// never overwritten, so edits then only live until exit.
+    pub fn edit_config<R>(&self, edit: impl FnOnce(&mut Config) -> R) -> R {
+        let mut inner = self.lock();
+        let result = edit(&mut inner.config);
+        if self.can_save
+            && let Err(e) = self.store.save(&inner.config)
+        {
+            eprintln!("config save failed: {e}");
+        }
+        result
+    }
+
+    /// Resolves an item by id: pinned, inside any set, in Recent, then straight from the catalog.
+    pub fn find_item(&self, id: &str) -> Option<Item> {
+        let inner = self.lock();
+        let pinned = inner.config.pinned.iter().filter_map(|p| match p {
+            zuno_core::config::Pinned::Item(item) => Some(item),
+            zuno_core::config::Pinned::Set { .. } => None,
+        });
+        let in_sets = inner.config.sets.iter().flat_map(|s| s.items.iter());
+        let recent = inner.recent.entries().iter().map(|r| &r.item);
+        pinned
+            .chain(in_sets)
+            .chain(recent)
+            .find(|item| item.id == id)
+            .cloned()
+            .or_else(|| inner.apps.iter().find(|a| a.id == id).map(Item::from_app))
+    }
+
+    pub fn record_recent(&self, item: &Item) {
+        let mut inner = self.lock();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        inner.recent.record(item, now);
+        if let Err(e) = inner.recent.save(&self.recent_path) {
+            eprintln!("recent save failed: {e}");
+        }
+    }
+
+    /// Replaces the in-memory catalog with what the helper wrote to the cache.
+    pub fn reload_catalog(&self) {
+        let apps = self.cache.load().apps;
+        let mut inner = self.lock();
+        inner.apps = apps;
+        inner.last_reconcile = Instant::now();
+    }
+
+    pub fn reconcile_is_older_than(&self, age: Duration) -> bool {
+        self.lock().last_reconcile.elapsed() > age
+    }
+
+    /// Claims the reconcile slot. False means one is already running; it will go again.
+    pub fn begin_reconcile(&self) -> bool {
+        let mut flags = self.reconcile.lock().unwrap_or_else(|e| e.into_inner());
+        if flags.running {
+            flags.rerun = true;
+            false
+        } else {
+            flags.running = true;
+            true
+        }
+    }
+
+    /// Releases the slot. True when another change arrived meanwhile and the caller should loop.
+    pub fn finish_reconcile(&self) -> bool {
+        let mut flags = self.reconcile.lock().unwrap_or_else(|e| e.into_inner());
+        if flags.rerun {
+            flags.rerun = false;
+            true
+        } else {
+            flags.running = false;
+            false
+        }
+    }
+
+    pub fn lock(&self) -> MutexGuard<'_, Inner> {
         // A panic while holding the lock cannot leave the config half-written in memory.
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
