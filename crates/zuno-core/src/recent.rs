@@ -1,7 +1,7 @@
 //! "Recent" launches. History is state, not configuration, so it lives next to the catalog cache
 //! (`%LOCALAPPDATA%\Zuno\recent.json`) and never travels with a config export.
 
-use std::{fs, path::PathBuf};
+use std::fs;
 
 use serde::{Deserialize, Serialize};
 
@@ -38,7 +38,7 @@ impl RecentList {
         fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
     }
 
-    pub fn save(&self, path: &PathBuf) -> std::io::Result<()> {
+    pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }

@@ -124,8 +124,6 @@
   function onwindowkeydown(e: KeyboardEvent) {
     if (e.key !== 'Escape' || menu) return;
     e.preventDefault();
-    // Same target as Main's own Esc handler (hide Zuno): stopPropagation would not silence it.
-    e.stopImmediatePropagation();
     if (renaming) renaming = false;
     else if (picking) picking = false;
     else onclose();

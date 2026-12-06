@@ -98,14 +98,16 @@ fn hbitmap_to_rgba(bitmap: HBITMAP) -> Option<Rgba> {
             return None;
         }
         let (w, h) = (info.bmWidth as u32, info.bmHeight as u32);
-        let mut bmi = BITMAPINFO::default();
-        bmi.bmiHeader = BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: w as i32,
-            biHeight: -(h as i32),
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
+        let mut bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w as i32,
+                biHeight: -(h as i32),
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
             ..Default::default()
         };
         let mut px = vec![0u8; (w * h * 4) as usize];
@@ -116,12 +118,10 @@ fn hbitmap_to_rgba(bitmap: HBITMAP) -> Option<Rgba> {
             return None;
         }
         // Legacy icons without an alpha channel come back all-zero: treat them as opaque.
-        let any_alpha = px.chunks_exact(4).any(|p| p[3] != 0);
-        for p in px.chunks_exact_mut(4) {
-            let (b, g, r) = (p[0], p[1], p[2]);
-            p[0] = r;
-            p[1] = g;
-            p[2] = b;
+        let (pixels, _) = px.as_chunks_mut::<4>();
+        let any_alpha = pixels.iter().any(|p| p[3] != 0);
+        for p in pixels {
+            p.swap(0, 2);
             if !any_alpha {
                 p[3] = 255;
             }
@@ -160,7 +160,7 @@ fn resize(src: &Rgba, dw: u32, dh: u32) -> Rgba {
     }
     let (sw, sh, dw_u, dh_u) = (src.w as usize, src.h as usize, dw as usize, dh as usize);
     let mut premul = vec![0f32; sw * sh * 4];
-    for (i, p) in src.px.chunks_exact(4).enumerate() {
+    for (i, p) in src.px.as_chunks::<4>().0.iter().enumerate() {
         let a = f32::from(p[3]) / 255.0;
         premul[i * 4] = f32::from(p[0]) * a;
         premul[i * 4 + 1] = f32::from(p[1]) * a;
@@ -203,8 +203,10 @@ fn decode_png(path: &Path) -> Option<Rgba> {
     let data = &buf[..info.buffer_size()];
     let px = match info.color_type {
         png::ColorType::Rgba => data.to_vec(),
-        png::ColorType::Rgb => data.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
-        png::ColorType::GrayscaleAlpha => data.chunks_exact(2).flat_map(|c| [c[0], c[0], c[0], c[1]]).collect(),
+        png::ColorType::Rgb => data.as_chunks::<3>().0.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
+        png::ColorType::GrayscaleAlpha => {
+            data.as_chunks::<2>().0.iter().flat_map(|c| [c[0], c[0], c[0], c[1]]).collect()
+        }
         png::ColorType::Grayscale => data.iter().flat_map(|&g| [g, g, g, 255]).collect(),
         png::ColorType::Indexed => return None,
     };
@@ -258,7 +260,8 @@ fn manifest_logo(manifest: &str, app_id: &str) -> Option<String> {
 fn unplated_size(qualifiers: &str) -> Option<u32> {
     let tokens: Vec<&str> = qualifiers.split('_').collect();
     let unplated = tokens.iter().any(|t| t.starts_with("altform-") && t.contains("unplated"));
-    let excluded = tokens.iter().any(|t| t.starts_with("contrast-") || *t == "theme-dark" || t.contains("lightunplated"));
+    let excluded =
+        tokens.iter().any(|t| t.starts_with("contrast-") || *t == "theme-dark" || t.contains("lightunplated"));
     if !unplated || excluded {
         return None;
     }
@@ -296,6 +299,6 @@ mod tests {
         let src = Rgba { w: 4, h: 4, px: [255, 0, 0, 255].repeat(16) };
         let out = resize(&src, 2, 2);
         assert_eq!((out.w, out.h, out.px.len()), (2, 2, 16));
-        assert!(out.px.chunks_exact(4).all(|p| p == [255, 0, 0, 255]));
+        assert!(out.px.as_chunks::<4>().0.iter().all(|p| *p == [255, 0, 0, 255]));
     }
 }

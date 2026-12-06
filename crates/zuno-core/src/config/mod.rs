@@ -169,7 +169,9 @@ mod tests {
         assert_eq!(cfg.version, CURRENT_VERSION);
         assert_eq!(cfg.general.hotkey, "ctrl+alt+x");
         assert_eq!(cfg.pinned.len(), 2);
-        assert!(matches!(&cfg.pinned[0], Pinned::Item(i) if i.id == "a" && i.target == Target::Folder { path: r"C:\a".into() }));
+        assert!(
+            matches!(&cfg.pinned[0], Pinned::Item(i) if i.id == "a" && i.target == Target::Folder { path: r"C:\a".into() })
+        );
         assert!(matches!(&cfg.pinned[1], Pinned::Item(i) if i.id == "b"));
         assert_eq!(cfg.sets.len(), 1);
         // Fields new in v2 take their defaults.
@@ -180,7 +182,8 @@ mod tests {
 
     #[test]
     fn versionless_files_are_treated_as_v1() {
-        let cfg = parse(r#"{ "pinned": [ { "id": "a", "name": "A", "target": { "kind": "folder", "path": "x" } } ] }"#).unwrap();
+        let cfg = parse(r#"{ "pinned": [ { "id": "a", "name": "A", "target": { "kind": "folder", "path": "x" } } ] }"#)
+            .unwrap();
         assert!(matches!(&cfg.pinned[0], Pinned::Item(_)));
     }
 

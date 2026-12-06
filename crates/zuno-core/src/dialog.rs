@@ -4,7 +4,9 @@
 use windows::{
     Win32::{
         Foundation::HWND,
-        System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize},
+        System::Com::{
+            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+        },
         UI::Shell::{
             Common::COMDLG_FILTERSPEC, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog,
             IFileOpenDialog, IShellItem, SIGDN_FILESYSPATH,

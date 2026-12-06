@@ -5,7 +5,7 @@ use windows::{
     Win32::{
         Foundation::PROPERTYKEY,
         Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_Link_Arguments, PKEY_Link_TargetParsingPath},
-        System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED},
+        System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize},
         UI::Shell::{
             BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellItem2, KF_FLAG_DEFAULT,
             SHGetKnownFolderItem, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
@@ -14,9 +14,7 @@ use windows::{
     core::{GUID, Interface, PWSTR},
 };
 
-use super::model::{
-    AppKind, CatalogApp, LinkTarget, SHELL_PREFIX, clean, store_fingerprint, win32_fingerprint,
-};
+use super::model::{AppKind, CatalogApp, LinkTarget, SHELL_PREFIX, clean, store_fingerprint, win32_fingerprint};
 
 /// `System.AppUserModel.PackageInstallPath` / `PackageFullName` (not exported by windows-rs).
 const FMTID_APPUSERMODEL: GUID = GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3);
@@ -63,8 +61,12 @@ fn scan_on_current_thread() -> windows::core::Result<Vec<CatalogApp>> {
             let link_args = get_string(&item2, &PKEY_Link_Arguments);
             let target = LinkTarget::from_link(link_target, link_args, aumid);
             let mut app = CatalogApp::new(name, AppKind::Win32, target, shell_path);
-            app.install_location =
-                app.target.exe.as_deref().and_then(|e| std::path::Path::new(e).parent()).map(|p| p.to_string_lossy().into_owned());
+            app.install_location = app
+                .target
+                .exe
+                .as_deref()
+                .and_then(|e| std::path::Path::new(e).parent())
+                .map(|p| p.to_string_lossy().into_owned());
             app.fingerprint = win32_app_fingerprint(&app);
             app
         };

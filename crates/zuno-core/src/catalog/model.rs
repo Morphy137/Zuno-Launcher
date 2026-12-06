@@ -80,7 +80,9 @@ pub fn app_id(kind: AppKind, target: &LinkTarget, name: &str) -> String {
                 Some(args) => format!("win32:{}?{}", exe.to_lowercase(), args.to_lowercase()),
                 None => format!("win32:{}", exe.to_lowercase()),
             },
-            None => format!("win32:{}", target.uri.as_deref().or(target.aumid.as_deref()).unwrap_or(name).to_lowercase()),
+            None => {
+                format!("win32:{}", target.uri.as_deref().or(target.aumid.as_deref()).unwrap_or(name).to_lowercase())
+            }
         },
     }
 }
@@ -206,7 +208,10 @@ mod tests {
     #[test]
     fn ids_are_stable_and_case_insensitive() {
         assert_eq!(win32("Code", Some(r"C:\Apps\Code.exe"), None).id, r"win32:c:\apps\code.exe");
-        assert_eq!(win32("Bash", Some(r"C:\Git\git.exe"), Some("--Cd-to-Home")).id, r"win32:c:\git\git.exe?--cd-to-home");
+        assert_eq!(
+            win32("Bash", Some(r"C:\Git\git.exe"), Some("--Cd-to-Home")).id,
+            r"win32:c:\git\git.exe?--cd-to-home"
+        );
         assert_eq!(store("Calc", "Microsoft.Calc_8wekyb3d8bbwe!App").id, "store:microsoft.calc_8wekyb3d8bbwe!app");
         assert_eq!(win32("Steam Game", Some("steam://rungameid/1"), None).id, "win32:steam://rungameid/1");
     }
@@ -221,7 +226,10 @@ mod tests {
     #[test]
     fn filters_uninstallers_docs_and_links() {
         let reject = |a: CatalogApp| reject_reason(&a);
-        assert_eq!(reject(win32("Uninstall Node.js", Some(r"C:\Windows\System32\msiexec.exe"), Some("/x{ABC}"))), Some("uninstaller"));
+        assert_eq!(
+            reject(win32("Uninstall Node.js", Some(r"C:\Windows\System32\msiexec.exe"), Some("/x{ABC}"))),
+            Some("uninstaller")
+        );
         assert_eq!(reject(win32("Remove App", Some(r"C:\App\unins000.exe"), None)), Some("uninstaller"));
         assert_eq!(reject(win32("Docs", Some(r"C:\App\manual.pdf"), None)), Some("document-or-web-link"));
         assert_eq!(reject(win32("Site", Some("https://example.com"), None)), Some("web-link"));

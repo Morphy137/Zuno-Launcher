@@ -13,6 +13,10 @@ use crate::{hub, state::AppState};
 
 pub const ICON_SCHEME: &str = "zuno-icon";
 
+/// Explorer registers a new shortcut a moment after the file appears, so a scan right after the
+/// notification can miss it. One more pass after this delay (a one-shot sleep, not a poll) settles it.
+const SETTLE_DELAY: Duration = Duration::from_secs(8);
+
 /// Window shown again after this long without a reconcile: the safety net behind the watchers.
 const STALE_AFTER: Duration = Duration::from_secs(30 * 60);
 
@@ -60,6 +64,11 @@ pub fn start_watchers<R: Runtime>(app: &AppHandle<R>) {
     let watcher = watch::start(move |sources| {
         eprintln!("catalog change signal: {sources:?}");
         reconcile_in_background(&handle, "change notification");
+        let later = handle.clone();
+        let _ = std::thread::Builder::new().name("zuno-catalog-settle".into()).spawn(move || {
+            std::thread::sleep(SETTLE_DELAY);
+            reconcile_in_background(&later, "settle pass");
+        });
     });
     eprintln!("catalog watchers started (package events: {})", watcher.package_events());
     app.manage(watcher);
@@ -76,9 +85,7 @@ pub fn reconcile_if_stale<R: Runtime>(app: &AppHandle<R>) {
 pub fn serve_icon<R: Runtime>(app: &AppHandle<R>, path: &str) -> Response<Vec<u8>> {
     let name = path.trim_start_matches('/');
     let valid = name.ends_with(".png") && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
-    let bytes = valid
-        .then(|| std::fs::read(app.state::<AppState>().cache.icons_dir().join(name)).ok())
-        .flatten();
+    let bytes = valid.then(|| std::fs::read(app.state::<AppState>().cache.icons_dir().join(name)).ok()).flatten();
     match bytes {
         Some(bytes) => Response::builder()
             .header(header::CONTENT_TYPE, "image/png")

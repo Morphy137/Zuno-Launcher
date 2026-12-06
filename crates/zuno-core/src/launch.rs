@@ -24,7 +24,11 @@ pub fn launch(item: &Item) -> Result<(), String> {
         Target::StoreApp { aumid } => shell_open(&format!("{SHELL_PREFIX}{aumid}")),
         Target::Win32App { path, .. } => launch_classic(path),
         Target::Folder { path } => {
-            if Path::new(path).is_dir() { shell_open(path) } else { Err(format!("folder not found: {path}")) }
+            if Path::new(path).is_dir() {
+                shell_open(path)
+            } else {
+                Err(format!("folder not found: {path}"))
+            }
         }
         Target::Script { path } => launch_script(path),
     }
@@ -33,9 +37,8 @@ pub fn launch(item: &Item) -> Result<(), String> {
 /// `path` is an AppsFolder parsing name; an executable path that is not in the shell list is
 /// opened directly.
 fn launch_classic(path: &str) -> Result<(), String> {
-    shell_open(&format!("{SHELL_PREFIX}{path}")).or_else(|shell_error| {
-        if Path::new(path).is_file() { shell_open(path) } else { Err(shell_error) }
-    })
+    shell_open(&format!("{SHELL_PREFIX}{path}"))
+        .or_else(|shell_error| if Path::new(path).is_file() { shell_open(path) } else { Err(shell_error) })
 }
 
 fn launch_script(path: &str) -> Result<(), String> {
@@ -63,13 +66,24 @@ fn shell_open(target: &str) -> Result<(), String> {
                 // SAFETY: balanced with CoUninitialize below, on the same thread.
                 let initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
                 let result = unsafe {
-                    ShellExecuteW(None, w!("open"), PCWSTR(target.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL)
+                    ShellExecuteW(
+                        None,
+                        w!("open"),
+                        PCWSTR(target.as_ptr()),
+                        PCWSTR::null(),
+                        PCWSTR::null(),
+                        SW_SHOWNORMAL,
+                    )
                 };
                 if initialized {
                     unsafe { CoUninitialize() };
                 }
                 // Values above 32 mean success (legacy HINSTANCE convention).
-                if result.0 as usize > 32 { Ok(()) } else { Err(format!("ShellExecute failed ({})", result.0 as usize)) }
+                if result.0 as usize > 32 {
+                    Ok(())
+                } else {
+                    Err(format!("ShellExecute failed ({})", result.0 as usize))
+                }
             })
             .join()
             .unwrap_or_else(|_| Err("launch thread panicked".into()))

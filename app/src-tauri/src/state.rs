@@ -150,9 +150,7 @@ impl AppState {
 
     pub fn record_recent(&self, item: &Item) {
         let mut inner = self.lock();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         inner.recent.record(item, now);
         if let Err(e) = inner.recent.save(&self.recent_path) {
             eprintln!("recent save failed: {e}");

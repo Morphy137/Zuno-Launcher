@@ -14,14 +14,16 @@ use std::{
 };
 
 use windows::{
-    ApplicationModel::{PackageCatalog, PackageInstallingEventArgs, PackageUninstallingEventArgs, PackageUpdatingEventArgs},
+    ApplicationModel::{
+        PackageCatalog, PackageInstallingEventArgs, PackageUninstallingEventArgs, PackageUpdatingEventArgs,
+    },
     Foundation::TypedEventHandler,
     Win32::{
         Foundation::{CloseHandle, GENERIC_READ},
         Storage::FileSystem::{
             CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_CREATION,
-            FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_SHARE_DELETE,
-            FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, ReadDirectoryChangesW,
+            FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
+            FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, ReadDirectoryChangesW,
         },
         System::Com::CoIncrementMTAUsage,
     },
@@ -59,7 +61,8 @@ pub fn start(on_change: impl Fn(&[Source]) + Send + 'static) -> Watcher {
 
     for root in start_menu_roots() {
         let tx = tx.clone();
-        let spawned = thread::Builder::new().name("zuno-startmenu-watch".into()).spawn(move || watch_directory(root, tx));
+        let spawned =
+            thread::Builder::new().name("zuno-startmenu-watch".into()).spawn(move || watch_directory(root, tx));
         if let Err(e) = spawned {
             eprintln!("start menu watcher not started: {e}");
         }
@@ -91,7 +94,7 @@ fn debounce(rx: mpsc::Receiver<Source>, on_change: impl Fn(&[Source])) {
 fn start_menu_roots() -> Vec<PathBuf> {
     ["ProgramData", "APPDATA"]
         .iter()
-        .filter_map(|var| std::env::var_os(var))
+        .filter_map(std::env::var_os)
         .map(|base| PathBuf::from(base).join(r"Microsoft\Windows\Start Menu\Programs"))
         .filter(|p| p.is_dir())
         .collect()
@@ -115,8 +118,10 @@ fn watch_directory(root: PathBuf, tx: Sender<Source>) {
         eprintln!("cannot watch {}", root.display());
         return;
     };
-    let filter =
-        FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_CREATION;
+    let filter = FILE_NOTIFY_CHANGE_FILE_NAME
+        | FILE_NOTIFY_CHANGE_DIR_NAME
+        | FILE_NOTIFY_CHANGE_LAST_WRITE
+        | FILE_NOTIFY_CHANGE_CREATION;
     // u32 backing store keeps the buffer aligned for FILE_NOTIFY_INFORMATION.
     let mut buffer = vec![0u32; 4096];
     loop {
@@ -159,8 +164,8 @@ fn subscribe_packages(tx: Sender<Source>) -> bool {
         let _ = CoIncrementMTAUsage();
     }
     let (ready_tx, ready_rx) = mpsc::channel::<bool>();
-    let spawned = thread::Builder::new().name("zuno-package-events".into()).spawn(move || {
-        match register_package_events(tx) {
+    let spawned =
+        thread::Builder::new().name("zuno-package-events".into()).spawn(move || match register_package_events(tx) {
             Ok(catalog) => {
                 let _ = ready_tx.send(true);
                 let _keep_alive = catalog;
@@ -172,29 +177,32 @@ fn subscribe_packages(tx: Sender<Source>) -> bool {
                 eprintln!("package catalog events unavailable: {e}");
                 let _ = ready_tx.send(false);
             }
-        }
-    });
+        });
     spawned.is_ok() && ready_rx.recv().unwrap_or(false)
 }
 
 fn register_package_events(tx: Sender<Source>) -> windows::core::Result<PackageCatalog> {
     let catalog = PackageCatalog::OpenForCurrentUser()?;
     let on_install = tx.clone();
-    catalog.PackageInstalling(&TypedEventHandler::new(move |_, args: windows::core::Ref<PackageInstallingEventArgs>| {
-        if args.as_ref().is_some_and(|a| a.IsComplete().unwrap_or(true)) {
-            eprintln!("package event: installed");
-            let _ = on_install.send(Source::Package);
-        }
-        Ok(())
-    }))?;
+    catalog.PackageInstalling(&TypedEventHandler::new(
+        move |_, args: windows::core::Ref<PackageInstallingEventArgs>| {
+            if args.as_ref().is_some_and(|a| a.IsComplete().unwrap_or(true)) {
+                eprintln!("package event: installed");
+                let _ = on_install.send(Source::Package);
+            }
+            Ok(())
+        },
+    ))?;
     let on_update = tx.clone();
-    catalog.PackageUpdating(&TypedEventHandler::new(move |_, args: windows::core::Ref<PackageUpdatingEventArgs>| {
-        if args.as_ref().is_some_and(|a| a.IsComplete().unwrap_or(true)) {
-            eprintln!("package event: updated");
-            let _ = on_update.send(Source::Package);
-        }
-        Ok(())
-    }))?;
+    catalog.PackageUpdating(&TypedEventHandler::new(
+        move |_, args: windows::core::Ref<PackageUpdatingEventArgs>| {
+            if args.as_ref().is_some_and(|a| a.IsComplete().unwrap_or(true)) {
+                eprintln!("package event: updated");
+                let _ = on_update.send(Source::Package);
+            }
+            Ok(())
+        },
+    ))?;
     catalog.PackageUninstalling(&TypedEventHandler::new(
         move |_, args: windows::core::Ref<PackageUninstallingEventArgs>| {
             if args.as_ref().is_some_and(|a| a.IsComplete().unwrap_or(true)) {

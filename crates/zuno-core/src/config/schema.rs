@@ -172,11 +172,9 @@ impl Config {
             Pinned::Item(item) => Some(item),
             Pinned::Set { .. } => None,
         });
-        pinned.chain(self.sets.iter_mut().flat_map(|s| s.items.iter_mut())).filter_map(|item| {
-            match &mut item.target {
-                Target::StoreApp { .. } => None,
-                Target::Win32App { path, .. } | Target::Folder { path } | Target::Script { path } => Some(path),
-            }
+        pinned.chain(self.sets.iter_mut().flat_map(|s| s.items.iter_mut())).filter_map(|item| match &mut item.target {
+            Target::StoreApp { .. } => None,
+            Target::Win32App { path, .. } | Target::Folder { path } | Target::Script { path } => Some(path),
         })
     }
 }

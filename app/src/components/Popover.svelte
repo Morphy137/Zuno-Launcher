@@ -19,7 +19,6 @@
   onkeydowncapture={(e) => {
     if (e.key === 'Escape') {
       e.preventDefault();
-      e.stopImmediatePropagation();
       onclose();
     }
   }}

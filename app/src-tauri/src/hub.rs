@@ -45,9 +45,16 @@ pub struct ItemView {
 #[derive(Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum PinnedView {
-    Item { item: ItemView },
+    Item {
+        item: ItemView,
+    },
     #[serde(rename_all = "camelCase")]
-    Set { set_id: String, name: String, count: usize, preview: Vec<ItemView> },
+    Set {
+        set_id: String,
+        name: String,
+        count: usize,
+        preview: Vec<ItemView>,
+    },
 }
 
 #[derive(Clone, Serialize)]
@@ -100,7 +107,12 @@ pub fn build(state: &AppState) -> HubState {
         apps: inner
             .apps
             .iter()
-            .map(|a| AppView { id: a.id.clone(), name: a.name.clone(), icon: a.icon.clone(), pinned: inner.config.is_pinned(&a.id) })
+            .map(|a| AppView {
+                id: a.id.clone(),
+                name: a.name.clone(),
+                icon: a.icon.clone(),
+                pinned: inner.config.is_pinned(&a.id),
+            })
             .collect(),
         sets,
         hub: inner.config.hub.clone(),

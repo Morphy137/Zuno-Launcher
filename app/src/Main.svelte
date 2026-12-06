@@ -159,6 +159,9 @@
 
   function onkeydown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
+      // Overlays (set, popovers, menu) own Esc while open; whichever listener runs first, the
+      // event is either already defaultPrevented or an overlay is still registered here.
+      if (e.defaultPrevented || openSetId || menu || popover) return;
       e.preventDefault();
       if (searching) query = '';
       else hideMain();
@@ -209,6 +212,7 @@
         <input
           bind:this={search}
           bind:value={query}
+          data-nav
           type="text"
           placeholder={t('search.placeholder')}
           aria-label={t('search.placeholder')}

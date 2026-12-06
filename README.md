@@ -32,8 +32,10 @@ npm run tauri dev                 # run the app (Vite on :1420, Rust host rebuil
 npx tauri build --no-bundle       # release exe: target/release/zuno.exe
 ```
 
-Zuno starts in the tray with both windows hidden; use the tray icon (or launch it again) to show them.
-Config lives in `%APPDATA%\Zuno\config.json`.
+Zuno starts in the tray; the very first start also opens the main window. Use the tray icon, the global
+hotkey (default `Ctrl+Alt+Z`, changeable in the main window's settings) or launch it again to show or hide it.
+Config lives in `%APPDATA%\Zuno\config.json`; the app catalog cache, icons and recent launches in
+`%LOCALAPPDATA%\Zuno`. Set `ZUNO_PERF=1` to append first-paint timings to `%LOCALAPPDATA%\Zuno\perf.log`.
 
 Quality gates (run from the repository root unless noted):
 

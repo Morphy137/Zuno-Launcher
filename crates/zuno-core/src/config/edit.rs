@@ -16,11 +16,19 @@ impl Item {
     }
 
     pub fn folder(path: &str) -> Self {
-        Self { id: format!("folder:{}", path.to_lowercase()), name: file_label(path), target: Target::Folder { path: path.into() } }
+        Self {
+            id: format!("folder:{}", path.to_lowercase()),
+            name: file_label(path),
+            target: Target::Folder { path: path.into() },
+        }
     }
 
     pub fn script(path: &str) -> Self {
-        Self { id: format!("script:{}", path.to_lowercase()), name: file_label(path), target: Target::Script { path: path.into() } }
+        Self {
+            id: format!("script:{}", path.to_lowercase()),
+            name: file_label(path),
+            target: Target::Script { path: path.into() },
+        }
     }
 }
 
