@@ -93,6 +93,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - The window width follows the widgets state: panel 860, icon rail 660, hidden 580 (height stays 440; the
   design's shorter V3/V4 frames omit the footer, which Zuno keeps because it hosts Settings). Recent shows as
   rows with a relative time; the "· N items" hint only appears while a section is collapsed.
+- Settings screen (v8 page): **pending** choice between SA (in-window settings view with a nav list, no
+  extra window or WebView2 renderer; recommended), SB (standalone Windows 11 Settings-style window) and SC
+  (quick flyout from the gear that links to the full settings).
 - Motion uses the `--zuno-motion-*` tokens and only runs during interaction: 100 ms hover/press, 200 ms
   section collapse (height + opacity), set overlay scale 0.96 to 1 + fade (200 ms in, 150 ms out), All apps
   slide and window show fade. The Windows "Animation effects" setting (reduced motion) turns all of it off.
