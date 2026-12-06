@@ -1,20 +1,15 @@
-//! The app's windows: the hub (`main`, Mica, activating) and the dock (`dock`, notch-shaped,
-//! never activates). Both start hidden and suspended; Rust alone decides when they show.
+//! The hub window (`main`, Mica, activating). It starts hidden and suspended and opens anchored
+//! under the dock; the dock itself lives in [`crate::dock`].
 
 use tauri::{
     AppHandle, LogicalSize, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     window::{Effect, EffectsBuilder},
 };
-use zuno_core::{
-    geometry::{self, DOCK, DOCK_PAD, REGION_MARGIN},
-    platform,
-    theme::Material,
-};
+use zuno_core::theme::Material;
 
-use crate::{catalog, hub, state::AppState, webview};
+use crate::{catalog, dock, hub, state::AppState, webview};
 
 pub const MAIN: &str = "main";
-pub const DOCK_LABEL: &str = "dock";
 
 /// v6 "App window" height; the width follows the widgets state (`HubConfig::window_width`).
 const MAIN_HEIGHT: f64 = 440.0;
@@ -36,7 +31,12 @@ pub fn create_main<R: Runtime>(app: &AppHandle<R>, title: &str, material: Materi
     Ok(())
 }
 
-/// Resizes the main window to the width its widgets state calls for, staying centered.
+/// True when `hwnd` is the main window.
+pub fn is_main<R: Runtime>(app: &AppHandle<R>, hwnd: isize) -> bool {
+    app.get_webview_window(MAIN).and_then(|w| w.hwnd().ok()).is_some_and(|h| h.0 as isize == hwnd)
+}
+
+/// Resizes the main window to the width its widgets state calls for.
 pub fn fit_main(app: &AppHandle) {
     let Some(main) = app.get_webview_window(MAIN) else { return };
     let width = app.state::<AppState>().lock().config.hub.window_width();
@@ -45,49 +45,14 @@ pub fn fit_main(app: &AppHandle) {
         return;
     }
     let _ = main.set_size(LogicalSize::new(width, MAIN_HEIGHT));
-    let _ = main.center();
-}
-
-pub fn create_dock<R: Runtime>(app: &AppHandle<R>, title: &str) -> tauri::Result<()> {
-    // DWM backdrops ignore window regions, so the dock never gets Mica: the page paints a solid
-    // surface inside the notch and the rest of the window stays transparent.
-    let window = WebviewWindowBuilder::new(app, DOCK_LABEL, WebviewUrl::App("dock.html".into()))
-        .title(title)
-        .inner_size(DOCK.width + 2.0 * DOCK_PAD, DOCK.height + DOCK_PAD)
-        .transparent(true)
-        .decorations(false)
-        .shadow(false)
-        .resizable(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .focused(false)
-        .focusable(false)
-        .visible(false)
-        .build()?;
-    let hwnd = raw_hwnd(&window)?;
-    platform::make_shell_tool_window(hwnd);
-    layout_dock(hwnd);
-    Ok(())
-}
-
-fn raw_hwnd<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<isize> {
-    Ok(window.hwnd()?.0 as isize)
-}
-
-/// Top centre of the primary monitor at its DPI, clicks outside the notch pass through.
-fn layout_dock(hwnd: isize) {
-    let monitor = platform::primary_monitor();
-    platform::set_topmost_bounds(hwnd, geometry::dock_window_rect(monitor.rect, monitor.scale));
-    let offset = geometry::phys(DOCK_PAD, monitor.scale);
-    platform::apply_notch_region(hwnd, &DOCK, offset, monitor.scale, REGION_MARGIN);
+    // Stays anchored under the dock while it grows or shrinks.
+    dock::anchor_main(&main);
 }
 
 pub fn show_all<R: Runtime>(app: &AppHandle<R>) {
     crate::perf::mark_shown();
-    if let Some(dock) = app.get_webview_window(DOCK_LABEL) {
-        show_dock(&dock);
-    }
     if let Some(main) = app.get_webview_window(MAIN) {
+        dock::anchor_main(&main);
         resume(&main);
         let _ = main.show();
         let _ = main.unminimize();
@@ -113,28 +78,7 @@ pub fn hide_all<R: Runtime>(app: &AppHandle<R>) {
         let _ = main.hide();
         suspend(&main);
     }
-    if let Some(dock) = app.get_webview_window(DOCK_LABEL) {
-        hide_dock(&dock);
-    }
-}
-
-/// Raw Win32 show: tao's `show()` would activate the dock and steal focus.
-fn show_dock<R: Runtime>(dock: &WebviewWindow<R>) {
-    let Ok(hwnd) = raw_hwnd(dock) else { return };
-    let _ = dock.with_webview(move |wv| {
-        webview::resume(&wv.controller());
-        // Monitors or DPI may have changed while hidden; re-layout is cheap.
-        layout_dock(hwnd);
-        platform::show_no_activate(hwnd);
-    });
-}
-
-fn hide_dock<R: Runtime>(dock: &WebviewWindow<R>) {
-    let Ok(hwnd) = raw_hwnd(dock) else { return };
-    let _ = dock.with_webview(move |wv| {
-        platform::hide(hwnd);
-        webview::suspend(&wv.controller());
-    });
+    dock::collapse_now();
 }
 
 pub fn suspend<R: Runtime>(window: &WebviewWindow<R>) {

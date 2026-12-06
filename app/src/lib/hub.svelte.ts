@@ -13,6 +13,7 @@ const empty: HubState = {
     widgets: { visible: true, collapsed: false },
   },
   hotkey: '',
+  dockHotkey: '',
   catalogReady: false,
 };
 

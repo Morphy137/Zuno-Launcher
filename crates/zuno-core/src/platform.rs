@@ -16,13 +16,15 @@ use windows::{
         UI::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             WindowsAndMessaging::{
-                GWL_EXSTYLE, GetWindowLongPtrW, HWND_TOPMOST, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-                SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-                WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+                GA_ROOT, GWL_EXSTYLE, GetAncestor, GetCursorPos, GetWindowLongPtrW, HWND_TOPMOST,
+                SPI_GETCLIENTAREAANIMATION, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+                SystemParametersInfoW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+                WindowFromPoint,
             },
         },
     },
-    core::PWSTR,
+    core::{BOOL, PWSTR},
 };
 
 use crate::geometry::{NotchSpec, Rect};
@@ -99,19 +101,52 @@ pub fn hide(raw: isize) {
     }
 }
 
-/// Clips hit-testing (and painting) to `spec` dilated by `margin`, offset by `offset_x` physical px.
-/// Outside the region clicks reach the window underneath.
-pub fn apply_notch_region(raw: isize, spec: &NotchSpec, offset_x: i32, scale: f64, margin: f64) {
+/// Clips hit-testing (and painting) to `spec` dilated by `margin`, offset by `offset_x` physical px,
+/// plus an optional extra rectangle. Outside the region clicks reach the window underneath.
+pub fn apply_notch_region(raw: isize, spec: &NotchSpec, offset_x: i32, scale: f64, margin: f64, extra: Option<Rect>) {
     unsafe {
         let region = CreateRectRgn(0, 0, 0, 0);
+        let add = |left: i32, top: i32, right: i32, bottom: i32| {
+            let part = CreateRectRgn(left, top, right, bottom);
+            CombineRgn(Some(region), Some(region), Some(part), RGN_OR);
+            let _ = DeleteObject(part.into());
+        };
         for (row, x0, x1) in spec.region_spans(scale, margin) {
-            let span = CreateRectRgn(offset_x + x0, row, offset_x + x1, row + 1);
-            CombineRgn(Some(region), Some(region), Some(span), RGN_OR);
-            let _ = DeleteObject(span.into());
+            add(offset_x + x0, row, offset_x + x1, row + 1);
+        }
+        if let Some(r) = extra {
+            add(r.left, r.top, r.right, r.bottom);
         }
         // The system owns the region after a successful call.
         if SetWindowRgn(hwnd(raw), Some(region), true) == 0 {
             let _ = DeleteObject(region.into());
         }
     }
+}
+
+pub fn cursor_pos() -> Option<(i32, i32)> {
+    let mut pt = POINT::default();
+    unsafe { GetCursorPos(&mut pt).ok().map(|_| (pt.x, pt.y)) }
+}
+
+/// True when the cursor is over `raw` (or one of its children), honouring window regions.
+pub fn cursor_over(raw: isize) -> bool {
+    unsafe {
+        let mut pt = POINT::default();
+        GetCursorPos(&mut pt).is_ok() && GetAncestor(WindowFromPoint(pt), GA_ROOT) == hwnd(raw)
+    }
+}
+
+/// The Windows "Animation effects" setting (Settings > Accessibility > Visual effects).
+pub fn animations_enabled() -> bool {
+    let mut enabled = BOOL(1);
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some(&mut enabled as *mut _ as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+    }
+    enabled.as_bool()
 }

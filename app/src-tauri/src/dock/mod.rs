@@ -1,0 +1,794 @@
+//! The dock (M3, S2 approach): a full-width, region-clipped WebView window on the top edge of the
+//! primary monitor, a native micro notch as the collapsed state and hover hot zone, and a native
+//! click-through shadow window. States: hidden (notch) → peek → expanded.
+//!
+//! Everything here runs on the UI thread (Win32 callbacks, sync commands, `run_on_main_thread`),
+//! so the state lives in a thread-local with plain `Cell`s. Nothing polls: the notch window's
+//! mouse move reveals, the page reports pointer enter/leave, WinEvents report window changes.
+
+mod running;
+mod view;
+
+use std::{
+    cell::{Cell, OnceCell, RefCell},
+    collections::HashMap,
+    sync::OnceLock,
+};
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller;
+use zuno_core::{
+    catalog::lookup::Lookup,
+    dock::{
+        identity::AppIdentity,
+        layered::LayeredWindow,
+        media::{self, MediaCommand, MediaInfo},
+        notch::{Notch, NotchEvent},
+        windows,
+        winevents::{self, WinEvent},
+    },
+    geometry::{
+        self, Bitmap, CORNER, DEFAULT_DOCK_WIDTH, DOCK_HEIGHT, DOCK_WINDOW_HEIGHT, NotchSpec, PEEK_HEIGHT, Rect,
+        SHOULDER, Shadow, phys,
+    },
+    platform::{self, Monitor},
+};
+
+use crate::{state::AppState, surfaces, webview};
+use running::Tracker;
+pub use view::DockView;
+
+pub const LABEL: &str = "dock";
+pub const EVENT_STATE: &str = "zuno://dock";
+pub const EVENT_MODE: &str = "zuno://dock-mode";
+
+/// Peek width before the page has measured itself (v6 R2 frame).
+const DEFAULT_PEEK_WIDTH: f64 = 228.0;
+
+/// Gap between the dock body and the main window opened from it.
+const MAIN_GAP: f64 = 8.0;
+
+/// Pointer left the dock: collapse after this delay unless it came back.
+const LEAVE_DELAY_MS: u32 = 400;
+/// Micro notch fades to 40 % after this long collapsed (R1).
+const IDLE_FADE_MS: u32 = 3000;
+const IDLE_ALPHA: u8 = 102;
+/// Shadow fade-in once the shape settled: steps of ~16 ms.
+const SHADOW_FADE_STEP_MS: u32 = 16;
+const SHADOW_FADE_STEPS: u8 = 7;
+/// Hides the window even if the page never reports the end of its exit animation.
+const EXIT_FALLBACK_MS: u32 = 400;
+/// Coalesces bursts of window events into one rescan.
+const RESCAN_DELAY_MS: u32 = 60;
+
+const TIMER_LEAVE: usize = 1;
+const TIMER_IDLE_FADE: usize = 2;
+const TIMER_SHADOW_FADE: usize = 3;
+const TIMER_EXIT: usize = 4;
+const TIMER_RESCAN: usize = 5;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    Hidden,
+    Peek,
+    Expanded,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShadowKind {
+    Dock,
+    Peek,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+pub struct LogicalRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// The clickable shape the page currently draws, in logical px of the dock window.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShapeReport {
+    /// Which state this shape belongs to; a report for another state is only remembered.
+    pub mode: Mode,
+    pub left: f64,
+    pub spec: NotchSpec,
+    /// Shadow to show under the settled shape; `None` while it animates.
+    pub shadow: Option<ShadowKind>,
+    /// Extra clickable rectangle (the section tooltip).
+    pub extra: Option<LogicalRect>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct ModePayload {
+    mode: Mode,
+    /// Revealed by the hotkey: open straight to the expanded dock with no dwell.
+    by_hotkey: bool,
+    pointer_inside: bool,
+}
+
+struct Dock {
+    app: AppHandle,
+    window: WebviewWindow,
+    hwnd: isize,
+    notch: Notch,
+    shadow: LayeredWindow,
+    controller: RefCell<Option<ICoreWebView2Controller>>,
+    monitor: Cell<Monitor>,
+    mode: Cell<Mode>,
+    /// Exit animation running; the window is still shown.
+    leaving: Cell<bool>,
+    /// Revealed by the hotkey: stays until the pointer enters and leaves, or focus moves.
+    sticky: Cell<bool>,
+    suppressed: Cell<bool>,
+    page_ready: Cell<bool>,
+    animations: Cell<bool>,
+    shapes: RefCell<HashMap<Mode, ShapeReport>>,
+    applied: Cell<Option<(ShapeReport, f64)>>,
+    notch_key: Cell<(u64, u64)>,
+    shadow_cache: RefCell<HashMap<(ShadowKind, u64, u64), Bitmap>>,
+    shadow_alpha: Cell<u8>,
+    tracker: RefCell<Tracker>,
+    media: RefCell<Option<MediaInfo>>,
+    last_view: RefCell<Option<DockView>>,
+    /// Cursor position when the notch reappeared: Windows sends a synthetic mouse move to a
+    /// window that appears under a still cursor, which must not reveal the dock again.
+    parked_cursor: Cell<Option<(i32, i32)>>,
+}
+
+thread_local! {
+    static DOCK: OnceCell<Dock> = const { OnceCell::new() };
+}
+
+static APP: OnceLock<AppHandle> = OnceLock::new();
+
+fn with<R>(f: impl FnOnce(&Dock) -> R) -> Option<R> {
+    DOCK.with(|d| d.get().map(f))
+}
+
+/// Runs `f` on the UI thread, where the dock state lives.
+fn on_main(f: impl FnOnce() + Send + 'static) {
+    if let Some(app) = APP.get() {
+        let _ = app.run_on_main_thread(f);
+    }
+}
+
+fn theme_color(app: &AppHandle, key: &str, fallback: [u8; 4]) -> [u8; 4] {
+    let state = app.state::<AppState>();
+    state.theme.color.get(key).and_then(|v| geometry::parse_hex_color(v)).unwrap_or(fallback)
+}
+
+fn shadow_of(app: &AppHandle, kind: ShadowKind) -> Shadow {
+    // Offsets and blur come from the v6 frames; colors from the theme.
+    match kind {
+        ShadowKind::Dock => Shadow { offset_y: 8.0, blur: 24.0, color: theme_color(app, "shadow", [0, 0, 0, 0x29]) },
+        ShadowKind::Peek => {
+            Shadow { offset_y: 4.0, blur: 12.0, color: theme_color(app, "shadowPeek", [0, 0, 0, 0x24]) }
+        }
+    }
+}
+
+/// Creates the dock window (hidden), the notch and the shadow, and starts the event sources.
+pub fn create(app: &AppHandle, title: &str) -> tauri::Result<()> {
+    let monitor = platform::primary_monitor();
+    let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("dock.html".into()))
+        .title(title)
+        .inner_size(monitor.rect.width() as f64 / monitor.scale, DOCK_WINDOW_HEIGHT)
+        .transparent(true)
+        .decorations(false)
+        .shadow(false)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .focusable(false)
+        .visible(false)
+        .build()?;
+    let hwnd = window.hwnd()?.0 as isize;
+    platform::make_shell_tool_window(hwnd);
+    let notch = Notch::create(on_notch_event).map_err(|e| tauri::Error::Anyhow(e.into()))?;
+    let shadow = LayeredWindow::create(windows_core::w!("ZunoDockShadow"), true, None)
+        .map_err(|e| tauri::Error::Anyhow(e.into()))?;
+    let _ = APP.set(app.clone());
+    let dock = Dock {
+        app: app.clone(),
+        window,
+        hwnd,
+        notch,
+        shadow,
+        controller: RefCell::new(None),
+        monitor: Cell::new(monitor),
+        mode: Cell::new(Mode::Hidden),
+        leaving: Cell::new(false),
+        sticky: Cell::new(false),
+        suppressed: Cell::new(false),
+        page_ready: Cell::new(false),
+        animations: Cell::new(platform::animations_enabled()),
+        shapes: RefCell::new(HashMap::new()),
+        applied: Cell::new(None),
+        notch_key: Cell::new((0, 0)),
+        shadow_cache: RefCell::new(HashMap::new()),
+        shadow_alpha: Cell::new(0),
+        tracker: RefCell::new(Tracker::default()),
+        media: RefCell::new(None),
+        last_view: RefCell::new(None),
+        parked_cursor: Cell::new(None),
+    };
+    DOCK.with(|d| d.set(dock).ok());
+    with(|d| {
+        let _ = d.window.with_webview(|wv| {
+            with(|d| *d.controller.borrow_mut() = Some(wv.controller()));
+        });
+    });
+    layout();
+    winevents::install(on_win_event);
+    media::start(|info| on_main(move || set_media(info)));
+    if auto_hide() {
+        show_notch();
+    } else {
+        reveal(Mode::Expanded, true);
+    }
+    Ok(())
+}
+
+fn auto_hide() -> bool {
+    with(|d| d.app.state::<AppState>().lock().config.dock.auto_hide).unwrap_or(true)
+}
+
+/// Places the dock window on the primary monitor and repaints the notch for its DPI.
+fn layout() {
+    with(|d| {
+        let monitor = platform::primary_monitor();
+        d.monitor.set(monitor);
+        let m = monitor.rect;
+        let height = phys(DOCK_WINDOW_HEIGHT, monitor.scale);
+        platform::set_topmost_bounds(d.hwnd, Rect { left: m.left, top: m.top, right: m.right, bottom: m.top + height });
+        d.notch_key.set((0, 0));
+        d.shadow_cache.borrow_mut().clear();
+        d.applied.set(None);
+    });
+    paint_notch();
+    if let Some(report) = with(|d| d.shapes.borrow().get(&d.mode.get()).copied()).flatten() {
+        apply_shape(report);
+    }
+}
+
+/// Width of the expanded body: the notch band (hot zone) is as wide as the dock it reveals.
+fn band_width() -> f64 {
+    with(|d| d.shapes.borrow().get(&Mode::Expanded).map(|s| s.spec.width)).flatten().unwrap_or(DEFAULT_DOCK_WIDTH)
+}
+
+fn paint_notch() {
+    let width = band_width();
+    with(|d| {
+        let monitor = d.monitor.get();
+        let key = (width.to_bits(), monitor.scale.to_bits());
+        if d.notch_key.get() == key {
+            return;
+        }
+        d.notch_key.set(key);
+        let fill = theme_color(&d.app, "surfaceNotch", [0xF3, 0xF3, 0xF3, 0xCC]);
+        let shadow = Shadow { offset_y: 1.0, blur: 3.0, color: theme_color(&d.app, "shadowNotch", [0, 0, 0, 0x1A]) };
+        let bmp = geometry::micro_notch_bitmap(monitor.scale, width, fill, &shadow);
+        let m = monitor.rect;
+        let x = m.left + (m.width() - bmp.width) / 2;
+        if let Err(e) = d.notch.window().update(x, m.top, &bmp, 255) {
+            eprintln!("dock notch paint failed: {e:?}");
+        }
+    });
+}
+
+fn show_notch() {
+    with(|d| {
+        if d.suppressed.get() {
+            return;
+        }
+        d.parked_cursor.set(platform::cursor_pos());
+        d.notch.window().set_alpha(255);
+        d.notch.window().show(None);
+        d.notch.set_timer(TIMER_IDLE_FADE, IDLE_FADE_MS);
+    });
+}
+
+fn hide_notch() {
+    with(|d| {
+        d.notch.kill_timer(TIMER_IDLE_FADE);
+        d.notch.window().hide();
+    });
+}
+
+/// Region and shadow for the shape the page draws now.
+fn apply_shape(report: ShapeReport) {
+    with(|d| {
+        let scale = d.monitor.get().scale;
+        if d.applied.get() == Some((report, scale)) {
+            return;
+        }
+        let previous_shadow = d.applied.get().and_then(|(r, _)| r.shadow.map(|k| (k, r.spec.width, r.left)));
+        d.applied.set(Some((report, scale)));
+        let offset = phys(report.left, scale);
+        let extra = report.extra.map(|r| Rect {
+            left: phys(r.x, scale),
+            top: phys(r.y, scale),
+            right: phys(r.x + r.width, scale),
+            bottom: phys(r.y + r.height, scale),
+        });
+        platform::apply_notch_region(d.hwnd, &report.spec, offset, scale, 0.0, extra);
+        match report.shadow {
+            Some(kind) if previous_shadow != Some((kind, report.spec.width, report.left)) => {
+                show_shadow(d, kind, &report.spec, offset)
+            }
+            Some(_) => {}
+            None => hide_shadow(d),
+        }
+    });
+}
+
+fn show_shadow(d: &Dock, kind: ShadowKind, spec: &NotchSpec, offset: i32) {
+    let monitor = d.monitor.get();
+    let key = (kind, spec.width.to_bits(), monitor.scale.to_bits());
+    let mut cache = d.shadow_cache.borrow_mut();
+    let bmp =
+        cache.entry(key).or_insert_with(|| geometry::shadow_bitmap(spec, monitor.scale, &shadow_of(&d.app, kind)));
+    let fade = d.animations.get() && d.shadow_alpha.get() == 0;
+    let alpha = if fade { 0 } else { 255 };
+    let m = monitor.rect;
+    if let Err(e) = d.shadow.update(m.left + offset + bmp.left, m.top + bmp.top, bmp, alpha) {
+        eprintln!("dock shadow paint failed: {e:?}");
+        return;
+    }
+    d.shadow.show(Some(d.hwnd));
+    d.shadow_alpha.set(alpha);
+    if fade {
+        d.notch.set_timer(TIMER_SHADOW_FADE, SHADOW_FADE_STEP_MS);
+    }
+}
+
+fn hide_shadow(d: &Dock) {
+    d.notch.kill_timer(TIMER_SHADOW_FADE);
+    d.shadow.hide();
+    d.shadow_alpha.set(0);
+}
+
+fn step_shadow_fade() {
+    with(|d| {
+        let step = 255 / SHADOW_FADE_STEPS + 1;
+        let alpha = d.shadow_alpha.get().saturating_add(step);
+        d.shadow_alpha.set(alpha);
+        d.shadow.set_alpha(alpha);
+        if alpha < 255 {
+            d.notch.set_timer(TIMER_SHADOW_FADE, SHADOW_FADE_STEP_MS);
+        }
+    });
+}
+
+fn controller() -> Option<ICoreWebView2Controller> {
+    with(|d| d.controller.borrow().clone()).flatten()
+}
+
+fn emit_mode(by_hotkey: bool) {
+    with(|d| {
+        let payload = ModePayload { mode: d.mode.get(), by_hotkey, pointer_inside: platform::cursor_over(d.hwnd) };
+        let _ = d.app.emit_to(LABEL, EVENT_MODE, payload);
+    });
+}
+
+/// Rebuilds the page state; pushed only while the dock is visible (a suspended page gets the
+/// fresh state on its next reveal instead).
+fn push_state(force: bool) {
+    let Some((visible, view)) = with(|d| (d.mode.get() != Mode::Hidden || d.leaving.get(), build_view(d))) else {
+        return;
+    };
+    with(|d| {
+        let mut last = d.last_view.borrow_mut();
+        if (force || visible) && last.as_ref() != Some(&view) {
+            let _ = d.app.emit_to(LABEL, EVENT_STATE, view.clone());
+            *last = Some(view);
+        }
+    });
+}
+
+fn build_view(d: &Dock) -> DockView {
+    let state = d.app.state::<AppState>();
+    view::build(&state, &d.tracker.borrow(), winevents::foreground(), d.media.borrow().as_ref(), d.animations.get())
+}
+
+/// Shows the dock in `mode`. `sticky` (hotkey) reveals do not auto-hide until the pointer has
+/// been inside once.
+fn reveal(mode: Mode, sticky: bool) {
+    let Some(was) = with(|d| {
+        if d.suppressed.get() && !sticky {
+            return None;
+        }
+        let was = d.mode.get();
+        if was == mode && !d.leaving.get() {
+            return None;
+        }
+        d.mode.set(mode);
+        d.sticky.set(sticky || (d.sticky.get() && was != Mode::Hidden));
+        d.notch.kill_timer(TIMER_EXIT);
+        Some((was, d.leaving.replace(false)))
+    })
+    .flatten() else {
+        return;
+    };
+    let (was, leaving) = was;
+    if was == Mode::Hidden && !leaving {
+        hide_notch();
+        if let Some(c) = controller() {
+            webview::resume(&c);
+        }
+        with(|d| {
+            winevents::watch_windows(true);
+            d.tracker.borrow_mut().rescan();
+            d.last_view.borrow_mut().take();
+        });
+        // Before the page has measured itself: the v6 default body, centred like the page does.
+        let default = with(|d| {
+            let monitor = d.monitor.get();
+            let spec = match mode {
+                Mode::Peek => NotchSpec::peek(DEFAULT_PEEK_WIDTH),
+                _ => NotchSpec::dock(DEFAULT_DOCK_WIDTH),
+            };
+            let left = geometry::centred_left(monitor.rect.width(), spec.width, monitor.scale);
+            ShapeReport { mode, left, spec, shadow: None, extra: None }
+        })
+        .expect("dock exists");
+        let report = with(|d| d.shapes.borrow().get(&mode).copied()).flatten().unwrap_or(default);
+        apply_shape(ShapeReport { shadow: None, ..report });
+        with(|d| platform::show_no_activate(d.hwnd));
+    }
+    push_state(true);
+    emit_mode(sticky);
+    if !sticky {
+        // Collapse again if the pointer never enters the dock.
+        with(|d| d.notch.set_timer(TIMER_LEAVE, LEAVE_DELAY_MS));
+    }
+}
+
+/// Starts collapsing: the page plays its exit animation and reports back (or the fallback fires).
+fn collapse(animate: bool) {
+    let Some(animate) = with(|d| {
+        if d.mode.get() == Mode::Hidden {
+            return None;
+        }
+        d.mode.set(Mode::Hidden);
+        d.sticky.set(false);
+        d.notch.kill_timer(TIMER_LEAVE);
+        hide_shadow(d);
+        let animate = animate && d.animations.get() && d.page_ready.get();
+        d.leaving.set(animate);
+        if animate {
+            d.notch.set_timer(TIMER_EXIT, EXIT_FALLBACK_MS);
+        }
+        Some(animate)
+    })
+    .flatten() else {
+        return;
+    };
+    emit_mode(false);
+    if !animate {
+        finish_collapse();
+    }
+}
+
+fn finish_collapse() {
+    let done = with(|d| {
+        if d.mode.get() != Mode::Hidden {
+            return false;
+        }
+        d.leaving.set(false);
+        d.notch.kill_timer(TIMER_EXIT);
+        platform::hide(d.hwnd);
+        winevents::watch_windows(false);
+        true
+    })
+    .unwrap_or(false);
+    if !done {
+        return;
+    }
+    if let Some(c) = controller() {
+        webview::suspend(&c);
+    }
+    show_notch();
+}
+
+fn pointer_over_dock() -> bool {
+    with(|d| platform::cursor_over(d.hwnd)).unwrap_or(false)
+}
+
+fn on_notch_event(event: NotchEvent) {
+    match event {
+        NotchEvent::Hover => {
+            let parked = with(|d| d.parked_cursor.get().is_some() && d.parked_cursor.get() == platform::cursor_pos());
+            if parked == Some(true) {
+                return;
+            }
+            with(|d| d.parked_cursor.set(None));
+            if with(|d| d.mode.get() == Mode::Hidden).unwrap_or(false) {
+                reveal(Mode::Peek, false);
+            }
+        }
+        NotchEvent::Timer(TIMER_LEAVE) => {
+            if auto_hide() && !pointer_over_dock() && !with(|d| d.sticky.get()).unwrap_or(false) {
+                collapse(true);
+            }
+        }
+        NotchEvent::Timer(TIMER_IDLE_FADE) => with(|d| d.notch.window().set_alpha(IDLE_ALPHA)).unwrap_or(()),
+        NotchEvent::Timer(TIMER_SHADOW_FADE) => step_shadow_fade(),
+        NotchEvent::Timer(TIMER_EXIT) => finish_collapse(),
+        NotchEvent::Timer(TIMER_RESCAN) => {
+            with(|d| d.tracker.borrow_mut().rescan());
+            // Also covers foreground changes, which leave the window list as it was.
+            push_state(false);
+        }
+        NotchEvent::Timer(_) => {}
+        NotchEvent::DisplayChanged => layout(),
+        NotchEvent::AnimationSettingChanged => {
+            with(|d| d.animations.set(platform::animations_enabled()));
+            push_state(false);
+        }
+    }
+}
+
+fn on_win_event(event: WinEvent) {
+    match event {
+        WinEvent::Foreground(hwnd) => {
+            check_fullscreen(hwnd);
+            let ours = with(|d| hwnd == d.hwnd || surfaces::is_main(&d.app, hwnd)).unwrap_or(true);
+            if !ours && with(|d| d.sticky.get() && d.mode.get() != Mode::Hidden).unwrap_or(false) && auto_hide() {
+                collapse(true);
+            }
+            // The active indicator follows the foreground window.
+            schedule_rescan();
+        }
+        WinEvent::ForegroundMoved(hwnd) => check_fullscreen(hwnd),
+        WinEvent::ForegroundGone => check_fullscreen(winevents::foreground()),
+        WinEvent::WindowsChanged => schedule_rescan(),
+    }
+}
+
+fn schedule_rescan() {
+    with(|d| {
+        if d.mode.get() != Mode::Hidden {
+            d.notch.set_timer(TIMER_RESCAN, RESCAN_DELAY_MS);
+        }
+    });
+}
+
+fn check_fullscreen(hwnd: isize) {
+    let Some(fullscreen) = with(|d| {
+        let enabled = d.app.state::<AppState>().lock().config.dock.hide_on_fullscreen;
+        enabled && winevents::covers_monitor(hwnd, d.monitor.get().rect)
+    }) else {
+        return;
+    };
+    let changed = with(|d| d.suppressed.replace(fullscreen) != fullscreen).unwrap_or(false);
+    if !changed {
+        return;
+    }
+    if fullscreen {
+        collapse(false);
+        hide_notch();
+    } else if with(|d| d.mode.get() == Mode::Hidden).unwrap_or(false) {
+        show_notch();
+    }
+}
+
+fn set_media(info: Option<MediaInfo>) {
+    let changed = with(|d| {
+        let mut media = d.media.borrow_mut();
+        let changed = *media != info;
+        *media = info;
+        changed
+    })
+    .unwrap_or(false);
+    if changed {
+        push_state(false);
+    }
+}
+
+/// Hotkey: expanded dock on, or collapse it. Callable from any thread.
+pub fn toggle_from_hotkey() {
+    on_main(|| {
+        if with(|d| d.mode.get() == Mode::Hidden).unwrap_or(false) {
+            reveal(Mode::Expanded, true);
+        } else {
+            collapse(true);
+        }
+    });
+}
+
+/// Collapses without animation (the main window hides with it).
+pub fn collapse_now() {
+    if auto_hide() {
+        collapse(false);
+    }
+}
+
+/// Moves the main window under the dock, centred on the dock's monitor.
+pub fn anchor_main<R: tauri::Runtime>(main: &WebviewWindow<R>) {
+    let Some(monitor) = with(|d| d.monitor.get()) else { return };
+    let Ok(size) = main.outer_size() else { return };
+    let m = monitor.rect;
+    let x = m.left + (m.width() - size.width as i32) / 2;
+    let y = m.top + phys(DOCK_HEIGHT + MAIN_GAP, monitor.scale);
+    let _ = main.set_position(PhysicalPosition::new(x, y));
+}
+
+/// The page loaded: a dock that is still collapsed can be suspended now.
+pub fn on_page_ready() {
+    with(|d| d.page_ready.set(true));
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DockGeometry {
+    shoulder: f64,
+    corner: f64,
+    height: f64,
+    peek_height: f64,
+    window_height: f64,
+}
+
+pub fn geometry_payload() -> DockGeometry {
+    DockGeometry {
+        shoulder: SHOULDER,
+        corner: CORNER,
+        height: DOCK_HEIGHT,
+        peek_height: PEEK_HEIGHT,
+        window_height: DOCK_WINDOW_HEIGHT,
+    }
+}
+
+// ---- Commands (sync: they run on the UI thread) ----------------------------------------------
+
+#[tauri::command]
+pub fn dock_state() -> Option<DockView> {
+    with(|d| {
+        let view = build_view(d);
+        *d.last_view.borrow_mut() = Some(view.clone());
+        view
+    })
+}
+
+#[tauri::command]
+pub fn dock_shape(report: ShapeReport) -> Result<(), String> {
+    if !report.spec.is_sane() || !report.left.is_finite() {
+        return Err("invalid dock shape".into());
+    }
+    let (current, band_changed) = with(|d| {
+        let mut shapes = d.shapes.borrow_mut();
+        let band_changed = report.mode == Mode::Expanded
+            && shapes.get(&Mode::Expanded).map(|s| s.spec.width) != Some(report.spec.width);
+        shapes.insert(report.mode, report);
+        (d.mode.get() == report.mode, band_changed)
+    })
+    .unwrap_or((false, false));
+    if current {
+        apply_shape(report);
+    }
+    if band_changed {
+        paint_notch();
+    }
+    Ok(())
+}
+
+/// Peek → expanded (dwell or click).
+#[tauri::command]
+pub fn dock_expand() {
+    if with(|d| d.mode.get() == Mode::Peek).unwrap_or(false) {
+        let sticky = with(|d| d.sticky.get()).unwrap_or(false);
+        reveal(Mode::Expanded, sticky);
+    }
+}
+
+#[tauri::command]
+pub fn dock_pointer(inside: bool) {
+    with(|d| {
+        if inside {
+            d.notch.kill_timer(TIMER_LEAVE);
+            // A hotkey reveal auto-hides like a hover reveal once the pointer has been inside.
+            d.sticky.set(false);
+        } else if d.mode.get() != Mode::Hidden {
+            d.notch.set_timer(TIMER_LEAVE, LEAVE_DELAY_MS);
+        }
+    });
+    if inside && with(|d| d.leaving.get()).unwrap_or(false) {
+        // Came back during the exit animation.
+        let mode = with(|d| d.shapes.borrow().contains_key(&Mode::Expanded)).unwrap_or(false);
+        reveal(if mode { Mode::Expanded } else { Mode::Peek }, false);
+    }
+}
+
+/// The page finished its exit animation.
+#[tauri::command]
+pub fn dock_collapsed() {
+    if with(|d| d.leaving.get()).unwrap_or(false) {
+        finish_collapse();
+    }
+}
+
+#[tauri::command]
+pub fn dock_switch(app: AppHandle, state: tauri::State<'_, AppState>, section: String) {
+    state.edit_config(|c| c.dock.active_section = Some(section));
+    let _ = app;
+    with(|d| d.tracker.borrow_mut().rescan());
+    push_state(false);
+}
+
+/// Launches an item, or focuses its window when it is already running (minimizes it when it is
+/// already the foreground window, like the taskbar).
+#[tauri::command]
+pub fn dock_activate(app: AppHandle, state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
+    let item = state.find_item(&id).ok_or_else(|| format!("unknown item {id}"))?;
+    let identity = {
+        let inner = state.lock();
+        AppIdentity::of(&item, &Lookup::new(&inner.apps))
+    };
+    let window = identity.and_then(|identity| {
+        with(|d| {
+            let mut tracker = d.tracker.borrow_mut();
+            tracker.rescan();
+            tracker.window_of(&identity)
+        })
+        .flatten()
+    });
+    match window {
+        Some(w) if windows::is_window(w) => {
+            if w == winevents::foreground() {
+                windows::minimize(w);
+            } else {
+                windows::activate(w);
+            }
+            Ok(())
+        }
+        _ => {
+            // ShellExecute can block on slow shell extensions: keep the UI thread free.
+            std::thread::spawn(move || match zuno_core::launch::launch(&item) {
+                Ok(()) => {
+                    app.state::<AppState>().record_recent(&item);
+                    crate::hub::emit(&app);
+                }
+                Err(e) => eprintln!("dock launch {} failed: {e}", item.name),
+            });
+            Ok(())
+        }
+    }
+}
+
+/// Mark / "Open Zuno": toggles the main window anchored under the dock.
+#[tauri::command]
+pub fn dock_open_main(app: AppHandle) {
+    surfaces::toggle_main(&app);
+}
+
+#[tauri::command]
+pub fn dock_media(command: MediaCommand) {
+    std::thread::spawn(move || media::command(command));
+}
+
+/// Validates by registering first; the saved hotkey only changes if Windows accepted it.
+#[tauri::command]
+pub fn set_dock_hotkey(app: AppHandle, state: tauri::State<'_, AppState>, accelerator: String) -> Result<(), String> {
+    let previous = state.lock().config.dock.hotkey.clone();
+    if let Err(e) = crate::hotkey::register_dock(&app, &accelerator) {
+        let _ = crate::hotkey::register_dock(&app, &previous);
+        return Err(e);
+    }
+    state.edit_config(|c| c.dock.hotkey = accelerator);
+    crate::hub::emit(&app);
+    Ok(())
+}
+
+/// Config or catalog changed: refresh a visible dock.
+pub fn refresh() {
+    on_main(|| push_state(false));
+}

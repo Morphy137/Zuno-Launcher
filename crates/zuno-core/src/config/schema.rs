@@ -55,11 +55,25 @@ impl Default for General {
 pub struct DockConfig {
     pub auto_hide: bool,
     pub hide_on_fullscreen: bool,
+    /// The dock's own global hotkey (the main window has `general.hotkey`).
+    pub hotkey: String,
+    /// Set ids shown as dock sections, in order. `None` shows every set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sections: Option<Vec<String>>,
+    /// Section shown when the dock opens (a set id).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_section: Option<String>,
 }
 
 impl Default for DockConfig {
     fn default() -> Self {
-        Self { auto_hide: true, hide_on_fullscreen: true }
+        Self {
+            auto_hide: true,
+            hide_on_fullscreen: true,
+            hotkey: "ctrl+alt+d".into(),
+            sections: None,
+            active_section: None,
+        }
     }
 }
 

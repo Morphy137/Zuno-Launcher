@@ -1,12 +1,13 @@
-//! Notch shape math: the single source for the dock SVG, its window region and the native notch.
+//! Notch shape math: the single source for the dock window region, its native shadow and the
+//! native micro notch (the page draws the same shape as an SVG path, see [`NotchSpec::svg_path`]).
 //!
 //! A notch is symmetric: concave shoulders of radius `shoulder` where it meets the screen edge,
 //! straight sides, and convex outer corners of radius `corner`. All values are logical pixels and
 //! rows start at the screen edge (y = 0). Only the top edge exists in v0.1.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NotchSpec {
     pub width: f64,
     pub height: f64,
@@ -14,17 +15,24 @@ pub struct NotchSpec {
     pub corner: f64,
 }
 
-/// v6 dock body (B = 420 between the shoulders).
-pub const DOCK: NotchSpec = NotchSpec { width: 468.0, height: 64.0, shoulder: 24.0, corner: 12.0 };
+/// v6 dock shape: shoulders 24, outer corners 12.
+pub const SHOULDER: f64 = 24.0;
+pub const CORNER: f64 = 12.0;
+/// Expanded dock body height (P10).
+pub const DOCK_HEIGHT: f64 = 64.0;
+/// Peek pill height (reveal sequence, step 2).
+pub const PEEK_HEIGHT: f64 = 36.0;
+/// Expanded width before the page has measured its content (v6 S0 frame).
+pub const DEFAULT_DOCK_WIDTH: f64 = 468.0;
 
-/// Collapsed micro notch.
+/// Collapsed micro notch (H1).
 pub const MICRO: NotchSpec = NotchSpec { width: 56.0, height: 8.0, shoulder: 4.0, corner: 3.0 };
 
-/// Transparent margin around the dock body that hosts the soft shadow (left, right, bottom).
-pub const DOCK_PAD: f64 = 8.0;
+/// Height of the dock window: the body plus room for the section tooltip under it.
+pub const DOCK_WINDOW_HEIGHT: f64 = 112.0;
 
-/// How far the click region extends past the body (covers the visible part of the shadow).
-pub const REGION_MARGIN: f64 = 4.0;
+/// Invisible but hit-testable band along the screen edge of the micro notch window.
+pub const EDGE_BAND: f64 = 2.0;
 
 /// Physical-pixel rectangle; `right`/`bottom` are exclusive, as in Win32 `RECT`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -46,6 +54,25 @@ impl Rect {
 }
 
 impl NotchSpec {
+    /// The dock shape for a body that is `width` px wide between the screen-edge ends.
+    pub fn dock(width: f64) -> Self {
+        Self { width, height: DOCK_HEIGHT, shoulder: SHOULDER, corner: CORNER }
+    }
+
+    pub fn peek(width: f64) -> Self {
+        Self { width, height: PEEK_HEIGHT, shoulder: SHOULDER, corner: CORNER }
+    }
+
+    /// Rejects shapes the page could report by mistake (NaN, negative, absurdly large).
+    pub fn is_sane(&self) -> bool {
+        let ok = |v: f64, max: f64| v.is_finite() && (0.0..=max).contains(&v);
+        ok(self.width, 8192.0)
+            && ok(self.height, DOCK_WINDOW_HEIGHT)
+            && ok(self.shoulder, self.height)
+            && ok(self.corner, self.height - self.shoulder)
+            && self.width >= 2.0 * (self.shoulder + self.corner)
+    }
+
     /// Left edge of the filled span on row `y`. The right edge is `width - left_at(y)`.
     pub fn left_at(&self, y: f64) -> f64 {
         let (s, c, h) = (self.shoulder, self.corner, self.height);
@@ -144,12 +171,190 @@ pub fn phys(v: f64, scale: f64) -> i32 {
     (v * scale).round() as i32
 }
 
-/// Dock window rectangle (body plus shadow pad) centred on the top edge of `monitor`.
-pub fn dock_window_rect(monitor: Rect, scale: f64) -> Rect {
-    let w = phys(DOCK.width + 2.0 * DOCK_PAD, scale);
-    let h = phys(DOCK.height + DOCK_PAD, scale);
-    let left = monitor.left + (monitor.width() - w) / 2;
-    Rect { left, top: monitor.top, right: left + w, bottom: monitor.top + h }
+/// Left edge (logical px) of a shape `width` wide centred in a window `window_px` physical px
+/// wide, snapped to a whole device pixel. The dock page applies the same rule, so the region
+/// built from the reported shape lines up with what it paints at any scale.
+pub fn centred_left(window_px: i32, width: f64, scale: f64) -> f64 {
+    let window = window_px as f64 / scale;
+    (((window - width) / 2.0) * scale).round() / scale
+}
+
+/// Soft drop shadow, CSS style: `0 offset_y blur color`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shadow {
+    pub offset_y: f64,
+    pub blur: f64,
+    /// Non-premultiplied RGBA.
+    pub color: [u8; 4],
+}
+
+/// Premultiplied BGRA pixels, top-down, positioned relative to the shape origin (physical px).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bitmap {
+    pub left: i32,
+    pub top: i32,
+    pub width: i32,
+    pub height: i32,
+    pub pixels: Vec<u8>,
+}
+
+/// Parses `#RRGGBB` or `#RRGGBBAA` theme colors.
+pub fn parse_hex_color(v: &str) -> Option<[u8; 4]> {
+    let hex = v.strip_prefix('#')?;
+    let byte = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
+    match hex.len() {
+        6 => Some([byte(0)?, byte(2)?, byte(4)?, 255]),
+        8 => Some([byte(0)?, byte(2)?, byte(4)?, byte(6)?]),
+        _ => None,
+    }
+}
+
+/// Alpha mask (0..=1) of `spec` at `scale` in a `w`×`h` grid whose origin sits at physical
+/// (`ox`, `oy`) relative to the shape origin.
+fn coverage_mask(spec: &NotchSpec, scale: f64, ox: i32, oy: i32, w: i32, h: i32) -> Vec<f32> {
+    let mut mask = vec![0.0f32; (w * h) as usize];
+    let body_w = (spec.width * scale).ceil() as i32;
+    let body_h = (spec.height * scale).ceil() as i32;
+    let spans = spec.region_spans(scale, 0.0);
+    for py in 0..h {
+        let sy = py + oy;
+        if sy < 0 || sy >= body_h {
+            continue;
+        }
+        // Fully inside pixels between the anti-aliased edges skip supersampling.
+        let (_, x0, x1) = spans[sy as usize];
+        for px in 0..w {
+            let sx = px + ox;
+            if sx < x0 || sx >= x1.min(body_w) {
+                continue;
+            }
+            let edge = sx <= x0 + 1 || sx >= x1 - 2 || sy <= (spec.shoulder * scale) as i32 + 1 || sy >= body_h - 2;
+            mask[(py * w + px) as usize] = if edge { spec.coverage(scale, sx, sy, 0.0, 0.0) } else { 1.0 };
+        }
+    }
+    mask
+}
+
+/// Box sizes whose three successive passes approximate a Gaussian of `sigma`.
+fn gauss_boxes(sigma: f64) -> [usize; 3] {
+    let n = 3.0;
+    let ideal = (12.0 * sigma * sigma / n + 1.0).sqrt();
+    let mut lower = ideal.floor() as i64;
+    if lower % 2 == 0 {
+        lower -= 1;
+    }
+    let upper = lower + 2;
+    let m = ((12.0 * sigma * sigma - n * (lower * lower) as f64 - 4.0 * n * lower as f64 - 3.0 * n)
+        / (-4.0 * lower as f64 - 4.0))
+        .round() as i64;
+    let size = |i: i64| if i < m { lower } else { upper };
+    [0, 1, 2].map(|i| ((size(i).max(1) - 1) / 2) as usize)
+}
+
+/// One horizontal box-blur pass of radius `r` over rows of `w` values.
+fn box_blur_rows(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize) {
+    if r == 0 {
+        dst.copy_from_slice(src);
+        return;
+    }
+    let norm = 1.0 / (2 * r + 1) as f32;
+    for y in 0..h {
+        let row = &src[y * w..(y + 1) * w];
+        let out = &mut dst[y * w..(y + 1) * w];
+        let at = |i: isize| if i < 0 || i >= w as isize { 0.0 } else { row[i as usize] };
+        let mut acc: f32 = (-(r as isize)..=r as isize).map(at).sum();
+        for (x, o) in out.iter_mut().enumerate() {
+            *o = acc * norm;
+            acc += at(x as isize + r as isize + 1) - at(x as isize - r as isize);
+        }
+    }
+}
+
+fn transpose(src: &[f32], w: usize, h: usize) -> Vec<f32> {
+    let mut out = vec![0.0; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            out[x * h + y] = src[y * w + x];
+        }
+    }
+    out
+}
+
+fn gaussian_blur(mask: Vec<f32>, w: usize, h: usize, sigma: f64) -> Vec<f32> {
+    let boxes = gauss_boxes(sigma);
+    let mut a = mask;
+    let mut b = vec![0.0; w * h];
+    for &r in &boxes {
+        box_blur_rows(&a, &mut b, w, h, r);
+        std::mem::swap(&mut a, &mut b);
+    }
+    let mut t = transpose(&a, w, h);
+    let mut tb = vec![0.0; w * h];
+    for &r in &boxes {
+        box_blur_rows(&t, &mut tb, h, w, r);
+        std::mem::swap(&mut t, &mut tb);
+    }
+    transpose(&t, h, w)
+}
+
+/// The shape's drop shadow as a bitmap for a click-through layered window behind the dock.
+/// `blur` follows CSS (Gaussian sigma = blur / 2); rows above the screen edge are dropped.
+pub fn shadow_bitmap(spec: &NotchSpec, scale: f64, shadow: &Shadow) -> Bitmap {
+    let sigma = shadow.blur / 2.0 * scale;
+    let pad = (sigma * 3.0).ceil() as i32;
+    let dy = (shadow.offset_y * scale).round() as i32;
+    let width = (spec.width * scale).ceil() as i32 + 2 * pad;
+    let height = (spec.height * scale).ceil() as i32 + dy + pad;
+    // Shape pixels at (sx, sy) land at (sx + pad, sy + dy) in the bitmap.
+    let mask = coverage_mask(spec, scale, -pad, -dy, width, height);
+    let blurred = if sigma > 0.0 { gaussian_blur(mask, width as usize, height as usize, sigma) } else { mask };
+    let [r, g, b, a] = shadow.color;
+    let mut pixels = vec![0u8; (width * height * 4) as usize];
+    for (i, v) in blurred.iter().enumerate() {
+        let alpha = (v.clamp(0.0, 1.0) * a as f32 / 255.0).min(1.0);
+        let px = &mut pixels[i * 4..i * 4 + 4];
+        px[0] = (b as f32 * alpha).round() as u8;
+        px[1] = (g as f32 * alpha).round() as u8;
+        px[2] = (r as f32 * alpha).round() as u8;
+        px[3] = (alpha * 255.0).round() as u8;
+    }
+    Bitmap { left: -pad, top: 0, width, height, pixels }
+}
+
+/// The collapsed micro notch: `fill` shape with its shadow, centred in a band `band_width` wide
+/// whose top `EDGE_BAND` rows are invisible (alpha 1) but still catch the mouse.
+pub fn micro_notch_bitmap(scale: f64, band_width: f64, fill: [u8; 4], shadow: &Shadow) -> Bitmap {
+    let shadow_bmp = shadow_bitmap(&MICRO, scale, shadow);
+    let width = phys(band_width, scale).max(shadow_bmp.width);
+    let height = shadow_bmp.height.max(phys(EDGE_BAND, scale));
+    let notch_x = (width - phys(MICRO.width, scale)) / 2;
+    let fill_mask = coverage_mask(&MICRO, scale, -notch_x, 0, width, height);
+    let band_rows = phys(EDGE_BAND, scale);
+    let [r, g, b, a] = fill;
+    let mut pixels = vec![0u8; (width * height * 4) as usize];
+    for py in 0..height {
+        for px in 0..width {
+            let i = (py * width + px) as usize;
+            let sx = px - notch_x - shadow_bmp.left;
+            let under = if (0..shadow_bmp.width).contains(&sx) && py < shadow_bmp.height {
+                let j = ((py * shadow_bmp.width + sx) * 4) as usize;
+                &shadow_bmp.pixels[j..j + 4]
+            } else {
+                &[0, 0, 0, 0][..]
+            };
+            let fa = fill_mask[i] * a as f32 / 255.0;
+            // Fill over shadow, premultiplied "source over".
+            let out = &mut pixels[i * 4..i * 4 + 4];
+            for (c, src) in [b, g, r].into_iter().enumerate() {
+                out[c] = (src as f32 * fa + under[c] as f32 * (1.0 - fa)).round() as u8;
+            }
+            out[3] = (fa * 255.0 + under[3] as f32 * (1.0 - fa)).round() as u8;
+            if out[3] == 0 && py < band_rows {
+                out[3] = 1;
+            }
+        }
+    }
+    Bitmap { left: -notch_x, top: 0, width, height, pixels }
 }
 
 #[cfg(test)]
@@ -157,6 +362,7 @@ mod tests {
     use super::*;
 
     const SCALES: [f64; 3] = [1.0, 1.25, 1.5];
+    const DOCK: NotchSpec = NotchSpec { width: 468.0, height: 64.0, shoulder: 24.0, corner: 12.0 };
 
     #[test]
     fn edges_match_svg_path_points() {
@@ -174,10 +380,17 @@ mod tests {
 
     #[test]
     fn svg_path_matches_v6_design() {
+        assert_eq!(NotchSpec::dock(468.0), DOCK);
         assert_eq!(
             DOCK.svg_path(),
             "M0 0 A24 24 0 0 1 24 24 L24 52 A12 12 0 0 0 36 64 L432 64 A12 12 0 0 0 444 52 \
              L444 24 A24 24 0 0 1 468 0 Z"
+        );
+        // Peek (R2): 228 × 36, no straight side.
+        assert_eq!(
+            NotchSpec::peek(228.0).svg_path(),
+            "M0 0 A24 24 0 0 1 24 24 L24 24 A12 12 0 0 0 36 36 L192 36 A12 12 0 0 0 204 24 \
+             L204 24 A24 24 0 0 1 228 0 Z"
         );
         assert_eq!(
             MICRO.svg_path(),
@@ -186,30 +399,58 @@ mod tests {
     }
 
     #[test]
-    fn window_sizes_are_integral_at_common_scales() {
+    fn sanity_rejects_bad_reports() {
+        assert!(NotchSpec::dock(632.0).is_sane());
+        assert!(NotchSpec::peek(228.0).is_sane());
+        assert!(!NotchSpec::dock(f64::NAN).is_sane());
+        assert!(!NotchSpec::dock(40.0).is_sane());
+        assert!(!NotchSpec { height: 500.0, ..DOCK }.is_sane());
+    }
+
+    #[test]
+    fn region_is_symmetric_and_bounded_for_any_width() {
         for s in SCALES {
-            for v in [DOCK.width + 2.0 * DOCK_PAD, DOCK.height + DOCK_PAD, MICRO.width, MICRO.height] {
-                assert!(((v * s) - (v * s).round()).abs() < 1e-9, "{v} at {s}");
+            // Content-driven widths are fractional: text, odd numbers of slots.
+            for width in [228.0, 468.0, 632.0, 517.5, 333.25] {
+                for spec in [NotchSpec::dock(width), NotchSpec::peek(width)] {
+                    let spans = spec.region_spans(s, 0.0);
+                    assert_eq!(spans.len() as i32, (spec.height * s).ceil() as i32);
+                    let w = spec.width * s;
+                    for &(row, x0, x1) in &spans {
+                        // Partial pixels are kept: the span covers the exact edge on both sides.
+                        let y = (row as f64 + 0.5) / s;
+                        assert!(x0 as f64 <= spec.left_at(y) * s, "left clipped at {s}/{width}/{row}");
+                        assert!(x1 as f64 >= w - spec.left_at(y) * s, "right clipped at {s}/{width}/{row}");
+                        assert!(x0 >= 0 && x1 as f64 <= w.ceil());
+                        // Symmetric up to the fractional width.
+                        assert!(((x0 + x1) as f64 - w).abs() <= 1.0);
+                    }
+                    // The edge row reaches the screen-edge ends; the bottom row is inset by the corner.
+                    assert_eq!(spans[0].1, 0);
+                    assert!(spans.last().unwrap().1 as f64 >= (spec.shoulder + spec.corner * 0.5) * s - 1.0);
+                }
             }
         }
     }
 
     #[test]
-    fn region_is_symmetric_and_bounded() {
+    fn centred_shapes_land_on_whole_pixels_at_common_scales() {
         for s in SCALES {
-            let w = phys(DOCK.width, s);
-            let spans = DOCK.region_spans(s, REGION_MARGIN);
-            assert_eq!(spans.len() as i32, phys(DOCK.height + REGION_MARGIN, s));
-            for &(_, x0, x1) in &spans {
-                assert_eq!(x0 + x1, w, "span not symmetric at {s}");
-                assert!(x0 >= -phys(REGION_MARGIN, s) - 1);
+            for monitor in [1366, 1920, 2560, 3840] {
+                for width in [228.0, 374.0, 496.0, 517.5] {
+                    let left = centred_left(monitor, width, s);
+                    let offset = left * s;
+                    assert!((offset - offset.round()).abs() < 1e-9, "{monitor}@{s}: {left}");
+                    // Centred within one device pixel.
+                    let right = monitor as f64 - offset - width * s;
+                    assert!((offset - right).abs() <= 1.0, "{monitor}@{s} {width}: {offset} vs {right}");
+                    // The region spans start inside the window.
+                    let spans = NotchSpec::dock(width).region_spans(s, 0.0);
+                    assert!(spans.iter().all(|&(_, x0, x1)| offset as i32 + x0 >= 0 && offset as i32 + x1 <= monitor));
+                }
             }
-            // Bottom of the body is narrower than the edge row (rounded corner).
-            let edge = spans[0];
-            let bottom = spans[phys(DOCK.height, s) as usize - 1];
-            assert!(bottom.1 > edge.1);
-            // Without margin, the top row starts at the screen-edge end of the shoulder.
-            assert_eq!(DOCK.region_spans(s, 0.0)[0].1, 0);
+            // Window height holds the body and the tooltip under it.
+            assert!(phys(DOCK_WINDOW_HEIGHT, s) >= phys(DOCK_HEIGHT + 8.0 + 26.0 + 8.0, s));
         }
     }
 
@@ -222,14 +463,59 @@ mod tests {
     }
 
     #[test]
-    fn dock_window_is_centred_on_the_top_edge() {
-        let monitor = Rect { left: -1920, top: 0, right: 0, bottom: 1080 };
+    fn micro_notch_sizes_are_integral() {
         for s in SCALES {
-            let r = dock_window_rect(monitor, s);
-            assert_eq!(r.top, monitor.top);
-            assert_eq!(r.width(), phys(484.0, s));
-            assert_eq!(r.height(), phys(72.0, s));
-            assert!((r.left - monitor.left) - (monitor.right - r.right) <= 1);
+            for v in [MICRO.width, MICRO.height, DOCK_WINDOW_HEIGHT, DOCK_HEIGHT, PEEK_HEIGHT] {
+                assert!(((v * s) - (v * s).round()).abs() < 1e-9, "{v} at {s}");
+            }
+        }
+    }
+
+    #[test]
+    fn parses_theme_colors() {
+        assert_eq!(parse_hex_color("#F3F3F3"), Some([0xF3, 0xF3, 0xF3, 255]));
+        assert_eq!(parse_hex_color("#00000029"), Some([0, 0, 0, 0x29]));
+        assert_eq!(parse_hex_color("F3F3F3"), None);
+        assert_eq!(parse_hex_color("#F3F"), None);
+    }
+
+    #[test]
+    fn shadow_is_soft_centred_and_below_the_shape() {
+        let shadow = Shadow { offset_y: 8.0, blur: 24.0, color: [0, 0, 0, 0x29] };
+        for s in SCALES {
+            let bmp = shadow_bitmap(&DOCK, s, &shadow);
+            assert_eq!(bmp.left, -(3.0 * 12.0 * s).ceil() as i32);
+            let alpha = |x: i32, y: i32| bmp.pixels[((y * bmp.width + x) * 4 + 3) as usize];
+            let mid = bmp.width / 2;
+            // Under the body the shadow reaches the theme alpha; it fades out towards the pad.
+            assert!(alpha(mid, phys(40.0, s)) >= 0x27);
+            assert_eq!(alpha(0, bmp.height - 1), 0);
+            let below = phys(64.0 + 8.0, s);
+            assert!(alpha(mid, below) > 0 && alpha(mid, below) < 0x29);
+            // Symmetric left/right.
+            for y in [phys(30.0, s), below] {
+                for x in [5, bmp.width / 4] {
+                    assert!((alpha(x, y) as i32 - alpha(bmp.width - 1 - x, y) as i32).abs() <= 2);
+                }
+            }
+            // Premultiplied black: colour channels stay 0.
+            assert!(bmp.pixels.chunks(4).all(|p| p[0] == 0 && p[1] == 0 && p[2] == 0));
+        }
+    }
+
+    #[test]
+    fn micro_notch_has_fill_and_hot_band() {
+        let shadow = Shadow { offset_y: 1.0, blur: 3.0, color: [0, 0, 0, 0x1A] };
+        for s in SCALES {
+            let bmp = micro_notch_bitmap(s, 468.0, [0xF3, 0xF3, 0xF3, 0xCC], &shadow);
+            assert_eq!(bmp.width, phys(468.0, s));
+            let px = |x: i32, y: i32| &bmp.pixels[((y * bmp.width + x) * 4) as usize..][..4];
+            // Centre of the notch: fill colour at 80 % (premultiplied), nearly opaque with shadow.
+            let c = px(bmp.width / 2, phys(4.0, s));
+            assert!(c[3] >= 0xCC && c[0] >= 0xC0);
+            // Far left: invisible but hit-testable edge band, transparent below it.
+            assert_eq!(px(0, 0)[3], 1);
+            assert_eq!(px(0, bmp.height - 1)[3], 0);
         }
     }
 }

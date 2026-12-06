@@ -27,6 +27,7 @@ pub struct HubState {
     apps: Vec<AppView>,
     hub: HubConfig,
     hotkey: String,
+    dock_hotkey: String,
     catalog_ready: bool,
 }
 
@@ -125,6 +126,7 @@ pub fn build(state: &AppState) -> HubState {
         sets,
         hub: inner.config.hub.clone(),
         hotkey: inner.config.general.hotkey.clone(),
+        dock_hotkey: inner.config.dock.hotkey.clone(),
         catalog_ready,
     }
 }
@@ -145,6 +147,8 @@ fn item_view(item: &Item, lookup: &Lookup<'_>, catalog_ready: bool) -> ItemView 
 pub fn emit<R: tauri::Runtime>(app: &AppHandle<R>) {
     let state = app.state::<AppState>();
     let _ = app.emit(EVENT_HUB, build(&state));
+    // The dock shows sets and pinned items too.
+    crate::dock::refresh();
 }
 
 #[tauri::command]

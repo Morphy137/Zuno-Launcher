@@ -2,6 +2,7 @@
 
 mod catalog;
 mod commands;
+mod dock;
 mod hotkey;
 mod hub;
 mod perf;
@@ -23,9 +24,14 @@ fn main() {
         std::process::exit(code);
     }
 
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // `ZUNO_ISOLATED=1` (with its own APPDATA/LOCALAPPDATA) runs a second, independent instance
+    // for automated checks next to the user's own Zuno.
+    if std::env::var_os("ZUNO_ISOLATED").is_none() {
         // Must be the first plugin: a second launch only shows the running instance.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| surfaces::show_all(app)))
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| surfaces::show_all(app)));
+    }
+    builder
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .register_uri_scheme_protocol(catalog::ICON_SCHEME, |ctx, request| {
             catalog::serve_icon(ctx.app_handle(), request.uri().path())
@@ -50,6 +56,16 @@ fn main() {
             hub::hide_main,
             hub::refresh_catalog,
             commands::report_paint,
+            dock::dock_state,
+            dock::dock_shape,
+            dock::dock_expand,
+            dock::dock_pointer,
+            dock::dock_collapsed,
+            dock::dock_switch,
+            dock::dock_activate,
+            dock::dock_open_main,
+            dock::dock_media,
+            dock::set_dock_hotkey,
         ])
         .on_window_event(|window, event| {
             // Closing the hub only hides Zuno; Quit lives in the tray.
@@ -67,7 +83,7 @@ fn main() {
             let state = handle.state::<AppState>();
             let width = state.lock().config.hub.window_width();
             surfaces::create_main(handle, &state.text("main.title"), state.theme.material.window, width)?;
-            surfaces::create_dock(handle, &state.text("dock.label"))?;
+            dock::create(handle, &state.text("dock.label"))?;
             app.manage(tray::create(handle, &state)?);
             hotkey::register_saved(handle);
             catalog::start_watchers(handle);

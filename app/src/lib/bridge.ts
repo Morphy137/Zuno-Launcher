@@ -18,17 +18,19 @@ export interface ThemePayload {
   variables: [string, string][];
 }
 
-export interface Notch {
-  path: string;
-  width: number;
+/** Dock shape constants from the Rust geometry (logical px). */
+export interface DockGeometry {
+  shoulder: number;
+  corner: number;
   height: number;
-  pad: number;
+  peekHeight: number;
+  windowHeight: number;
 }
 
 export interface Bootstrap {
   locale: Locale;
   theme: ThemePayload;
-  notch: Notch | null;
+  dock: DockGeometry | null;
 }
 
 export const EVENT_LOCALE = 'zuno://locale';
@@ -95,6 +97,7 @@ export interface HubState {
   apps: AppView[];
   hub: HubConfig;
   hotkey: string;
+  dockHotkey: string;
   catalogReady: boolean;
 }
 
@@ -123,6 +126,7 @@ export const addPath = (kind: 'folder' | 'script', destination: PathDestination)
 export const setSection = (section: SectionId, change: Partial<SectionPrefs>) =>
   invoke<void>('set_section', { section, visible: change.visible, collapsed: change.collapsed });
 export const setHotkey = (accelerator: string) => invoke<void>('set_hotkey', { accelerator });
+export const setDockHotkey = (accelerator: string) => invoke<void>('set_dock_hotkey', { accelerator });
 export const hideMain = () => invoke<void>('hide_main');
 
 /** Performance instrumentation: first paint after load (`cold`) and after each show (`warm`). */
