@@ -196,6 +196,7 @@ pub fn create(app: &AppHandle, title: &str) -> tauri::Result<()> {
         .build()?;
     let hwnd = window.hwnd()?.0 as isize;
     platform::make_shell_tool_window(hwnd);
+    platform::hide_accent_border(hwnd);
     let notch = Notch::create(on_notch_event).map_err(|e| tauri::Error::Anyhow(e.into()))?;
     let shadow = LayeredWindow::create(windows_core::w!("ZunoDockShadow"), true, None)
         .map_err(|e| tauri::Error::Anyhow(e.into()))?;

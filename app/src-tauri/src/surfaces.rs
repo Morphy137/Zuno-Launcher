@@ -5,7 +5,7 @@ use tauri::{
     AppHandle, LogicalSize, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     window::{Effect, EffectsBuilder},
 };
-use zuno_core::theme::Material;
+use zuno_core::{platform, theme::Material};
 
 use crate::{catalog, dock, hub, state::AppState, webview};
 
@@ -27,7 +27,8 @@ pub fn create_main<R: Runtime>(app: &AppHandle<R>, title: &str, material: Materi
     if material == Material::Mica {
         builder = builder.transparent(true).effects(EffectsBuilder::new().effect(Effect::Mica).build());
     }
-    builder.build()?;
+    let main = builder.build()?;
+    platform::hide_accent_border(main.hwnd()?.0 as isize);
     Ok(())
 }
 
