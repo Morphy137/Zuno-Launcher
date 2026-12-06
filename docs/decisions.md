@@ -57,6 +57,14 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 ## App window
 - v6 window design (V1–V4) approved as is.
 
+- M2 main window: undecorated 860×440 Mica flyout (drag from the top edge, Esc hides it, Alt+F4 only hides),
+  not in the taskbar. Esc closes the innermost layer first (menu, picker, set, search) and hides Zuno when
+  nothing is left. Typing anywhere focuses the search; arrows move focus spatially across tiles and rows.
+- Sets are always pinned as a folder tile (creating one pins it; deleting it removes the tile). Pinned apps,
+  folders and scripts and sets share one ordered grid. Reordering by drag is deferred.
+- "Edit layout" is shown disabled until the layout editor exists (M4). "Launch set" starts every item
+  concurrently without positions.
+
 ## Visual iteration rules
 - Proposals are shown in **light mode, English, Fluent/Mica** until the structure is fixed;
   other themes and Spanish come after.
@@ -87,7 +95,22 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Themes are JSON token files (`resources/themes`); Rust serves them and the UI applies them as
   `--zuno-*` CSS custom properties. First built-in: `fluent-light` (v6 tokens).
 
+- Catalog freshness (verified M2): Start Menu `Programs` directory changes (user + all-users) and
+  `PackageCatalog` install/update/uninstall events both fire for an unpackaged process. Signals are
+  debounced (1.5 s quiet, 15 s max) and followed by one settle pass 8 s later, because Explorer
+  registers a new shortcut slightly after the file appears. No polling; a reconcile also runs when the
+  window is shown after 30 min without one.
+- The catalog helper is the app executable itself (`zuno.exe --catalog-helper <dir>`, below-normal
+  priority, no window): scan + icons run there and the app only reads `catalog.json`. Icons are served to
+  the webviews by a `zuno-icon` URI scheme straight from the cache folder.
+- Scripts launch in a visible PowerShell console with `-ExecutionPolicy RemoteSigned` for that process only.
+- "Recent" lives in `%LOCALAPPDATA%\Zunoecent.json` (state, never exported); sets and pinned items live in
+  the config.
+
 ## Distribution & config
+- Config schema v2 (M2): `pinned` entries are tagged `item` or `set`, and `hub` stores section
+  visibility/collapsed state and the widgets panel. v1 files migrate on load (each pinned item gets
+  `type: "item"`); files from a newer Zuno are never overwritten.
 - Personal use first, intended to be open source; avoid design choices that block public release.
 - No cloud sync. Provide **config export/import** that tolerates different paths across PCs.
 

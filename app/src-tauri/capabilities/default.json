@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Event and IPC access for Zuno's own windows.",
   "windows": ["main", "dock"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
 }

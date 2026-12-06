@@ -12,12 +12,16 @@ export function bootData(): Bootstrap {
   return session;
 }
 
-/** Shared start-up for every window: theme and locale first, then render, then report ready. */
-export async function boot(App: Component): Promise<void> {
+/**
+ * Shared start-up for every window: theme and locale first, then the window's own `prepare`
+ * (data it needs for the first paint), then render, then report ready.
+ */
+export async function boot(App: Component, prepare?: () => Promise<void>): Promise<void> {
   session = await bootstrap();
   applyTheme(session.theme);
   setLocale(session.locale);
   await onLocale(setLocale);
+  await prepare?.();
   mount(App, { target: document.getElementById('app')! });
   await ready();
 }

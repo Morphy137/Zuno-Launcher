@@ -1,6 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod catalog;
 mod commands;
+mod hotkey;
+mod hub;
+mod perf;
 mod state;
 mod surfaces;
 mod tray;
@@ -11,10 +15,43 @@ use tauri::{Manager, WindowEvent};
 use state::AppState;
 
 fn main() {
+    perf::mark_start();
+    // The catalog helper is this same executable: it scans, writes the cache and exits without
+    // ever creating a window or a webview.
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(code) = zuno_core::catalog::helper::run_if_requested(&args) {
+        std::process::exit(code);
+    }
+
     tauri::Builder::default()
         // Must be the first plugin: a second launch only shows the running instance.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| surfaces::show_all(app)))
-        .invoke_handler(tauri::generate_handler![commands::bootstrap, commands::ready, commands::set_language])
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .register_uri_scheme_protocol(catalog::ICON_SCHEME, |ctx, request| {
+            catalog::serve_icon(ctx.app_handle(), request.uri().path())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::bootstrap,
+            commands::ready,
+            commands::set_language,
+            hub::hub_state,
+            hub::launch_item,
+            hub::launch_set,
+            hub::pin_item,
+            hub::unpin_item,
+            hub::create_set,
+            hub::rename_set,
+            hub::delete_set,
+            hub::add_to_set,
+            hub::remove_from_set,
+            hub::add_path,
+            hub::set_section,
+            hub::set_widgets_open,
+            hub::set_hotkey,
+            hub::hide_main,
+            hub::refresh_catalog,
+            commands::report_paint,
+        ])
         .on_window_event(|window, event| {
             // Closing the hub only hides Zuno; Quit lives in the tray.
             if let WindowEvent::CloseRequested { api, .. } = event
@@ -32,6 +69,14 @@ fn main() {
             surfaces::create_main(handle, &state.text("main.title"), state.theme.material.window)?;
             surfaces::create_dock(handle, &state.text("dock.label"))?;
             app.manage(tray::create(handle, &state)?);
+            hotkey::register_saved(handle);
+            catalog::start_watchers(handle);
+            catalog::reconcile_in_background(handle, "startup");
+            if state.is_first_run() {
+                // Persist once so the welcome window only appears on the very first start.
+                state.edit_config(|_| ());
+                surfaces::show_all(handle);
+            }
             Ok(())
         })
         .run(tauri::generate_context!())

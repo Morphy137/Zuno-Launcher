@@ -1,5 +1,6 @@
 //! User configuration: schema, migrations, local storage and portable export/import.
 
+mod edit;
 mod portable;
 mod schema;
 mod store;
@@ -59,11 +60,24 @@ fn migrate(mut value: serde_json::Value) -> Result<serde_json::Value, ConfigErro
     if found > CURRENT_VERSION {
         return Err(ConfigError::NewerVersion { found });
     }
+    if found < 2 {
+        migrate_v1_to_v2(&mut value);
+    }
     // Future steps go here as `if found < N { ... }`, each rewriting `value` from N-1 to N.
     if let Some(obj) = value.as_object_mut() {
         obj.insert("version".into(), CURRENT_VERSION.into());
     }
     Ok(value)
+}
+
+/// v1 pinned a plain list of items; v2 mixes items and sets, so each entry gets a `type` tag.
+fn migrate_v1_to_v2(value: &mut serde_json::Value) {
+    let Some(pinned) = value.get_mut("pinned").and_then(|p| p.as_array_mut()) else { return };
+    for entry in pinned {
+        if let Some(obj) = entry.as_object_mut() {
+            obj.entry("type").or_insert_with(|| "item".into());
+        }
+    }
 }
 
 impl Config {
@@ -96,12 +110,13 @@ mod tests {
         Config {
             general: General { language: LanguagePref::Es, ..General::default() },
             pinned: vec![
-                win32(r"C:\Users\ana\AppData\Local\Programs\Code\Code.exe"),
-                Item {
+                Pinned::Item(win32(r"C:\Users\ana\AppData\Local\Programs\Code\Code.exe")),
+                Pinned::Item(Item {
                     id: "calc".into(),
                     name: "Calculator".into(),
                     target: Target::StoreApp { aumid: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into() },
-                },
+                }),
+                Pinned::Set { set_id: "work".into() },
             ],
             sets: vec![Set {
                 id: "work".into(),
@@ -140,6 +155,54 @@ mod tests {
     }
 
     #[test]
+    fn migrates_v1_pinned_items_to_tagged_entries() {
+        let v1 = r#"{
+            "version": 1,
+            "general": { "language": "es", "hotkey": "ctrl+alt+x" },
+            "pinned": [
+                { "id": "a", "name": "A", "target": { "kind": "folder", "path": "C:\\a" } },
+                { "id": "b", "name": "B", "target": { "kind": "storeApp", "aumid": "B_x!App" } }
+            ],
+            "sets": [ { "id": "s", "name": "S", "items": [] } ]
+        }"#;
+        let cfg = parse(v1).unwrap();
+        assert_eq!(cfg.version, CURRENT_VERSION);
+        assert_eq!(cfg.general.hotkey, "ctrl+alt+x");
+        assert_eq!(cfg.pinned.len(), 2);
+        assert!(
+            matches!(&cfg.pinned[0], Pinned::Item(i) if i.id == "a" && i.target == Target::Folder { path: r"C:\a".into() })
+        );
+        assert!(matches!(&cfg.pinned[1], Pinned::Item(i) if i.id == "b"));
+        assert_eq!(cfg.sets.len(), 1);
+        // Fields new in v2 take their defaults.
+        assert_eq!(cfg.hub, HubConfig::default());
+        // A migrated config is stable: it re-parses to itself.
+        assert_eq!(parse(&serde_json::to_string(&cfg).unwrap()).unwrap(), cfg);
+    }
+
+    #[test]
+    fn versionless_files_are_treated_as_v1() {
+        let cfg = parse(r#"{ "pinned": [ { "id": "a", "name": "A", "target": { "kind": "folder", "path": "x" } } ] }"#)
+            .unwrap();
+        assert!(matches!(&cfg.pinned[0], Pinned::Item(_)));
+    }
+
+    #[test]
+    fn v2_pinned_entries_round_trip_with_sets() {
+        let json = serde_json::to_value(sample()).unwrap();
+        assert_eq!(json["pinned"][2], serde_json::json!({ "type": "set", "setId": "work" }));
+        assert_eq!(json["pinned"][0]["type"], "item");
+    }
+
+    #[test]
+    fn hub_defaults_match_the_v1_design() {
+        let hub = HubConfig::default();
+        assert!(hub.widgets_open);
+        assert!(!hub.pinned.collapsed && hub.recent.collapsed && hub.all_apps.collapsed);
+        assert!([hub.pinned, hub.recent, hub.running_sets, hub.all_apps].iter().all(|s| s.visible));
+    }
+
+    #[test]
     fn rejects_newer_versions() {
         let err = parse(&format!(r#"{{ "version": {} }}"#, CURRENT_VERSION + 1)).unwrap_err();
         assert!(matches!(err, ConfigError::NewerVersion { .. }));
@@ -160,8 +223,9 @@ mod tests {
         assert_eq!(paths, [r"%LOCALAPPDATA%\Programs\Code\Code.exe", r"%USERPROFILE%\Documents", r"D:\sync.ps1"]);
 
         let imported = exported.from_portable(&bob);
+        let Pinned::Item(first) = &imported.pinned[0] else { panic!("first pin is an item") };
         assert_eq!(
-            imported.pinned[0].target,
+            first.target,
             Target::Win32App {
                 path: r"E:\Home\bob\AppData\Local\Programs\Code\Code.exe".into(),
                 args: Some("--new-window".into()),

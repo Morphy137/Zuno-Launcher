@@ -80,3 +80,8 @@ pub fn set_language(app: AppHandle, state: State<'_, AppState>, pref: LanguagePr
     }
     app.emit(EVENT_LOCALE, locale).map_err(|e| e.to_string())
 }
+
+#[tauri::command]
+pub fn report_paint(kind: String) {
+    crate::perf::report(&kind);
+}

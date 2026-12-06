@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::i18n::LanguagePref;
 
 /// Bump when a change needs a migration step in [`super::migrate`].
-pub const CURRENT_VERSION: u32 = 1;
+pub const CURRENT_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -15,7 +15,9 @@ pub struct Config {
     pub general: General,
     pub dock: DockConfig,
     pub appearance: Appearance,
-    pub pinned: Vec<Item>,
+    pub hub: HubConfig,
+    /// The Pinned grid of the main window, in display order: items and sets mixed.
+    pub pinned: Vec<Pinned>,
     pub sets: Vec<Set>,
 }
 
@@ -26,6 +28,7 @@ impl Default for Config {
             general: General::default(),
             dock: DockConfig::default(),
             appearance: Appearance::default(),
+            hub: HubConfig::default(),
             pinned: Vec::new(),
             sets: Vec::new(),
         }
@@ -70,6 +73,54 @@ impl Default for Appearance {
     fn default() -> Self {
         Self { theme: crate::theme::DEFAULT_THEME_ID.into() }
     }
+}
+
+/// Main-window layout preferences: which sections show, which are collapsed, widgets panel.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HubConfig {
+    pub pinned: SectionPrefs,
+    pub recent: SectionPrefs,
+    pub running_sets: SectionPrefs,
+    pub all_apps: SectionPrefs,
+    pub widgets_open: bool,
+}
+
+impl Default for HubConfig {
+    fn default() -> Self {
+        let open = SectionPrefs::default();
+        Self {
+            pinned: open,
+            recent: SectionPrefs { collapsed: true, ..open },
+            running_sets: open,
+            all_apps: SectionPrefs { collapsed: true, ..open },
+            widgets_open: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SectionPrefs {
+    pub visible: bool,
+    pub collapsed: bool,
+}
+
+impl Default for SectionPrefs {
+    fn default() -> Self {
+        Self { visible: true, collapsed: false }
+    }
+}
+
+/// One tile of the Pinned grid: a launchable item, or a set shown as a folder.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Pinned {
+    Item(Item),
+    #[serde(rename_all = "camelCase")]
+    Set {
+        set_id: String,
+    },
 }
 
 /// A launchable entry: pinned in the hub or part of a set.
@@ -117,11 +168,13 @@ pub struct Set {
 impl Config {
     /// Every file system path in the config, for path rewriting on export/import.
     pub(crate) fn paths_mut(&mut self) -> impl Iterator<Item = &mut String> {
-        self.pinned.iter_mut().chain(self.sets.iter_mut().flat_map(|s| s.items.iter_mut())).filter_map(|item| {
-            match &mut item.target {
-                Target::StoreApp { .. } => None,
-                Target::Win32App { path, .. } | Target::Folder { path } | Target::Script { path } => Some(path),
-            }
+        let pinned = self.pinned.iter_mut().filter_map(|p| match p {
+            Pinned::Item(item) => Some(item),
+            Pinned::Set { .. } => None,
+        });
+        pinned.chain(self.sets.iter_mut().flat_map(|s| s.items.iter_mut())).filter_map(|item| match &mut item.target {
+            Target::StoreApp { .. } => None,
+            Target::Win32App { path, .. } | Target::Folder { path } | Target::Script { path } => Some(path),
         })
     }
 }
