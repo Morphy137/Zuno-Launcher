@@ -1,0 +1,301 @@
+//! Icon extraction to 32/64 px PNG. Store apps use the package's unplated assets when it ships
+//! them (transparent, no tile plate); everything else comes from `IShellItemImageFactory`,
+//! exactly as Explorer renders it. Shell bitmaps carry straight (non-premultiplied) alpha.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+use windows::{
+    Win32::{
+        Foundation::SIZE,
+        Graphics::Gdi::{
+            BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject,
+            GetDIBits, GetObjectW, HBITMAP, HGDIOBJ,
+        },
+        System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
+        UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_ICONONLY},
+    },
+    core::PCWSTR,
+};
+
+use super::{
+    cache::{CatalogCache, ICON_SIZES, icon_stem},
+    model::{AppKind, CatalogApp},
+};
+
+/// Worker cap: each worker is its own STA with shell state, and 4 already scales well.
+const MAX_WORKERS: usize = 4;
+
+struct Rgba {
+    w: u32,
+    h: u32,
+    /// Straight RGBA.
+    px: Vec<u8>,
+}
+
+/// Extracts icons for `apps[indexes]` and sets `icon` on each success.
+pub fn extract_all(cache: &CatalogCache, apps: &mut [CatalogApp], indexes: &[usize]) {
+    if indexes.is_empty() {
+        return;
+    }
+    let _ = std::fs::create_dir_all(cache.icons_dir());
+    let next = AtomicUsize::new(0);
+    let results = std::sync::Mutex::new(Vec::<(usize, String)>::new());
+    let shared: &[CatalogApp] = apps;
+    std::thread::scope(|scope| {
+        for _ in 0..MAX_WORKERS.min(indexes.len()) {
+            scope.spawn(|| {
+                // SAFETY: balanced with CoUninitialize at the end of this worker.
+                let initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+                loop {
+                    let slot = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&index) = indexes.get(slot) else { break };
+                    if let Some(stem) = extract_one(cache, &shared[index]) {
+                        results.lock().unwrap_or_else(|e| e.into_inner()).push((index, stem));
+                    }
+                }
+                if initialized {
+                    unsafe { CoUninitialize() };
+                }
+            });
+        }
+    });
+    for (index, stem) in results.into_inner().unwrap_or_default() {
+        apps[index].icon = Some(stem);
+    }
+}
+
+/// Writes both sizes; `None` unless both succeeded, so a cached stem always has a full pair.
+fn extract_one(cache: &CatalogCache, app: &CatalogApp) -> Option<String> {
+    let stem = icon_stem(app);
+    for size in ICON_SIZES {
+        let from_package = (app.kind == AppKind::Store)
+            .then(|| store_unplated_asset(app, size).and_then(|p| decode_png(&p)).map(|img| fit(img, size)))
+            .flatten();
+        let image = from_package.or_else(|| shell_icon(&app.shell_path, size))?;
+        write_png(&cache.icon_path(&stem, size), &image).ok()?;
+    }
+    Some(stem)
+}
+
+fn shell_icon(shell_path: &str, size: u32) -> Option<Rgba> {
+    let wide: Vec<u16> = shell_path.encode_utf16().chain(std::iter::once(0)).collect();
+    let factory: IShellItemImageFactory = unsafe { SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None) }.ok()?;
+    let bitmap = unsafe { factory.GetImage(SIZE { cx: size as i32, cy: size as i32 }, SIIGBF_ICONONLY) }.ok()?;
+    let image = hbitmap_to_rgba(bitmap);
+    unsafe {
+        let _ = DeleteObject(HGDIOBJ(bitmap.0));
+    }
+    image.map(|i| fit(i, size))
+}
+
+fn hbitmap_to_rgba(bitmap: HBITMAP) -> Option<Rgba> {
+    unsafe {
+        let mut info = BITMAP::default();
+        if GetObjectW(HGDIOBJ(bitmap.0), size_of::<BITMAP>() as i32, Some(&mut info as *mut _ as *mut _)) == 0 {
+            return None;
+        }
+        let (w, h) = (info.bmWidth as u32, info.bmHeight as u32);
+        let mut bmi = BITMAPINFO::default();
+        bmi.bmiHeader = BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w as i32,
+            biHeight: -(h as i32),
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        };
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        let dc = CreateCompatibleDC(None);
+        let lines = GetDIBits(dc, bitmap, 0, h, Some(px.as_mut_ptr().cast()), &mut bmi, DIB_RGB_COLORS);
+        let _ = DeleteDC(dc);
+        if lines == 0 {
+            return None;
+        }
+        // Legacy icons without an alpha channel come back all-zero: treat them as opaque.
+        let any_alpha = px.chunks_exact(4).any(|p| p[3] != 0);
+        for p in px.chunks_exact_mut(4) {
+            let (b, g, r) = (p[0], p[1], p[2]);
+            p[0] = r;
+            p[1] = g;
+            p[2] = b;
+            if !any_alpha {
+                p[3] = 255;
+            }
+        }
+        Some(Rgba { w, h, px })
+    }
+}
+
+fn fit(image: Rgba, size: u32) -> Rgba {
+    if image.w == size && image.h == size { image } else { resize(&image, size, size) }
+}
+
+/// Separable triangle-filter resize in premultiplied space (area-averaging when shrinking).
+fn resize(src: &Rgba, dw: u32, dh: u32) -> Rgba {
+    fn weights(sn: u32, dn: u32) -> Vec<Vec<(usize, f32)>> {
+        let scale = sn as f32 / dn as f32;
+        let support = scale.max(1.0);
+        (0..dn)
+            .map(|i| {
+                let center = (i as f32 + 0.5) * scale;
+                let lo = (center - support).floor().max(0.0) as usize;
+                let hi = ((center + support).ceil() as usize).min(sn as usize);
+                let mut ws: Vec<(usize, f32)> = (lo..hi)
+                    .map(|j| (j, (1.0 - ((j as f32 + 0.5 - center) / support).abs()).max(0.0)))
+                    .filter(|&(_, w)| w > 0.0)
+                    .collect();
+                let sum: f32 = ws.iter().map(|&(_, w)| w).sum();
+                if sum > 0.0 {
+                    ws.iter_mut().for_each(|(_, w)| *w /= sum);
+                } else {
+                    ws = vec![((center as usize).min(sn as usize - 1), 1.0)];
+                }
+                ws
+            })
+            .collect()
+    }
+    let (sw, sh, dw_u, dh_u) = (src.w as usize, src.h as usize, dw as usize, dh as usize);
+    let mut premul = vec![0f32; sw * sh * 4];
+    for (i, p) in src.px.chunks_exact(4).enumerate() {
+        let a = f32::from(p[3]) / 255.0;
+        premul[i * 4] = f32::from(p[0]) * a;
+        premul[i * 4 + 1] = f32::from(p[1]) * a;
+        premul[i * 4 + 2] = f32::from(p[2]) * a;
+        premul[i * 4 + 3] = a * 255.0;
+    }
+    let (wx, wy) = (weights(src.w, dw), weights(src.h, dh));
+    let mut horizontal = vec![0f32; dw_u * sh * 4];
+    for y in 0..sh {
+        for (x, ws) in wx.iter().enumerate() {
+            for c in 0..4 {
+                horizontal[(y * dw_u + x) * 4 + c] = ws.iter().map(|&(j, w)| premul[(y * sw + j) * 4 + c] * w).sum();
+            }
+        }
+    }
+    let mut px = vec![0u8; dw_u * dh_u * 4];
+    for (y, ws) in wy.iter().enumerate() {
+        for x in 0..dw_u {
+            let mut v = [0f32; 4];
+            for (c, slot) in v.iter_mut().enumerate() {
+                *slot = ws.iter().map(|&(j, w)| horizontal[(j * dw_u + x) * 4 + c] * w).sum();
+            }
+            let a = v[3] / 255.0;
+            let o = (y * dw_u + x) * 4;
+            for c in 0..3 {
+                px[o + c] = if a > 0.0 { (v[c] / a).round().clamp(0.0, 255.0) as u8 } else { 0 };
+            }
+            px[o + 3] = v[3].round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    Rgba { w: dw, h: dh, px }
+}
+
+fn decode_png(path: &Path) -> Option<Rgba> {
+    let mut decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).ok()?));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let mut buf = vec![0u8; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let data = &buf[..info.buffer_size()];
+    let px = match info.color_type {
+        png::ColorType::Rgba => data.to_vec(),
+        png::ColorType::Rgb => data.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
+        png::ColorType::GrayscaleAlpha => data.chunks_exact(2).flat_map(|c| [c[0], c[0], c[0], c[1]]).collect(),
+        png::ColorType::Grayscale => data.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        png::ColorType::Indexed => return None,
+    };
+    Some(Rgba { w: info.width, h: info.height, px })
+}
+
+fn write_png(path: &Path, image: &Rgba) -> std::io::Result<()> {
+    let file = std::io::BufWriter::new(std::fs::File::create(path)?);
+    let mut encoder = png::Encoder::new(file, image.w, image.h);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.write_header()?.write_image_data(&image.px)?;
+    Ok(())
+}
+
+/// Best unplated PNG of the app's `Square44x44Logo`: smallest asset >= `want`, else the largest.
+fn store_unplated_asset(app: &CatalogApp, want: u32) -> Option<PathBuf> {
+    let install = Path::new(app.install_location.as_deref()?);
+    let app_id = app.target.aumid.as_deref()?.split_once('!')?.1;
+    let manifest = std::fs::read_to_string(install.join("AppxManifest.xml")).ok()?;
+    let logo = manifest_logo(&manifest, app_id)?.replace('/', "\\");
+    let base = install.join(&logo);
+    let dir = base.parent()?;
+    let stem = base.file_stem()?.to_string_lossy().to_lowercase();
+    let ext = base.extension()?.to_string_lossy().to_lowercase();
+    let mut candidates: Vec<(u32, PathBuf)> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let lower = entry.file_name().to_string_lossy().to_lowercase();
+            let qualifiers = lower.strip_prefix(&format!("{stem}."))?.strip_suffix(&format!(".{ext}"))?.to_owned();
+            unplated_size(&qualifiers).map(|size| (size, entry.path()))
+        })
+        .collect();
+    candidates.sort_by_key(|c| c.0);
+    candidates.iter().find(|c| c.0 >= want).or(candidates.last()).map(|c| c.1.clone())
+}
+
+fn manifest_logo(manifest: &str, app_id: &str) -> Option<String> {
+    let doc = roxmltree::Document::parse(manifest).ok()?;
+    doc.descendants()
+        .filter(|n| n.tag_name().name() == "Application" && n.attribute("Id") == Some(app_id))
+        .flat_map(|n| n.descendants())
+        .find_map(|n| (n.tag_name().name() == "VisualElements").then(|| n.attribute("Square44x44Logo")).flatten())
+        .map(String::from)
+}
+
+/// Pixel size of an asset qualifier set such as `targetsize-48_altform-unplated`, if it is a
+/// plain unplated asset (no contrast/dark variants; `lightunplated` is the dark-glyph variant
+/// for light backgrounds and is skipped).
+fn unplated_size(qualifiers: &str) -> Option<u32> {
+    let tokens: Vec<&str> = qualifiers.split('_').collect();
+    let unplated = tokens.iter().any(|t| t.starts_with("altform-") && t.contains("unplated"));
+    let excluded = tokens.iter().any(|t| t.starts_with("contrast-") || *t == "theme-dark" || t.contains("lightunplated"));
+    if !unplated || excluded {
+        return None;
+    }
+    let number = |prefix: &str| tokens.iter().find_map(|t| t.strip_prefix(prefix)).and_then(|s| s.parse::<u32>().ok());
+    number("targetsize-").or_else(|| number("scale-").map(|s| 44 * s / 100))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picks_plain_unplated_assets_only() {
+        assert_eq!(unplated_size("targetsize-48_altform-unplated"), Some(48));
+        assert_eq!(unplated_size("altform-unplated_targetsize-256"), Some(256));
+        assert_eq!(unplated_size("scale-200_altform-unplated"), Some(88));
+        assert_eq!(unplated_size("targetsize-48"), None);
+        assert_eq!(unplated_size("targetsize-48_altform-lightunplated"), None);
+        assert_eq!(unplated_size("targetsize-48_altform-unplated_contrast-white"), None);
+        assert_eq!(unplated_size("altform-unplated_theme-dark_targetsize-48"), None);
+    }
+
+    #[test]
+    fn reads_the_logo_of_the_matching_application() {
+        let manifest = r#"<Package xmlns:uap="u"><Applications>
+            <Application Id="One"><uap:VisualElements Square44x44Logo="Assets\One.png"/></Application>
+            <Application Id="App"><uap:VisualElements Square44x44Logo="Assets/App.png"/></Application>
+        </Applications></Package>"#;
+        assert_eq!(manifest_logo(manifest, "App").as_deref(), Some("Assets/App.png"));
+        assert_eq!(manifest_logo(manifest, "Missing"), None);
+    }
+
+    #[test]
+    fn resize_keeps_alpha_and_size() {
+        let src = Rgba { w: 4, h: 4, px: [255, 0, 0, 255].repeat(16) };
+        let out = resize(&src, 2, 2);
+        assert_eq!((out.w, out.h, out.px.len()), (2, 2, 16));
+        assert!(out.px.chunks_exact(4).all(|p| p == [255, 0, 0, 255]));
+    }
+}
