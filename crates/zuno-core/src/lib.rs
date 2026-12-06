@@ -4,6 +4,8 @@ pub mod catalog;
 pub mod config;
 #[cfg(windows)]
 pub mod dialog;
+#[cfg(windows)]
+pub mod dock;
 mod fsutil;
 pub mod geometry;
 pub mod i18n;
