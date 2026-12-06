@@ -37,6 +37,9 @@ pub struct Theme {
     pub font: BTreeMap<String, String>,
     pub radius: BTreeMap<String, String>,
     pub color: BTreeMap<String, String>,
+    /// Durations and easings; animations run only on interaction (idle stays at zero CPU).
+    #[serde(default)]
+    pub motion: BTreeMap<String, String>,
 }
 
 impl Theme {
@@ -54,7 +57,7 @@ impl Theme {
 
     /// `(--zuno-<group>-<kebab-key>, value)` pairs, e.g. `--zuno-color-text-primary`.
     pub fn css_variables(&self) -> Vec<(String, String)> {
-        [("font", &self.font), ("radius", &self.radius), ("color", &self.color)]
+        [("font", &self.font), ("radius", &self.radius), ("color", &self.color), ("motion", &self.motion)]
             .into_iter()
             .flat_map(|(group, tokens)| {
                 tokens.iter().map(move |(k, v)| (format!("--zuno-{group}-{}", kebab(k)), v.clone()))
