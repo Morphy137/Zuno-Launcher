@@ -68,5 +68,17 @@
   "dialog.pick.folder": "Choose a folder",
   "dialog.pick.script": "Choose a PowerShell script",
   "item.missing": "Not found on this PC",
-  "error.launch": "Could not open {name}"
+  "error.launch": "Could not open {name}",
+  "sections.allAppsAz": "All apps (A–Z)",
+  "sections.reorder": "Reorder sections…",
+  "sections.reorder.soon": "Reordering arrives in a later version",
+  "running.strip.empty": "No running sets",
+  "allApps.back": "Back",
+  "widgets.hide": "Hide widgets",
+  "widgets.show": "Show widgets",
+  "time.now": "Just now",
+  "time.minutes": "{count} min ago",
+  "time.hours": "{count} h ago",
+  "time.yesterday": "Yesterday",
+  "time.days": "{count} d ago"
 }

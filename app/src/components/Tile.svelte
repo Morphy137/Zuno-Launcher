@@ -9,12 +9,14 @@
     oncontext,
     width = 126,
     height = 84,
+    iconSize = 32,
   }: {
     item: ItemView;
     onopen: () => void;
     oncontext: (event: MouseEvent | KeyboardEvent, anchor: HTMLElement) => void;
     width?: number;
     height?: number;
+    iconSize?: number;
   } = $props();
 </script>
 
@@ -37,7 +39,7 @@
     }
   }}
 >
-  <AppIcon kind={item.kind} icon={item.icon} />
+  <AppIcon kind={item.kind} icon={item.icon} size={iconSize} />
   <span class="label">{item.name}</span>
 </button>
 
@@ -48,23 +50,29 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
-    padding: 4px;
+    padding: 0 4px;
     box-sizing: border-box;
     font: inherit;
     font-size: var(--zuno-font-size-caption);
     color: var(--zuno-color-text-primary);
     background: transparent;
-    border: 1px solid transparent;
+    border: 0;
     border-radius: var(--zuno-radius-control);
     cursor: default;
+    transition:
+      background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
+      transform var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
   }
   .tile:hover {
     background: var(--zuno-color-card);
-    border-color: var(--zuno-color-stroke);
+  }
+  .tile:active {
+    transform: scale(0.97);
   }
   .tile:focus-visible {
-    outline: 2px solid var(--zuno-color-accent);
-    outline-offset: -2px;
+    outline: 0;
+    background: var(--zuno-color-card-solid);
+    box-shadow: inset 0 0 0 1px var(--zuno-color-text-primary);
   }
   .label {
     max-width: 100%;
@@ -74,7 +82,7 @@
     line-clamp: 2;
     -webkit-box-orient: vertical;
     text-align: center;
-    line-height: 1.25;
+    line-height: 16px;
     overflow-wrap: anywhere;
   }
   .missing {

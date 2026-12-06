@@ -63,6 +63,9 @@ fn migrate(mut value: serde_json::Value) -> Result<serde_json::Value, ConfigErro
     if found < 2 {
         migrate_v1_to_v2(&mut value);
     }
+    if found < 3 {
+        migrate_v2_to_v3(&mut value);
+    }
     // Future steps go here as `if found < N { ... }`, each rewriting `value` from N-1 to N.
     if let Some(obj) = value.as_object_mut() {
         obj.insert("version".into(), CURRENT_VERSION.into());
@@ -78,6 +81,17 @@ fn migrate_v1_to_v2(value: &mut serde_json::Value) {
             obj.entry("type").or_insert_with(|| "item".into());
         }
     }
+}
+
+/// v3 makes Running sets and the All apps list opt-in and folds the widgets toggle into a
+/// section, so existing files get the new defaults instead of the v2 ones.
+fn migrate_v2_to_v3(value: &mut serde_json::Value) {
+    let Some(root) = value.as_object_mut() else { return };
+    let Some(hub) = root.get_mut("hub").and_then(|h| h.as_object_mut()) else { return };
+    let widgets_open = hub.remove("widgetsOpen").and_then(|v| v.as_bool()).unwrap_or(true);
+    hub.insert("runningSets".into(), serde_json::json!({ "visible": false, "collapsed": false }));
+    hub.insert("allApps".into(), serde_json::json!({ "visible": false, "collapsed": false }));
+    hub.insert("widgets".into(), serde_json::json!({ "visible": true, "collapsed": !widgets_open }));
 }
 
 impl Config {
@@ -197,9 +211,43 @@ mod tests {
     #[test]
     fn hub_defaults_match_the_v1_design() {
         let hub = HubConfig::default();
-        assert!(hub.widgets_open);
-        assert!(!hub.pinned.collapsed && hub.recent.collapsed && hub.all_apps.collapsed);
-        assert!([hub.pinned, hub.recent, hub.running_sets, hub.all_apps].iter().all(|s| s.visible));
+        assert!(hub.widgets.visible && !hub.widgets.collapsed);
+        assert!(!hub.pinned.collapsed && hub.recent.collapsed);
+        assert!(hub.pinned.visible && hub.recent.visible);
+        // Running sets and the All apps list only appear when enabled from the section menu.
+        assert!(!hub.running_sets.visible && !hub.all_apps.visible);
+    }
+
+    #[test]
+    fn migrates_v2_hub_to_the_v3_defaults() {
+        let v2 = r#"{
+            "version": 2,
+            "hub": {
+                "pinned": { "visible": true, "collapsed": true },
+                "recent": { "visible": false, "collapsed": false },
+                "runningSets": { "visible": true, "collapsed": false },
+                "allApps": { "visible": true, "collapsed": true },
+                "widgetsOpen": false
+            }
+        }"#;
+        let cfg = parse(v2).unwrap();
+        assert_eq!(cfg.version, CURRENT_VERSION);
+        assert!(!cfg.hub.running_sets.visible && !cfg.hub.all_apps.visible);
+        assert!(cfg.hub.widgets.visible && cfg.hub.widgets.collapsed);
+        // Choices that do not change in v3 survive.
+        assert!(cfg.hub.pinned.collapsed);
+        assert!(!cfg.hub.recent.visible);
+        assert_eq!(parse(&serde_json::to_string(&cfg).unwrap()).unwrap(), cfg);
+    }
+
+    #[test]
+    fn window_width_follows_the_widgets_state() {
+        let mut hub = HubConfig::default();
+        assert_eq!(hub.window_width(), 860.0);
+        hub.widgets.collapsed = true;
+        assert_eq!(hub.window_width(), 660.0);
+        hub.widgets.visible = false;
+        assert_eq!(hub.window_width(), 580.0);
     }
 
     #[test]

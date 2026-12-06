@@ -1,12 +1,24 @@
 <script lang="ts">
-  import { setWidgetsOpen } from '../lib/bridge';
+  import { setSection } from '../lib/bridge';
   import { t } from '../lib/i18n.svelte';
   import Glyph from './Glyph.svelte';
 
-  let { open }: { open: boolean } = $props();
+  let { collapsed }: { collapsed: boolean } = $props();
 </script>
 
-{#if open}
+{#if collapsed}
+  <aside class="rail">
+    <button
+      class="rail-btn"
+      data-nav
+      title={t('widgets.expand')}
+      aria-label={t('widgets.expand')}
+      onclick={() => setSection('widgets', { collapsed: false })}
+    >
+      <Glyph name="chevronLeft" size={14} />
+    </button>
+  </aside>
+{:else}
   <aside class="panel">
     <header>
       <h2>{t('widgets.title')}</h2>
@@ -14,22 +26,16 @@
         <Glyph name="add" size={16} />
       </button>
       <button
-        class="icon"
+        class="icon secondary"
         data-nav
         title={t('widgets.collapse')}
         aria-label={t('widgets.collapse')}
-        onclick={() => setWidgetsOpen(false)}
+        onclick={() => setSection('widgets', { collapsed: true })}
       >
         <Glyph name="chevronRight" size={14} />
       </button>
     </header>
     <p class="empty">{t('widgets.empty')}</p>
-  </aside>
-{:else}
-  <aside class="rail">
-    <button class="icon" data-nav title={t('widgets.expand')} aria-label={t('widgets.expand')} onclick={() => setWidgetsOpen(true)}>
-      <Glyph name="chevronLeft" size={14} />
-    </button>
   </aside>
 {/if}
 
@@ -43,21 +49,36 @@
     gap: 10px;
     padding: 18px;
     background: var(--zuno-color-panel);
-    border-left: 1px solid var(--zuno-color-stroke);
   }
   .rail {
+    box-sizing: border-box;
     flex: none;
-    width: 40px;
+    width: 56px;
     display: flex;
-    justify-content: center;
-    padding-top: 14px;
+    flex-direction: column;
+    align-items: center;
+    padding-top: 24px;
     background: var(--zuno-color-panel);
-    border-left: 1px solid var(--zuno-color-stroke);
+  }
+  .rail-btn {
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    color: var(--zuno-color-text-secondary);
+    background: none;
+    border: 0;
+    border-radius: var(--zuno-radius-control);
+    transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+  }
+  .rail-btn:hover {
+    background: var(--zuno-color-card);
   }
   header {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 10px;
+    height: 19px;
   }
   h2 {
     flex: 1;
@@ -65,29 +86,39 @@
     font-size: var(--zuno-font-size-body);
     font-weight: var(--zuno-font-weight-semibold);
   }
+  /* Bare glyphs as in the design; padding and a negative margin enlarge the hit area without moving them. */
   .icon {
-    width: 28px;
-    height: 28px;
     display: grid;
-    place-items: center;
+    padding: 6px;
+    margin: -6px;
     color: var(--zuno-color-text-primary);
     background: none;
     border: 0;
     border-radius: var(--zuno-radius-control);
+    transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+  }
+  .icon.secondary {
+    color: var(--zuno-color-text-secondary);
   }
   .icon:hover:not(:disabled) {
     background: var(--zuno-color-card);
   }
+  /* No widget catalog yet: the button keeps its designed look but does nothing. */
   .icon:disabled {
-    opacity: 0.4;
+    cursor: default;
   }
-  .icon:focus-visible {
+  .icon:focus-visible,
+  .rail-btn:focus-visible {
     outline: 2px solid var(--zuno-color-accent);
   }
+  /* No widgets exist yet: the empty state keeps the card styling widgets will use. */
   .empty {
-    margin: 24px 8px;
-    text-align: center;
+    margin: 0;
+    padding: 12px;
+    border-radius: 8px;
     font-size: var(--zuno-font-size-caption);
-    color: var(--zuno-color-text-tertiary);
+    color: var(--zuno-color-text-secondary);
+    background: var(--zuno-color-card-solid);
+    box-shadow: inset 0 0 0 1px var(--zuno-color-stroke);
   }
 </style>
