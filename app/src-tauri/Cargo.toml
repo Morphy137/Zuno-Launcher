@@ -1,0 +1,20 @@
+[package]
+name = "zuno"
+description = "Zuno Launcher desktop app (Tauri host)."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+zuno-core.workspace = true
+serde.workspace = true
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+webview2-com = "0.39"
+windows-core.workspace = true
+
+[lints]
+workspace = true

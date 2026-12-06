@@ -4627,16 +4627,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
-name = "zuno-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "windows",
-]
-
-[[package]]
-name = "zuno-launcher"
+name = "zuno"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -4646,6 +4637,15 @@ dependencies = [
  "webview2-com",
  "windows-core",
  "zuno-core",
+]
+
+[[package]]
+name = "zuno-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "windows",
 ]
 
 [[package]]

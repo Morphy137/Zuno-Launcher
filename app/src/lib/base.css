@@ -1,0 +1,20 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  font-family: var(--zuno-font-family);
+  font-size: var(--zuno-font-size-body);
+  color: var(--zuno-color-text-primary);
+  background: transparent;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Mica is painted by DWM behind a transparent page; other materials draw the surface here. */
+:root:not([data-material='mica']) body {
+  background: var(--zuno-color-surface);
+}
+
+#app {
+  height: 100%;
+}

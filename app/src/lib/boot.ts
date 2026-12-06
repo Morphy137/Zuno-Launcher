@@ -1,0 +1,23 @@
+import { mount, type Component } from 'svelte';
+import { bootstrap, onLocale, ready, type Bootstrap } from './bridge';
+import { setLocale } from './i18n.svelte';
+import { applyTheme } from './theme';
+import './base.css';
+
+let session: Bootstrap | undefined;
+
+/** Start-up data of this window; available once `boot` has mounted the app. */
+export function bootData(): Bootstrap {
+  if (!session) throw new Error('bootData() called before boot()');
+  return session;
+}
+
+/** Shared start-up for every window: theme and locale first, then render, then report ready. */
+export async function boot(App: Component): Promise<void> {
+  session = await bootstrap();
+  applyTheme(session.theme);
+  setLocale(session.locale);
+  await onLocale(setLocale);
+  mount(App, { target: document.getElementById('app')! });
+  await ready();
+}
