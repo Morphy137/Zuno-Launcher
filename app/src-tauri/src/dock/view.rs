@@ -9,7 +9,7 @@ use zuno_core::{
     window::identity::{AppIdentity, app_for_source},
 };
 
-use super::running::Tracker;
+use crate::running::Tracker;
 use crate::state::{AppState, Inner};
 
 /// Section id used when no set exists and the dock falls back to the pinned items.
@@ -32,6 +32,9 @@ pub struct SectionView {
     /// Launchable as a whole ("Launch set"); false for the pinned fallback.
     pub is_set: bool,
     pub items: Vec<DockItem>,
+    /// Items with an open window (a set is running when this is not 0); only for the active
+    /// section.
+    pub open: usize,
 }
 
 #[derive(Clone, Serialize, PartialEq)]
@@ -90,6 +93,14 @@ pub fn build(
     animations: bool,
 ) -> DockView {
     let pinned_name = state.text("section.pinned");
+    // Before the config lock below: matching reads it too.
+    let active_set = {
+        let inner = state.lock();
+        let ids: Vec<String> = sections(&inner, &pinned_name).into_iter().map(|s| s.0).collect();
+        ids.get(active_index(&inner, &ids)).and_then(|id| inner.config.set(id).cloned())
+    };
+    let active_open =
+        active_set.map_or(0, |set| crate::sets::open_items(state, &set, &tracker.windows()).iter().flatten().count());
     let inner = state.lock();
     let lookup = Lookup::new(&inner.apps);
     let raw = sections(&inner, &pinned_name);
@@ -103,6 +114,7 @@ pub fn build(
             id,
             name,
             is_set,
+            open: if i == active && is_set { active_open } else { 0 },
             items: items
                 .into_iter()
                 .map(|item| {

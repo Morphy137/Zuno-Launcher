@@ -2,8 +2,9 @@
 //!
 //! - Always on: `EVENT_SYSTEM_FOREGROUND`, plus `EVENT_OBJECT_LOCATIONCHANGE` scoped to the
 //!   foreground window's process only (apps that go fullscreen without a focus change, S2).
-//! - Only while the dock is visible: top-level window show / hide / destroy / cloak changes, so
-//!   running indicators stay current without any polling and cost nothing while collapsed.
+//! - Only while a surface shows running state (the dock, the hub's Running sets): top-level window
+//!   show / hide / destroy / cloak changes, so running indicators stay current without any
+//!   polling and cost nothing while everything is hidden.
 
 use std::cell::{Cell, RefCell};
 
@@ -47,6 +48,14 @@ thread_local! {
     /// Hooks scoped to the foreground process: (pid, location hook, destroy/hide hook).
     static PROCESS_HOOKS: Cell<(u32, isize, isize)> = const { Cell::new((0, 0, 0)) };
     static WINDOW_HOOKS: Cell<[isize; 2]> = const { Cell::new([0, 0]) };
+    static WATCHERS: Cell<u8> = const { Cell::new(0) };
+}
+
+/// Who needs window change events: the hooks stay installed while any of them does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Watcher {
+    Dock = 1,
+    Hub = 2,
 }
 
 /// Installs the foreground hooks; `handler` runs on this thread.
@@ -73,8 +82,11 @@ pub fn foreground() -> isize {
     unsafe { GetForegroundWindow().0 as isize }
 }
 
-/// Turns the top-level window change hooks on (dock visible) or off (collapsed).
-pub fn watch_windows(on: bool) {
+/// Registers or drops `watcher`; the top-level window change hooks exist while anyone watches.
+pub fn watch_windows(watcher: Watcher, on: bool) {
+    let watchers = if on { WATCHERS.get() | watcher as u8 } else { WATCHERS.get() & !(watcher as u8) };
+    WATCHERS.set(watchers);
+    let on = watchers != 0;
     let hooks = WINDOW_HOOKS.get();
     if on == (hooks[0] != 0) {
         return;

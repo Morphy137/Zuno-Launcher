@@ -57,6 +57,7 @@ pub fn show_all<R: Runtime>(app: &AppHandle<R>) {
         let _ = main.show();
         let _ = main.unminimize();
         let _ = main.set_focus();
+        dock::watch_hub(true);
     }
     // Fresh data for the page that just woke up, and the safety net for missed notifications.
     hub::emit(app);
@@ -77,6 +78,7 @@ pub fn hide_all<R: Runtime>(app: &AppHandle<R>) {
     if let Some(main) = app.get_webview_window(MAIN) {
         let _ = main.hide();
         suspend(&main);
+        dock::watch_hub(false);
     }
     dock::collapse_now();
 }

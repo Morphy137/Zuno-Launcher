@@ -25,6 +25,18 @@ pub fn mark_shown() {
     }
 }
 
+/// Appends a free-form line (set launch timings).
+pub fn log(line: &str) {
+    if !enabled() {
+        return;
+    }
+    let Some(dir) = zuno_core::catalog::CatalogCache::default_dir() else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("perf.log")) {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
 /// `cold`: first paint after the page loaded. `warm`: first paint after a show.
 pub fn report(kind: &str) {
     if !enabled() {

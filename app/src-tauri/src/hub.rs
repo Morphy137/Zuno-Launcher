@@ -1,7 +1,7 @@
 //! Main-window data and commands. The UI holds one `HubState` and replaces it whenever Rust
 //! pushes `zuno://hub`; it never polls and keeps no copy of the config.
 
-use std::path::Path;
+use std::{collections::HashSet, path::Path};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
@@ -9,9 +9,15 @@ use zuno_core::{
     catalog::lookup::Lookup,
     config::{HubConfig, Item, Pinned, SectionPrefs, Target},
     dialog::{self, PickKind},
+    placement::native,
 };
 
-use crate::{catalog, hotkey, state::AppState, surfaces};
+use crate::{
+    catalog, hotkey,
+    sets::{self, RunningSetView},
+    state::AppState,
+    surfaces,
+};
 
 pub const EVENT_HUB: &str = "zuno://hub";
 
@@ -25,6 +31,7 @@ pub struct HubState {
     sets: Vec<SetView>,
     recent: Vec<RecentView>,
     apps: Vec<AppView>,
+    running_sets: Vec<RunningSetView>,
     hub: HubConfig,
     hotkey: String,
     dock_hotkey: String,
@@ -67,10 +74,27 @@ pub enum PinnedView {
 }
 
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SetView {
     id: String,
     name: String,
     items: Vec<ItemView>,
+    /// Saved positions, by item.
+    layout: Vec<ItemLayoutView>,
+    /// Distinct monitors the saved layout uses.
+    layout_monitors: usize,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemLayoutView {
+    item_id: String,
+    /// 1-based number of the saved monitor among the connected ones (primary first); `None`
+    /// when it is not connected (the primary one is used).
+    monitor: Option<usize>,
+    width: i32,
+    height: i32,
+    maximized: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -82,6 +106,9 @@ pub struct AppView {
 }
 
 pub fn build(state: &AppState) -> HubState {
+    // Before taking the config lock: both read it.
+    let running_sets = sets::running(state);
+    let displays = native::displays();
     let inner = state.lock();
     let lookup = Lookup::new(&inner.apps);
     let catalog_ready = !inner.apps.is_empty();
@@ -91,7 +118,23 @@ pub fn build(state: &AppState) -> HubState {
         .config
         .sets
         .iter()
-        .map(|s| SetView { id: s.id.clone(), name: s.name.clone(), items: s.items.iter().map(view).collect() })
+        .map(|s| SetView {
+            id: s.id.clone(),
+            name: s.name.clone(),
+            items: s.items.iter().map(view).collect(),
+            layout: s
+                .layout
+                .iter()
+                .map(|(item_id, l)| ItemLayoutView {
+                    item_id: item_id.clone(),
+                    monitor: displays.iter().position(|d| d.id.eq_ignore_ascii_case(&l.monitor)).map(|i| i + 1),
+                    width: l.width,
+                    height: l.height,
+                    maximized: l.maximized,
+                })
+                .collect(),
+            layout_monitors: s.layout.values().map(|l| l.monitor.to_lowercase()).collect::<HashSet<_>>().len(),
+        })
         .collect();
     let pinned = inner
         .config
@@ -124,6 +167,7 @@ pub fn build(state: &AppState) -> HubState {
             })
             .collect(),
         sets,
+        running_sets,
         hub: inner.config.hub.clone(),
         hotkey: inner.config.general.hotkey.clone(),
         dock_hotkey: inner.config.dock.hotkey.clone(),
@@ -164,22 +208,6 @@ pub async fn launch_item(app: AppHandle, state: State<'_, AppState>, id: String)
     state.record_recent(&item);
     emit(&app);
     Ok(())
-}
-
-/// Launches every item of a set at once (positions come with the layout editor in M4).
-#[tauri::command]
-pub async fn launch_set(state: State<'_, AppState>, set_id: String) -> Result<(), String> {
-    let items = state.lock().config.set(&set_id).map(|s| s.items.clone()).ok_or("unknown set")?;
-    let failures: Vec<String> = std::thread::scope(|scope| {
-        items
-            .iter()
-            .map(|item| scope.spawn(move || zuno_core::launch::launch(item).err()))
-            .collect::<Vec<_>>()
-            .into_iter()
-            .filter_map(|handle| handle.join().ok().flatten())
-            .collect()
-    });
-    if failures.is_empty() { Ok(()) } else { Err(failures.join("; ")) }
 }
 
 #[tauri::command]

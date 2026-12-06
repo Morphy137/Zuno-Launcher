@@ -1,11 +1,14 @@
-//! Which app windows are open, rescanned only while the dock is visible (on reveal and on window
-//! WinEvents), with each window's identity cached for its lifetime.
+//! Which app windows are open, with each window's identity cached for its lifetime. Rescanned
+//! only when a surface that shows running state needs it (on reveal and on window WinEvents).
 
 use std::collections::HashMap;
 
-use zuno_core::window::{
-    desktop,
-    identity::{AppIdentity, WindowIdentity},
+use zuno_core::{
+    placement::{self, matching::OpenWindow},
+    window::{
+        desktop,
+        identity::{AppIdentity, WindowIdentity},
+    },
 };
 
 #[derive(Default)]
@@ -33,5 +36,17 @@ impl Tracker {
 
     pub fn identity(&self, hwnd: isize) -> Option<&WindowIdentity> {
         self.identities.get(&hwnd)
+    }
+
+    /// The open windows for item matching; titles are read fresh (Explorer retitles on navigation).
+    pub fn windows(&self) -> Vec<OpenWindow> {
+        self.order
+            .iter()
+            .map(|&hwnd| OpenWindow {
+                hwnd,
+                identity: self.identities.get(&hwnd).cloned().unwrap_or_default(),
+                title: placement::native::title(hwnd),
+            })
+            .collect()
     }
 }

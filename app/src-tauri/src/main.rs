@@ -6,6 +6,8 @@ mod dock;
 mod hotkey;
 mod hub;
 mod perf;
+mod running;
+mod sets;
 mod state;
 mod surfaces;
 mod tray;
@@ -42,7 +44,10 @@ fn main() {
             commands::set_language,
             hub::hub_state,
             hub::launch_item,
-            hub::launch_set,
+            sets::launch_set,
+            sets::arrange_set,
+            sets::save_layout,
+            sets::clear_layout,
             hub::pin_item,
             hub::unpin_item,
             hub::create_set,
