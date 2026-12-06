@@ -2,7 +2,7 @@
 //! never activates). Both start hidden and suspended; Rust alone decides when they show.
 
 use tauri::{
-    AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, LogicalSize, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     window::{Effect, EffectsBuilder},
 };
 use zuno_core::{
@@ -11,19 +11,18 @@ use zuno_core::{
     theme::Material,
 };
 
-use crate::{catalog, hub, webview};
+use crate::{catalog, hub, state::AppState, webview};
 
 pub const MAIN: &str = "main";
 pub const DOCK_LABEL: &str = "dock";
 
-/// v6 "App window" frame: 860x440 (Pinned column 580 + widgets panel 279).
-const MAIN_WIDTH: f64 = 860.0;
+/// v6 "App window" height; the width follows the widgets state (`HubConfig::window_width`).
 const MAIN_HEIGHT: f64 = 440.0;
 
-pub fn create_main<R: Runtime>(app: &AppHandle<R>, title: &str, material: Material) -> tauri::Result<()> {
+pub fn create_main<R: Runtime>(app: &AppHandle<R>, title: &str, material: Material, width: f64) -> tauri::Result<()> {
     let mut builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title(title)
-        .inner_size(MAIN_WIDTH, MAIN_HEIGHT)
+        .inner_size(width, MAIN_HEIGHT)
         .decorations(false)
         .resizable(false)
         .maximizable(false)
@@ -35,6 +34,18 @@ pub fn create_main<R: Runtime>(app: &AppHandle<R>, title: &str, material: Materi
     }
     builder.build()?;
     Ok(())
+}
+
+/// Resizes the main window to the width its widgets state calls for, staying centered.
+pub fn fit_main(app: &AppHandle) {
+    let Some(main) = app.get_webview_window(MAIN) else { return };
+    let width = app.state::<AppState>().lock().config.hub.window_width();
+    let current = main.inner_size().ok().zip(main.scale_factor().ok());
+    if current.is_some_and(|(size, scale)| (f64::from(size.width) / scale - width).abs() < 0.5) {
+        return;
+    }
+    let _ = main.set_size(LogicalSize::new(width, MAIN_HEIGHT));
+    let _ = main.center();
 }
 
 pub fn create_dock<R: Runtime>(app: &AppHandle<R>, title: &str) -> tauri::Result<()> {

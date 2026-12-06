@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::i18n::LanguagePref;
 
 /// Bump when a change needs a migration step in [`super::migrate`].
-pub const CURRENT_VERSION: u32 = 2;
+pub const CURRENT_VERSION: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -83,7 +83,24 @@ pub struct HubConfig {
     pub recent: SectionPrefs,
     pub running_sets: SectionPrefs,
     pub all_apps: SectionPrefs,
-    pub widgets_open: bool,
+    /// `collapsed` is the icon-rail state of the widgets panel.
+    pub widgets: SectionPrefs,
+}
+
+/// Window widths of the three widgets states (v6 V1, V4 and V3 frames).
+const WIDTH_WIDGETS_PANEL: f64 = 860.0;
+const WIDTH_WIDGETS_RAIL: f64 = 660.0;
+const WIDTH_NO_WIDGETS: f64 = 580.0;
+
+impl HubConfig {
+    /// Logical width of the main window for the current widgets state.
+    pub fn window_width(&self) -> f64 {
+        match (self.widgets.visible, self.widgets.collapsed) {
+            (false, _) => WIDTH_NO_WIDGETS,
+            (true, true) => WIDTH_WIDGETS_RAIL,
+            (true, false) => WIDTH_WIDGETS_PANEL,
+        }
+    }
 }
 
 impl Default for HubConfig {
@@ -92,9 +109,9 @@ impl Default for HubConfig {
         Self {
             pinned: open,
             recent: SectionPrefs { collapsed: true, ..open },
-            running_sets: open,
-            all_apps: SectionPrefs { collapsed: true, ..open },
-            widgets_open: true,
+            running_sets: SectionPrefs { visible: false, ..open },
+            all_apps: SectionPrefs { visible: false, ..open },
+            widgets: open,
         }
     }
 }

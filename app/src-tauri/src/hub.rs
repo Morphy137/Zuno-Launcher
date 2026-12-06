@@ -23,11 +23,19 @@ const SET_PREVIEW: usize = 4;
 pub struct HubState {
     pinned: Vec<PinnedView>,
     sets: Vec<SetView>,
-    recent: Vec<ItemView>,
+    recent: Vec<RecentView>,
     apps: Vec<AppView>,
     hub: HubConfig,
     hotkey: String,
     catalog_ready: bool,
+}
+
+/// A launched item and when (Unix seconds); the UI renders it as a relative time.
+#[derive(Clone, Serialize)]
+pub struct RecentView {
+    #[serde(flatten)]
+    item: ItemView,
+    at: u64,
 }
 
 #[derive(Clone, Serialize)]
@@ -103,7 +111,7 @@ pub fn build(state: &AppState) -> HubState {
         .collect();
     HubState {
         pinned,
-        recent: inner.recent.entries().iter().map(|r| view(&r.item)).collect(),
+        recent: inner.recent.entries().iter().map(|r| RecentView { item: view(&r.item), at: r.at }).collect(),
         apps: inner
             .apps
             .iter()
@@ -262,6 +270,7 @@ pub enum Section {
     Recent,
     RunningSets,
     AllApps,
+    Widgets,
 }
 
 /// Changes one section's visibility and/or collapsed state.
@@ -279,6 +288,7 @@ pub fn set_section(
             Section::Recent => &mut c.hub.recent,
             Section::RunningSets => &mut c.hub.running_sets,
             Section::AllApps => &mut c.hub.all_apps,
+            Section::Widgets => &mut c.hub.widgets,
         };
         if let Some(v) = visible {
             prefs.visible = v;
@@ -287,12 +297,7 @@ pub fn set_section(
             prefs.collapsed = v;
         }
     });
-    emit(&app);
-}
-
-#[tauri::command]
-pub fn set_widgets_open(app: AppHandle, state: State<'_, AppState>, open: bool) {
-    state.edit_config(|c| c.hub.widgets_open = open);
+    crate::surfaces::fit_main(&app);
     emit(&app);
 }
 
