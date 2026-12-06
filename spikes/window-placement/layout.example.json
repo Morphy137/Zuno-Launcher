@@ -1,0 +1,11 @@
+{
+  "entries": [
+    { "target": "notepad.exe", "monitor": 0, "rect": [0, 0, 480, 516] },
+    { "target": "C:\\Users\\Public\\Documents", "monitor": 0, "rect": [480, 0, 480, 516] },
+    { "target": "shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", "monitor": 0, "rect": [960, 0, 480, 516] },
+    { "target": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "args": "--profile-directory=Default --new-window about:blank", "monitor": 0, "rect": [1440, 0, 480, 516] },
+    { "target": "C:\\Program Files\\Microsoft VS Code\\Code.exe", "args": "--new-window", "monitor": 0, "rect": [0, 516, 640, 516] },
+    { "target": "wt.exe", "monitor": 0, "rect": [640, 516, 640, 516], "maximized": false },
+    { "target": "C:\\path\\to\\script.ps1", "monitor": 0, "rect": [1280, 516, 640, 516] }
+  ]
+}
