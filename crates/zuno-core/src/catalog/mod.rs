@@ -2,6 +2,7 @@
 //! fresh without polling. Heavy shell work (scan + icons) runs in a short-lived helper process.
 
 pub mod cache;
+pub mod lookup;
 pub mod model;
 
 #[cfg(windows)]
