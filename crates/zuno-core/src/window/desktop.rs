@@ -4,7 +4,7 @@ use std::ffi::c_void;
 
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, HWND, LPARAM},
+        Foundation::{CloseHandle, HANDLE, HWND, LPARAM},
         Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
         Storage::{EnhancedStorage::PKEY_AppUserModel_ID, Packaging::Appx::GetApplicationUserModelId},
         System::{
@@ -72,13 +72,18 @@ pub fn app_windows() -> Vec<isize> {
     out
 }
 
-fn pid_of(window: HWND) -> u32 {
+/// True for a window the taskbar would show (see [`app_windows`]).
+pub fn is_app(window: isize) -> bool {
+    is_app_window(hwnd(window))
+}
+
+pub(crate) fn pid_of(window: HWND) -> u32 {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
     pid
 }
 
-fn with_process<T>(pid: u32, f: impl FnOnce(windows::Win32::Foundation::HANDLE) -> Option<T>) -> Option<T> {
+fn with_process<T>(pid: u32, f: impl FnOnce(HANDLE) -> Option<T>) -> Option<T> {
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let result = f(process);
@@ -88,22 +93,28 @@ fn with_process<T>(pid: u32, f: impl FnOnce(windows::Win32::Foundation::HANDLE) 
 }
 
 fn exe_path(pid: u32) -> Option<String> {
-    with_process(pid, |process| {
-        let mut buf = [0u16; 1024];
-        let mut len = buf.len() as u32;
-        unsafe { QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).ok()? };
-        Some(String::from_utf16_lossy(&buf[..len as usize]))
-    })
+    with_process(pid, image_of)
 }
 
 fn process_aumid(pid: u32) -> Option<String> {
-    with_process(pid, |process| {
-        let mut buf = [0u16; 512];
-        let mut len = buf.len() as u32;
-        let r = unsafe { GetApplicationUserModelId(process, &mut len, Some(PWSTR(buf.as_mut_ptr()))) };
-        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        (r.0 == 0).then(|| String::from_utf16_lossy(&buf[..end]))
-    })
+    with_process(pid, aumid_of)
+}
+
+/// Image path of a process handle; works after the process exited (e.g. a launcher stub).
+pub(crate) fn image_of(process: HANDLE) -> Option<String> {
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    unsafe { QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).ok()? };
+    Some(String::from_utf16_lossy(&buf[..len as usize]))
+}
+
+/// AUMID of a packaged process handle.
+pub(crate) fn aumid_of(process: HANDLE) -> Option<String> {
+    let mut buf = [0u16; 512];
+    let mut len = buf.len() as u32;
+    let r = unsafe { GetApplicationUserModelId(process, &mut len, Some(PWSTR(buf.as_mut_ptr()))) };
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    (r.0 == 0).then(|| String::from_utf16_lossy(&buf[..end]))
 }
 
 fn window_prop_aumid(window: HWND) -> Option<String> {

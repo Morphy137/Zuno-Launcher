@@ -11,6 +11,7 @@ pub mod geometry;
 pub mod i18n;
 #[cfg(windows)]
 pub mod launch;
+pub mod placement;
 #[cfg(windows)]
 pub mod platform;
 pub mod recent;
