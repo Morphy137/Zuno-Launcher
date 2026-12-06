@@ -4,7 +4,22 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 
 ## Platform
 - Windows 11 first. Core written in Rust (`windows-rs` for shell integration).
-- UI stack: **pending** (Tauri 2 + Svelte vs. Slint native).
+- UI stack: **Tauri 2 + Svelte** (chosen over Slint for theming and widget flexibility, accepting
+  higher WebView2 memory). Mitigations are mandatory:
+  - All windows share one WebView2 environment (single browser process).
+  - Hidden windows suspend their webview (`TrySuspend`) and request low memory target level.
+  - No JS polling or idle animations; Rust pushes events, the UI only reacts.
+  - Heavy work (app indexing, icons, window placement) stays in Rust.
+
+## App structure
+- Zuno starts by showing the **dock**. On first run it also opens the **main window**.
+- Afterwards the main window opens from the dock's Zuno button (or a hotkey), anchored above the dock.
+- The main window works like the Windows Start menu "Pinned" grid: apps and **sets shown as
+  folders** (2×2 mini-icon tiles). Opening a set expands it in place with its actions.
+- Base structure: **W10 (apps + widgets)**, made dynamic: every section (Pinned, Recent, Running
+  sets, Widgets, All apps) can collapse or be hidden; the widgets panel can collapse to an icon rail.
+- Opening a set shows it **on top of the window**, like a Windows 11 Start folder (inline rename,
+  Launch set, Edit layout). Supersedes the in-place expansion above.
 
 ## Sets
 - A set behaves like a folder of launchable items (apps, folders, scripts).
@@ -18,6 +33,27 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   needing a new dock.
 - Floats above other windows (does not reserve screen space).
 - Snapped to a screen edge by default; can be freely positioned anywhere.
+- Docked look: notch-style shape with concave "shoulders" where it meets the edge (top, bottom,
+  left, right). Bottom dock grows out of the taskbar. Floating look: regular rounded flyout.
+- Auto-hide collapses the dock into a small notch on its edge (or fully invisible, configurable).
+- Shape (v6): concave shoulders 24 px where it meets the edge, outer corners 12 px.
+- Hidden state must be subtle: default **micro notch** (~56×8 px); alternatives hairline or
+  invisible hot zone. Reveal: hidden → peek (section + running apps) → expanded.
+- Dock content structure: **P10 modular slots** (section, apps, widgets, actions; other layouts are
+  presets of it). Left cluster: **L2** — Zuno mark (32 px) + vertical section dots; the section
+  name shows in a tooltip, scroll or click a dot to switch.
+- Brand mark: Z1–Z4 rejected for now; a proper app logo comes later. Until then the dock uses a
+  placeholder mark slot (32 px).
+
+## App window
+- v6 window design (V1–V4) approved as is.
+
+## Visual iteration rules
+- Proposals are shown in **light mode, English, Fluent/Mica** until the structure is fixed;
+  other themes and Spanish come after.
+- Window radii follow Windows 11 (8 px window, 4 px controls); no exaggerated curves.
+- Each design iteration is a new page in `design/zuno-launcher.fig`; superseded versions are
+  moved (never deleted) into a single **History** page, one labeled row per version.
 
 ## Activation & behavior (all user-configurable)
 - Show via hotkey and/or mouse proximity to the edge.
@@ -34,6 +70,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 ## Visual direction
 - Premium, clean, ordered; never obstructs content (translucency, Mica/Acrylic, auto-hide).
 - Prototypes live in `design/` as OpenPencil files.
+- **Themes are a core feature**: the UI reads only theme tokens (surface, text, accent, border,
+  radius, material, font, icon mode); no hardcoded colors. Users can switch, create, import
+  and export themes. Candidate built-ins: Glass Dark, Clean Light, Fluent/Mica, Mono, Warm Paper.
 
 ## Distribution & config
 - Personal use first, intended to be open source; avoid design choices that block public release.
