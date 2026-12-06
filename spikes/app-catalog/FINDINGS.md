@@ -85,7 +85,7 @@ apart AutoCAD, Git Bash/CMD, VS developer prompts that share one exe).
 | Icons, in-process second pass (`--bench`) | 1 thread 1.66 s, 2: 0.95 s, 4: 0.55 s, 8: 0.38 s |
 | Icons, very first run on this PC | 2.6 s with 4 threads (shell icon cache cold) |
 | Peak working set | scan only 25-30 MiB; with icons **~106 MiB** (current ~77 MiB after) |
-| Output size | `catalog.json` ~90 KB, icons 388 PNGs, 2.0 MB |
+| Output size | `catalog.json` ~130 KB, icons 388 PNGs, 2.0 MB |
 
 Icon extraction is the expensive and memory-hungry stage; the catalog scan is cheap. The extra ~75 MiB after
 extraction comes with the shell/icon pipeline (shell DLLs, icon handlers, decode buffers) and was not isolated further.
