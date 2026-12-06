@@ -8,9 +8,9 @@ const empty: HubState = {
   hub: {
     pinned: { visible: true, collapsed: false },
     recent: { visible: true, collapsed: true },
-    runningSets: { visible: true, collapsed: false },
-    allApps: { visible: true, collapsed: true },
-    widgetsOpen: true,
+    runningSets: { visible: false, collapsed: false },
+    allApps: { visible: false, collapsed: false },
+    widgets: { visible: true, collapsed: false },
   },
   hotkey: '',
   dockHotkey: '',

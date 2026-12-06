@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import {
     addPath,
     addToSet,
@@ -10,26 +10,26 @@
     pinItem,
     reportPaint,
     setSection,
-    setWidgetsOpen,
     unpinItem,
     type ItemView,
     type SectionId,
   } from './lib/bridge';
   import { hub } from './lib/hub.svelte';
   import { t } from './lib/i18n.svelte';
+  import { duration } from './lib/motion';
   import { arrowDirections, moveFocus } from './lib/nav';
+  import { relativeTime } from './lib/time';
   import AppIcon from './components/AppIcon.svelte';
   import ContextMenu, { type MenuEntry } from './components/ContextMenu.svelte';
-  import EditSections from './components/EditSections.svelte';
   import Glyph from './components/Glyph.svelte';
   import Section from './components/Section.svelte';
+  import SectionMenu from './components/SectionMenu.svelte';
   import SetDialog from './components/SetDialog.svelte';
   import SetTile from './components/SetTile.svelte';
   import SettingsPopover from './components/SettingsPopover.svelte';
   import Tile from './components/Tile.svelte';
   import WidgetsPanel from './components/WidgetsPanel.svelte';
 
-  let content: HTMLDivElement;
   let search = $state<HTMLInputElement>();
   let query = $state('');
   let openSetId = $state<string>();
@@ -38,10 +38,19 @@
   let popover = $state<'sections' | 'settings'>();
   let notice = $state('');
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  let view = $state<'home' | 'apps'>('home');
+  // The All apps list is only in the DOM while it is shown or sliding away.
+  let appsMounted = $state(false);
+  let unmountTimer: ReturnType<typeof setTimeout> | undefined;
+  let entering = $state(false);
 
   const data = $derived(hub());
   const config = $derived(data.hub);
   const openSet = $derived(data.sets.find((s) => s.id === openSetId));
+  const widgets = $derived(config.widgets);
+  const railOnly = $derived(widgets.visible && widgets.collapsed);
+  // Right-hand area of the window that overlays leave clear: divider plus panel or rail.
+  const widgetsWidth = $derived(!widgets.visible ? 0 : widgets.collapsed ? 57 : 280);
   const pinnedIds = $derived(
     new Set(data.pinned.flatMap((p) => (p.type === 'item' ? [p.item.id] : []))),
   );
@@ -71,8 +80,6 @@
     }
     return out;
   });
-
-  const sections: SectionId[] = ['pinned', 'recent', 'runningSets', 'allApps'];
 
   function showNotice(message: string) {
     notice = message;
@@ -124,29 +131,32 @@
     };
   }
 
-  function moreMenu(anchor: HTMLElement) {
-    const rect = anchor.getBoundingClientRect();
-    menu = {
-      x: rect.right - 200,
-      y: rect.bottom + 4,
-      entries: [
-        {
-          label: t('header.more.newSet'),
-          run: async () => {
-            renameNewSet = true;
-            openSetId = await createSet();
-          },
-        },
-        { label: t('header.more.addFolder'), run: () => addPath('folder', { to: 'pinned' }), separated: true },
-        { label: t('header.more.addScript'), run: () => addPath('script', { to: 'pinned' }) },
-      ],
-    };
+  async function create(what: 'set' | 'folder' | 'script') {
+    popover = undefined;
+    if (what === 'set') {
+      renameNewSet = true;
+      openSetId = await createSet();
+    } else {
+      addPath(what, { to: 'pinned' });
+    }
   }
 
-  function showAllApps() {
-    setSection('allApps', { visible: true, collapsed: false });
-    // The section renders on the next push from Rust; scroll once it exists.
-    setTimeout(() => content.querySelector('#all-apps')?.scrollIntoView({ block: 'start' }), 80);
+  async function openAllApps() {
+    clearTimeout(unmountTimer);
+    appsMounted = true;
+    await tick();
+    // Wait one frame so the layer starts from its off-screen state and the slide plays.
+    requestAnimationFrame(() => (view = 'apps'));
+  }
+
+  function closeAllApps() {
+    view = 'home';
+    clearTimeout(unmountTimer);
+    unmountTimer = setTimeout(() => (appsMounted = false), duration('normal') + 60);
+  }
+
+  function toggleWidgets() {
+    setSection('widgets', widgets.visible ? { visible: false } : { visible: true, collapsed: false });
   }
 
   function resetView() {
@@ -155,6 +165,8 @@
     renameNewSet = false;
     menu = undefined;
     popover = undefined;
+    view = 'home';
+    appsMounted = false;
   }
 
   function onkeydown(e: KeyboardEvent) {
@@ -164,6 +176,7 @@
       if (e.defaultPrevented || openSetId || menu || popover) return;
       e.preventDefault();
       if (searching) query = '';
+      else if (view === 'apps') closeAllApps();
       else hideMain();
       return;
     }
@@ -172,7 +185,7 @@
     const typing = target instanceof HTMLInputElement || target instanceof HTMLSelectElement;
     const direction = arrowDirections[e.key];
     if (direction && (!typing || (target === search && direction === 'down'))) {
-      if (moveFocus(content.parentElement as HTMLElement, direction)) e.preventDefault();
+      if (moveFocus(document.body, direction)) e.preventDefault();
     } else if (e.key === 'Enter' && target === search && results[0]) {
       const first = results[0];
       if (first.type === 'set') openSetId = first.setId;
@@ -181,6 +194,11 @@
       search?.focus();
     }
   }
+
+  // Typing in the search box leaves the All apps list: results always show on the home layer.
+  $effect(() => {
+    if (searching && view === 'apps') closeAllApps();
+  });
 
   onMount(() => {
     search?.focus();
@@ -191,6 +209,7 @@
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') resetView();
       else {
+        entering = true;
         search?.focus();
         reportAfterPaint('warm');
       }
@@ -202,10 +221,10 @@
 
 <svelte:window {onkeydown} />
 
-<div class="window">
+<div class="window" class:entering onanimationend={(e) => e.target === e.currentTarget && (entering = false)}>
   <div class="drag" data-tauri-drag-region></div>
 
-  <div class="main">
+  <div class="left">
     <div class="bar">
       <label class="search">
         <Glyph name="search" size={16} />
@@ -220,53 +239,70 @@
           spellcheck="false"
         />
       </label>
+      {#if !railOnly}
+        <button
+          class="square"
+          class:on={widgets.visible}
+          aria-pressed={widgets.visible}
+          title={t(widgets.visible ? 'widgets.hide' : 'widgets.show')}
+          aria-label={t(widgets.visible ? 'widgets.hide' : 'widgets.show')}
+          data-nav
+          onclick={toggleWidgets}
+        >
+          <Glyph name="panel" size={16} />
+        </button>
+      {/if}
       <button
-        class="square toggle"
-        class:on={config.widgetsOpen}
-        aria-pressed={config.widgetsOpen}
-        title={t('header.widgets')}
-        aria-label={t('header.widgets')}
+        class="square"
+        class:on={popover === 'sections'}
+        title={t('header.more')}
+        aria-label={t('header.more')}
+        aria-haspopup="menu"
         data-nav
-        onclick={() => setWidgetsOpen(!config.widgetsOpen)}
+        onpointerdown={(e) => popover === 'sections' && e.stopPropagation()}
+        onclick={() => (popover = popover === 'sections' ? undefined : 'sections')}
       >
-        <Glyph name="panel" size={16} />
-      </button>
-      <button class="square" title={t('header.more')} aria-label={t('header.more')} data-nav onclick={(e) => moreMenu(e.currentTarget)}>
         <Glyph name="more" size={16} />
       </button>
     </div>
 
-    <div class="content" bind:this={content}>
-      {#if searching}
-        {#if results.length === 0}
-          <p class="empty center">{t('search.empty', { query: query.trim() })}</p>
-        {:else}
-          <div class="grid">
-            {#each results as result (result.type === 'set' ? `set:${result.setId}` : result.item.id)}
-              {#if result.type === 'set'}
-                <SetTile
-                  name={result.name}
-                  preview={result.preview}
-                  onopen={() => (openSetId = result.setId)}
-                  oncontext={(e, a) => setMenu(result.setId, e, a)}
-                />
-              {:else}
-                <Tile item={result.item} onopen={() => open(result.item)} oncontext={(e, a) => itemMenu(result.item, e, a)} />
-              {/if}
-            {/each}
-          </div>
-        {/if}
-      {:else}
-        {#each sections as id (id)}
-          {#if config[id].visible}
-            {#if id === 'pinned'}
+    <div class="views">
+      <div class="layer home" class:away={view === 'apps'} inert={view === 'apps'}>
+        <div class="content">
+          {#if searching}
+            {#if results.length === 0}
+              <p class="empty center">{t('search.empty', { query: query.trim() })}</p>
+            {:else}
+              <div class="grid">
+                {#each results as result (result.type === 'set' ? `set:${result.setId}` : result.item.id)}
+                  {#if result.type === 'set'}
+                    <SetTile
+                      name={result.name}
+                      preview={result.preview}
+                      onopen={() => (openSetId = result.setId)}
+                      oncontext={(e, a) => setMenu(result.setId, e, a)}
+                    />
+                  {:else}
+                    <Tile item={result.item} onopen={() => open(result.item)} oncontext={(e, a) => itemMenu(result.item, e, a)} />
+                  {/if}
+                {/each}
+              </div>
+            {/if}
+          {:else}
+            {#if config.runningSets.visible}
+              <div class="strip" role="status">
+                <span class="dot"></span>
+                <span>{t('running.strip.empty')}</span>
+              </div>
+            {/if}
+            {#if config.pinned.visible}
               <Section
                 title={t('section.pinned')}
                 collapsed={config.pinned.collapsed}
                 ontoggle={() => setSection('pinned', { collapsed: !config.pinned.collapsed })}
               >
                 {#snippet aside()}
-                  <button class="link" data-nav onclick={showAllApps}>{t('section.allApps.link')}</button>
+                  <button class="link" data-nav onclick={openAllApps}>{t('section.allApps.link')}</button>
                 {/snippet}
                 {#if data.pinned.length === 0}
                   <p class="empty">{t('pinned.empty')}</p>
@@ -287,7 +323,8 @@
                   </div>
                 {/if}
               </Section>
-            {:else if id === 'recent'}
+            {/if}
+            {#if config.recent.visible}
               <Section
                 title={t('section.recent')}
                 collapsed={config.recent.collapsed}
@@ -297,62 +334,59 @@
                 {#if data.recent.length === 0}
                   <p class="empty">{t('recent.empty')}</p>
                 {:else}
-                  <div class="grid">
+                  <ul class="rows tight">
                     {#each data.recent as item (item.id)}
-                      <Tile {item} onopen={() => open(item)} oncontext={(e, a) => itemMenu(item, e, a)} />
+                      <li>
+                        <button
+                          class="row"
+                          data-nav
+                          onclick={() => open(item)}
+                          oncontextmenu={(e) => {
+                            e.preventDefault();
+                            itemMenu(item, e, e.currentTarget);
+                          }}
+                        >
+                          <AppIcon kind={item.kind} icon={item.icon} size={18} />
+                          <span class="name">{item.name}</span>
+                          <span class="when">{relativeTime(item.at)}</span>
+                        </button>
+                      </li>
                     {/each}
-                  </div>
+                  </ul>
                 {/if}
               </Section>
-            {:else if id === 'runningSets'}
+            {/if}
+            {#if config.allApps.visible}
               <Section
-                title={t('section.runningSets')}
-                collapsed={config.runningSets.collapsed}
-                ontoggle={() => setSection('runningSets', { collapsed: !config.runningSets.collapsed })}
+                title={t('section.allApps')}
+                collapsed={config.allApps.collapsed}
+                hint={data.apps.length > 0 ? t('section.items', { count: data.apps.length }) : ''}
+                ontoggle={() => setSection('allApps', { collapsed: !config.allApps.collapsed })}
               >
-                <p class="empty">{t('running.empty')}</p>
+                {@render appList()}
               </Section>
-            {:else}
-              <div id="all-apps">
-                <Section
-                  title={t('section.allApps')}
-                  collapsed={config.allApps.collapsed}
-                  hint={data.apps.length > 0 ? t('section.items', { count: data.apps.length }) : ''}
-                  ontoggle={() => setSection('allApps', { collapsed: !config.allApps.collapsed })}
-                >
-                  {#if !data.catalogReady}
-                    <p class="empty">{t('allApps.loading')}</p>
-                  {:else if data.apps.length === 0}
-                    <p class="empty">{t('allApps.empty')}</p>
-                  {:else}
-                    <ul class="apps">
-                      {#each data.apps as app (app.id)}
-                        <li>
-                          <button
-                            class="row"
-                            data-nav
-                            onclick={() => open({ id: app.id, name: app.name, kind: 'app', icon: app.icon, missing: false })}
-                            oncontextmenu={(e) => {
-                              e.preventDefault();
-                              itemMenu({ id: app.id, name: app.name, kind: 'app', icon: app.icon, missing: false }, e, e.currentTarget);
-                            }}
-                          >
-                            <AppIcon kind="app" icon={app.icon} size={24} />
-                            <span>{app.name}</span>
-                            {#if app.pinned}<Glyph name="check" size={14} />{/if}
-                          </button>
-                        </li>
-                      {/each}
-                    </ul>
-                  {/if}
-                </Section>
-              </div>
             {/if}
           {/if}
-        {/each}
+        </div>
+      </div>
+
+      {#if appsMounted}
+        <div class="layer apps" class:away={view === 'home'} inert={view === 'home'}>
+          <div class="content">
+            <header class="apps-head">
+              <button class="back" data-nav title={t('allApps.back')} aria-label={t('allApps.back')} onclick={closeAllApps}>
+                <Glyph name="back" size={16} />
+              </button>
+              <h2>{t('section.allApps')}</h2>
+              {#if data.apps.length > 0}<span class="hint">· {t('section.items', { count: data.apps.length })}</span>{/if}
+            </header>
+            {@render appList()}
+          </div>
+        </div>
       {/if}
     </div>
 
+    <div class="rule"></div>
     <footer>
       <button class="text-btn" data-nav onclick={() => (popover = 'sections')}>
         <Glyph name="edit" size={14} />{t('footer.editSections')}
@@ -362,15 +396,23 @@
         <Glyph name="settings" size={16} />
       </button>
     </footer>
+
+    {#if popover === 'sections'}
+      <SectionMenu {config} onclose={() => (popover = undefined)} oncreate={create} />
+    {/if}
   </div>
 
-  <WidgetsPanel open={config.widgetsOpen} />
+  {#if widgets.visible}
+    <div class="vrule"></div>
+    <WidgetsPanel collapsed={widgets.collapsed} />
+  {/if}
 
   {#if openSet}
     <SetDialog
       set={openSet}
       apps={data.apps}
       renameOnOpen={renameNewSet}
+      inset={widgetsWidth}
       onclose={() => {
         openSetId = undefined;
         renameNewSet = false;
@@ -378,9 +420,7 @@
       onerror={(name) => showNotice(t('error.launch', { name }))}
     />
   {/if}
-  {#if popover === 'sections'}
-    <EditSections {config} onclose={() => (popover = undefined)} />
-  {:else if popover === 'settings'}
+  {#if popover === 'settings'}
     <SettingsPopover hotkey={data.hotkey} dockHotkey={data.dockHotkey} onclose={() => (popover = undefined)} />
   {/if}
 </div>
@@ -389,16 +429,61 @@
   <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onclose={() => (menu = undefined)} />
 {/if}
 
+{#snippet appList()}
+  {#if !data.catalogReady}
+    <p class="empty">{t('allApps.loading')}</p>
+  {:else if data.apps.length === 0}
+    <p class="empty">{t('allApps.empty')}</p>
+  {:else}
+    <ul class="rows">
+      {#each data.apps as app (app.id)}
+        <li>
+          <button
+            class="row"
+            data-nav
+            onclick={() => open({ id: app.id, name: app.name, kind: 'app', icon: app.icon, missing: false })}
+            oncontextmenu={(e) => {
+              e.preventDefault();
+              itemMenu({ id: app.id, name: app.name, kind: 'app', icon: app.icon, missing: false }, e, e.currentTarget);
+            }}
+          >
+            <AppIcon kind="app" icon={app.icon} size={20} />
+            <span class="name">{app.name}</span>
+            {#if app.pinned}<span class="pinned"><Glyph name="check" size={14} /></span>{/if}
+          </button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+{/snippet}
+
 <style>
   .window {
     position: relative;
-    box-sizing: border-box;
     height: 100%;
     display: flex;
     overflow: hidden;
     background: var(--zuno-color-surface);
-    border: 1px solid var(--zuno-color-stroke-strong);
     border-radius: var(--zuno-radius-window);
+  }
+  /* The 1px window stroke is drawn over the content so it takes no layout room (860 = 580 + 1 + 279). */
+  .window::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 40;
+    pointer-events: none;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px var(--zuno-color-stroke-strong);
+  }
+  .window.entering {
+    animation: window-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter);
+  }
+  @keyframes window-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
   }
   .drag {
     position: absolute;
@@ -408,15 +493,28 @@
     height: 10px;
     z-index: 1;
   }
-  .main {
+  .left {
+    position: relative;
+    box-sizing: border-box;
     flex: 1;
     min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 12px;
-    padding: 20px 24px 12px;
+    padding: 24px 24px 16px;
+  }
+  .vrule {
+    flex: none;
+    width: 1px;
+    background: var(--zuno-color-stroke);
+  }
+  .rule {
+    flex: none;
+    height: 1px;
+    background: var(--zuno-color-stroke);
   }
   .bar {
+    flex: none;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -431,21 +529,19 @@
     padding: 0 12px;
     color: var(--zuno-color-text-secondary);
     background: var(--zuno-color-card-solid);
-    border: 1px solid var(--zuno-color-stroke-strong);
     border-radius: var(--zuno-radius-control);
-  }
-  .search:focus-within {
-    border-bottom: 2px solid var(--zuno-color-accent);
+    box-shadow: inset 0 0 0 1px var(--zuno-color-stroke-strong);
   }
   .search input {
     flex: 1;
     min-width: 0;
     font: inherit;
-    font-size: 13px;
+    font-size: var(--zuno-font-size-control);
     color: var(--zuno-color-text-primary);
     background: none;
     border: 0;
     outline: none;
+    padding: 0;
   }
   .search input::placeholder {
     color: var(--zuno-color-text-tertiary);
@@ -454,40 +550,74 @@
     flex: none;
     width: 34px;
     height: 34px;
+    box-sizing: border-box;
     display: grid;
     place-items: center;
     color: var(--zuno-color-text-primary);
     background: none;
-    border: 1px solid transparent;
+    border: 0;
     border-radius: var(--zuno-radius-control);
+    transition:
+      background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
+      transform var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
   }
   .square.small {
     width: 30px;
     height: 30px;
   }
-  .square:hover {
+  .square:hover,
+  .square.on {
     background: var(--zuno-color-card);
   }
-  .square.toggle.on {
+  .square:active {
+    transform: scale(0.95);
+  }
+  .square.on:not(.small) {
     color: var(--zuno-color-accent);
-    background: var(--zuno-color-card);
-    border-color: var(--zuno-color-stroke);
+    box-shadow: inset 0 0 0 1px var(--zuno-color-stroke);
   }
   .square:focus-visible,
   .text-btn:focus-visible,
   .link:focus-visible,
-  .row:focus-visible {
+  .row:focus-visible,
+  .back:focus-visible {
     outline: 2px solid var(--zuno-color-accent);
     outline-offset: 1px;
   }
-  .content {
+  /* Home and All apps are stacked layers; only transform and opacity animate when switching. */
+  .views {
+    position: relative;
     flex: 1;
     min-height: 0;
+    overflow: hidden;
+  }
+  .layer {
+    position: absolute;
+    inset: 0;
     overflow-y: auto;
+    transition:
+      transform var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter),
+      opacity var(--zuno-motion-duration-normal) var(--zuno-motion-easing-standard),
+      visibility 0s;
+  }
+  .layer.away {
+    visibility: hidden;
+    opacity: 0;
+    transition:
+      transform var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter),
+      opacity var(--zuno-motion-duration-normal) var(--zuno-motion-easing-standard),
+      visibility 0s linear var(--zuno-motion-duration-normal);
+  }
+  .home.away {
+    transform: translateX(-24px);
+  }
+  .apps.away {
+    transform: translateX(24px);
+  }
+  .content {
     display: flex;
     flex-direction: column;
-    gap: 14px;
-    padding-right: 4px;
+    gap: 12px;
   }
   .grid {
     display: grid;
@@ -495,7 +625,7 @@
     gap: 4px;
   }
   .empty {
-    margin: 4px;
+    margin: 0 4px;
     font-size: var(--zuno-font-size-caption);
     color: var(--zuno-color-text-tertiary);
   }
@@ -504,58 +634,121 @@
     text-align: center;
   }
   .link {
+    padding: 0;
     font: inherit;
     font-size: var(--zuno-font-size-caption);
     color: var(--zuno-color-text-secondary);
     background: none;
     border: 0;
     border-radius: var(--zuno-radius-control);
+    transition: color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
   }
   .link:hover {
     color: var(--zuno-color-text-primary);
   }
-  .apps {
+  .strip {
+    height: 36px;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 10px;
+    font-size: var(--zuno-font-size-caption);
+    color: var(--zuno-color-text-secondary);
+    background: var(--zuno-color-card);
+    border-radius: var(--zuno-radius-control);
+    box-shadow: inset 0 0 0 1px var(--zuno-color-stroke);
+  }
+  .dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 4px;
+    background: var(--zuno-color-text-tertiary);
+  }
+  .rows {
     margin: 0;
     padding: 0;
     list-style: none;
     display: flex;
     flex-direction: column;
   }
-  .apps li {
+  .rows.tight {
+    gap: 2px;
+  }
+  .rows li {
     content-visibility: auto;
     contain-intrinsic-size: auto 36px;
   }
   .row {
     width: 100%;
+    height: 36px;
+    box-sizing: border-box;
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 5px 8px;
+    gap: 10px;
+    padding: 0 10px;
     font: inherit;
+    font-size: var(--zuno-font-size-control);
     color: var(--zuno-color-text-primary);
     text-align: left;
     background: none;
     border: 0;
     border-radius: var(--zuno-radius-control);
+    transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
   }
-  .row span {
+  .row .name {
     flex: 1;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .row .when {
+    font-size: var(--zuno-font-size-small);
+    color: var(--zuno-color-text-tertiary);
+  }
+  .row .pinned {
+    display: grid;
+    color: var(--zuno-color-text-tertiary);
+  }
   .row:hover {
     background: var(--zuno-color-card);
   }
-  .row :global(svg) {
-    color: var(--zuno-color-text-tertiary);
-  }
-  footer {
+  .apps-head {
+    height: 32px;
     display: flex;
     align-items: center;
     gap: 8px;
-    padding-top: 8px;
-    border-top: 1px solid var(--zuno-color-stroke);
+  }
+  .apps-head h2 {
+    margin: 0;
+    font-size: var(--zuno-font-size-body);
+    font-weight: var(--zuno-font-weight-semibold);
+  }
+  .apps-head .hint {
+    font-size: var(--zuno-font-size-caption);
+    color: var(--zuno-color-text-tertiary);
+  }
+  .back {
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    color: var(--zuno-color-text-primary);
+    background: none;
+    border: 0;
+    border-radius: var(--zuno-radius-control);
+    transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+  }
+  .back:hover {
+    background: var(--zuno-color-card);
+  }
+  footer {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
   .text-btn {
     height: 30px;
@@ -569,6 +762,7 @@
     background: none;
     border: 0;
     border-radius: var(--zuno-radius-control);
+    transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
   }
   .text-btn:hover {
     background: var(--zuno-color-card);

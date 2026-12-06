@@ -72,6 +72,16 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - M2 main window: undecorated 860×440 Mica flyout (drag from the top edge, Esc hides it, Alt+F4 only hides),
   not in the taskbar. Esc closes the innermost layer first (menu, picker, set, search) and hides Zuno when
   nothing is left. Typing anywhere focuses the search; arrows move focus spatially across tiles and rows.
+- Default layout is exactly the V1 frame: search, Pinned (with an "All apps ›" link), Recent (collapsed), an
+  "Edit sections" footer and the widgets panel. Running sets and the All apps list are optional sections that
+  only appear when enabled from the "Show sections" menu (the ⋯ button or the footer); "All apps ›" opens the
+  A–Z list as its own view with a back button, like the Windows 11 Start menu.
+- The window width follows the widgets state: panel 860, icon rail 660, hidden 580 (height stays 440; the
+  design's shorter V3/V4 frames omit the footer, which Zuno keeps because it hosts Settings). Recent shows as
+  rows with a relative time; the "· N items" hint only appears while a section is collapsed.
+- Motion uses the `--zuno-motion-*` tokens and only runs during interaction: 100 ms hover/press, 200 ms
+  section collapse (height + opacity), set overlay scale 0.96 to 1 + fade (200 ms in, 150 ms out), All apps
+  slide and window show fade. The Windows "Animation effects" setting (reduced motion) turns all of it off.
 - Sets are always pinned as a folder tile (creating one pins it; deleting it removes the tile). Pinned apps,
   folders and scripts and sets share one ordered grid. Reordering by drag is deferred.
 - "Edit layout" is shown disabled until the layout editor exists (M4). "Launch set" starts every item
@@ -121,9 +131,10 @@ ecent.json` (state, never exported); sets and pinned items live in
   the config.
 
 ## Distribution & config
-- Config schema v2 (M2): `pinned` entries are tagged `item` or `set`, and `hub` stores section
-  visibility/collapsed state and the widgets panel. v1 files migrate on load (each pinned item gets
-  `type: "item"`); files from a newer Zuno are never overwritten.
+- Config schema v3: `pinned` entries are tagged `item` or `set`, and `hub` stores section
+  visibility/collapsed state, including `widgets` (collapsed = icon rail). v1 files migrate on load (each
+  pinned item gets `type: "item"`); v2 files get the v3 defaults (Running sets and All apps hidden, widgets
+  folded into a section); files from a newer Zuno are never overwritten.
 - Personal use first, intended to be open source; avoid design choices that block public release.
 - No cloud sync. Provide **config export/import** that tolerates different paths across PCs.
 

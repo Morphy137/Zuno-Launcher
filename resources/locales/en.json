@@ -81,5 +81,17 @@
   "dock.media.pause": "Pause",
   "dock.media.next": "Next",
   "dock.item.running": "{name} · running",
-  "settings.dockHotkey": "Dock hotkey"
+  "settings.dockHotkey": "Dock hotkey",
+  "sections.allAppsAz": "All apps (A–Z)",
+  "sections.reorder": "Reorder sections…",
+  "sections.reorder.soon": "Reordering arrives in a later version",
+  "running.strip.empty": "No running sets",
+  "allApps.back": "Back",
+  "widgets.hide": "Hide widgets",
+  "widgets.show": "Show widgets",
+  "time.now": "Just now",
+  "time.minutes": "{count} min ago",
+  "time.hours": "{count} h ago",
+  "time.yesterday": "Yesterday",
+  "time.days": "{count} d ago"
 }

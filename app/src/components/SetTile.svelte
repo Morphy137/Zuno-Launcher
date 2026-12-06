@@ -39,7 +39,7 @@
 >
   <span class="folder" aria-hidden="true">
     {#each preview as item (item.id)}
-      <AppIcon kind={item.kind} icon={item.icon} size={14} />
+      <AppIcon kind={item.kind} icon={item.icon} size={13} />
     {/each}
   </span>
   <span class="label">{name}</span>
@@ -52,42 +52,54 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
-    padding: 4px;
+    padding: 0 4px;
     box-sizing: border-box;
     font: inherit;
     font-size: var(--zuno-font-size-caption);
     color: var(--zuno-color-text-primary);
     background: transparent;
-    border: 1px solid transparent;
+    border: 0;
     border-radius: var(--zuno-radius-control);
     cursor: default;
+    transition:
+      background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
+      transform var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
   }
   .tile:hover {
     background: var(--zuno-color-card);
-    border-color: var(--zuno-color-stroke);
+  }
+  .tile:active {
+    transform: scale(0.97);
   }
   .tile:focus-visible {
-    outline: 2px solid var(--zuno-color-accent);
-    outline-offset: -2px;
+    outline: 0;
+    background: var(--zuno-color-card-solid);
+    box-shadow: inset 0 0 0 1px var(--zuno-color-text-primary);
   }
-  /* 2×2 mini icons, as in the Windows 11 Start folder tile. */
+  /* 2x2 mini icons, as in the Windows 11 Start folder tile; the stroke is inset so it takes no room. */
   .folder {
     box-sizing: border-box;
     width: 42px;
     height: 42px;
     padding: 6px;
-    display: grid;
-    grid-template-columns: repeat(2, 14px);
-    grid-auto-rows: 14px;
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
     gap: 3px;
-    background: var(--zuno-color-card-solid);
-    border: 1px solid var(--zuno-color-stroke);
+    background: var(--zuno-color-card);
     border-radius: 6px;
+    box-shadow: inset 0 0 0 1px var(--zuno-color-stroke);
+    transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+  }
+  .tile:hover .folder,
+  .tile:focus-visible .folder {
+    background: var(--zuno-color-card-solid);
   }
   .label {
     max-width: 100%;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+    line-height: 16px;
   }
 </style>

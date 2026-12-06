@@ -12,6 +12,7 @@
     type ItemView,
     type SetView,
   } from '../lib/bridge';
+  import { pop, veil } from '../lib/motion';
   import { arrowDirections, moveFocus } from '../lib/nav';
   import { t } from '../lib/i18n.svelte';
   import AppIcon from './AppIcon.svelte';
@@ -25,12 +26,15 @@
     onclose,
     onerror,
     renameOnOpen = false,
+    inset = 0,
   }: {
     set: SetView;
     apps: AppView[];
     onclose: () => void;
     onerror: (name: string) => void;
     renameOnOpen?: boolean;
+    /** Width on the right of the window the popup stays clear of (the widgets area). */
+    inset?: number;
   } = $props();
 
   let root: HTMLDivElement;
@@ -132,9 +136,18 @@
 
 <svelte:window onkeydowncapture={onwindowkeydown} />
 
-<div class="scrim" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && onclose()}>
+<div
+  class="scrim"
+  role="presentation"
+  style:padding-right="{inset}px"
+  in:veil|global={{ size: 'normal', ease: 'enter' }}
+  out:veil|global={{ size: 'fast', ease: 'exit' }}
+  onpointerdown={(e) => e.target === e.currentTarget && onclose()}
+>
   <div
     class="popup"
+    in:pop|global={{ size: 'normal', ease: 'enter' }}
+    out:pop|global={{ size: 'fast', ease: 'exit' }}
     role="dialog"
     aria-modal="true"
     aria-label={set.name}
@@ -202,10 +215,10 @@
     {:else}
       <div class="grid">
         {#each set.items as item (item.id)}
-          <Tile {item} width={100} height={80} onopen={() => launch(item)} oncontext={(e, a) => itemMenu(item, e, a)} />
+          <Tile {item} width={100} height={80} iconSize={30} onopen={() => launch(item)} oncontext={(e, a) => itemMenu(item, e, a)} />
         {/each}
         <button class="add" data-nav aria-label={t('set.add')} onclick={() => ((pickQuery = ''), (picking = true))}>
-          <Glyph name="add" size={20} />
+          <span class="plus"><Glyph name="add" size={14} /></span>
           <span>{t('set.add')}</span>
         </button>
       </div>
@@ -240,8 +253,11 @@
     position: absolute;
     inset: 0;
     z-index: 20;
-    display: grid;
-    place-items: center;
+    box-sizing: border-box;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding-top: 32px;
     background: var(--zuno-color-scrim);
     border-radius: var(--zuno-radius-window);
   }
@@ -255,9 +271,10 @@
     gap: 14px;
     padding: 24px;
     background: var(--zuno-color-popup);
-    border: 1px solid var(--zuno-color-stroke-strong);
     border-radius: var(--zuno-radius-window);
-    box-shadow: 0 16px 48px var(--zuno-color-shadow-popup);
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-stroke-strong),
+      0 16px 48px var(--zuno-color-shadow-popup);
   }
   .title {
     display: flex;
@@ -324,7 +341,6 @@
     gap: 4px;
     overflow-y: auto;
     max-height: 176px;
-    padding: 2px;
   }
   .add {
     display: flex;
@@ -336,15 +352,25 @@
     font-size: var(--zuno-font-size-caption);
     color: var(--zuno-color-text-secondary);
     background: none;
-    border: 1px dashed var(--zuno-color-stroke-strong);
+    border: 0;
     border-radius: var(--zuno-radius-control);
+    transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+  }
+  .plus {
+    width: 30px;
+    height: 30px;
+    display: grid;
+    place-items: center;
+    border-radius: var(--zuno-radius-control);
+    box-shadow: inset 0 0 0 1px var(--zuno-color-stroke-strong);
   }
   .add:hover {
     background: var(--zuno-color-card);
   }
   .add:focus-visible {
-    outline: 2px solid var(--zuno-color-accent);
-    outline-offset: -2px;
+    outline: 0;
+    background: var(--zuno-color-card-solid);
+    box-shadow: inset 0 0 0 1px var(--zuno-color-text-primary);
   }
   .actions,
   .picker-actions {
@@ -361,11 +387,21 @@
     gap: 6px;
     padding: 0 14px;
     font: inherit;
-    font-size: 13px;
+    font-size: var(--zuno-font-size-control);
     color: var(--zuno-color-text-primary);
     background: var(--zuno-color-card-solid);
-    border: 1px solid var(--zuno-color-stroke-strong);
+    border: 0;
     border-radius: var(--zuno-radius-control);
+    box-shadow: inset 0 0 0 1px var(--zuno-color-stroke-strong);
+    transition:
+      background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
+      transform var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+  }
+  .btn:hover:not(:disabled) {
+    background: var(--zuno-color-popup);
+  }
+  .btn:active:not(:disabled) {
+    transform: scale(0.97);
   }
   .btn.square {
     width: 32px;
@@ -375,7 +411,11 @@
     font-weight: var(--zuno-font-weight-semibold);
     color: var(--zuno-color-text-on-accent);
     background: var(--zuno-color-accent);
-    border-color: var(--zuno-color-accent);
+    box-shadow: none;
+  }
+  .btn.primary:hover:not(:disabled) {
+    background: var(--zuno-color-accent);
+    filter: brightness(1.1);
   }
   .btn:disabled {
     opacity: 0.45;

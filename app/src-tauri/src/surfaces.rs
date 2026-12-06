@@ -2,23 +2,22 @@
 //! under the dock; the dock itself lives in [`crate::dock`].
 
 use tauri::{
-    AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, LogicalSize, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     window::{Effect, EffectsBuilder},
 };
 use zuno_core::theme::Material;
 
-use crate::{catalog, dock, hub, webview};
+use crate::{catalog, dock, hub, state::AppState, webview};
 
 pub const MAIN: &str = "main";
 
-/// v6 "App window" frame: 860x440 (Pinned column 580 + widgets panel 279).
-const MAIN_WIDTH: f64 = 860.0;
+/// v6 "App window" height; the width follows the widgets state (`HubConfig::window_width`).
 const MAIN_HEIGHT: f64 = 440.0;
 
-pub fn create_main<R: Runtime>(app: &AppHandle<R>, title: &str, material: Material) -> tauri::Result<()> {
+pub fn create_main<R: Runtime>(app: &AppHandle<R>, title: &str, material: Material, width: f64) -> tauri::Result<()> {
     let mut builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title(title)
-        .inner_size(MAIN_WIDTH, MAIN_HEIGHT)
+        .inner_size(width, MAIN_HEIGHT)
         .decorations(false)
         .resizable(false)
         .maximizable(false)
@@ -35,6 +34,19 @@ pub fn create_main<R: Runtime>(app: &AppHandle<R>, title: &str, material: Materi
 /// True when `hwnd` is the main window.
 pub fn is_main<R: Runtime>(app: &AppHandle<R>, hwnd: isize) -> bool {
     app.get_webview_window(MAIN).and_then(|w| w.hwnd().ok()).is_some_and(|h| h.0 as isize == hwnd)
+}
+
+/// Resizes the main window to the width its widgets state calls for.
+pub fn fit_main(app: &AppHandle) {
+    let Some(main) = app.get_webview_window(MAIN) else { return };
+    let width = app.state::<AppState>().lock().config.hub.window_width();
+    let current = main.inner_size().ok().zip(main.scale_factor().ok());
+    if current.is_some_and(|(size, scale)| (f64::from(size.width) / scale - width).abs() < 0.5) {
+        return;
+    }
+    let _ = main.set_size(LogicalSize::new(width, MAIN_HEIGHT));
+    // Stays anchored under the dock while it grows or shrinks.
+    dock::anchor_main(&main);
 }
 
 pub fn show_all<R: Runtime>(app: &AppHandle<R>) {

@@ -10,6 +10,7 @@ interface Candidate {
 
 function candidates(root: HTMLElement): Candidate[] {
   return [...root.querySelectorAll<HTMLElement>('[data-nav]')]
+    .filter((el) => !el.closest('[inert]'))
     .map((el) => ({ el, rect: el.getBoundingClientRect() }))
     .filter(({ rect }) => rect.width > 0 && rect.height > 0)
     .map(({ el, rect }) => ({ el, cx: rect.left + rect.width / 2, cy: rect.top + rect.height / 2, h: rect.height }));

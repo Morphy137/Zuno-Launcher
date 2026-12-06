@@ -52,7 +52,6 @@ fn main() {
             hub::remove_from_set,
             hub::add_path,
             hub::set_section,
-            hub::set_widgets_open,
             hub::set_hotkey,
             hub::hide_main,
             hub::refresh_catalog,
@@ -82,7 +81,8 @@ fn main() {
             app.manage(AppState::load());
             let handle = app.handle();
             let state = handle.state::<AppState>();
-            surfaces::create_main(handle, &state.text("main.title"), state.theme.material.window)?;
+            let width = state.lock().config.hub.window_width();
+            surfaces::create_main(handle, &state.text("main.title"), state.theme.material.window, width)?;
             dock::create(handle, &state.text("dock.label"))?;
             app.manage(tray::create(handle, &state)?);
             hotkey::register_saved(handle);

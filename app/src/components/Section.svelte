@@ -29,23 +29,19 @@
       aria-label={t(collapsed ? 'section.expand' : 'section.collapse', { name: title })}
       onclick={ontoggle}
     >
-      <Glyph name={collapsed ? 'chevronRight' : 'chevronDown'} size={12} />
+      <span class="chevron" class:collapsed><Glyph name="chevronDown" size={12} /></span>
       <span class="title">{title}</span>
-      {#if hint}<span class="hint">· {hint}</span>{/if}
+      {#if hint && collapsed}<span class="hint">· {hint}</span>{/if}
     </button>
     {#if aside}{@render aside()}{/if}
   </header>
-  {#if !collapsed}
-    <div class="body">{@render children()}</div>
-  {/if}
+  <!-- Height animates through the grid track; the body stays mounted so it can fade out. -->
+  <div class="collapse" class:collapsed inert={collapsed}>
+    <div class="clip"><div class="body">{@render children()}</div></div>
+  </div>
 </section>
 
 <style>
-  section {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
   header {
     display: flex;
     align-items: center;
@@ -56,10 +52,11 @@
   .toggle {
     flex: 1;
     min-width: 0;
+    height: 19px;
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 2px 0;
+    padding: 0;
     font: inherit;
     color: inherit;
     text-align: left;
@@ -72,6 +69,13 @@
     outline: 2px solid var(--zuno-color-accent);
     outline-offset: 2px;
   }
+  .chevron {
+    display: grid;
+    transition: transform var(--zuno-motion-duration-normal) var(--zuno-motion-easing-standard);
+  }
+  .chevron.collapsed {
+    transform: rotate(-90deg);
+  }
   .title {
     font-size: var(--zuno-font-size-body);
     font-weight: var(--zuno-font-weight-semibold);
@@ -80,8 +84,26 @@
   .hint {
     color: var(--zuno-color-text-tertiary);
   }
+  .collapse {
+    display: grid;
+    grid-template-rows: 1fr;
+    opacity: 1;
+    transition:
+      grid-template-rows var(--zuno-motion-duration-normal) var(--zuno-motion-easing-standard),
+      opacity var(--zuno-motion-duration-normal) var(--zuno-motion-easing-standard);
+  }
+  .collapse.collapsed {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+  .clip {
+    min-height: 0;
+    overflow: hidden;
+  }
+  /* The 12px header gap lives inside the clip so a collapsed section leaves no gap behind. */
   .body {
     display: flex;
     flex-direction: column;
+    padding-top: 12px;
   }
 </style>

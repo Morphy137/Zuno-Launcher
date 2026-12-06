@@ -81,5 +81,17 @@
   "dock.media.pause": "Pausar",
   "dock.media.next": "Siguiente",
   "dock.item.running": "{name} · abierta",
-  "settings.dockHotkey": "Atajo del dock"
+  "settings.dockHotkey": "Atajo del dock",
+  "sections.allAppsAz": "Todas las apps (A–Z)",
+  "sections.reorder": "Reordenar secciones…",
+  "sections.reorder.soon": "Reordenar llegará en una versión posterior",
+  "running.strip.empty": "Sin conjuntos en ejecución",
+  "allApps.back": "Atrás",
+  "widgets.hide": "Ocultar widgets",
+  "widgets.show": "Mostrar widgets",
+  "time.now": "Ahora",
+  "time.minutes": "hace {count} min",
+  "time.hours": "hace {count} h",
+  "time.yesterday": "Ayer",
+  "time.days": "hace {count} d"
 }
