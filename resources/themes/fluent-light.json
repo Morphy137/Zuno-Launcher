@@ -32,7 +32,16 @@
     "success": "#0F7B0F",
     "danger": "#C42B1C",
     "iconFolder": "#E8B33B",
-    "iconScript": "#2D6DB5"
+    "iconScript": "#2D6DB5",
+    "surfaceNotch": "#F3F3F3CC",
+    "shadowPeek": "#00000024",
+    "shadowNotch": "#0000001A",
+    "shadowTooltip": "#0000001F",
+    "markStart": "#3AA0FF",
+    "markEnd": "#0058B0",
+    "sectionDot": "#0000003D",
+    "subtleHover": "#0000000A",
+    "subtlePressed": "#00000006"
   },
   "motion": {
     "durationFaster": "100ms",

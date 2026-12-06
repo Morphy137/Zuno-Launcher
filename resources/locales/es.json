@@ -68,5 +68,17 @@
   "dialog.pick.folder": "Elige una carpeta",
   "dialog.pick.script": "Elige un script de PowerShell",
   "item.missing": "No se encuentra en este equipo",
-  "error.launch": "No se pudo abrir {name}"
+  "error.launch": "No se pudo abrir {name}",
+  "dock.peek.running": "· {count} abiertas",
+  "dock.section.position": "{index} de {count} · desplaza para cambiar",
+  "dock.section.switch": "Cambiar a {name}",
+  "dock.mark": "Abrir Zuno",
+  "dock.action.openZuno": "Abrir Zuno",
+  "dock.action.launchSet": "Abrir {name}",
+  "dock.empty": "No hay apps en esta sección",
+  "dock.media.previous": "Anterior",
+  "dock.media.play": "Reproducir",
+  "dock.media.pause": "Pausar",
+  "dock.media.next": "Siguiente",
+  "dock.item.running": "{name} · abierta"
 }

@@ -68,5 +68,17 @@
   "dialog.pick.folder": "Choose a folder",
   "dialog.pick.script": "Choose a PowerShell script",
   "item.missing": "Not found on this PC",
-  "error.launch": "Could not open {name}"
+  "error.launch": "Could not open {name}",
+  "dock.peek.running": "· {count} running",
+  "dock.section.position": "{index} of {count} · scroll to switch",
+  "dock.section.switch": "Switch to {name}",
+  "dock.mark": "Open Zuno",
+  "dock.action.openZuno": "Open Zuno",
+  "dock.action.launchSet": "Launch {name}",
+  "dock.empty": "No apps in this section",
+  "dock.media.previous": "Previous",
+  "dock.media.play": "Play",
+  "dock.media.pause": "Pause",
+  "dock.media.next": "Next",
+  "dock.item.running": "{name} · running"
 }
