@@ -107,7 +107,7 @@
   "layout.monitorMissing": "Monitor principal (el guardado no está conectado)",
   "layout.size": "{width} × {height}",
   "layout.maximized": "Maximizada",
-  "layout.hint": "Abre y coloca las ventanas del conjunto y guarda. Los elementos sin ventana se abren donde quiera la app.",
+  "layout.hint": "Coloca las ventanas del conjunto y guarda.",
   "layout.savedCount": "Guardadas {saved} de {total} ventanas",
   "launch.waiting": "En espera",
   "launch.launching": "Abriendo…",

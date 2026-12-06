@@ -143,6 +143,8 @@ export type LaunchFailure = 'launchFailed' | 'noWindow' | 'denied' | 'closed' | 
 
 export interface SetProgress {
   setId: string;
+  /** False for a re-arrange, which the set overlay does not show. */
+  launch: boolean;
   itemId: string;
   stage: LaunchStage;
   outcome: LaunchOutcome | null;

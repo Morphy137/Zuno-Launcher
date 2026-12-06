@@ -100,6 +100,8 @@
   );
 
   onMount(() => {
+    // Results of a launch that finished while the set was closed are stale.
+    if (isFinished(launchProgress(set.id))) clearLaunch(set.id);
     if (renameOnOpen) startRename();
     else root.querySelector<HTMLElement>('[data-nav]')?.focus();
     // Results of a finished launch show until the set is closed.

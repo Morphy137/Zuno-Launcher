@@ -43,6 +43,7 @@ export async function initHub(): Promise<void> {
   current = await hubState();
   await onHub((next) => (current = next));
   await onSetProgress((p) => {
+    if (!p.launch) return;
     // A new launch of the set starts over.
     const previous = p.stage === 'waiting' && isFinished(launches[p.setId]) ? {} : (launches[p.setId] ?? {});
     launches = { ...launches, [p.setId]: { ...previous, [p.itemId]: p } };

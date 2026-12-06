@@ -107,7 +107,7 @@
   "layout.monitorMissing": "Primary monitor (saved one not connected)",
   "layout.size": "{width} × {height}",
   "layout.maximized": "Maximized",
-  "layout.hint": "Open and arrange the set's windows, then save. Items without a window open where the app wants.",
+  "layout.hint": "Arrange the set's windows, then save.",
   "layout.savedCount": "Saved {saved} of {total} windows",
   "launch.waiting": "Waiting",
   "launch.launching": "Opening…",

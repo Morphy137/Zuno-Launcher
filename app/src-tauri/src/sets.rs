@@ -47,6 +47,8 @@ pub struct RunningSetView {
 #[serde(rename_all = "camelCase")]
 struct ProgressPayload {
     set_id: String,
+    /// False for a re-arrange.
+    launch: bool,
     item_id: String,
     stage: Stage,
     outcome: Option<Outcome>,
@@ -123,6 +125,7 @@ pub fn start(app: &AppHandle, set_id: &str, launch: bool) -> Result<(), String> 
             let report = progress.report.as_ref();
             let payload = ProgressPayload {
                 set_id: set_id.clone(),
+                launch,
                 item_id: progress.key,
                 stage: progress.stage,
                 outcome: report.map(|r| r.outcome),
