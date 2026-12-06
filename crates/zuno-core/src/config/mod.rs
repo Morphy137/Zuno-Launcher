@@ -66,6 +66,9 @@ fn migrate(mut value: serde_json::Value) -> Result<serde_json::Value, ConfigErro
     if found < 3 {
         migrate_v2_to_v3(&mut value);
     }
+    if found < 4 {
+        migrate_v3_to_v4(&mut value);
+    }
     // Future steps go here as `if found < N { ... }`, each rewriting `value` from N-1 to N.
     if let Some(obj) = value.as_object_mut() {
         obj.insert("version".into(), CURRENT_VERSION.into());
@@ -92,6 +95,14 @@ fn migrate_v2_to_v3(value: &mut serde_json::Value) {
     hub.insert("runningSets".into(), serde_json::json!({ "visible": false, "collapsed": false }));
     hub.insert("allApps".into(), serde_json::json!({ "visible": false, "collapsed": false }));
     hub.insert("widgets".into(), serde_json::json!({ "visible": true, "collapsed": !widgets_open }));
+}
+
+/// v4 stores a window layout per set; earlier sets start without saved positions.
+fn migrate_v3_to_v4(value: &mut serde_json::Value) {
+    let Some(sets) = value.get_mut("sets").and_then(|s| s.as_array_mut()) else { return };
+    for set in sets.iter_mut().filter_map(|s| s.as_object_mut()) {
+        set.entry("layout").or_insert_with(|| serde_json::json!({}));
+    }
 }
 
 impl Config {
@@ -135,6 +146,19 @@ mod tests {
             sets: vec![Set {
                 id: "work".into(),
                 name: "Work".into(),
+                layout: [(
+                    "docs".to_string(),
+                    WindowLayout {
+                        monitor: r"\\?\DISPLAY#GSM5B09#5&1a2b&0&UID4352#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}".into(),
+                        dpi: 144,
+                        x: 12,
+                        y: 0,
+                        width: 1280,
+                        height: 1400,
+                        maximized: true,
+                    },
+                )]
+                .into(),
                 items: vec![
                     Item {
                         id: "docs".into(),
@@ -238,6 +262,33 @@ mod tests {
         assert!(cfg.hub.pinned.collapsed);
         assert!(!cfg.hub.recent.visible);
         assert_eq!(parse(&serde_json::to_string(&cfg).unwrap()).unwrap(), cfg);
+    }
+
+    #[test]
+    fn migrates_v3_sets_to_empty_layouts() {
+        let v3 = r#"{
+            "version": 3,
+            "sets": [ { "id": "s", "name": "S", "items": [
+                { "id": "a", "name": "A", "target": { "kind": "folder", "path": "C:\\a" } }
+            ] } ]
+        }"#;
+        let cfg = parse(v3).unwrap();
+        assert_eq!(cfg.version, CURRENT_VERSION);
+        assert_eq!(cfg.sets[0].items.len(), 1);
+        assert!(cfg.sets[0].layout.is_empty());
+        assert_eq!(parse(&serde_json::to_string(&cfg).unwrap()).unwrap(), cfg);
+    }
+
+    #[test]
+    fn layouts_serialize_compactly() {
+        let json = serde_json::to_value(sample()).unwrap();
+        let docs = &json["sets"][0]["layout"]["docs"];
+        assert_eq!(docs["dpi"], 144);
+        assert_eq!(docs["maximized"], true);
+        let mut normal = sample();
+        normal.sets[0].layout.get_mut("docs").unwrap().maximized = false;
+        let json = serde_json::to_value(normal).unwrap();
+        assert!(json["sets"][0]["layout"]["docs"].get("maximized").is_none());
     }
 
     #[test]

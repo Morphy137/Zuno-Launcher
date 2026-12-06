@@ -6,7 +6,6 @@
 //! so the state lives in a thread-local with plain `Cell`s. Nothing polls: the notch window's
 //! mouse move reveals, the page reports pointer enter/leave, WinEvents report window changes.
 
-mod running;
 mod view;
 
 use std::{
@@ -21,22 +20,21 @@ use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller;
 use zuno_core::{
     catalog::lookup::Lookup,
     dock::{
-        identity::AppIdentity,
         layered::LayeredWindow,
         media::{self, MediaCommand, MediaInfo},
         notch::{Notch, NotchEvent},
-        windows,
-        winevents::{self, WinEvent},
+        winevents::{self, Watcher, WinEvent},
     },
     geometry::{
         self, Bitmap, CORNER, DEFAULT_DOCK_WIDTH, DOCK_HEIGHT, DOCK_WINDOW_HEIGHT, NotchSpec, PEEK_HEIGHT, Rect,
         SHOULDER, Shadow, phys,
     },
     platform::{self, Monitor},
+    window::{desktop, identity::AppIdentity},
 };
 
+use crate::running::Tracker;
 use crate::{state::AppState, surfaces, webview};
-use running::Tracker;
 pub use view::DockView;
 
 pub const LABEL: &str = "dock";
@@ -61,12 +59,15 @@ const SHADOW_FADE_STEPS: u8 = 7;
 const EXIT_FALLBACK_MS: u32 = 400;
 /// Coalesces bursts of window events into one rescan.
 const RESCAN_DELAY_MS: u32 = 60;
+/// Coalesces window events into one Running sets check while the hub shows.
+const HUB_RUNNING_DELAY_MS: u32 = 250;
 
 const TIMER_LEAVE: usize = 1;
 const TIMER_IDLE_FADE: usize = 2;
 const TIMER_SHADOW_FADE: usize = 3;
 const TIMER_EXIT: usize = 4;
 const TIMER_RESCAN: usize = 5;
+const TIMER_HUB_RUNNING: usize = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -141,6 +142,8 @@ struct Dock {
     /// Cursor position when the notch reappeared: Windows sends a synthetic mouse move to a
     /// window that appears under a still cursor, which must not reveal the dock again.
     parked_cursor: Cell<Option<(i32, i32)>>,
+    /// The hub is visible: window events refresh its Running sets.
+    hub_watch: Cell<bool>,
 }
 
 thread_local! {
@@ -193,6 +196,7 @@ pub fn create(app: &AppHandle, title: &str) -> tauri::Result<()> {
         .build()?;
     let hwnd = window.hwnd()?.0 as isize;
     platform::make_shell_tool_window(hwnd);
+    platform::hide_accent_border(hwnd);
     let notch = Notch::create(on_notch_event).map_err(|e| tauri::Error::Anyhow(e.into()))?;
     let shadow = LayeredWindow::create(windows_core::w!("ZunoDockShadow"), true, None)
         .map_err(|e| tauri::Error::Anyhow(e.into()))?;
@@ -220,6 +224,7 @@ pub fn create(app: &AppHandle, title: &str) -> tauri::Result<()> {
         media: RefCell::new(None),
         last_view: RefCell::new(None),
         parked_cursor: Cell::new(None),
+        hub_watch: Cell::new(false),
     };
     DOCK.with(|d| d.set(dock).ok());
     with(|d| {
@@ -426,7 +431,7 @@ fn reveal(mode: Mode, sticky: bool) {
             webview::resume(&c);
         }
         with(|d| {
-            winevents::watch_windows(true);
+            winevents::watch_windows(Watcher::Dock, true);
             d.tracker.borrow_mut().rescan();
             d.last_view.borrow_mut().take();
         });
@@ -487,7 +492,7 @@ fn finish_collapse() {
         d.leaving.set(false);
         d.notch.kill_timer(TIMER_EXIT);
         platform::hide(d.hwnd);
-        winevents::watch_windows(false);
+        winevents::watch_windows(Watcher::Dock, false);
         true
     })
     .unwrap_or(false);
@@ -529,6 +534,11 @@ fn on_notch_event(event: NotchEvent) {
             // Also covers foreground changes, which leave the window list as it was.
             push_state(false);
         }
+        NotchEvent::Timer(TIMER_HUB_RUNNING) => {
+            if let Some(app) = with(|d| d.app.clone()) {
+                crate::sets::refresh_running(&app);
+            }
+        }
         NotchEvent::Timer(_) => {}
         NotchEvent::DisplayChanged => layout(),
         NotchEvent::AnimationSettingChanged => {
@@ -551,8 +561,29 @@ fn on_win_event(event: WinEvent) {
         }
         WinEvent::ForegroundMoved(hwnd) => check_fullscreen(hwnd),
         WinEvent::ForegroundGone => check_fullscreen(winevents::foreground()),
-        WinEvent::WindowsChanged => schedule_rescan(),
+        WinEvent::WindowsChanged => {
+            schedule_rescan();
+            with(|d| {
+                if d.hub_watch.get() {
+                    d.notch.set_timer(TIMER_HUB_RUNNING, HUB_RUNNING_DELAY_MS);
+                }
+            });
+        }
     }
+}
+
+/// The hub shows (or hides): keep its Running sets current from window events meanwhile.
+/// Callable from any thread.
+pub fn watch_hub(on: bool) {
+    on_main(move || {
+        with(|d| {
+            d.hub_watch.set(on);
+            if !on {
+                d.notch.kill_timer(TIMER_HUB_RUNNING);
+            }
+        });
+        winevents::watch_windows(Watcher::Hub, on);
+    });
 }
 
 fn schedule_rescan() {
@@ -742,11 +773,11 @@ pub fn dock_activate(app: AppHandle, state: tauri::State<'_, AppState>, id: Stri
         .flatten()
     });
     match window {
-        Some(w) if windows::is_window(w) => {
+        Some(w) if desktop::is_window(w) => {
             if w == winevents::foreground() {
-                windows::minimize(w);
+                desktop::minimize(w);
             } else {
-                windows::activate(w);
+                desktop::activate(w);
             }
             Ok(())
         }

@@ -3,22 +3,26 @@
   import {
     addPath,
     addToSet,
+    clearLayout,
     deleteSet,
     launchItem,
     launchSet,
     removeFromSet,
     renameSet,
+    saveLayout,
     type AppView,
+    type ItemLayoutView,
     type ItemView,
     type SetView,
   } from '../lib/bridge';
+  import { clearLaunch, isFinished, launchProgress } from '../lib/hub.svelte';
   import { pop, veil } from '../lib/motion';
   import { arrowDirections, moveFocus } from '../lib/nav';
   import { t } from '../lib/i18n.svelte';
   import AppIcon from './AppIcon.svelte';
   import ContextMenu, { type MenuEntry } from './ContextMenu.svelte';
   import Glyph from './Glyph.svelte';
-  import Tile from './Tile.svelte';
+  import Tile, { type TileStatus } from './Tile.svelte';
 
   let {
     set,
@@ -43,9 +47,51 @@
   let draft = $state('');
   let picking = $state(false);
   let pickQuery = $state('');
+  let editing = $state(false);
+  let saveNote = $state('');
   let menu = $state<{ x: number; y: number; entries: MenuEntry[] }>();
 
   const count = $derived(set.items.length === 1 ? t('set.items.one') : t('set.items', { count: set.items.length }));
+  const progress = $derived(launchProgress(set.id));
+  const launching = $derived(!!progress && !isFinished(progress));
+  const layoutOf = $derived(new Map(set.layout.map((l) => [l.itemId, l])));
+
+  // While (and after) a launch: how many items are ready; otherwise the item count and layout.
+  const subtitle = $derived.by(() => {
+    if (progress) {
+      const entries = set.items.flatMap((i) => progress[i.id] ?? []);
+      const values = { done: entries.filter((p) => p.stage === 'done' && p.outcome !== 'failed').length, total: entries.length };
+      const failed = entries.filter((p) => p.outcome === 'failed').length;
+      if (launching) return t('set.launching', values);
+      return failed ? t('set.launched.failed', { ...values, failed }) : t('set.launched', values);
+    }
+    const monitors = set.layoutMonitors;
+    if (monitors === 0) return count;
+    return `${count} · ${monitors === 1 ? t('set.layout.saved.one') : t('set.layout.saved', { count: monitors })}`;
+  });
+
+  function statusOf(itemId: string): TileStatus | undefined {
+    const p = progress?.[itemId];
+    if (!p) return undefined;
+    if (p.stage !== 'done') return { kind: 'busy', label: t(`launch.${p.stage}`) };
+    if (p.outcome === 'failed') return { kind: 'failed', label: t(`launch.failure.${p.failure ?? 'launchFailed'}`) };
+    return { kind: 'done', label: t(`launch.${p.outcome}`) };
+  }
+
+  function layoutMeta(layout: ItemLayoutView | undefined): string {
+    if (!layout) return t('layout.notSaved');
+    const where = layout.monitor ? t('layout.monitor', { index: layout.monitor }) : t('layout.monitorMissing');
+    const size = layout.maximized ? t('layout.maximized') : t('layout.size', { width: layout.width, height: layout.height });
+    return `${where} · ${size}`;
+  }
+
+  async function save() {
+    try {
+      saveNote = t('layout.savedCount', await saveLayout(set.id));
+    } catch {
+      onerror(set.name);
+    }
+  }
   const inSet = $derived(new Set(set.items.map((i) => i.id)));
   const candidates = $derived(
     apps
@@ -54,8 +100,14 @@
   );
 
   onMount(() => {
+    // Results of a launch that finished while the set was closed are stale.
+    if (isFinished(launchProgress(set.id))) clearLaunch(set.id);
     if (renameOnOpen) startRename();
     else root.querySelector<HTMLElement>('[data-nav]')?.focus();
+    // Results of a finished launch show until the set is closed.
+    return () => {
+      if (isFinished(launchProgress(set.id))) clearLaunch(set.id);
+    };
   });
 
   async function startRename() {
@@ -81,6 +133,7 @@
   }
 
   async function launchAll() {
+    if (progress && isFinished(progress)) clearLaunch(set.id);
     try {
       await launchSet(set.id);
     } catch {
@@ -130,6 +183,7 @@
     e.preventDefault();
     if (renaming) renaming = false;
     else if (picking) picking = false;
+    else if (editing) editing = false;
     else onclose();
   }
 </script>
@@ -174,7 +228,7 @@
           <Glyph name="edit" size={14} />
         </button>
       {/if}
-      <p>{count}</p>
+      <p>{subtitle}</p>
     </div>
 
     {#if picking}
@@ -212,10 +266,60 @@
           </button>
         </div>
       </div>
+    {:else if editing}
+      <div class="picker">
+        <div class="picker-bar">
+          <button
+            class="icon-btn"
+            data-nav
+            aria-label={t('layout.back')}
+            title={t('layout.back')}
+            onclick={() => ((editing = false), (saveNote = ''))}
+          >
+            <Glyph name="chevronLeft" size={16} />
+          </button>
+          <span class="panel-title">{t('layout.title')}</span>
+        </div>
+        <div class="picker-list">
+          {#each set.items as item (item.id)}
+            {@const layout = layoutOf.get(item.id)}
+            <div class="row layout-row">
+              <AppIcon kind={item.kind} icon={item.icon} size={20} />
+              <span>{item.name}</span>
+              <span class="meta" class:unset={!layout}>{layoutMeta(layout)}</span>
+              {#if layout}
+                <button
+                  class="icon-btn small"
+                  data-nav
+                  aria-label={t('layout.clear')}
+                  title={t('layout.clear')}
+                  onclick={() => clearLayout(set.id, item.id)}
+                >
+                  <Glyph name="close" size={12} />
+                </button>
+              {/if}
+            </div>
+          {/each}
+        </div>
+        <p class="hint" role="status">{saveNote || t('layout.hint')}</p>
+        <div class="picker-actions">
+          <button class="btn primary" data-nav disabled={set.items.length === 0} onclick={save}>
+            <Glyph name="window" size={14} />{t('layout.save')}
+          </button>
+        </div>
+      </div>
     {:else}
       <div class="grid">
         {#each set.items as item (item.id)}
-          <Tile {item} width={100} height={80} iconSize={30} onopen={() => launch(item)} oncontext={(e, a) => itemMenu(item, e, a)} />
+          <Tile
+            {item}
+            width={100}
+            height={80}
+            iconSize={30}
+            status={statusOf(item.id)}
+            onopen={() => launch(item)}
+            oncontext={(e, a) => itemMenu(item, e, a)}
+          />
         {/each}
         <button class="add" data-nav aria-label={t('set.add')} onclick={() => ((pickQuery = ''), (picking = true))}>
           <span class="plus"><Glyph name="add" size={14} /></span>
@@ -224,10 +328,10 @@
       </div>
 
       <div class="actions">
-        <button class="btn primary" data-nav disabled={set.items.length === 0} onclick={launchAll}>
+        <button class="btn primary" data-nav disabled={set.items.length === 0 || launching} onclick={launchAll}>
           <Glyph name="play" size={14} />{t('set.launch')}
         </button>
-        <button class="btn" data-nav disabled title={t('set.editLayout.soon')}>
+        <button class="btn" data-nav disabled={set.items.length === 0} onclick={() => (editing = true)}>
           <Glyph name="window" size={14} />{t('set.editLayout')}
         </button>
         <button
@@ -488,6 +592,45 @@
   .row:focus-visible {
     outline: 2px solid var(--zuno-color-accent);
     outline-offset: -2px;
+  }
+  .panel-title {
+    flex: 1;
+    align-self: center;
+    font-size: var(--zuno-font-size-control);
+    font-weight: var(--zuno-font-weight-semibold);
+  }
+  .layout-row {
+    min-height: 32px;
+    box-sizing: border-box;
+  }
+  .layout-row:hover {
+    background: none;
+  }
+  .row .meta {
+    flex: none;
+    color: var(--zuno-color-text-secondary);
+  }
+  .meta.unset {
+    color: var(--zuno-color-text-tertiary);
+  }
+  .icon-btn.small {
+    width: 24px;
+    height: 24px;
+    flex: none;
+    color: var(--zuno-color-text-secondary);
+  }
+  .icon-btn.small:hover {
+    color: var(--zuno-color-text-primary);
+  }
+  .icon-btn:focus-visible {
+    outline: 2px solid var(--zuno-color-accent);
+  }
+  .hint {
+    margin: 0;
+    max-width: 100%;
+    text-align: center;
+    font-size: var(--zuno-font-size-caption);
+    color: var(--zuno-color-text-secondary);
   }
   .empty {
     margin: 12px;

@@ -438,7 +438,9 @@
         <button
           class="action hover"
           onclick={() => launchSet(section.id)}
-          title={t('dock.action.launchSet', { name: section.name })}
+          title={section.open > 0
+            ? t('dock.action.launchSet.running', { name: section.name, open: section.open, total: section.items.length })
+            : t('dock.action.launchSet', { name: section.name })}
         >
           <DockIcon name="play" size={16} />
         </button>

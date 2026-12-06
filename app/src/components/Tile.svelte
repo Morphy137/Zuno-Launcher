@@ -1,7 +1,13 @@
+<script lang="ts" module>
+  /** Launch state badge on the icon: in progress, done, or failed. */
+  export type TileStatus = { kind: 'busy' | 'done' | 'failed'; label: string };
+</script>
+
 <script lang="ts">
   import type { ItemView } from '../lib/bridge';
   import { t } from '../lib/i18n.svelte';
   import AppIcon from './AppIcon.svelte';
+  import Glyph from './Glyph.svelte';
 
   let {
     item,
@@ -10,6 +16,7 @@
     width = 126,
     height = 84,
     iconSize = 32,
+    status,
   }: {
     item: ItemView;
     onopen: () => void;
@@ -17,7 +24,12 @@
     width?: number;
     height?: number;
     iconSize?: number;
+    status?: TileStatus;
   } = $props();
+
+  const title = $derived(
+    [item.name, item.missing ? t('item.missing') : '', status?.label ?? ''].filter(Boolean).join(' — '),
+  );
 </script>
 
 <button
@@ -26,7 +38,7 @@
   data-nav
   style:width="{width}px"
   style:height="{height}px"
-  title={item.missing ? `${item.name} — ${t('item.missing')}` : item.name}
+  {title}
   onclick={onopen}
   oncontextmenu={(e) => {
     e.preventDefault();
@@ -39,7 +51,17 @@
     }
   }}
 >
-  <AppIcon kind={item.kind} icon={item.icon} size={iconSize} />
+  <span class="icon">
+    <AppIcon kind={item.kind} icon={item.icon} size={iconSize} />
+    {#if status}
+      <span class="badge {status.kind}" aria-label={status.label}>
+        {#if status.kind === 'done'}<Glyph name="check" size={10} />{:else if status.kind === 'failed'}<Glyph
+            name="close"
+            size={10}
+          />{/if}
+      </span>
+    {/if}
+  </span>
   <span class="label">{item.name}</span>
 </button>
 
@@ -87,5 +109,46 @@
   }
   .missing {
     opacity: 0.5;
+  }
+  .icon {
+    position: relative;
+    display: flex;
+  }
+  .badge {
+    position: absolute;
+    right: -6px;
+    bottom: -4px;
+    box-sizing: border-box;
+    width: 14px;
+    height: 14px;
+    display: grid;
+    place-items: center;
+    color: var(--zuno-color-text-on-accent);
+    border-radius: 50%;
+    box-shadow: 0 0 0 2px var(--zuno-color-popup);
+    animation: badge-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter);
+  }
+  .badge.done {
+    background: var(--zuno-color-success);
+  }
+  .badge.failed {
+    background: var(--zuno-color-danger);
+  }
+  .badge.busy {
+    background: var(--zuno-color-popup);
+    border: 2px solid var(--zuno-color-stroke-strong);
+    border-top-color: var(--zuno-color-accent);
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @keyframes badge-in {
+    from {
+      opacity: 0;
+      transform: scale(0.6);
+    }
   }
 </style>

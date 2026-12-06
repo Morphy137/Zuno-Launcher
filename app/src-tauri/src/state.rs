@@ -27,6 +27,7 @@ pub struct AppState {
     recent_path: PathBuf,
     inner: Mutex<Inner>,
     reconcile: Mutex<ReconcileFlags>,
+    runtime: Mutex<crate::sets::Runtime>,
 }
 
 pub struct Inner {
@@ -85,6 +86,7 @@ impl AppState {
                 last_reconcile: Instant::now(),
             }),
             reconcile: Mutex::new(ReconcileFlags::default()),
+            runtime: Mutex::new(crate::sets::Runtime::default()),
         }
     }
 
@@ -191,6 +193,11 @@ impl AppState {
             flags.running = false;
             false
         }
+    }
+
+    /// Set launch state. Never taken while holding [`Self::lock`]'s guard or the reverse.
+    pub fn runtime(&self) -> MutexGuard<'_, crate::sets::Runtime> {
+        self.runtime.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn lock(&self) -> MutexGuard<'_, Inner> {

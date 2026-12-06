@@ -1,8 +1,8 @@
 //! Pure edits of pinned items and sets. The host calls these under its lock and saves after.
 
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
-use super::{Config, Item, Pinned, Set, Target};
+use super::{Config, Item, Pinned, Set, Target, WindowLayout};
 use crate::catalog::model::{AppKind, CatalogApp};
 
 impl Item {
@@ -72,7 +72,7 @@ impl Config {
             .map(|n| format!("set-{n}"))
             .find(|candidate| self.sets.iter().all(|s| &s.id != candidate))
             .expect("unbounded range");
-        self.sets.push(Set { id: id.clone(), name: name.trim().to_string(), items: Vec::new() });
+        self.sets.push(Set { id: id.clone(), name: name.trim().to_string(), ..Set::default() });
         self.pinned.push(Pinned::Set { set_id: id.clone() });
         id
     }
@@ -111,7 +111,25 @@ impl Config {
         self.set_mut(set_id).is_some_and(|set| {
             let before = set.items.len();
             set.items.retain(|i| i.id != item_id);
+            set.layout.remove(item_id);
             set.items.len() != before
+        })
+    }
+
+    /// Replaces the saved positions of a set with a fresh capture; ids that are not items of
+    /// the set are dropped. False when the set does not exist.
+    pub fn save_layout(&mut self, set_id: &str, layout: BTreeMap<String, WindowLayout>) -> bool {
+        self.set_mut(set_id).is_some_and(|set| {
+            set.layout = layout.into_iter().filter(|(id, _)| set.items.iter().any(|i| &i.id == id)).collect();
+            true
+        })
+    }
+
+    /// Forgets one item's position (`None`: every item's). True when something was removed.
+    pub fn clear_layout(&mut self, set_id: &str, item_id: Option<&str>) -> bool {
+        self.set_mut(set_id).is_some_and(|set| match item_id {
+            Some(id) => set.layout.remove(id).is_some(),
+            None => !std::mem::take(&mut set.layout).is_empty(),
         })
     }
 }
@@ -186,5 +204,32 @@ mod tests {
         assert!(cfg.remove_from_set(&id, r"folder:c:\a"));
         assert!(!cfg.remove_from_set(&id, r"folder:c:\a"));
         assert_eq!(cfg.set(&id).unwrap().items.len(), 1);
+    }
+
+    fn at(x: i32) -> WindowLayout {
+        WindowLayout { monitor: "m".into(), dpi: 96, x, y: 0, width: 800, height: 600, maximized: false }
+    }
+
+    #[test]
+    fn layouts_follow_the_set_items() {
+        let mut cfg = Config::default();
+        let id = cfg.create_set("Dev");
+        cfg.add_to_set(&id, Item::folder(r"C:\a"));
+        cfg.add_to_set(&id, Item::script(r"C:\s.ps1"));
+        let capture = BTreeMap::from([
+            (r"folder:c:\a".to_string(), at(1)),
+            (r"script:c:\s.ps1".to_string(), at(2)),
+            ("not-in-set".to_string(), at(3)),
+        ]);
+        assert!(cfg.save_layout(&id, capture));
+        assert!(!cfg.save_layout("missing", BTreeMap::new()));
+        assert_eq!(cfg.set(&id).unwrap().layout.len(), 2, "foreign ids are dropped");
+
+        assert!(cfg.clear_layout(&id, Some(r"script:c:\s.ps1")));
+        assert!(!cfg.clear_layout(&id, Some(r"script:c:\s.ps1")));
+        // Removing an item forgets its position too.
+        cfg.remove_from_set(&id, r"folder:c:\a");
+        assert!(cfg.set(&id).unwrap().layout.is_empty());
+        assert!(!cfg.clear_layout(&id, None));
     }
 }

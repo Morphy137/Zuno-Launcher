@@ -28,6 +28,20 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   (similar to Windows Snap Layouts). Must support **multiple monitors**.
 - Window detection after launch is **event-driven**: WinEvent hooks installed only while a launch
   is pending, removed afterwards; set items launch **concurrently** (S1).
+- M4 layouts store, per item, the visible frame (DWM extended frame bounds) relative to the monitor work
+  area in physical px, the monitor's DPI and its `QueryDisplayConfig` target device path. On launch a
+  different DPI scales the rect, a missing monitor falls back to the primary one, and the rect is kept
+  inside the work area. "Save current layout" matches each item to its open window (the window Zuno
+  launched for it, Explorer windows by folder title, apps by identity); items without one keep no position.
+- Launching a set re-places windows Zuno itself opened for that set that are still open, and opens the
+  rest; other windows of the same app are left alone. Items sharing an identity launch one after another,
+  everything else concurrently. Detection: process tree → console host (scripts; it wins over a Terminal
+  entry that shares the WT process) → new window with the item's identity → after 1 s, an existing window
+  brought to the front; timeout 15 s; each placed window is watched for 2.5 s. Results: placed, clamped
+  (the app kept its own size), opened without position, failed.
+- A set is **running** while at least one item has an open window. The opt-in Running sets section shows
+  one V3 strip per running set with "Re-arrange" (moves open windows back, launches nothing); it is kept
+  current by window WinEvents only while the hub is visible. The dock's Launch action shows the count.
 - Multi-monitor with mixed DPI and 125 / 150 % scaling are not yet verified live (spikes ran on one
   1080p monitor at 100 %); they must be checked before M3 (dock) and M4 (sets) are closed.
 
@@ -84,8 +98,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   slide and window show fade. The Windows "Animation effects" setting (reduced motion) turns all of it off.
 - Sets are always pinned as a folder tile (creating one pins it; deleting it removes the tile). Pinned apps,
   folders and scripts and sets share one ordered grid. Reordering by drag is deferred.
-- "Edit layout" is shown disabled until the layout editor exists (M4). "Launch set" starts every item
-  concurrently without positions.
+- M4: "Edit layout" opens a compact layout panel inside the set overlay (each item's saved monitor and
+  size, "Save current layout", "Clear position"); the visual layout editor stays post-MVP. "Launch set"
+  places every window at its saved position and shows per-item progress on the tiles.
 
 ## Visual iteration rules
 - Proposals are shown in **light mode, English, Fluent/Mica** until the structure is fixed;
@@ -131,6 +146,7 @@ ecent.json` (state, never exported); sets and pinned items live in
   the config.
 
 ## Distribution & config
+- Config schema v4 adds a per-set `layout` (item id → window layout); v3 files migrate with empty layouts.
 - Config schema v3: `pinned` entries are tagged `item` or `set`, and `hub` stores section
   visibility/collapsed state, including `widgets` (collapsed = icon rail). v1 files migrate on load (each
   pinned item gets `type: "item"`); v2 files get the v3 defaults (Running sets and All apps hidden, widgets

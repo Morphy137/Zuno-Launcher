@@ -1,12 +1,14 @@
 //! Versioned configuration schema. Every struct defaults field by field, so a file written by an
 //! older build (or edited by hand) loads with the missing values filled in.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::LanguagePref;
 
 /// Bump when a change needs a migration step in [`super::migrate`].
-pub const CURRENT_VERSION: u32 = 3;
+pub const CURRENT_VERSION: u32 = 4;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -187,13 +189,35 @@ pub enum Target {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Set {
     pub id: String,
     pub name: String,
     #[serde(default)]
     pub items: Vec<Item>,
+    /// Saved window position per item id ("Save current layout"). Items without one launch
+    /// wherever the app opens.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub layout: BTreeMap<String, WindowLayout>,
+}
+
+/// Where a set item's window goes (S1): its visible frame (DWM extended frame bounds) relative
+/// to the work area of `monitor`, in physical pixels at the monitor's `dpi` when it was saved.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowLayout {
+    /// Stable monitor id: the `QueryDisplayConfig` target device path. A missing monitor falls
+    /// back to the primary one.
+    pub monitor: String,
+    pub dpi: u32,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    /// Maximized on `monitor`; the rect is then the restore position.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub maximized: bool,
 }
 
 impl Config {

@@ -9,6 +9,7 @@ use windows::{
     Win32::{
         Foundation::{HWND, POINT},
         Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME},
+        Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_COLOR_NONE, DwmSetWindowAttribute},
         Graphics::Gdi::{
             CombineRgn, CreateRectRgn, DeleteObject, GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
             MonitorFromPoint, RGN_OR, SetWindowRgn,
@@ -78,6 +79,18 @@ pub fn make_shell_tool_window(raw: isize) {
         let ex = GetWindowLongPtrW(hwnd(raw), GWL_EXSTYLE) as u32;
         let ex = (ex | (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST).0) & !WS_EX_APPWINDOW.0;
         SetWindowLongPtrW(hwnd(raw), GWL_EXSTYLE, ex as isize);
+    }
+}
+
+/// Drops the 1 px DWM edge that Windows tints with the accent color when "Show accent color on
+/// title bars and window borders" is on. Undecorated tao windows keep `WS_CAPTION`, so the top
+/// row is caption, not border: both colors are cleared.
+pub fn hide_accent_border(raw: isize) {
+    unsafe {
+        let none = DWMWA_COLOR_NONE;
+        for attribute in [DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR] {
+            let _ = DwmSetWindowAttribute(hwnd(raw), attribute, (&raw const none).cast(), size_of::<u32>() as u32);
+        }
     }
 }
 
