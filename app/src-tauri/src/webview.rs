@@ -16,7 +16,12 @@ pub fn suspend(controller: &ICoreWebView2Controller) {
         controller.SetIsVisible(false).and_then(|_| {
             let core = controller.CoreWebView2()?;
             core.cast::<ICoreWebView2_19>()?.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW)?;
-            let done = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+            let done = TrySuspendCompletedHandler::create(Box::new(|hr, suspended| {
+                if hr.is_err() || !suspended {
+                    eprintln!("webview not suspended: {hr:?}");
+                }
+                Ok(())
+            }));
             core.cast::<ICoreWebView2_3>()?.TrySuspend(&done)
         })
     };

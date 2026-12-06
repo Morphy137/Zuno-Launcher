@@ -25,13 +25,13 @@ fn main() {
             }
         })
         .setup(|app| {
-            let state = AppState::load();
+            // State is managed before any window exists: pages call `bootstrap` as soon as they load.
+            app.manage(AppState::load());
             let handle = app.handle();
+            let state = handle.state::<AppState>();
             surfaces::create_main(handle, &state.text("main.title"), state.theme.material.window)?;
             surfaces::create_dock(handle, &state.text("dock.label"))?;
-            let tray = tray::create(handle, &state)?;
-            app.manage(state);
-            app.manage(tray);
+            app.manage(tray::create(handle, &state)?);
             Ok(())
         })
         .run(tauri::generate_context!())
