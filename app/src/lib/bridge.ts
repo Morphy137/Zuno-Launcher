@@ -18,17 +18,19 @@ export interface ThemePayload {
   variables: [string, string][];
 }
 
-export interface Notch {
-  path: string;
-  width: number;
+/** Dock shape constants from the Rust geometry (logical px). */
+export interface DockGeometry {
+  shoulder: number;
+  corner: number;
   height: number;
-  pad: number;
+  peekHeight: number;
+  windowHeight: number;
 }
 
 export interface Bootstrap {
   locale: Locale;
   theme: ThemePayload;
-  notch: Notch | null;
+  dock: DockGeometry | null;
 }
 
 export const EVENT_LOCALE = 'zuno://locale';
