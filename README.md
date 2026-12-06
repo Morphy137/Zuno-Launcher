@@ -32,10 +32,21 @@ npm run tauri dev                 # run the app (Vite on :1420, Rust host rebuil
 npx tauri build --no-bundle       # release exe: target/release/zuno.exe
 ```
 
-Zuno starts in the tray; the very first start also opens the main window. Use the tray icon, the global
-hotkey (default `Ctrl+Alt+Z`, changeable in the main window's settings) or launch it again to show or hide it.
+Zuno starts in the tray with the dock collapsed to a micro notch on the top edge; the very first start
+also opens the main window. Use the tray icon, the global hotkey (default `Ctrl+Alt+Z`, changeable in the
+main window's settings) or launch it again to show or hide it. Hover the notch or press the dock hotkey
+(default `Ctrl+Alt+D`) to reveal the dock.
 Config lives in `%APPDATA%\Zuno\config.json`; the app catalog cache, icons and recent launches in
 `%LOCALAPPDATA%\Zuno`. Set `ZUNO_PERF=1` to append first-paint timings to `%LOCALAPPDATA%\Zuno\perf.log`.
+
+Dev-only: `ZUNO_ISOLATED=1` skips the single-instance check so a second Zuno can run next to your own, e.g.
+for automated UI checks. Point `APPDATA` and `LOCALAPPDATA` at a scratch folder for that process too, or both
+instances share (and overwrite) the same config and cache:
+
+```powershell
+$env:ZUNO_ISOLATED = '1'; $env:APPDATA = "$env:TEMP\zuno-qa\roaming"; $env:LOCALAPPDATA = "$env:TEMP\zuno-qa\local"
+..\target\release\zuno.exe
+```
 
 Quality gates (run from the repository root unless noted):
 
