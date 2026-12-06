@@ -56,6 +56,11 @@ export interface ItemView {
   missing: boolean;
 }
 
+/** An item launched at `at` (Unix seconds). */
+export interface RecentView extends ItemView {
+  at: number;
+}
+
 export type PinnedView =
   | { type: 'item'; item: ItemView }
   | { type: 'set'; setId: string; name: string; count: number; preview: ItemView[] };
@@ -78,16 +83,15 @@ export interface SectionPrefs {
   collapsed: boolean;
 }
 
-export type SectionId = 'pinned' | 'recent' | 'runningSets' | 'allApps';
+/** `widgets.collapsed` is the icon-rail state of the panel. */
+export type SectionId = 'pinned' | 'recent' | 'runningSets' | 'allApps' | 'widgets';
 
-export interface HubConfig extends Record<SectionId, SectionPrefs> {
-  widgetsOpen: boolean;
-}
+export type HubConfig = Record<SectionId, SectionPrefs>;
 
 export interface HubState {
   pinned: PinnedView[];
   sets: SetView[];
-  recent: ItemView[];
+  recent: RecentView[];
   apps: AppView[];
   hub: HubConfig;
   hotkey: string;
@@ -118,7 +122,6 @@ export const addPath = (kind: 'folder' | 'script', destination: PathDestination)
 
 export const setSection = (section: SectionId, change: Partial<SectionPrefs>) =>
   invoke<void>('set_section', { section, visible: change.visible, collapsed: change.collapsed });
-export const setWidgetsOpen = (open: boolean) => invoke<void>('set_widgets_open', { open });
 export const setHotkey = (accelerator: string) => invoke<void>('set_hotkey', { accelerator });
 export const hideMain = () => invoke<void>('hide_main');
 

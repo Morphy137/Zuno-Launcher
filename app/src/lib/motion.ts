@@ -1,0 +1,43 @@
+import type { TransitionConfig } from 'svelte/transition';
+
+/** Motion tokens as the JS side of Svelte transitions; CSS animations read the same custom properties directly. */
+type DurationToken = 'faster' | 'fast' | 'normal' | 'slow';
+type EasingToken = 'enter' | 'exit' | 'standard';
+
+const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+export const duration = (size: DurationToken): number =>
+  reduced() ? 0 : Number.parseFloat(token(`--zuno-motion-duration-${size}`)) || 0;
+
+/** Solves a CSS `cubic-bezier(x1, y1, x2, y2)` token into an easing function. */
+export function easing(kind: EasingToken): (t: number) => number {
+  const match = /cubic-bezier\(([^)]+)\)/.exec(token(`--zuno-motion-easing-${kind}`));
+  const [x1, y1, x2, y2] = match ? match[1].split(',').map(Number) : [0, 0, 1, 1];
+  const axis = (a: number, b: number, s: number) => 3 * a * s * (1 - s) ** 2 + 3 * b * s ** 2 * (1 - s) + s ** 3;
+  return (x) => {
+    if (x <= 0 || x >= 1) return x;
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 24; i++) {
+      const mid = (lo + hi) / 2;
+      if (axis(x1, x2, mid) < x) lo = mid;
+      else hi = mid;
+    }
+    return axis(y1, y2, (lo + hi) / 2);
+  };
+}
+
+/** Win11 Start-folder style: fade plus a slight scale from `start`. */
+export function pop(_node: Element, params: { size: DurationToken; ease: EasingToken; start?: number }): TransitionConfig {
+  const start = params.start ?? 0.96;
+  return {
+    duration: duration(params.size),
+    easing: easing(params.ease),
+    css: (t) => `opacity: ${t}; transform: scale(${start + (1 - start) * t});`,
+  };
+}
+
+export function veil(_node: Element, params: { size: DurationToken; ease: EasingToken }): TransitionConfig {
+  return { duration: duration(params.size), easing: easing(params.ease), css: (t) => `opacity: ${t};` };
+}
