@@ -34,7 +34,13 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Shape (v6): concave shoulders 24 px where it meets the edge, outer corners 12 px.
 - Hidden state must be subtle: default **micro notch** (~56×8 px); alternatives hairline or
   invisible hot zone. Reveal: hidden → peek (section + running apps) → expanded.
-- Dock content structure: **pending** (10 proposals P1–P10 in v6; P10 = modular slots engine).
+- Dock content structure: **P10 modular slots** (section, apps, widgets, actions; other layouts are
+  presets of it). The left cluster (Zuno button + section switcher) must be compact; variants
+  L1–L4 in v7, **pending** choice.
+- Brand mark: replaces the generic grid tile; candidates Z1–Z4 in v7, **pending** choice.
+
+## App window
+- v6 window design (V1–V4) approved as is.
 
 ## Visual iteration rules
 - Proposals are shown in **light mode, English, Fluent/Mica** until the structure is fixed;
