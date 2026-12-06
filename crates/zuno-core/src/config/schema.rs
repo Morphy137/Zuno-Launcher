@@ -1,0 +1,127 @@
+//! Versioned configuration schema. Every struct defaults field by field, so a file written by an
+//! older build (or edited by hand) loads with the missing values filled in.
+
+use serde::{Deserialize, Serialize};
+
+use crate::i18n::LanguagePref;
+
+/// Bump when a change needs a migration step in [`super::migrate`].
+pub const CURRENT_VERSION: u32 = 1;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Config {
+    pub version: u32,
+    pub general: General,
+    pub dock: DockConfig,
+    pub appearance: Appearance,
+    pub pinned: Vec<Item>,
+    pub sets: Vec<Set>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            version: CURRENT_VERSION,
+            general: General::default(),
+            dock: DockConfig::default(),
+            appearance: Appearance::default(),
+            pinned: Vec::new(),
+            sets: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct General {
+    pub language: LanguagePref,
+    pub start_with_windows: bool,
+    /// Accelerator in `tauri-plugin-global-shortcut` syntax, e.g. `ctrl+alt+z`.
+    pub hotkey: String,
+}
+
+impl Default for General {
+    fn default() -> Self {
+        Self { language: LanguagePref::System, start_with_windows: false, hotkey: "ctrl+alt+z".into() }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DockConfig {
+    pub auto_hide: bool,
+    pub hide_on_fullscreen: bool,
+}
+
+impl Default for DockConfig {
+    fn default() -> Self {
+        Self { auto_hide: true, hide_on_fullscreen: true }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Appearance {
+    pub theme: String,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self { theme: crate::theme::DEFAULT_THEME_ID.into() }
+    }
+}
+
+/// A launchable entry: pinned in the hub or part of a set.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Item {
+    pub id: String,
+    pub name: String,
+    pub target: Target,
+}
+
+/// What an item launches. File system paths are stored expanded in the local config and
+/// contracted to environment variables on export (see [`super::portable`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Target {
+    /// Packaged app, identified by its AUMID (stable across PCs and install paths).
+    StoreApp {
+        aumid: String,
+    },
+    /// Classic app: `AppsFolder` parsing name or executable path, plus optional arguments.
+    #[serde(rename_all = "camelCase")]
+    Win32App {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        args: Option<String>,
+    },
+    Folder {
+        path: String,
+    },
+    Script {
+        path: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Set {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub items: Vec<Item>,
+}
+
+impl Config {
+    /// Every file system path in the config, for path rewriting on export/import.
+    pub(crate) fn paths_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        self.pinned.iter_mut().chain(self.sets.iter_mut().flat_map(|s| s.items.iter_mut())).filter_map(|item| {
+            match &mut item.target {
+                Target::StoreApp { .. } => None,
+                Target::Win32App { path, .. } | Target::Folder { path } | Target::Script { path } => Some(path),
+            }
+        })
+    }
+}

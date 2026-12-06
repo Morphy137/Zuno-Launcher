@@ -1,0 +1,28 @@
+{
+  "id": "fluent-light",
+  "scheme": "light",
+  "material": { "window": "mica", "dock": "solid" },
+  "iconMode": "color",
+  "font": {
+    "family": "\"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+    "sizeCaption": "12px",
+    "sizeBody": "14px",
+    "sizeSubtitle": "20px",
+    "weightRegular": "400",
+    "weightSemibold": "600"
+  },
+  "radius": { "window": "8px", "control": "4px" },
+  "color": {
+    "surface": "#F3F3F3F2",
+    "surfaceSolid": "#F3F3F3",
+    "card": "#FFFFFFB3",
+    "stroke": "#0000000F",
+    "strokeStrong": "#0000001A",
+    "textPrimary": "#1A1A1A",
+    "textSecondary": "#5F5F5F",
+    "textTertiary": "#8A8A8A",
+    "accent": "#0067C0",
+    "textOnAccent": "#FFFFFF",
+    "shadow": "#00000029"
+  }
+}
