@@ -53,6 +53,18 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - The collapsed dock is a **native layered micro-notch window** (no webview) that doubles as the
   hover hot zone; the dock webview stays hidden and suspended while collapsed. No global mouse hook,
   no polling (S2).
+- M3 dock window: as wide as the primary monitor and 112 px tall, clipped by `SetWindowRgn` to the
+  exact shape the page draws (the page reports it; the body width fits its content). The soft
+  shadow is a separate **click-through layered window** painted from the same geometry, so the
+  shadow never swallows clicks and is never cut by the region (no visible rectangle or edge).
+- Dock sections are the sets listed in `dock.sections` (default: every set, in order); with no sets
+  the dock shows the pinned items as one section. The active section is remembered.
+- Dock app slots: click launches, or focuses the app's window when it runs (minimizes it when it is
+  already in front, like the taskbar). Running/active state is computed only while the dock is
+  visible (window WinEvent hooks installed on reveal, removed on collapse).
+- Dock hotkey is separate from the main window's: default **Ctrl+Alt+D** (`dock.hotkey`).
+- Reveal: hover on the micro notch → peek; dwell 300 ms or click → expanded; hotkey → expanded.
+  The notch fades to 40 % after 3 s. Animations follow the Windows "Animation effects" setting.
 
 ## App window
 - v6 window design (V1–V4) approved as is.
@@ -104,7 +116,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   priority, no window): scan + icons run there and the app only reads `catalog.json`. Icons are served to
   the webviews by a `zuno-icon` URI scheme straight from the cache folder.
 - Scripts launch in a visible PowerShell console with `-ExecutionPolicy RemoteSigned` for that process only.
-- "Recent" lives in `%LOCALAPPDATA%\Zunoecent.json` (state, never exported); sets and pinned items live in
+- "Recent" lives in `%LOCALAPPDATA%\Zuno
+ecent.json` (state, never exported); sets and pinned items live in
   the config.
 
 ## Distribution & config
