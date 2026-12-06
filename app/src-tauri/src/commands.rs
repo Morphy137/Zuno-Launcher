@@ -3,13 +3,10 @@
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
-use zuno_core::{
-    geometry::{DOCK, DOCK_PAD},
-    i18n::LanguagePref,
-    theme::Material,
-};
+use zuno_core::{i18n::LanguagePref, theme::Material};
 
 use crate::{
+    dock,
     state::{AppState, LocalePayload},
     surfaces, tray,
 };
@@ -27,23 +24,15 @@ pub struct ThemePayload {
 }
 
 #[derive(Serialize)]
-pub struct NotchPayload {
-    path: String,
-    width: f64,
-    height: f64,
-    pad: f64,
-}
-
-#[derive(Serialize)]
 pub struct Bootstrap {
     locale: LocalePayload,
     theme: ThemePayload,
-    notch: Option<NotchPayload>,
+    dock: Option<dock::DockGeometry>,
 }
 
 #[tauri::command]
 pub fn bootstrap(window: WebviewWindow, state: State<'_, AppState>) -> Bootstrap {
-    let is_dock = window.label() == surfaces::DOCK_LABEL;
+    let is_dock = window.label() == dock::LABEL;
     let theme = &state.theme;
     Bootstrap {
         locale: state.locale(),
@@ -54,18 +43,16 @@ pub fn bootstrap(window: WebviewWindow, state: State<'_, AppState>) -> Bootstrap
             icon_mode: theme.icon_mode.clone(),
             variables: theme.css_variables(),
         },
-        notch: is_dock.then(|| NotchPayload {
-            path: DOCK.svg_path(),
-            width: DOCK.width,
-            height: DOCK.height,
-            pad: DOCK_PAD,
-        }),
+        dock: is_dock.then(dock::geometry_payload),
     }
 }
 
 /// The page rendered: a window that is still hidden can be suspended now.
 #[tauri::command]
 pub fn ready(window: WebviewWindow) {
+    if window.label() == dock::LABEL {
+        dock::on_page_ready();
+    }
     if !window.is_visible().unwrap_or(true) {
         surfaces::suspend(&window);
     }
