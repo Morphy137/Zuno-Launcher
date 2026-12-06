@@ -93,6 +93,7 @@ export interface HubState {
   apps: AppView[];
   hub: HubConfig;
   hotkey: string;
+  dockHotkey: string;
   catalogReady: boolean;
 }
 
@@ -122,6 +123,7 @@ export const setSection = (section: SectionId, change: Partial<SectionPrefs>) =>
   invoke<void>('set_section', { section, visible: change.visible, collapsed: change.collapsed });
 export const setWidgetsOpen = (open: boolean) => invoke<void>('set_widgets_open', { open });
 export const setHotkey = (accelerator: string) => invoke<void>('set_hotkey', { accelerator });
+export const setDockHotkey = (accelerator: string) => invoke<void>('set_dock_hotkey', { accelerator });
 export const hideMain = () => invoke<void>('hide_main');
 
 /** Performance instrumentation: first paint after load (`cold`) and after each show (`warm`). */

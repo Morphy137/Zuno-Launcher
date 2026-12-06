@@ -381,7 +381,7 @@
   {#if popover === 'sections'}
     <EditSections {config} onclose={() => (popover = undefined)} />
   {:else if popover === 'settings'}
-    <SettingsPopover hotkey={data.hotkey} onclose={() => (popover = undefined)} />
+    <SettingsPopover hotkey={data.hotkey} dockHotkey={data.dockHotkey} onclose={() => (popover = undefined)} />
   {/if}
 </div>
 

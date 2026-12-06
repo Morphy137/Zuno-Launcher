@@ -80,5 +80,6 @@
   "dock.media.play": "Reproducir",
   "dock.media.pause": "Pausar",
   "dock.media.next": "Siguiente",
-  "dock.item.running": "{name} · abierta"
+  "dock.item.running": "{name} · abierta",
+  "settings.dockHotkey": "Atajo del dock"
 }

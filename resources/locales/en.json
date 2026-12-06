@@ -80,5 +80,6 @@
   "dock.media.play": "Play",
   "dock.media.pause": "Pause",
   "dock.media.next": "Next",
-  "dock.item.running": "{name} · running"
+  "dock.item.running": "{name} · running",
+  "settings.dockHotkey": "Dock hotkey"
 }

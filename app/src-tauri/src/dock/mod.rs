@@ -784,6 +784,7 @@ pub fn set_dock_hotkey(app: AppHandle, state: tauri::State<'_, AppState>, accele
         return Err(e);
     }
     state.edit_config(|c| c.dock.hotkey = accelerator);
+    crate::hub::emit(&app);
     Ok(())
 }
 
