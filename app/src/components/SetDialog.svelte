@@ -1,0 +1,460 @@
+<script lang="ts">
+  import { onMount, tick } from 'svelte';
+  import {
+    addPath,
+    addToSet,
+    deleteSet,
+    launchItem,
+    launchSet,
+    removeFromSet,
+    renameSet,
+    type AppView,
+    type ItemView,
+    type SetView,
+  } from '../lib/bridge';
+  import { arrowDirections, moveFocus } from '../lib/nav';
+  import { t } from '../lib/i18n.svelte';
+  import AppIcon from './AppIcon.svelte';
+  import ContextMenu, { type MenuEntry } from './ContextMenu.svelte';
+  import Glyph from './Glyph.svelte';
+  import Tile from './Tile.svelte';
+
+  let {
+    set,
+    apps,
+    onclose,
+    onerror,
+    renameOnOpen = false,
+  }: {
+    set: SetView;
+    apps: AppView[];
+    onclose: () => void;
+    onerror: (name: string) => void;
+    renameOnOpen?: boolean;
+  } = $props();
+
+  let root: HTMLDivElement;
+  let titleInput = $state<HTMLInputElement>();
+  let renaming = $state(false);
+  let draft = $state('');
+  let picking = $state(false);
+  let pickQuery = $state('');
+  let menu = $state<{ x: number; y: number; entries: MenuEntry[] }>();
+
+  const count = $derived(set.items.length === 1 ? t('set.items.one') : t('set.items', { count: set.items.length }));
+  const inSet = $derived(new Set(set.items.map((i) => i.id)));
+  const candidates = $derived(
+    apps
+      .filter((a) => !inSet.has(a.id) && a.name.toLowerCase().includes(pickQuery.trim().toLowerCase()))
+      .slice(0, 80),
+  );
+
+  onMount(() => {
+    if (renameOnOpen) startRename();
+    else root.querySelector<HTMLElement>('[data-nav]')?.focus();
+  });
+
+  async function startRename() {
+    draft = set.name;
+    renaming = true;
+    await tick();
+    titleInput?.select();
+  }
+
+  function commitRename() {
+    if (!renaming) return;
+    renaming = false;
+    const name = draft.trim();
+    if (name && name !== set.name) renameSet(set.id, name);
+  }
+
+  async function launch(item: ItemView) {
+    try {
+      await launchItem(item.id);
+    } catch {
+      onerror(item.name);
+    }
+  }
+
+  async function launchAll() {
+    try {
+      await launchSet(set.id);
+    } catch {
+      onerror(set.name);
+    }
+  }
+
+  function itemMenu(item: ItemView, event: MouseEvent | KeyboardEvent, anchor: HTMLElement) {
+    const rect = anchor.getBoundingClientRect();
+    menu = {
+      x: event instanceof MouseEvent ? event.clientX : rect.left + 8,
+      y: event instanceof MouseEvent ? event.clientY : rect.bottom - 8,
+      entries: [
+        { label: t('menu.open'), run: () => launch(item) },
+        { label: t('menu.removeFromSet'), run: () => removeFromSet(set.id, item.id), separated: true },
+      ],
+    };
+  }
+
+  function moreMenu(anchor: HTMLElement) {
+    const rect = anchor.getBoundingClientRect();
+    menu = {
+      x: rect.left,
+      y: rect.bottom + 4,
+      entries: [
+        {
+          label: t('menu.deleteSet'),
+          danger: true,
+          run: () => {
+            deleteSet(set.id);
+            onclose();
+          },
+        },
+      ],
+    };
+  }
+
+  function onkeydown(e: KeyboardEvent) {
+    if (e.target instanceof HTMLInputElement) return;
+    const direction = arrowDirections[e.key];
+    if (direction && moveFocus(root, direction)) e.preventDefault();
+  }
+
+  // Capture phase on the window: Esc closes the innermost layer first.
+  function onwindowkeydown(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || menu) return;
+    e.preventDefault();
+    // Same target as Main's own Esc handler (hide Zuno): stopPropagation would not silence it.
+    e.stopImmediatePropagation();
+    if (renaming) renaming = false;
+    else if (picking) picking = false;
+    else onclose();
+  }
+</script>
+
+<svelte:window onkeydowncapture={onwindowkeydown} />
+
+<div class="scrim" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && onclose()}>
+  <div
+    class="popup"
+    role="dialog"
+    aria-modal="true"
+    aria-label={set.name}
+    tabindex="-1"
+    bind:this={root}
+    {onkeydown}
+  >
+    <div class="title">
+      {#if renaming}
+        <input
+          bind:this={titleInput}
+          bind:value={draft}
+          aria-label={t('set.rename')}
+          maxlength="40"
+          onblur={commitRename}
+          onkeydown={(e) => {
+            if (e.key === 'Enter') commitRename();
+            e.stopPropagation();
+          }}
+        />
+      {:else}
+        <button class="name" title={t('set.rename')} onclick={startRename}>
+          <h2>{set.name}</h2>
+          <Glyph name="edit" size={14} />
+        </button>
+      {/if}
+      <p>{count}</p>
+    </div>
+
+    {#if picking}
+      <div class="picker">
+        <div class="picker-bar">
+          <button class="icon-btn" aria-label={t('picker.back')} title={t('picker.back')} onclick={() => (picking = false)}>
+            <Glyph name="chevronLeft" size={16} />
+          </button>
+          <!-- svelte-ignore a11y_autofocus -->
+          <input
+            class="search"
+            placeholder={t('picker.search')}
+            aria-label={t('picker.search')}
+            bind:value={pickQuery}
+            autofocus
+          />
+        </div>
+        <div class="picker-list">
+          {#each candidates as app (app.id)}
+            <button class="row" data-nav onclick={() => addToSet(set.id, app.id)}>
+              <AppIcon kind="app" icon={app.icon} size={20} />
+              <span>{app.name}</span>
+              <Glyph name="add" size={14} />
+            </button>
+          {:else}
+            <p class="empty">{t('picker.empty')}</p>
+          {/each}
+        </div>
+        <div class="picker-actions">
+          <button class="btn" onclick={() => addPath('folder', { to: 'set', setId: set.id })}>
+            <Glyph name="folder" size={14} />{t('picker.addFolder')}
+          </button>
+          <button class="btn" onclick={() => addPath('script', { to: 'set', setId: set.id })}>
+            <Glyph name="script" size={14} />{t('picker.addScript')}
+          </button>
+        </div>
+      </div>
+    {:else}
+      <div class="grid">
+        {#each set.items as item (item.id)}
+          <Tile {item} width={100} height={80} onopen={() => launch(item)} oncontext={(e, a) => itemMenu(item, e, a)} />
+        {/each}
+        <button class="add" data-nav aria-label={t('set.add')} onclick={() => ((pickQuery = ''), (picking = true))}>
+          <Glyph name="add" size={20} />
+          <span>{t('set.add')}</span>
+        </button>
+      </div>
+
+      <div class="actions">
+        <button class="btn primary" data-nav disabled={set.items.length === 0} onclick={launchAll}>
+          <Glyph name="play" size={14} />{t('set.launch')}
+        </button>
+        <button class="btn" data-nav disabled title={t('set.editLayout.soon')}>
+          <Glyph name="window" size={14} />{t('set.editLayout')}
+        </button>
+        <button
+          class="btn square"
+          data-nav
+          aria-label={t('set.more')}
+          title={t('set.more')}
+          onclick={(e) => moreMenu(e.currentTarget)}
+        >
+          <Glyph name="more" size={14} />
+        </button>
+      </div>
+    {/if}
+  </div>
+</div>
+
+{#if menu}
+  <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onclose={() => (menu = undefined)} />
+{/if}
+
+<style>
+  .scrim {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    display: grid;
+    place-items: center;
+    background: var(--zuno-color-scrim);
+    border-radius: var(--zuno-radius-window);
+  }
+  .popup {
+    box-sizing: border-box;
+    width: 480px;
+    max-height: calc(100% - 32px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    padding: 24px;
+    background: var(--zuno-color-popup);
+    border: 1px solid var(--zuno-color-stroke-strong);
+    border-radius: var(--zuno-radius-window);
+    box-shadow: 0 16px 48px var(--zuno-color-shadow-popup);
+  }
+  .title {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    max-width: 100%;
+  }
+  .name {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 6px;
+    font: inherit;
+    color: var(--zuno-color-text-primary);
+    background: none;
+    border: 0;
+    border-radius: var(--zuno-radius-control);
+  }
+  .name :global(svg) {
+    color: var(--zuno-color-text-tertiary);
+  }
+  .name:hover :global(svg),
+  .name:focus-visible :global(svg) {
+    color: var(--zuno-color-text-primary);
+  }
+  .name:focus-visible {
+    outline: 2px solid var(--zuno-color-accent);
+  }
+  h2 {
+    margin: 0;
+    font-size: var(--zuno-font-size-subtitle);
+    font-weight: var(--zuno-font-weight-semibold);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .title p {
+    margin: 0;
+    font-size: var(--zuno-font-size-caption);
+    color: var(--zuno-color-text-secondary);
+  }
+  input {
+    box-sizing: border-box;
+    padding: 4px 8px;
+    font: inherit;
+    color: var(--zuno-color-text-primary);
+    background: var(--zuno-color-card-solid);
+    border: 1px solid var(--zuno-color-stroke-strong);
+    border-bottom-color: var(--zuno-color-accent);
+    border-radius: var(--zuno-radius-control);
+    outline: none;
+  }
+  .title input {
+    width: 260px;
+    text-align: center;
+    font-size: var(--zuno-font-size-subtitle);
+    font-weight: var(--zuno-font-weight-semibold);
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(4, 100px);
+    grid-auto-rows: 80px;
+    gap: 4px;
+    overflow-y: auto;
+    max-height: 176px;
+    padding: 2px;
+  }
+  .add {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font: inherit;
+    font-size: var(--zuno-font-size-caption);
+    color: var(--zuno-color-text-secondary);
+    background: none;
+    border: 1px dashed var(--zuno-color-stroke-strong);
+    border-radius: var(--zuno-radius-control);
+  }
+  .add:hover {
+    background: var(--zuno-color-card);
+  }
+  .add:focus-visible {
+    outline: 2px solid var(--zuno-color-accent);
+    outline-offset: -2px;
+  }
+  .actions,
+  .picker-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .btn {
+    height: 32px;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 14px;
+    font: inherit;
+    font-size: 13px;
+    color: var(--zuno-color-text-primary);
+    background: var(--zuno-color-card-solid);
+    border: 1px solid var(--zuno-color-stroke-strong);
+    border-radius: var(--zuno-radius-control);
+  }
+  .btn.square {
+    width: 32px;
+    padding: 0;
+  }
+  .btn.primary {
+    font-weight: var(--zuno-font-weight-semibold);
+    color: var(--zuno-color-text-on-accent);
+    background: var(--zuno-color-accent);
+    border-color: var(--zuno-color-accent);
+  }
+  .btn:disabled {
+    opacity: 0.45;
+  }
+  .btn:focus-visible {
+    outline: 2px solid var(--zuno-color-accent);
+    outline-offset: 2px;
+  }
+  .picker {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    min-height: 0;
+  }
+  .picker-bar {
+    width: 100%;
+    display: flex;
+    gap: 8px;
+  }
+  .search {
+    flex: 1;
+    height: 32px;
+  }
+  .icon-btn {
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    color: var(--zuno-color-text-primary);
+    background: none;
+    border: 1px solid transparent;
+    border-radius: var(--zuno-radius-control);
+  }
+  .icon-btn:hover {
+    background: var(--zuno-color-card);
+  }
+  .picker-list {
+    width: 100%;
+    height: 150px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 8px;
+    font: inherit;
+    font-size: var(--zuno-font-size-caption);
+    color: var(--zuno-color-text-primary);
+    text-align: left;
+    background: none;
+    border: 0;
+    border-radius: var(--zuno-radius-control);
+    content-visibility: auto;
+    contain-intrinsic-size: auto 28px;
+  }
+  .row span {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .row:hover {
+    background: var(--zuno-color-card);
+  }
+  .row:focus-visible {
+    outline: 2px solid var(--zuno-color-accent);
+    outline-offset: -2px;
+  }
+  .empty {
+    margin: 12px;
+    text-align: center;
+    color: var(--zuno-color-text-tertiary);
+    font-size: var(--zuno-font-size-caption);
+  }
+</style>

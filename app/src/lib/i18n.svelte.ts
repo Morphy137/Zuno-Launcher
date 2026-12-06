@@ -12,7 +12,9 @@ export function languagePref(): LanguagePref {
   return locale.pref;
 }
 
-/** Localized text for `key`; the key itself if missing, so gaps are visible. */
-export function t(key: string): string {
-  return locale.entries[key] ?? key;
+/** Localized text for `key` with `{name}` placeholders filled in; the key itself if missing, so gaps are visible. */
+export function t(key: string, params?: Record<string, string | number>): string {
+  const text = locale.entries[key] ?? key;
+  if (!params) return text;
+  return text.replace(/\{(\w+)\}/g, (match, name: string) => String(params[name] ?? match));
 }

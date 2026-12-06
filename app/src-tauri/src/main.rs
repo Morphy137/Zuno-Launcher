@@ -4,6 +4,7 @@ mod catalog;
 mod commands;
 mod hotkey;
 mod hub;
+mod perf;
 mod state;
 mod surfaces;
 mod tray;
@@ -14,6 +15,7 @@ use tauri::{Manager, WindowEvent};
 use state::AppState;
 
 fn main() {
+    perf::mark_start();
     // The catalog helper is this same executable: it scans, writes the cache and exits without
     // ever creating a window or a webview.
     let args: Vec<String> = std::env::args().collect();
@@ -48,6 +50,7 @@ fn main() {
             hub::set_hotkey,
             hub::hide_main,
             hub::refresh_catalog,
+            commands::report_paint,
         ])
         .on_window_event(|window, event| {
             // Closing the hub only hides Zuno; Quit lives in the tray.

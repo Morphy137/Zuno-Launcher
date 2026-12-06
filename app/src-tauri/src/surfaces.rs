@@ -72,6 +72,7 @@ fn layout_dock(hwnd: isize) {
 }
 
 pub fn show_all<R: Runtime>(app: &AppHandle<R>) {
+    crate::perf::mark_shown();
     if let Some(dock) = app.get_webview_window(DOCK_LABEL) {
         show_dock(&dock);
     }
