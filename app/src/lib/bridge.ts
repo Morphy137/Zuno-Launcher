@@ -67,10 +67,30 @@ export type PinnedView =
   | { type: 'item'; item: ItemView }
   | { type: 'set'; setId: string; name: string; count: number; preview: ItemView[] };
 
+/** A saved window position, as shown in the layout panel. */
+export interface ItemLayoutView {
+  itemId: string;
+  /** 1-based monitor number (primary first); null when that monitor is not connected. */
+  monitor: number | null;
+  width: number;
+  height: number;
+  maximized: boolean;
+}
+
 export interface SetView {
   id: string;
   name: string;
   items: ItemView[];
+  layout: ItemLayoutView[];
+  layoutMonitors: number;
+}
+
+/** A set with at least one item window open. */
+export interface RunningSetView {
+  setId: string;
+  name: string;
+  open: number;
+  total: number;
 }
 
 export interface AppView {
@@ -95,6 +115,7 @@ export interface HubState {
   sets: SetView[];
   recent: RecentView[];
   apps: AppView[];
+  runningSets: RunningSetView[];
   hub: HubConfig;
   hotkey: string;
   dockHotkey: string;
@@ -108,7 +129,29 @@ export const onHub = (handler: (state: HubState) => void): Promise<UnlistenFn> =
   listen<HubState>(EVENT_HUB, (e) => handler(e.payload));
 
 export const launchItem = (id: string) => invoke<void>('launch_item', { id });
+/** Starts launching a set with its layout; per-item progress arrives through `onSetProgress`. */
 export const launchSet = (setId: string) => invoke<void>('launch_set', { setId });
+/** Moves the set's open windows back to their saved positions. */
+export const arrangeSet = (setId: string) => invoke<void>('arrange_set', { setId });
+export const saveLayout = (setId: string) => invoke<{ saved: number; total: number }>('save_layout', { setId });
+/** Forgets one item's position, or all of them without `itemId`. */
+export const clearLayout = (setId: string, itemId?: string) => invoke<void>('clear_layout', { setId, itemId });
+
+export type LaunchStage = 'waiting' | 'launching' | 'placing' | 'done';
+export type LaunchOutcome = 'placed' | 'clamped' | 'launched' | 'failed';
+export type LaunchFailure = 'launchFailed' | 'noWindow' | 'denied' | 'closed' | 'notOpen';
+
+export interface SetProgress {
+  setId: string;
+  itemId: string;
+  stage: LaunchStage;
+  outcome: LaunchOutcome | null;
+  failure: LaunchFailure | null;
+}
+
+export const EVENT_SET_PROGRESS = 'zuno://set-progress';
+export const onSetProgress = (handler: (progress: SetProgress) => void): Promise<UnlistenFn> =>
+  listen<SetProgress>(EVENT_SET_PROGRESS, (e) => handler(e.payload));
 export const pinItem = (id: string) => invoke<void>('pin_item', { id });
 export const unpinItem = (id: string) => invoke<void>('unpin_item', { id });
 export const createSet = () => invoke<string>('create_set');

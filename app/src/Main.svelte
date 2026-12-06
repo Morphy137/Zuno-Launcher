@@ -3,6 +3,7 @@
   import {
     addPath,
     addToSet,
+    arrangeSet,
     createSet,
     deleteSet,
     hideMain,
@@ -290,10 +291,21 @@
             {/if}
           {:else}
             {#if config.runningSets.visible}
-              <div class="strip" role="status">
-                <span class="dot"></span>
-                <span>{t('running.strip.empty')}</span>
-              </div>
+              {#each data.runningSets as running (running.setId)}
+                <div class="strip" role="status">
+                  <span class="dot live"></span>
+                  <span class="strip-name">{t('running.strip.name', { name: running.name })}</span>
+                  <span class="strip-count">{t('running.strip.count', { open: running.open, total: running.total })}</span>
+                  <button class="link accent" data-nav onclick={() => arrangeSet(running.setId)}>
+                    {t('running.strip.arrange')}
+                  </button>
+                </div>
+              {:else}
+                <div class="strip" role="status">
+                  <span class="dot"></span>
+                  <span>{t('running.strip.empty')}</span>
+                </div>
+              {/each}
             {/if}
             {#if config.pinned.visible}
               <Section
@@ -646,6 +658,14 @@
   .link:hover {
     color: var(--zuno-color-text-primary);
   }
+  .link.accent {
+    flex: none;
+    color: var(--zuno-color-accent);
+  }
+  .link.accent:hover {
+    color: var(--zuno-color-accent);
+    text-decoration: underline;
+  }
   .strip {
     height: 36px;
     box-sizing: border-box;
@@ -665,6 +685,21 @@
     height: 8px;
     border-radius: 4px;
     background: var(--zuno-color-text-tertiary);
+  }
+  .dot.live {
+    background: var(--zuno-color-success);
+  }
+  .strip-name {
+    font-weight: var(--zuno-font-weight-semibold);
+    color: var(--zuno-color-text-primary);
+    white-space: nowrap;
+  }
+  .strip-count {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .rows {
     margin: 0;

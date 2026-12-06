@@ -20,6 +20,8 @@ export interface DockSection {
   name: string;
   isSet: boolean;
   items: DockItem[];
+  /** Items with an open window (active section only). */
+  open: number;
 }
 
 export interface DockMedia {
