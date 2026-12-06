@@ -74,6 +74,15 @@ impl CatalogCache {
         write_atomic(&self.catalog_path(), &serde_json::to_vec(snapshot)?)
     }
 
+    /// Writes the new catalog, then drops the icons it no longer references. Pruning only after
+    /// a successful write keeps the previous catalog's icons when the write fails.
+    pub fn commit(&self, apps: Vec<CatalogApp>) -> std::io::Result<Snapshot> {
+        let snapshot = Snapshot::new(apps);
+        self.save(&snapshot)?;
+        self.prune_icons(&snapshot.apps);
+        Ok(snapshot)
+    }
+
     pub fn icons_exist(&self, stem: &str) -> bool {
         ICON_SIZES.iter().all(|&size| self.icon_path(stem, size).is_file())
     }
@@ -193,6 +202,18 @@ mod tests {
         assert!(cache.load().apps.is_empty());
         fs::write(cache.catalog_path(), "not json").unwrap();
         assert!(cache.load().apps.is_empty());
+    }
+
+    #[test]
+    fn failed_write_keeps_every_icon() {
+        let tmp = TempDir::new("catalog-commit");
+        let cache = CatalogCache::new(&tmp.0);
+        fs::create_dir_all(cache.icons_dir()).unwrap();
+        fs::write(cache.icon_path("old", 32), b"png").unwrap();
+        // A directory where catalog.json should go makes the write fail.
+        fs::create_dir_all(cache.catalog_path()).unwrap();
+        assert!(cache.commit(vec![app("a.exe", 1, Some("new"))]).is_err());
+        assert!(cache.icon_path("old", 32).exists());
     }
 
     #[test]

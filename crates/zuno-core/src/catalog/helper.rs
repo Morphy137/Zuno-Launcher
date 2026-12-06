@@ -64,9 +64,7 @@ pub fn reconcile_cache(cache: &CatalogCache) -> Result<Snapshot, String> {
     let scanned = started.elapsed();
     let mut merged = reconcile(&previous.apps, fresh, |stem| cache.icons_exist(stem));
     icons::extract_all(cache, &mut merged.apps, &merged.needs_icons);
-    cache.prune_icons(&merged.apps);
-    let snapshot = Snapshot::new(merged.apps);
-    cache.save(&snapshot).map_err(|e| e.to_string())?;
+    let snapshot = cache.commit(merged.apps).map_err(|e| e.to_string())?;
     eprintln!(
         "catalog helper: scan {scanned:?}, {} icon sets extracted, total {:?}",
         merged.needs_icons.len(),
