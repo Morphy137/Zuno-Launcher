@@ -52,6 +52,9 @@ const MAX_REAPPLY: u8 = 2;
 /// Safety-net enumerations for windows that became app windows without an event.
 const SWEEPS: [Duration; 3] = [GRACE, Duration::from_secs(5), Duration::from_secs(10)];
 const WM_WAKE: u32 = WM_APP + 1;
+/// A script's console may become attachable after the last window event: re-probe this often
+/// while a script is still looking for its window.
+const CONSOLE_RETRY: Duration = Duration::from_millis(250);
 const MAX_RECHECK: usize = 256;
 
 /// One item to bring up.
@@ -215,6 +218,7 @@ struct Session<'a> {
     recheck: Vec<isize>,
     location_hooks: HashMap<u32, (isize, usize)>,
     sweeps: Vec<Instant>,
+    console_retry: Option<Instant>,
     progress: &'a mut dyn FnMut(Progress),
 }
 
@@ -270,6 +274,7 @@ pub fn apply(requests: Vec<Request>, mut progress: impl FnMut(Progress)) -> Vec<
         recheck: Vec::new(),
         location_hooks: HashMap::new(),
         sweeps: SWEEPS.iter().map(|d| start + *d).collect(),
+        console_retry: None,
         progress: &mut progress,
     };
     for i in 0..session.entries.len() {
@@ -352,7 +357,7 @@ impl Session<'_> {
             _ => vec![],
         });
         let detecting = self.entries.iter().any(|e| e.state == State::Detecting);
-        entries.chain(self.sweeps.iter().copied().filter(|_| detecting)).min()
+        entries.chain(self.sweeps.iter().copied().filter(|_| detecting)).chain(self.console_retry).min()
     }
 
     /// Starts every blocked entry whose launch cannot be confused with a running one.
@@ -510,7 +515,8 @@ impl Session<'_> {
             else {
                 continue;
             };
-            let Some(host) = native::console_host_window(pid).filter(|&w| desktop::is_app(w)) else { continue };
+            let probed = native::console_host_window(pid);
+            let Some(host) = probed.filter(|&w| desktop::is_app(w)) else { continue };
             if let Some(j) = self.entries.iter().position(|e| e.window == Some(host)) {
                 let other = &self.entries[j];
                 let guessed =
@@ -552,8 +558,20 @@ impl Session<'_> {
         self.emit(j, Stage::Launching);
     }
 
+    fn scripts_pending(&self) -> bool {
+        self.entries.iter().any(|e| {
+            e.state == State::Detecting && matches!(e.req.item.target, Target::Script { .. }) && e.launched.pid.is_some()
+        })
+    }
+
     fn on_tick(&mut self) {
         let now = Instant::now();
+        if self.console_retry.is_none_or(|at| now >= at) {
+            if self.console_retry.is_some() {
+                self.claim_consoles();
+            }
+            self.console_retry = self.scripts_pending().then(|| now + CONSOLE_RETRY);
+        }
         if self.sweeps.first().is_some_and(|&s| now >= s) {
             self.sweeps.retain(|&s| s > now);
             if self.entries.iter().any(|e| e.state == State::Detecting) {
