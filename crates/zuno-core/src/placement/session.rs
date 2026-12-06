@@ -560,7 +560,9 @@ impl Session<'_> {
 
     fn scripts_pending(&self) -> bool {
         self.entries.iter().any(|e| {
-            e.state == State::Detecting && matches!(e.req.item.target, Target::Script { .. }) && e.launched.pid.is_some()
+            e.state == State::Detecting
+                && matches!(e.req.item.target, Target::Script { .. })
+                && e.launched.pid.is_some()
         })
     }
 
