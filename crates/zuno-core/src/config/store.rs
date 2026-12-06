@@ -2,11 +2,11 @@
 
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 
 use super::{Config, ConfigError, PathEnv, parse};
+use crate::fsutil::write_atomic;
 
 const FILE_NAME: &str = "config.json";
 
@@ -86,12 +86,12 @@ impl ConfigStore {
 
     pub fn save(&self, config: &Config) -> Result<(), ConfigError> {
         fs::create_dir_all(&self.dir)?;
-        write_atomic(&self.path(), &serde_json::to_vec_pretty(config)?)
+        Ok(write_atomic(&self.path(), &serde_json::to_vec_pretty(config)?)?)
     }
 
     /// Writes `config` to `dest` with paths contracted to environment variables.
     pub fn export(config: &Config, dest: &Path, env: &PathEnv) -> Result<(), ConfigError> {
-        write_atomic(dest, &serde_json::to_vec_pretty(&config.to_portable(env))?)
+        Ok(write_atomic(dest, &serde_json::to_vec_pretty(&config.to_portable(env))?)?)
     }
 
     /// Reads an exported (or plain) config file and expands its paths for this PC.
@@ -100,44 +100,13 @@ impl ConfigStore {
     }
 }
 
-/// Writes to a sibling temp file, flushes it to disk, then renames it over `dest`, so a crash
-/// never leaves a truncated config behind (`fs::rename` replaces the target on Windows).
-fn write_atomic(dest: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
-    let tmp = dest.with_extension("tmp");
-    let result = (|| {
-        let mut file = fs::File::create(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&tmp, dest)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    Ok(result?)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{CURRENT_VERSION, tests::sample};
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new(tag: &str) -> Self {
-            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-            let dir = std::env::temp_dir().join(format!("zuno-core-{tag}-{}-{nanos}", std::process::id()));
-            fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::{
+        config::{CURRENT_VERSION, tests::sample},
+        fsutil::TempDir,
+    };
 
     #[test]
     fn save_then_load_round_trips() {
@@ -181,8 +150,9 @@ mod tests {
         ConfigStore::export(&sample(), &file, &ana).unwrap();
         assert!(fs::read_to_string(&file).unwrap().contains(r"%LOCALAPPDATA%\\Programs"));
         let imported = ConfigStore::import(&file, &bob).unwrap();
+        let crate::config::Pinned::Item(first) = &imported.pinned[0] else { panic!("first pin is an item") };
         assert_eq!(
-            imported.pinned[0].target,
+            first.target,
             crate::config::Target::Win32App {
                 path: r"C:\Users\bob\AppData\Local\Programs\Code\Code.exe".into(),
                 args: Some("--new-window".into()),
