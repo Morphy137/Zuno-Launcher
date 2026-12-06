@@ -26,7 +26,11 @@ use windows::{
     core::{BOOL, PWSTR},
 };
 
-use super::{identity::WindowIdentity, layered::hwnd};
+use super::identity::WindowIdentity;
+
+pub(crate) fn hwnd(raw: isize) -> HWND {
+    HWND(raw as *mut c_void)
+}
 
 fn is_cloaked(window: HWND) -> bool {
     let mut v: u32 = 0;

@@ -3,9 +3,9 @@
 
 use std::collections::HashMap;
 
-use zuno_core::dock::{
+use zuno_core::window::{
+    desktop,
     identity::{AppIdentity, WindowIdentity},
-    windows,
 };
 
 #[derive(Default)]
@@ -18,10 +18,10 @@ pub struct Tracker {
 impl Tracker {
     /// Re-enumerates windows; identifies only the ones not seen before.
     pub fn rescan(&mut self) {
-        let order = windows::app_windows();
+        let order = desktop::app_windows();
         self.identities.retain(|hwnd, _| order.contains(hwnd));
         for &hwnd in &order {
-            self.identities.entry(hwnd).or_insert_with(|| windows::identify(hwnd));
+            self.identities.entry(hwnd).or_insert_with(|| desktop::identify(hwnd));
         }
         self.order = order;
     }

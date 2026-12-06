@@ -21,11 +21,9 @@ use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller;
 use zuno_core::{
     catalog::lookup::Lookup,
     dock::{
-        identity::AppIdentity,
         layered::LayeredWindow,
         media::{self, MediaCommand, MediaInfo},
         notch::{Notch, NotchEvent},
-        windows,
         winevents::{self, WinEvent},
     },
     geometry::{
@@ -33,6 +31,7 @@ use zuno_core::{
         SHOULDER, Shadow, phys,
     },
     platform::{self, Monitor},
+    window::{desktop, identity::AppIdentity},
 };
 
 use crate::{state::AppState, surfaces, webview};
@@ -742,11 +741,11 @@ pub fn dock_activate(app: AppHandle, state: tauri::State<'_, AppState>, id: Stri
         .flatten()
     });
     match window {
-        Some(w) if windows::is_window(w) => {
+        Some(w) if desktop::is_window(w) => {
             if w == winevents::foreground() {
-                windows::minimize(w);
+                desktop::minimize(w);
             } else {
-                windows::activate(w);
+                desktop::activate(w);
             }
             Ok(())
         }

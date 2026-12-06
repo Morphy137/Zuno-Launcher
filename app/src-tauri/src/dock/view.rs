@@ -5,10 +5,8 @@ use serde::Serialize;
 use zuno_core::{
     catalog::lookup::Lookup,
     config::{Config, Item, Pinned, Target},
-    dock::{
-        identity::{AppIdentity, app_for_source},
-        media::MediaInfo,
-    },
+    dock::media::MediaInfo,
+    window::identity::{AppIdentity, app_for_source},
 };
 
 use super::running::Tracker;

@@ -1,5 +1,6 @@
-//! "Is this window that app?" — the identity rule from S1: window process image == target exe,
-//! or window AUMID == the app's AUMID / AppsFolder parsing name. Pure, so it is unit-tested.
+//! "Is this window that app?" — the identity rule from S1: window process image == target exe
+//! (or the image of the process a launch started), or window AUMID == the app's AUMID /
+//! AppsFolder parsing name (or the launched process' AUMID). Pure, so it is unit-tested.
 
 use crate::{
     catalog::{CatalogApp, lookup::Lookup},
@@ -13,10 +14,11 @@ pub struct WindowIdentity {
     pub aumid: Option<String>,
 }
 
-/// What a dock item is expected to look like when running (lower-cased).
+/// What an item is expected to look like when running (lower-cased).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AppIdentity {
-    pub exe: Option<String>,
+    /// Full executable paths.
+    pub exes: Vec<String>,
     pub aumids: Vec<String>,
 }
 
@@ -25,43 +27,72 @@ impl AppIdentity {
     /// be identified.
     pub fn of(item: &Item, lookup: &Lookup<'_>) -> Option<Self> {
         let app = lookup.find(item);
-        let mut id = match &item.target {
-            Target::StoreApp { aumid } => Self { exe: None, aumids: vec![aumid.to_lowercase()] },
+        let mut id = Self::default();
+        match &item.target {
+            Target::StoreApp { aumid } => id.add_aumid(aumid),
             Target::Win32App { path, .. } => {
-                let mut id = Self::default();
                 if looks_like_exe(path) {
-                    id.exe = Some(path.to_lowercase());
+                    id.add_exe(path);
                 } else if !path.contains('\\') {
                     // Parsing names without a path are explicit AUMIDs (e.g. `Chrome`).
-                    id.aumids.push(path.to_lowercase());
+                    id.add_aumid(path);
                 }
-                id
             }
             Target::Folder { .. } | Target::Script { .. } => return None,
-        };
+        }
         if let Some(app) = app {
             id.merge_catalog(app);
         }
-        (id.exe.is_some() || !id.aumids.is_empty()).then_some(id)
+        (!id.is_empty()).then_some(id)
+    }
+
+    /// Explorer windows: all a folder item can be recognised by.
+    pub fn explorer(windows_dir: &str) -> Self {
+        let mut id = Self::default();
+        id.add_exe(&format!("{}\\explorer.exe", windows_dir.trim_end_matches('\\')));
+        id
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.exes.is_empty() && self.aumids.is_empty()
+    }
+
+    /// Also accepts windows of `exe`, e.g. the image of the process a launch started, which
+    /// resolves app execution aliases such as `wt.exe` → `WindowsTerminal.exe`.
+    pub fn add_exe(&mut self, exe: &str) {
+        let exe = exe.to_lowercase();
+        if !self.exes.contains(&exe) {
+            self.exes.push(exe);
+        }
+    }
+
+    pub fn add_aumid(&mut self, aumid: &str) {
+        let aumid = aumid.to_lowercase();
+        if !self.aumids.contains(&aumid) {
+            self.aumids.push(aumid);
+        }
     }
 
     fn merge_catalog(&mut self, app: &CatalogApp) {
         if let Some(exe) = app.target.exe.as_deref().filter(|e| looks_like_exe(e)) {
-            self.exe.get_or_insert_with(|| exe.to_lowercase());
+            self.add_exe(exe);
         }
         let parsing = app.parsing_name();
         for aumid in app.target.aumid.iter().map(String::as_str).chain((!parsing.contains('\\')).then_some(parsing)) {
-            let aumid = aumid.to_lowercase();
-            if !self.aumids.contains(&aumid) {
-                self.aumids.push(aumid);
-            }
+            self.add_aumid(aumid);
         }
     }
 
     pub fn matches(&self, window: &WindowIdentity) -> bool {
-        let exe = matches!((&self.exe, &window.exe), (Some(a), Some(b)) if a == b);
+        let exe = window.exe.as_ref().is_some_and(|w| self.exes.iter().any(|e| e == w));
         let aumid = window.aumid.as_ref().is_some_and(|w| self.aumids.iter().any(|a| a == w));
         exe || aumid
+    }
+
+    /// Two items that would claim each other's windows (two Notepad entries): their launches
+    /// must not overlap.
+    pub fn overlaps(&self, other: &AppIdentity) -> bool {
+        self.exes.iter().any(|e| other.exes.contains(e)) || self.aumids.iter().any(|a| other.aumids.contains(a))
     }
 }
 
@@ -132,6 +163,33 @@ mod tests {
         let lookup = Lookup::new(&[]);
         assert!(AppIdentity::of(&Item::folder(r"C:\Work"), &lookup).is_none());
         assert!(AppIdentity::of(&Item::script(r"C:\Work\go.ps1"), &lookup).is_none());
+    }
+
+    #[test]
+    fn launched_process_image_and_aumid_extend_the_identity() {
+        // `wt.exe` is an app execution alias: the window belongs to WindowsTerminal.exe.
+        let mut id = AppIdentity::default();
+        id.add_exe(r"C:\Users\ana\AppData\Local\Microsoft\WindowsApps\wt.exe");
+        let terminal = window(
+            Some(r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.21_x64__8wekyb3d8bbwe\WindowsTerminal.exe"),
+            Some("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"),
+        );
+        assert!(!id.matches(&terminal));
+        id.add_aumid("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App");
+        assert!(id.matches(&terminal));
+        id.add_aumid("MICROSOFT.WINDOWSTERMINAL_8WEKYB3D8BBWE!APP");
+        assert_eq!(id.aumids.len(), 1, "case-insensitive dedupe");
+    }
+
+    #[test]
+    fn folders_match_explorer_windows_and_overlap_each_other() {
+        let a = AppIdentity::explorer(r"C:\Windows\");
+        let b = AppIdentity::explorer(r"C:\Windows");
+        assert!(a.matches(&window(Some(r"C:\Windows\explorer.exe"), None)));
+        assert!(a.overlaps(&b));
+        let mut notepad = AppIdentity::default();
+        notepad.add_aumid("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App");
+        assert!(!a.overlaps(&notepad));
     }
 
     #[test]

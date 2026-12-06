@@ -15,3 +15,4 @@ pub mod launch;
 pub mod platform;
 pub mod recent;
 pub mod theme;
+pub mod window;
