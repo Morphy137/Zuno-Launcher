@@ -1,0 +1,117 @@
+//! Win32 helpers for shell windows. Handles are raw `HWND` values (`isize`) so callers do not
+//! need to share this crate's `windows` version.
+//!
+//! Non-activating windows (the dock) must only be shown and hidden through these functions:
+//! tao's own `show()` activates the window, and it rewrites `GWL_EXSTYLE` whenever one of its
+//! flags changes, dropping styles added here.
+
+use windows::{
+    Win32::{
+        Foundation::{HWND, POINT},
+        Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME},
+        Graphics::Gdi::{
+            CombineRgn, CreateRectRgn, DeleteObject, GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
+            MonitorFromPoint, RGN_OR, SetWindowRgn,
+        },
+        UI::{
+            HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
+            WindowsAndMessaging::{
+                GWL_EXSTYLE, GetWindowLongPtrW, HWND_TOPMOST, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+            },
+        },
+    },
+    core::PWSTR,
+};
+
+use crate::geometry::{NotchSpec, Rect};
+
+fn hwnd(raw: isize) -> HWND {
+    HWND(raw as *mut _)
+}
+
+/// Windows display languages in preference order, e.g. `["es-ES", "en-US"]`.
+pub fn user_ui_languages() -> Vec<String> {
+    let (mut count, mut len) = (0u32, 0u32);
+    unsafe {
+        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, None, &mut len).is_err() || len == 0 {
+            return Vec::new();
+        }
+        let mut buf = vec![0u16; len as usize];
+        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, Some(PWSTR(buf.as_mut_ptr())), &mut len).is_err()
+        {
+            return Vec::new();
+        }
+        // Double-NUL-terminated list of NUL-separated names.
+        buf.split(|&c| c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect()
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Monitor {
+    pub rect: Rect,
+    /// Effective DPI / 96.
+    pub scale: f64,
+}
+
+pub fn primary_monitor() -> Monitor {
+    unsafe {
+        let monitor = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(monitor, &mut info);
+        let (mut dpi_x, mut dpi_y) = (96, 96);
+        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
+        let r = info.rcMonitor;
+        Monitor {
+            rect: Rect { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
+            scale: dpi_x as f64 / 96.0,
+        }
+    }
+}
+
+/// Topmost, non-activating, hidden from Alt+Tab and the taskbar.
+pub fn make_shell_tool_window(raw: isize) {
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd(raw), GWL_EXSTYLE) as u32;
+        let ex = (ex | (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST).0) & !WS_EX_APPWINDOW.0;
+        SetWindowLongPtrW(hwnd(raw), GWL_EXSTYLE, ex as isize);
+    }
+}
+
+pub fn set_topmost_bounds(raw: isize, r: Rect) {
+    unsafe {
+        let _ = SetWindowPos(hwnd(raw), Some(HWND_TOPMOST), r.left, r.top, r.width(), r.height(), SWP_NOACTIVATE);
+    }
+}
+
+/// Shows a topmost window without taking focus from the foreground app.
+pub fn show_no_activate(raw: isize) {
+    unsafe {
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+        let _ = SetWindowPos(hwnd(raw), Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+    }
+}
+
+pub fn hide(raw: isize) {
+    unsafe {
+        let _ = ShowWindow(hwnd(raw), SW_HIDE);
+    }
+}
+
+/// Clips hit-testing (and painting) to `spec` dilated by `margin`, offset by `offset_x` physical px.
+/// Outside the region clicks reach the window underneath.
+pub fn apply_notch_region(raw: isize, spec: &NotchSpec, offset_x: i32, scale: f64, margin: f64) {
+    unsafe {
+        let region = CreateRectRgn(0, 0, 0, 0);
+        for (row, x0, x1) in spec.region_spans(scale, margin) {
+            let span = CreateRectRgn(offset_x + x0, row, offset_x + x1, row + 1);
+            CombineRgn(Some(region), Some(region), Some(span), RGN_OR);
+            let _ = DeleteObject(span.into());
+        }
+        // The system owns the region after a successful call.
+        if SetWindowRgn(hwnd(raw), Some(region), true) == 0 {
+            let _ = DeleteObject(region.into());
+        }
+    }
+}

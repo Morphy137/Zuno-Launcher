@@ -26,6 +26,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - "Launch set" opens every item at once. Before first launch the user defines each
   window's position in a **layout editor** with a window preview and snap guides
   (similar to Windows Snap Layouts). Must support **multiple monitors**.
+- Window detection after launch is **event-driven**: WinEvent hooks installed only while a launch
+  is pending, removed afterwards; set items launch **concurrently** (S1).
+- Multi-monitor with mixed DPI and 125 / 150 % scaling are not yet verified live (spikes ran on one
+  1080p monitor at 100 %); they must be checked before M3 (dock) and M4 (sets) are closed.
 
 ## Docks
 - One dock by default; users can add more (no hard limit).
@@ -44,6 +48,11 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   name shows in a tooltip, scroll or click a dot to switch.
 - Brand mark: Z1–Z4 rejected for now; a proper app logo comes later. Until then the dock uses a
   placeholder mark slot (32 px).
+- Dock material is a **solid theme surface**, not Mica: DWM backdrops ignore `SetWindowRgn` and
+  would fill the whole window rectangle (S2). Mica is used only on rectangular windows.
+- The collapsed dock is a **native layered micro-notch window** (no webview) that doubles as the
+  hover hot zone; the dock webview stays hidden and suspended while collapsed. No global mouse hook,
+  no polling (S2).
 
 ## App window
 - v6 window design (V1–V4) approved as is.
@@ -66,6 +75,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 
 ## Launchable items
 - Apps (Win32 + Store/UWP), folders, and user scripts. No generic file shortcuts.
+- App catalog source is **`shell:AppsFolder`** (exactly what Start shows, Win32 and Store in one
+  pass); icon extraction runs in a short-lived helper process so the resident app stays small (S3).
 
 ## Visual direction
 - Premium, clean, ordered; never obstructs content (translucency, Mica/Acrylic, auto-hide).
@@ -73,6 +84,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - **Themes are a core feature**: the UI reads only theme tokens (surface, text, accent, border,
   radius, material, font, icon mode); no hardcoded colors. Users can switch, create, import
   and export themes. Candidate built-ins: Glass Dark, Clean Light, Fluent/Mica, Mono, Warm Paper.
+- Themes are JSON token files (`resources/themes`); Rust serves them and the UI applies them as
+  `--zuno-*` CSS custom properties. First built-in: `fluent-light` (v6 tokens).
 
 ## Distribution & config
 - Personal use first, intended to be open source; avoid design choices that block public release.
@@ -80,3 +93,6 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 
 ## i18n
 - All user-facing strings localized: `en` (default) and `es`.
+- One set of flat JSON dictionaries in `resources/locales`, used by Rust (tray) and sent resolved to
+  the UI; English fills missing keys. Language follows the Windows display language unless the
+  user picks one in settings (stored in the config).

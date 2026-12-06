@@ -1,0 +1,13 @@
+{
+  "app.name": "Zuno",
+  "tray.tooltip": "Zuno Launcher",
+  "tray.show": "Mostrar Zuno",
+  "tray.quit": "Salir",
+  "main.title": "Zuno",
+  "main.subtitle": "Aquí aparecerán tus apps, conjuntos y widgets.",
+  "settings.language": "Idioma",
+  "settings.language.system": "Predeterminado de Windows",
+  "settings.language.en": "English",
+  "settings.language.es": "Español",
+  "dock.label": "Dock de Zuno"
+}
