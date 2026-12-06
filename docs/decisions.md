@@ -4,7 +4,12 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 
 ## Platform
 - Windows 11 first. Core written in Rust (`windows-rs` for shell integration).
-- UI stack: **pending** (Tauri 2 + Svelte vs. Slint native).
+- UI stack: **Tauri 2 + Svelte** (chosen over Slint for theming and widget flexibility, accepting
+  higher WebView2 memory). Mitigations are mandatory:
+  - All windows share one WebView2 environment (single browser process).
+  - Hidden windows suspend their webview (`TrySuspend`) and request low memory target level.
+  - No JS polling or idle animations; Rust pushes events, the UI only reacts.
+  - Heavy work (app indexing, icons, window placement) stays in Rust.
 
 ## App structure
 - Zuno starts by showing the **dock**. On first run it also opens the **main window**.
