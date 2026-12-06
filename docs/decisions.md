@@ -35,9 +35,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Hidden state must be subtle: default **micro notch** (~56×8 px); alternatives hairline or
   invisible hot zone. Reveal: hidden → peek (section + running apps) → expanded.
 - Dock content structure: **P10 modular slots** (section, apps, widgets, actions; other layouts are
-  presets of it). The left cluster (Zuno button + section switcher) must be compact; variants
-  L1–L4 in v7, **pending** choice.
-- Brand mark: replaces the generic grid tile; candidates Z1–Z4 in v7, **pending** choice.
+  presets of it). Left cluster: **L2** — Zuno mark (32 px) + vertical section dots; the section
+  name shows in a tooltip, scroll or click a dot to switch.
+- Brand mark: Z1–Z4 rejected for now; a proper app logo comes later. Until then the dock uses a
+  placeholder mark slot (32 px).
 
 ## App window
 - v6 window design (V1–V4) approved as is.
