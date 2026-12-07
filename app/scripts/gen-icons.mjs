@@ -50,6 +50,14 @@ const MAP = {
   music: ['music-note-bold-duotone', null],
 };
 
+/** Bare custom glyphs (no enclosing circle or frame). */
+const CUSTOM = {
+  plus: {
+    viewBox: '0 0 24 24',
+    body: '<path fill="currentColor" d="M12 5a1.25 1.25 0 0 1 1.25 1.25v4.5h4.5a1.25 1.25 0 1 1 0 2.5h-4.5v4.5a1.25 1.25 0 1 1-2.5 0v-4.5h-4.5a1.25 1.25 0 1 1 0-2.5h4.5v-4.5A1.25 1.25 0 0 1 12 5Z"/>',
+  },
+};
+
 function body(set, name) {
   const direct = set.icons[name];
   if (direct) return direct;
@@ -78,6 +86,9 @@ for (const [name, [s]] of Object.entries(MAP)) {
   const [w, h] = size(solar, icon);
   out.push(`  ${name}: { viewBox: '0 0 ${w} ${h}', body: ${JSON.stringify(icon.body)} },`);
 }
+for (const [name, icon] of Object.entries(CUSTOM)) {
+  out.push(`  ${name}: { viewBox: '${icon.viewBox}', body: ${JSON.stringify(icon.body)} },`);
+}
 out.push('} satisfies Record<string, IconSvg>;');
 out.push('');
 out.push('export type GlyphName = keyof typeof solar;');
@@ -95,4 +106,4 @@ for (const [name, [, f]] of Object.entries(MAP)) {
 out.push('};');
 out.push('');
 writeFileSync(new URL('../src/lib/icons.ts', import.meta.url), out.join('\n'));
-console.log(`icons.ts: ${Object.keys(MAP).length} glyphs, ${Object.values(MAP).filter(([, f]) => f).length} lit`);
+console.log(`icons.ts: ${Object.keys(MAP).length + Object.keys(CUSTOM).length} glyphs, ${Object.values(MAP).filter(([, f]) => f).length} lit`);
