@@ -45,7 +45,10 @@
     "markEnd": "#0058B0",
     "sectionDot": "#0000003D",
     "subtleHover": "#0000000A",
-    "subtlePressed": "#00000006"
+    "subtlePressed": "#00000006",
+    "cardSubtle": "#FFFFFF80",
+    "notchHairline": "#1A1A1A40",
+    "toggleOffKnob": "#5F5F5F"
   },
   "motion": {
     "durationFaster": "100ms",

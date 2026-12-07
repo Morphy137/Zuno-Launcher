@@ -408,7 +408,7 @@ pub fn edge_band_bitmap(scale: f64, band_width: f64) -> Bitmap {
     let width = phys(band_width, scale);
     let height = phys(EDGE_BAND, scale);
     let mut pixels = vec![0u8; (width * height * 4) as usize];
-    pixels.chunks_exact_mut(4).for_each(|p| p[3] = 1);
+    pixels.iter_mut().skip(3).step_by(4).for_each(|a| *a = 1);
     Bitmap { left: 0, top: 0, width, height, pixels }
 }
 

@@ -38,9 +38,9 @@ pub fn is_main<R: Runtime>(app: &AppHandle<R>, hwnd: isize) -> bool {
 }
 
 /// Resizes the main window to the width its widgets state calls for.
-pub fn fit_main(app: &AppHandle) {
+pub fn fit_main<R: Runtime>(app: &AppHandle<R>) {
     let Some(main) = app.get_webview_window(MAIN) else { return };
-    let width = app.state::<AppState>().lock().config.hub.window_width();
+    let width = app.state::<AppState>().main_width();
     let current = main.inner_size().ok().zip(main.scale_factor().ok());
     if current.is_some_and(|(size, scale)| (f64::from(size.width) / scale - width).abs() < 0.5) {
         return;
@@ -78,6 +78,10 @@ pub fn toggle_main<R: Runtime>(app: &AppHandle<R>) {
 pub fn hide_all<R: Runtime>(app: &AppHandle<R>) {
     if let Some(main) = app.get_webview_window(MAIN) {
         let _ = main.hide();
+        // The page drops back to the hub view when hidden; the window follows.
+        if app.state::<AppState>().set_settings_open(false) {
+            fit_main(app);
+        }
         suspend(&main);
         dock::watch_hub(false);
     }

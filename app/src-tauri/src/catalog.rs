@@ -26,11 +26,14 @@ pub fn reconcile_in_background<R: Runtime>(app: &AppHandle<R>, reason: &'static 
     if !state.begin_reconcile() {
         return;
     }
+    // Settings shows the scan as busy.
+    hub::emit(app);
     let worker_app = app.clone();
     let spawned = std::thread::Builder::new().name("zuno-catalog-reconcile".into()).spawn(move || {
         loop {
             run_helper(&worker_app, reason);
             if !worker_app.state::<AppState>().finish_reconcile() {
+                hub::emit(&worker_app);
                 break;
             }
         }

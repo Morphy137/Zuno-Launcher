@@ -13,6 +13,11 @@ enum Action {
     Dock,
 }
 
+/// Error codes the UI turns into messages: the other Zuno hotkey has it, or Windows refused it
+/// (another app owns it, or the accelerator is invalid).
+pub const CONFLICT: &str = "conflict";
+pub const UNAVAILABLE: &str = "unavailable";
+
 /// Accelerator currently registered for each action, so changing one never drops the other.
 static REGISTERED: Mutex<[Option<String>; 2]> = Mutex::new([None, None]);
 
@@ -25,7 +30,7 @@ fn bind<R: Runtime>(app: &AppHandle<R>, action: Action, accelerator: &str) -> Re
     let mut registered = REGISTERED.lock().unwrap_or_else(|e| e.into_inner());
     let other = &registered[1 - slot(action)];
     if other.as_deref().is_some_and(|o| o.eq_ignore_ascii_case(accelerator)) {
-        return Err(format!("{accelerator} is already used by Zuno"));
+        return Err(CONFLICT.into());
     }
     if let Some(previous) = registered[slot(action)].take() {
         let _ = shortcuts.unregister(previous.as_str());
@@ -39,7 +44,10 @@ fn bind<R: Runtime>(app: &AppHandle<R>, action: Action, accelerator: &str) -> Re
                 }
             }
         })
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            eprintln!("global hotkey {accelerator} rejected: {e}");
+            UNAVAILABLE.to_string()
+        })?;
     registered[slot(action)] = Some(accelerator.to_string());
     Ok(())
 }
@@ -54,13 +62,20 @@ pub fn register_dock<R: Runtime>(app: &AppHandle<R>, accelerator: &str) -> Resul
     bind(app, Action::Dock, accelerator)
 }
 
-/// Registers the saved hotkeys at start. A hotkey another app already owns is logged, not fatal.
+/// Registers the saved hotkeys (at start, and after an import or reset). A hotkey another app already owns is logged, not fatal.
 pub fn register_saved<R: Runtime>(app: &AppHandle<R>) {
     let (main, dock) = {
         let state = app.state::<AppState>();
         let inner = state.lock();
         (inner.config.general.hotkey.clone(), inner.config.dock.hotkey.clone())
     };
+    // Start clean: an imported config may swap the two accelerators.
+    {
+        let mut registered = REGISTERED.lock().unwrap_or_else(|e| e.into_inner());
+        for previous in registered.iter_mut().filter_map(Option::take) {
+            let _ = app.global_shortcut().unregister(previous.as_str());
+        }
+    }
     for (accelerator, result) in [(&main, register(app, &main)), (&dock, register_dock(app, &dock))] {
         if let Err(e) = result {
             eprintln!("global hotkey {accelerator} not registered: {e}");
