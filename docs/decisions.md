@@ -75,7 +75,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   live page and an empty region while collapsed (low WebView2 memory target, no suspend): hiding and
   suspending it made every reveal wait for WebView2 to present fresh frames, so reveal motion ran unseen
   and the dock could look stuck on the pill (MVP feedback).
-- M3 dock window: as wide as the primary monitor and 112 px tall, transparent (per-pixel alpha). The
+- M3 dock window: as wide as the primary monitor and 124 px tall (`DOCK_WINDOW_HEIGHT`), transparent (per-pixel alpha), stripped to a bare `WS_POPUP` tool window (`prepare_dock_window`) and passing `bRedraw = false` to `SetWindowRgn` so Windows never paints a classic non-client caption frame behind the shoulders on clicks. The
   page draws the shape anti-aliased (CSS body + radial-gradient shoulders; an SVG path only got four
   coverage levels and looked jagged) and reports it; `SetWindowRgn` only limits hit-testing, grown 2 px
   outside the drawn edge so it never cuts it. The soft shadow is a separate **click-through layered
@@ -90,8 +90,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   hotkey grows the notch straight into the expanded dock; there is never an intermediate pill. The dwell
   is armed once per visit and checked in Rust against the notch window, so a pointer that only crosses
   the edge does not open the dock; leave is decided from the drawn geometry. One surface morphs notch →
-  expanded (≈ 260 ms, content fades in after it grows) and shrinks back into the notch on collapse. An empty section still shows the whole dock with an
-  "Add apps" slot. The notch fades to 40 % after 3 s. Animations follow the Windows "Animation effects"
+  expanded (≈ 260 ms, content fades in after it grows) and shrinks back into the notch on collapse. An empty section still shows the whole dock with a borderless icon-only `+` slot (`plus` glyph, no circle or pill frame); dock controls avoid inline text labels and native Windows `title` tooltips in favor of a unified custom themed tooltip positioned below the dock (reported in `SetWindowRgn` `extra` so it never clips while gliding). Hovering app slots runs GPU-composited fisheye magnification, neighbor parting, accent radial glow, color boost, and a click hop bounce (zero layout reflow; pointer-active only). The notch fades to 40 % after 3 s. Animations follow the Windows "Animation effects"
   setting.
 - Hidden style (M5): micro notch (default), hairline (44 × 3 px at 25 % ink, 3 px below the edge) or invisible
   (only the 2 px hot band). All three are the same native layered window, so the band stays the hot zone.
@@ -129,13 +128,12 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   inside the same flyout. Esc closes the innermost layer (dropdown, recording, dialog, Sections, settings).
 - Shortcut changes are validated by registering them: Zuno's other shortcut is a conflict, a shortcut Windows
   refuses is "used by another app"; the old one stays in both cases.
-- Motion uses the `--zuno-motion-*` tokens and only runs during interaction. Tokens (MVP feedback: the
-  first 100–200 ms values with a very front-loaded curve were imperceptible): faster 120, fast 180,
-  normal 260, slow 360 ms; enter `cubic-bezier(0.22, 0.9, 0.32, 1)`, exit `cubic-bezier(0.55, 0, 0.8, 0.4)`.
-  The main window opens with a native whole-window fade (layered alpha, Mica included) and an 8 px rise
-  while its content scales 0.98 → 1 and tiles/rows fade in with ≤ 150 ms of stagger; it closes with a faster
-  fade and a 4 px sink. Tiles lift 2 px on hover and press to 0.97; sections, set overlay, All apps, settings
-  and the quick flyout use the same tokens. The Windows "Animation effects" setting turns all of it off.
+- Motion uses the `--zuno-motion-*` tokens (including `easingSpring` and `easingBounce` overshoot curves) and only runs during interaction. Tokens: faster 120, fast 190,
+  normal 280, slow 380 ms; enter `cubic-bezier(0.22, 0.9, 0.32, 1)`, exit `cubic-bezier(0.55, 0, 0.8, 0.4)`, spring `cubic-bezier(0.34, 1.56, 0.64, 1)`, bounce `cubic-bezier(0.22, 1.22, 0.36, 1)`.
+  The main window opens with a native whole-window fade (layered alpha, Mica included) and a 12 px bounce drop from the dock
+  while its content scales 0.94 → 1 and tiles/rows pop in with ≤ 132 ms of stagger; it closes with a fast
+  fade and a 10 px upward tuck back toward the dock. Tiles lift 3 px with icon scale/glow on hover and press to 0.94; sections, set overlay, All apps, settings,
+  dialogs, menus, and the quick flyout scale their motion by action impact using the same tokens. The Windows "Animation effects" setting turns all of it off.
 - Zuno pages behave like app surfaces, not a browser: no default context menu, zoom, pinch or swipe
   navigation, and in release builds no browser shortcuts (refresh, print, find, back) or DevTools. App
   menus still open on right-click.
@@ -147,7 +145,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 
 ## Releases
 - Pre-MVP test builds start at **0.0.1**; the MVP will be 0.1.0. `cargo tauri build` produces an
-  unsigned per-user NSIS installer (WebView2 bootstrapper downloaded when missing).
+  unsigned per-user NSIS installer (WebView2 bootstrapper downloaded when missing) with bilingual (`English`, `Spanish`) custom strings (`app/src-tauri/windows/l10n/`) wording in-place updates clearly without uninstalling. `scripts/update-local.ps1` (`npm run update:local`) builds and runs the installer with `/P /UPDATE /R` for one-command local updates.
 
 ## Visual iteration rules
 - Proposals are shown in **light mode, English, Fluent/Mica** until the structure is fixed;

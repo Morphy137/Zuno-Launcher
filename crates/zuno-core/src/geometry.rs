@@ -34,8 +34,8 @@ pub const HAIRLINE_TOP: f64 = 3.0;
 /// Collapsed micro notch (H1).
 pub const MICRO: NotchSpec = NotchSpec { width: 56.0, height: 8.0, shoulder: 4.0, corner: 3.0 };
 
-/// Height of the dock window: the body plus room for the section tooltip under it.
-pub const DOCK_WINDOW_HEIGHT: f64 = 112.0;
+/// Height of the dock window: the body plus room for custom tooltips, shadows and hover motion.
+pub const DOCK_WINDOW_HEIGHT: f64 = 124.0;
 
 /// Invisible but hit-testable band along the screen edge of the micro notch window.
 pub const EDGE_BAND: f64 = 2.0;
@@ -442,7 +442,7 @@ mod tests {
     fn edge_band_is_invisible_but_hit_testable() {
         let bmp = edge_band_bitmap(1.5, 468.0);
         assert_eq!((bmp.width, bmp.height), (702, 3));
-        assert!(bmp.pixels.chunks_exact(4).all(|p| p == [0, 0, 0, 1]));
+        assert!(bmp.pixels.as_chunks::<4>().0.iter().all(|&p| p == [0, 0, 0, 1]));
     }
 
     const SCALES: [f64; 3] = [1.0, 1.25, 1.5];

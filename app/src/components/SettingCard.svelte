@@ -62,13 +62,16 @@
     color: var(--zuno-color-glyph);
   }
   .clickable {
-    transition: transform var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+    transition:
+      background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
   .clickable:hover {
     background: linear-gradient(var(--zuno-color-card-top), var(--zuno-color-card-top));
+    transform: translateY(-1px);
   }
   .clickable:active {
-    transform: scale(0.99);
+    transform: scale(0.985);
   }
   .clickable:focus-visible {
     outline: 2px solid var(--zuno-color-accent);

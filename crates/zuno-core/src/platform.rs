@@ -9,7 +9,10 @@ use windows::{
     Win32::{
         Foundation::{HWND, POINT},
         Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME},
-        Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_COLOR_NONE, DwmSetWindowAttribute},
+        Graphics::Dwm::{
+            DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_COLOR_NONE, DWMWA_TRANSITIONS_FORCEDISABLED,
+            DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
+        },
         Graphics::Gdi::{
             CombineRgn, CreateRectRgn, DeleteObject, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST,
             MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, MonitorFromWindow, RGN_OR, SetWindowRgn,
@@ -17,11 +20,13 @@ use windows::{
         UI::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             WindowsAndMessaging::{
-                GA_ROOT, GWL_EXSTYLE, GetAncestor, GetCursorPos, GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST,
-                LWA_ALPHA, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
-                SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-                SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW,
-                WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WindowFromPoint,
+                GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetCursorPos, GetWindowLongPtrW, GetWindowRect,
+                HWND_TOPMOST, LWA_ALPHA, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+                SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
+                ShowWindow, SystemParametersInfoW, WS_BORDER, WS_CAPTION, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+                WS_DLGFRAME, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+                WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WindowFromPoint,
             },
         },
     },
@@ -123,6 +128,38 @@ pub fn set_window_alpha(raw: isize, alpha: Option<u8>) {
     }
 }
 
+/// Prepares the dock WebView window as a bare `WS_POPUP` tool window without caption or frame
+/// bits, preventing Windows from painting a classic non-client frame when `SetWindowRgn` is set.
+pub fn prepare_dock_window(raw: isize) {
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd(raw), GWL_STYLE) as u32;
+        let strip =
+            (WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX).0;
+        let popup = (style & !strip) | (WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS).0;
+        SetWindowLongPtrW(hwnd(raw), GWL_STYLE, popup as isize);
+    }
+    make_shell_tool_window(raw);
+    hide_accent_border(raw);
+    unsafe {
+        let corner = DWMWCP_DONOTROUND;
+        let _ = DwmSetWindowAttribute(
+            hwnd(raw),
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&raw const corner).cast(),
+            size_of::<u32>() as u32,
+        );
+        let no_transitions = BOOL(1);
+        let _ = DwmSetWindowAttribute(
+            hwnd(raw),
+            DWMWA_TRANSITIONS_FORCEDISABLED,
+            (&raw const no_transitions).cast(),
+            size_of::<BOOL>() as u32,
+        );
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+        let _ = SetWindowPos(hwnd(raw), None, 0, 0, 0, 0, flags);
+    }
+}
+
 /// Topmost, non-activating, hidden from Alt+Tab and the taskbar.
 pub fn make_shell_tool_window(raw: isize) {
     unsafe {
@@ -180,8 +217,9 @@ pub fn apply_notch_region(raw: isize, spec: &NotchSpec, offset_x: i32, scale: f6
         if let Some(r) = extra {
             add(r.left, r.top, r.right, r.bottom);
         }
-        // The system owns the region after a successful call.
-        if SetWindowRgn(hwnd(raw), Some(region), true) == 0 {
+        // The system owns the region after a successful call. Pass `false` for `bRedraw` so
+        // region updates never trigger synchronous GDI non-client painting over WebView2.
+        if SetWindowRgn(hwnd(raw), Some(region), false) == 0 {
             let _ = DeleteObject(region.into());
         }
     }
@@ -282,6 +320,7 @@ pub fn set_caption_color(raw: isize, [r, g, b]: [u8; 3]) {
     use windows::Win32::Graphics::Dwm::DWMWA_CAPTION_COLOR;
     let color = u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16);
     unsafe {
-        let _ = DwmSetWindowAttribute(hwnd(raw), DWMWA_CAPTION_COLOR, (&raw const color).cast(), size_of::<u32>() as u32);
+        let _ =
+            DwmSetWindowAttribute(hwnd(raw), DWMWA_CAPTION_COLOR, (&raw const color).cast(), size_of::<u32>() as u32);
     }
 }

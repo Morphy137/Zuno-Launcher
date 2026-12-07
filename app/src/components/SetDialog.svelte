@@ -16,7 +16,7 @@
     type SetView,
   } from '../lib/bridge';
   import { clearLaunch, isFinished, launchProgress } from '../lib/hub.svelte';
-  import { pop, veil } from '../lib/motion';
+  import { pop, shift, veil } from '../lib/motion';
   import { arrowDirections, moveFocus } from '../lib/nav';
   import { t } from '../lib/i18n.svelte';
   import AppIcon from './AppIcon.svelte';
@@ -200,8 +200,8 @@
 >
   <div
     class="popup"
-    in:pop|global={{ size: 'normal', ease: 'enter' }}
-    out:pop|global={{ size: 'fast', ease: 'exit' }}
+    in:pop|global={{ size: 'normal', ease: 'bounce', start: 0.9 }}
+    out:pop|global={{ size: 'fast', ease: 'exit', start: 0.94 }}
     role="dialog"
     aria-modal="true"
     aria-label={set.name}
@@ -232,7 +232,7 @@
     </div>
 
     {#if picking}
-      <div class="picker">
+      <div class="picker" in:shift={{ size: 'fast', ease: 'bounce', dy: 8 }}>
         <div class="picker-bar">
           <button class="icon-btn" aria-label={t('picker.back')} title={t('picker.back')} onclick={() => (picking = false)}>
             <Glyph name="chevronLeft" size={16} />
@@ -267,7 +267,7 @@
         </div>
       </div>
     {:else if editing}
-      <div class="picker">
+      <div class="picker" in:shift={{ size: 'fast', ease: 'bounce', dy: 8 }}>
         <div class="picker-bar">
           <button
             class="icon-btn"
@@ -459,7 +459,9 @@
     background: none;
     border: 0;
     border-radius: var(--zuno-radius-control);
-    transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+    transition:
+      background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
   .plus {
     width: 30px;
@@ -468,9 +470,17 @@
     place-items: center;
     border-radius: var(--zuno-radius-control);
     box-shadow: inset 0 0 0 1px var(--zuno-color-stroke-strong);
+    transition: transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
   .add:hover {
     background: var(--zuno-color-card);
+    transform: translateY(-2px);
+  }
+  .add:hover .plus {
+    transform: scale(1.08);
+  }
+  .add:active {
+    transform: scale(0.95);
   }
   .add:focus-visible {
     outline: 0;
@@ -502,13 +512,14 @@
       var(--zuno-shadow-control);
     transition:
       background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
-      transform var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
   .btn:hover:not(:disabled) {
     background: var(--zuno-color-card-top);
+    transform: translateY(-1px);
   }
   .btn:active:not(:disabled) {
-    transform: scale(0.97);
+    transform: scale(0.95);
   }
   .btn.square {
     width: 32px;

@@ -85,7 +85,7 @@
     cursor: default;
     transition:
       background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
-      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
   /* Hover and keyboard focus raise the tile onto a card (gradient, stroke, top light, lift
      shadow); the card fades in through a pseudo-element because gradients do not transition. */
@@ -106,12 +106,16 @@
   .tile:focus-visible::before {
     opacity: 1;
   }
-  /* Subtle lift on hover, a press that sinks in. */
+  /* Spring lift on hover, crisp squish on press. */
   .tile:hover {
-    transform: translateY(-2px);
+    transform: translateY(-3px);
+  }
+  .tile:hover .icon {
+    transform: scale(1.12) translateY(-1px);
+    filter: drop-shadow(0 3px 6px var(--zuno-color-accent-glow));
   }
   .tile:active {
-    transform: scale(0.97);
+    transform: scale(0.94);
     transition-duration: var(--zuno-motion-duration-faster);
   }
   .tile:focus-visible {
@@ -135,6 +139,9 @@
   .icon {
     position: relative;
     display: flex;
+    transition:
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring),
+      filter var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard);
   }
   .badge {
     position: absolute;

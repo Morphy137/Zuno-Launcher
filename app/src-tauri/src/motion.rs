@@ -154,4 +154,13 @@ mod tests {
         assert_eq!(lerp(100, 200, 0.5), 150);
         assert_eq!(lerp(200, 100, 0.25), 175);
     }
+
+    #[test]
+    fn overshoot_easing_exceeds_one_and_settles() {
+        let bounce = Bezier::parse("cubic-bezier(0.22, 1.22, 0.36, 1)").expect("valid bounce curve");
+        assert_eq!(bounce.at(0.0), 0.0);
+        assert_eq!(bounce.at(1.0), 1.0);
+        let peak = (1..20).map(|i| bounce.at(i as f64 / 20.0)).fold(0.0_f64, f64::max);
+        assert!(peak > 1.0, "expected bounce overshoot > 1.0, got {peak}");
+    }
 }

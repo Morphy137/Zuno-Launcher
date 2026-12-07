@@ -65,7 +65,7 @@
     cursor: default;
     transition:
       background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
-      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
   /* Hover and keyboard focus raise the tile onto a card (gradient, stroke, top light, lift
      shadow); the card fades in through a pseudo-element because gradients do not transition. */
@@ -86,12 +86,12 @@
   .tile:focus-visible::before {
     opacity: 1;
   }
-  /* Subtle lift on hover, a press that sinks in. */
+  /* Spring lift on hover, crisp squish on press. */
   .tile:hover {
-    transform: translateY(-2px);
+    transform: translateY(-3px);
   }
   .tile:active {
-    transform: scale(0.97);
+    transform: scale(0.94);
     transition-duration: var(--zuno-motion-duration-faster);
   }
   .tile:focus-visible {
@@ -115,14 +115,24 @@
       var(--zuno-shadow-card);
     transition:
       background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
-      box-shadow var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard);
+      box-shadow var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard),
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
+  }
+  .folder :global(img),
+  .folder :global(.glyph) {
+    transition: transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
   .tile:hover .folder,
   .tile:focus-visible .folder {
     background: var(--zuno-color-card-solid);
+    transform: scale(1.08) translateY(-1px);
     box-shadow:
       inset 0 0 0 1px var(--zuno-color-stroke),
       var(--zuno-shadow-folder);
+  }
+  .tile:hover .folder :global(img),
+  .tile:hover .folder :global(.glyph) {
+    transform: scale(1.06);
   }
   .label {
     max-width: 100%;

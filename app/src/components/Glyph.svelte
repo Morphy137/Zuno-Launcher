@@ -34,7 +34,7 @@
     line-height: 0;
     transition:
       opacity var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard),
-      transform var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter),
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring),
       color var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard),
       filter var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard);
   }
@@ -43,11 +43,11 @@
   }
   .lit {
     opacity: 0;
-    transform: scale(0.82);
+    transform: scale(0.76) rotate(-8deg);
   }
   .swap.on .mono {
     opacity: 0;
-    transform: scale(1.1);
+    transform: scale(1.14);
   }
   .swap.on .lit {
     opacity: 1;
@@ -56,6 +56,7 @@
   /* No Fluent Color version: the Solar glyph lights up in the accent. */
   .on:not(.swap) .mono {
     color: var(--zuno-color-accent-glyph);
-    filter: drop-shadow(0 0 3px var(--zuno-color-accent-glow));
+    transform: scale(1.08);
+    filter: drop-shadow(0 0 4px var(--zuno-color-accent-glow));
   }
 </style>

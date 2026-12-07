@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { onMount } from 'svelte';
+  import { rise } from '../lib/motion';
 
   let {
     label,
@@ -24,7 +25,15 @@
   }}
 />
 
-<div class="popover {align}" role="dialog" aria-label={label} tabindex="-1" bind:this={panel}>
+<div
+  class="popover {align}"
+  role="dialog"
+  aria-label={label}
+  tabindex="-1"
+  bind:this={panel}
+  in:rise={{ size: 'fast', ease: 'bounce' }}
+  out:rise={{ size: 'faster', ease: 'exit' }}
+>
   {@render children()}
 </div>
 

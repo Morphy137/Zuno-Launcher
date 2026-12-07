@@ -29,7 +29,15 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
-        "installerIcon": "icons/icon.ico"
+        "installerIcon": "icons/icon.ico",
+        "languages": [
+          "English",
+          "Spanish"
+        ],
+        "customLanguageFiles": {
+          "English": "windows/l10n/English.nsh",
+          "Spanish": "windows/l10n/Spanish.nsh"
+        }
       },
       "webviewInstallMode": {
         "type": "downloadBootstrapper"

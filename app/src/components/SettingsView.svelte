@@ -163,7 +163,7 @@
 
   <div class="content" bind:this={content} data-tauri-drag-region>
     {#key `${page}:${sectionsOpen}`}
-      <section class="page" in:shift={{ size: 'normal', ease: 'enter', dy: 8 }} data-tauri-drag-region>
+      <section class="page" in:shift={{ size: 'normal', ease: 'bounce', dy: 10 }} data-tauri-drag-region>
         {#if page === 'dock' && sectionsOpen}
           <h1 class="crumbs">
             <button class="crumb" data-nav title={t('settings.dock.sections.back')} onclick={() => (sectionsOpen = false)}>
@@ -350,7 +350,8 @@
       aria-modal="true"
       aria-labelledby="reset-title"
       aria-describedby="reset-body"
-      transition:pop={{ size: 'fast', ease: 'enter' }}
+      in:pop={{ size: 'fast', ease: 'bounce', start: 0.92 }}
+      out:pop={{ size: 'faster', ease: 'exit', start: 0.95 }}
     >
       <div class="dialog-body">
         <h2 id="reset-title">{t('settings.reset.title')}</h2>
@@ -443,7 +444,7 @@
     background: transparent;
     transform: scaleY(0);
     transition:
-      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter),
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring),
       background-color var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard);
   }
   .selected .pill {
@@ -533,22 +534,21 @@
       var(--zuno-shadow-control);
     transition:
       background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
-      transform var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
+  }
+  .action:hover:not(:disabled) {
+    background: var(--zuno-color-popup);
+    transform: translateY(-1px);
   }
   .action:active:not(:disabled) {
-    transform: scale(0.97);
+    transform: scale(0.95);
+    color: var(--zuno-color-text-secondary);
   }
   .themes {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
     margin-top: 4px;
-  }
-  .action:hover:not(:disabled) {
-    background: var(--zuno-color-popup);
-  }
-  .action:active:not(:disabled) {
-    color: var(--zuno-color-text-secondary);
   }
   .action:disabled {
     color: var(--zuno-color-text-tertiary);

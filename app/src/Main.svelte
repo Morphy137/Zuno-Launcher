@@ -8,6 +8,7 @@
     deleteSet,
     hideMain,
     launchItem,
+    onMainClosing,
     pinItem,
     reportPaint,
     setSection,
@@ -46,6 +47,7 @@
   let appsMounted = $state(false);
   let unmountTimer: ReturnType<typeof setTimeout> | undefined;
   let entering = $state(false);
+  let closing = $state(false);
   // The settings view (v8 SA) replaces the hub content inside the same window.
   let settingsOpen = $state(false);
   let settingsPage = $state<SettingsPage>('general');
@@ -182,6 +184,7 @@
   }
 
   function resetView() {
+    closing = false;
     settingsOpen = false;
     query = '';
     openSetId = undefined;
@@ -234,19 +237,27 @@
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') resetView();
       else {
+        closing = false;
         entering = true;
         search?.focus();
         reportAfterPaint('warm');
       }
     };
+    const unlistenClosing = onMainClosing(() => {
+      entering = false;
+      closing = true;
+    });
     document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      unlistenClosing.then((u) => u());
+    };
   });
 </script>
 
 <svelte:window {onkeydown} />
 
-<div class="window" class:entering onanimationend={(e) => e.target === e.currentTarget && (entering = false)}>
+<div class="window" class:entering class:closing onanimationend={(e) => e.target === e.currentTarget && (entering = false)}>
   <!-- Drag from the top edge (above every layer) and from the empty header areas. -->
   <div class="drag" data-tauri-drag-region></div>
 
@@ -459,7 +470,11 @@
   </div>
 
   {#if settingsOpen}
-    <div class="settings-layer" transition:shift={{ size: 'normal', ease: 'enter', dx: 24 }}>
+    <div
+      class="settings-layer"
+      in:shift={{ size: 'normal', ease: 'bounce', dx: 24 }}
+      out:shift={{ size: 'fast', ease: 'exit', dx: 24 }}
+    >
       <SettingsView bind:page={settingsPage} onclose={closeSettings} />
     </div>
   {/if}
@@ -519,8 +534,13 @@
     height: 100%;
     display: flex;
     overflow: hidden;
+    transform-origin: top center;
     background: linear-gradient(var(--zuno-color-surface-top), var(--zuno-color-surface));
     border-radius: var(--zuno-radius-window);
+    transition: transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-exit);
+  }
+  .window.closing {
+    transform: scale(0.96) translateY(-6px);
   }
   :global([data-material='solid']) .window {
     background: linear-gradient(var(--zuno-color-surface-top), var(--zuno-color-surface-solid));
@@ -538,41 +558,41 @@
       inset 0 0 0 1px var(--zuno-color-window-stroke),
       inset 0 1px 0 var(--zuno-color-highlight);
   }
-  /* Rust fades and raises the whole window (Mica included); the content scales up in step. */
+  /* Rust drops and fades the whole window (Mica included); the content springs open in step. */
   .window.entering {
-    animation: window-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter);
+    animation: window-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-bounce);
   }
   @keyframes window-in {
     from {
-      transform: scale(0.98);
+      transform: scale(0.94) translateY(-6px);
     }
   }
-  /* Tiles and rows fade in one after another as the window opens (≤ 150 ms of stagger). */
+  /* Tiles and rows pop in one after another as the window opens (≤ 150 ms of stagger). */
   .window.entering :global(:is(.grid, .rows) > *) {
-    animation: item-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter) backwards;
+    animation: item-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-bounce) backwards;
   }
   .window.entering :global(:is(.grid, .rows) > :nth-child(2)) {
-    animation-delay: 25ms;
+    animation-delay: 22ms;
   }
   .window.entering :global(:is(.grid, .rows) > :nth-child(3)) {
-    animation-delay: 50ms;
+    animation-delay: 44ms;
   }
   .window.entering :global(:is(.grid, .rows) > :nth-child(4)) {
-    animation-delay: 75ms;
+    animation-delay: 66ms;
   }
   .window.entering :global(:is(.grid, .rows) > :nth-child(5)) {
-    animation-delay: 100ms;
+    animation-delay: 88ms;
   }
   .window.entering :global(:is(.grid, .rows) > :nth-child(6)) {
-    animation-delay: 125ms;
+    animation-delay: 110ms;
   }
   .window.entering :global(:is(.grid, .rows) > :nth-child(n + 7)) {
-    animation-delay: 150ms;
+    animation-delay: 132ms;
   }
   @keyframes item-in {
     from {
       opacity: 0;
-      transform: translateY(6px);
+      transform: translateY(10px) scale(0.94);
     }
   }
   /* Hub content and the settings view are stacked; only opacity and transform animate. */
@@ -582,13 +602,13 @@
     display: flex;
     transition:
       opacity var(--zuno-motion-duration-normal) var(--zuno-motion-easing-standard),
-      transform var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter),
+      transform var(--zuno-motion-duration-normal) var(--zuno-motion-easing-bounce),
       visibility 0s;
   }
   .hub.away {
     visibility: hidden;
     opacity: 0;
-    transform: translateX(-24px);
+    transform: translateX(-24px) scale(0.985);
     transition:
       opacity var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard),
       transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-exit),
@@ -675,7 +695,7 @@
     transition:
       background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
       box-shadow var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard),
-      transform var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
   .square.small {
     width: 30px;
@@ -683,9 +703,10 @@
   }
   .square:hover {
     background: var(--zuno-color-subtle-hover);
+    transform: translateY(-1px);
   }
   .square:active {
-    transform: scale(0.95);
+    transform: scale(0.93);
   }
   /* Toggled (widgets panel shown, menu open): raised onto a card. */
   .square.on {
@@ -714,7 +735,7 @@
     inset: 0;
     overflow-y: auto;
     transition:
-      transform var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter),
+      transform var(--zuno-motion-duration-normal) var(--zuno-motion-easing-bounce),
       opacity var(--zuno-motion-duration-normal) var(--zuno-motion-easing-standard),
       visibility 0s;
   }
@@ -722,15 +743,15 @@
     visibility: hidden;
     opacity: 0;
     transition:
-      transform var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter),
-      opacity var(--zuno-motion-duration-normal) var(--zuno-motion-easing-standard),
-      visibility 0s linear var(--zuno-motion-duration-normal);
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-exit),
+      opacity var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard),
+      visibility 0s linear var(--zuno-motion-duration-fast);
   }
   .home.away {
-    transform: translateX(-24px);
+    transform: translateX(-24px) scale(0.985);
   }
   .apps.away {
-    transform: translateX(24px);
+    transform: translateX(24px) scale(0.985);
   }
   .content {
     display: flex;
@@ -839,7 +860,9 @@
     background: none;
     border: 0;
     border-radius: var(--zuno-radius-control);
-    transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+    transition:
+      background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
   .row .name {
     flex: 1;
@@ -858,6 +881,10 @@
   }
   .row:hover {
     background: var(--zuno-color-subtle-hover);
+    transform: translateX(2px);
+  }
+  .row:active {
+    transform: scale(0.985);
   }
   .apps-head {
     height: 32px;
@@ -883,10 +910,16 @@
     background: none;
     border: 0;
     border-radius: var(--zuno-radius-control);
-    transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+    transition:
+      background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
   .back:hover {
     background: var(--zuno-color-subtle-hover);
+    transform: translateX(-2px);
+  }
+  .back:active {
+    transform: scale(0.93);
   }
   footer {
     flex: none;
@@ -906,13 +939,19 @@
     background: none;
     border: 0;
     border-radius: var(--zuno-radius-control);
-    transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+    transition:
+      background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
   .text-btn > :global(.glyph) {
     color: var(--zuno-color-glyph);
   }
   .text-btn:hover {
     background: var(--zuno-color-subtle-hover);
+    transform: translateY(-1px);
+  }
+  .text-btn:active {
+    transform: scale(0.95);
   }
   .notice {
     flex: 1;
