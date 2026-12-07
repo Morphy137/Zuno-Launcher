@@ -88,7 +88,7 @@ fn subscription_view(entry: &Subscription, apps: &[CatalogApp], today: Date) -> 
 
 /// The hub shows the Running sets widget (so window events must keep it current).
 pub fn wants_running_sets(config: &Config) -> bool {
-    config.hub.widgets.visible && config.widgets.iter().any(|w| w.kind() == WidgetKind::RunningSets)
+    config.widgets.iter().any(|w| w.kind() == WidgetKind::RunningSets)
 }
 
 fn media_view(state: &AppState, info: Option<&MediaInfo>) -> Option<MediaView> {

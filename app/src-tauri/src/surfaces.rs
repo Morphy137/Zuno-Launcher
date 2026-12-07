@@ -4,11 +4,15 @@
 //! Open, close and width changes are native motion (see [`crate::motion`]): the whole window
 //! (Mica backdrop included) fades and rises through the layered alpha, which CSS alone cannot do,
 //! while the page scales its content in step.
+//!
+//! The size and position are the user's: the window only grows or shrinks by the widgets panel's
+//! width difference, and its placement is saved on hide and restored on the next start.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use zuno_core::{
+    config::MainWindow,
     geometry::{Rect, phys},
     platform,
     theme::Theme,
@@ -18,6 +22,8 @@ use crate::{appearance, catalog, dock, hub, motion, state::AppState, webview};
 
 pub const MAIN: &str = "main";
 pub const EVENT_MAIN_CLOSING: &str = "zuno://main-closing";
+/// A widgets width change finished (or needed no native resize): the page releases its layout.
+pub const EVENT_MAIN_RESIZED: &str = "zuno://main-resized";
 
 /// v6 "App window" workspace (440 px) plus 34 px custom titlebar.
 const MAIN_HEIGHT: f64 = 474.0;
@@ -33,18 +39,17 @@ static VISIBILITY: AtomicU64 = AtomicU64::new(0);
 static RESIZE: AtomicU64 = AtomicU64::new(0);
 /// The close motion is running: the window is still shown but already on its way out.
 static HIDING: AtomicBool = AtomicBool::new(false);
+/// The saved placement was maximized: the first show maximizes again.
+static RESTORE_MAXIMIZED: AtomicBool = AtomicBool::new(false);
 
-pub fn create_main<R: Runtime>(
-    app: &AppHandle<R>,
-    title: &str,
-    theme: &Theme,
-    width: f64,
-    zoom: f64,
-) -> tauri::Result<()> {
+pub fn create_main<R: Runtime>(app: &AppHandle<R>, title: &str, theme: &Theme) -> tauri::Result<()> {
+    let state = app.state::<AppState>();
+    let zoom = state.zoom();
+    let saved = state.lock().config.main_window;
     // Always transparent: a live theme switch can move between a DWM backdrop and a solid surface.
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title(title)
-        .inner_size(width, MAIN_HEIGHT * zoom)
+        .inner_size(state.default_main_width(), MAIN_HEIGHT * zoom)
         .min_inner_size(MAIN_MIN_WIDTH * zoom, MAIN_MIN_HEIGHT * zoom)
         .decorations(false)
         .resizable(true)
@@ -55,12 +60,64 @@ pub fn create_main<R: Runtime>(
         .transparent(true)
         .visible(false);
     let main = webview::isolate(builder).build()?;
+    if let (Some(saved), Some(hwnd), Ok(scale)) = (saved, raw(&main), main.scale_factor()) {
+        let min = (phys(MAIN_MIN_WIDTH * zoom, scale), phys(MAIN_MIN_HEIGHT * zoom, scale));
+        restore_placement(hwnd, saved, scale, min);
+        RESTORE_MAXIMIZED.store(saved.maximized, Ordering::SeqCst);
+    }
     appearance::apply_material(&main, theme);
     let _ = main.with_webview(move |wv| {
         webview::harden(&wv.controller());
         webview::set_zoom(&wv.controller(), zoom);
     });
     Ok(())
+}
+
+/// Puts the window where it was saved, its size converted to the current display scale and the
+/// whole window kept inside the nearest work area (a monitor may be gone since).
+/// `min` is the smallest client size (physical px): a programmatic move does not enforce it.
+fn restore_placement(hwnd: isize, saved: MainWindow, scale: f64, min: (i32, i32)) {
+    let ratio = if saved.scale > 0.0 { scale / saved.scale } else { 1.0 };
+    let size = |v: i32| (f64::from(v) * ratio).round() as i32;
+    let (width, height) = (size(saved.width).max(min.0), size(saved.height).max(min.1));
+    platform::move_window(hwnd, Rect { left: saved.x, top: saved.y, right: saved.x + width, bottom: saved.y + height });
+    if let Some(rect) = platform::window_rect(hwnd) {
+        platform::move_window(hwnd, inside(rect, platform::work_area(hwnd)));
+    }
+}
+
+/// `rect` moved (and shrunk only if it must) to fit inside `work`.
+fn inside(rect: Rect, work: Rect) -> Rect {
+    let (width, height) = (rect.width().min(work.width()), rect.height().min(work.height()));
+    let left = rect.left.min(work.right - width).max(work.left);
+    let top = rect.top.min(work.bottom - height).max(work.top);
+    Rect { left, top, right: left + width, bottom: top + height }
+}
+
+/// Remembers where the user left the window (restore bounds when maximized), for the next start.
+fn save_placement<R: Runtime>(app: &AppHandle<R>) {
+    let Some(main) = app.get_webview_window(MAIN) else { return };
+    let (Some(hwnd), Ok(scale)) = (raw(&main), main.scale_factor()) else { return };
+    let Some(rect) = platform::restore_rect(hwnd) else { return };
+    let placement = Some(MainWindow {
+        x: rect.left,
+        y: rect.top,
+        width: rect.width(),
+        height: rect.height(),
+        scale,
+        maximized: main.is_maximized().unwrap_or(false),
+    });
+    let state = app.state::<AppState>();
+    if state.lock().config.main_window != placement {
+        state.edit_config(|c| c.main_window = placement);
+    }
+}
+
+/// Saves the placement before Zuno quits.
+pub fn before_exit<R: Runtime>(app: &AppHandle<R>) {
+    if app.get_webview_window(MAIN).is_some_and(|m| m.is_visible().unwrap_or(false)) {
+        save_placement(app);
+    }
 }
 
 /// Interface size changed from `from` to `to` (zoom factors): the page zooms, the window keeps its
@@ -81,8 +138,9 @@ pub fn rescale_main<R: Runtime>(app: &AppHandle<R>, from: f64, to: f64) {
         let frame_w = from_rect.width() - inner.width as i32;
         let frame_h = from_rect.height() - inner.height as i32;
         let work = platform::work_area(hwnd);
-        let outer_w = (phys(app.state::<AppState>().main_width(), scale) + frame_w).min(work.width());
-        // Through whole page pixels, so repeated size changes never drift the height.
+        // Through whole page pixels, so repeated size changes never drift the size.
+        let page_w = (f64::from(inner.width) / (scale * from)).round();
+        let outer_w = (phys(page_w * to, scale) + frame_w).min(work.width());
         let page_h = f64::from(inner.height) / (scale * from);
         let page_h = if (page_h - MAIN_HEIGHT).abs() < 1.5 { MAIN_HEIGHT } else { page_h.round() };
         let outer_h = (phys(page_h * to, scale) + frame_h).min(work.height());
@@ -125,42 +183,41 @@ fn raw<R: Runtime>(window: &WebviewWindow<R>) -> Option<isize> {
     window.hwnd().ok().map(|h| h.0 as isize)
 }
 
-/// Resizes the main window to the width its widgets state calls for. The left edge stays where
-/// the user left the window (clamped to the work area) and the width animates.
-pub fn fit_main<R: Runtime>(app: &AppHandle<R>) {
+/// Grows (or shrinks, for a negative `delta`) the main window by `delta` logical px: one native
+/// motion of the right edge, the left edge where the user left it. Only when the work area has no
+/// room does the left edge move, in the same motion. The page has already laid out the final
+/// content anchored left; it releases that layout on [`EVENT_MAIN_RESIZED`].
+pub fn resize_main_by<R: Runtime>(app: &AppHandle<R>, delta: f64) {
     let app = app.clone();
     let _ = app.clone().run_on_main_thread(move || {
-        let Some(main) = app.get_webview_window(MAIN) else { return };
-        if main.is_maximized().unwrap_or(false) {
-            return;
-        }
-        let (Some(hwnd), Ok(scale), Ok(inner)) = (raw(&main), main.scale_factor(), main.inner_size()) else {
-            return;
+        let done_app = app.clone();
+        let done = move || {
+            let _ = done_app.emit_to(MAIN, EVENT_MAIN_RESIZED, ());
         };
-        let Some(from) = platform::window_rect(hwnd) else { return };
-        let width = app.state::<AppState>().main_width();
-        let frame = from.width() - inner.width as i32;
-        let outer = phys(width, scale) + frame;
-        if outer == from.width() {
-            return;
+        let Some(main) = app.get_webview_window(MAIN) else { return };
+        let (Some(hwnd), Ok(scale)) = (raw(&main), main.scale_factor()) else { return done() };
+        let Some(from) = platform::window_rect(hwnd).filter(|_| delta != 0.0) else { return done() };
+        // A maximized window keeps filling the screen; the page reflows inside it.
+        if main.is_maximized().unwrap_or(false) {
+            return done();
         }
         let work = platform::work_area(hwnd);
-        let left = from.left.min(work.right - outer).max(work.left);
-        let to = Rect { left, top: from.top, right: left + outer, bottom: from.bottom };
+        let width = (from.width() + phys(delta, scale)).min(work.width());
+        let left = from.left.min(work.right - width).max(work.left);
+        let to = Rect { left, top: from.top, right: left + width, bottom: from.bottom };
         let visible = main.is_visible().unwrap_or(false) && !HIDING.load(Ordering::SeqCst);
         let duration = if visible { motion::duration(&app, "fast") } else { Default::default() };
-        let ease = motion::easing(&app, "enter");
         motion::run(
             &app,
             &RESIZE,
             duration,
-            ease,
+            motion::easing(&app, "enter"),
             move |p| {
                 let p = p.clamp(0.0, 1.0);
                 let (l, r) = (motion::lerp(from.left, to.left, p), motion::lerp(from.right, to.right, p));
                 platform::move_window(hwnd, Rect { left: l, right: r, ..to });
             },
-            || {},
+            done,
         );
     });
 }
@@ -197,6 +254,10 @@ fn show_now<R: Runtime>(app: &AppHandle<R>) {
 /// Anchors the window under the dock and opens it: whole-window fade plus a bounce drop from the dock.
 fn open_motion<R: Runtime>(app: &AppHandle<R>, main: &WebviewWindow<R>, hwnd: isize) {
     let duration = motion::duration(app, "normal");
+    if RESTORE_MAXIMIZED.swap(false, Ordering::SeqCst) {
+        platform::set_window_alpha(hwnd, Some(0));
+        let _ = main.maximize();
+    }
     if main.is_maximized().unwrap_or(false) {
         if !duration.is_zero() {
             platform::set_window_alpha(hwnd, Some(0));
@@ -217,8 +278,12 @@ fn open_motion<R: Runtime>(app: &AppHandle<R>, main: &WebviewWindow<R>, hwnd: is
         return;
     }
     let (Some(rect), Ok(scale)) = (platform::window_rect(hwnd), main.scale_factor()) else { return };
-    let (left, top) = dock::main_anchor(rect.width()).unwrap_or((rect.left, rect.top));
-    let at = Rect { left, top, right: left + rect.width(), bottom: top + rect.height() };
+    // Under the dock until the user has a placement; then where they left it.
+    let placed = app.state::<AppState>().lock().config.main_window.is_some();
+    let at = match dock::main_anchor(rect.width()).filter(|_| !placed) {
+        Some((left, top)) => Rect { left, top, right: left + rect.width(), bottom: top + rect.height() },
+        None => inside(rect, platform::work_area(hwnd)),
+    };
     let drop = phys(OPEN_DROP * app.state::<AppState>().zoom(), scale);
     if !duration.is_zero() {
         platform::set_window_alpha(hwnd, Some(0));
@@ -333,10 +398,7 @@ fn hide_now<R: Runtime>(app: &AppHandle<R>) {
 fn finish_hide<R: Runtime>(app: &AppHandle<R>) {
     HIDING.store(false, Ordering::SeqCst);
     if let Some(main) = app.get_webview_window(MAIN) {
-        // The page drops back to the hub view when hidden; the window follows.
-        if app.state::<AppState>().set_settings_open(false) {
-            fit_main(app);
-        }
+        save_placement(app);
         suspend(&main);
         dock::watch_hub(false);
         app.state::<AppState>().set_hub_visible(false);

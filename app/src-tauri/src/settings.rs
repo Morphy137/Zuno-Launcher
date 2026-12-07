@@ -146,14 +146,6 @@ fn apply_autostart(enabled: bool) -> Result<(), String> {
     if enabled { autostart::set(Some(&exe_path()?)) } else { autostart::set(None) }
 }
 
-/// The settings view opened or closed: it always uses the full 860 px window.
-#[tauri::command]
-pub fn set_settings_open(app: AppHandle, state: State<'_, AppState>, open: bool) {
-    if state.set_settings_open(open) {
-        surfaces::fit_main(&app);
-    }
-}
-
 #[tauri::command]
 pub fn set_start_with_windows(app: AppHandle, state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
     let result = apply_autostart(enabled);
@@ -278,9 +270,16 @@ pub fn reset_settings(app: AppHandle, state: State<'_, AppState>) {
 }
 
 /// Installs a whole new config and brings every live part in line with it.
-fn apply_config<R: Runtime>(app: &AppHandle<R>, config: Config) {
+fn apply_config<R: Runtime>(app: &AppHandle<R>, mut config: Config) {
     let state = app.state::<AppState>();
     let zoom = state.zoom();
+    let (widgets_before, main_window) = {
+        let inner = state.lock();
+        (inner.config.hub.widgets.width(), inner.config.main_window)
+    };
+    // The window placement belongs to this PC, not to the imported or reset settings.
+    config.main_window = main_window;
+    let widgets_delta = (config.hub.widgets.width() - widgets_before) * zoom;
     if let Err(e) = apply_autostart(config.general.start_with_windows) {
         eprintln!("start with Windows not applied: {e}");
     }
@@ -291,7 +290,7 @@ fn apply_config<R: Runtime>(app: &AppHandle<R>, config: Config) {
         let _ = main.set_title(&state.text("main.title"));
     }
     let _ = app.emit(EVENT_LOCALE, state.locale());
-    surfaces::fit_main(app);
+    surfaces::resize_main_by(app, widgets_delta);
     crate::appearance::apply_zoom(app, zoom);
     crate::appearance::system_mode_changed(app);
     dock::apply_settings();

@@ -78,6 +78,9 @@ fn migrate(mut value: serde_json::Value) -> Result<serde_json::Value, ConfigErro
     if found < 7 {
         migrate_v6_to_v7(&mut value);
     }
+    if found < 8 {
+        migrate_v7_to_v8(&mut value);
+    }
     // Future steps go here as `if found < N { ... }`, each rewriting `value` from N-1 to N.
     if let Some(obj) = value.as_object_mut() {
         obj.insert("version".into(), CURRENT_VERSION.into());
@@ -144,12 +147,27 @@ fn migrate_v6_to_v7(value: &mut serde_json::Value) {
     }
 }
 
+/// v8 drops the hub's Running sets section (the widget stays) and the Pinned section prefs (the
+/// grid always shows), and the widgets panel can no longer be hidden: a hidden panel becomes the
+/// icon rail.
+fn migrate_v7_to_v8(value: &mut serde_json::Value) {
+    let Some(hub) = value.get_mut("hub").and_then(|h| h.as_object_mut()) else { return };
+    hub.remove("runningSets");
+    hub.remove("pinned");
+    if let Some(widgets) = hub.get_mut("widgets").and_then(|w| w.as_object_mut()) {
+        let hidden = widgets.remove("visible").and_then(|v| v.as_bool()) == Some(false);
+        let collapsed = widgets.get("collapsed").and_then(|v| v.as_bool()).unwrap_or(false);
+        widgets.insert("collapsed".into(), (hidden || collapsed).into());
+    }
+}
+
 impl Config {
     /// Copy with every path contracted to environment variables, for export. Local bookkeeping
     /// (last export) stays on this PC.
     pub fn to_portable(&self, env: &PathEnv) -> Self {
         let mut out = self.clone();
         out.backup = BackupInfo::default();
+        out.main_window = None;
         out.paths_mut().for_each(|p| *p = env.contract(p));
         out
     }
@@ -276,11 +294,10 @@ mod tests {
     #[test]
     fn hub_defaults_match_the_v1_design() {
         let hub = HubConfig::default();
-        assert!(hub.widgets.visible && !hub.widgets.collapsed);
-        assert!(!hub.pinned.collapsed && hub.recent.collapsed);
-        assert!(hub.pinned.visible && hub.recent.visible);
-        // Running sets and the All apps list only appear when enabled from the section menu.
-        assert!(!hub.running_sets.visible && !hub.all_apps.visible);
+        assert!(!hub.widgets.collapsed);
+        assert!(hub.recent.visible && hub.recent.collapsed);
+        // The All apps list only appears when enabled from the section menu.
+        assert!(!hub.all_apps.visible);
     }
 
     #[test]
@@ -297,10 +314,9 @@ mod tests {
         }"#;
         let cfg = parse(v2).unwrap();
         assert_eq!(cfg.version, CURRENT_VERSION);
-        assert!(!cfg.hub.running_sets.visible && !cfg.hub.all_apps.visible);
-        assert!(cfg.hub.widgets.visible && cfg.hub.widgets.collapsed);
+        assert!(!cfg.hub.all_apps.visible);
+        assert!(cfg.hub.widgets.collapsed);
         // Choices that do not change in v3 survive.
-        assert!(cfg.hub.pinned.collapsed);
         assert!(!cfg.hub.recent.visible);
         assert_eq!(parse(&serde_json::to_string(&cfg).unwrap()).unwrap(), cfg);
     }
@@ -333,13 +349,50 @@ mod tests {
     }
 
     #[test]
-    fn window_width_follows_the_widgets_state() {
-        let mut hub = HubConfig::default();
-        assert_eq!(hub.window_width(), 860.0);
-        hub.widgets.collapsed = true;
-        assert_eq!(hub.window_width(), 660.0);
-        hub.widgets.visible = false;
-        assert_eq!(hub.window_width(), 580.0);
+    fn default_window_width_follows_the_widgets_state() {
+        let mut widgets = WidgetsPrefs::default();
+        assert_eq!(widgets.default_window_width(), 860.0);
+        widgets.collapsed = true;
+        assert_eq!(widgets.default_window_width(), 660.0);
+        assert_eq!(WidgetsPrefs { collapsed: false }.width() - widgets.width(), 200.0);
+    }
+
+    #[test]
+    fn migrates_v7_hub_without_running_sets_or_hidden_widgets() {
+        let v7 = |widgets: &str| {
+            format!(
+                r#"{{ "version": 7, "hub": {{
+                    "pinned": {{ "visible": false, "collapsed": true }},
+                    "recent": {{ "visible": true, "collapsed": false }},
+                    "runningSets": {{ "visible": true, "collapsed": false }},
+                    "allApps": {{ "visible": true, "collapsed": false }},
+                    "widgets": {widgets}
+                }} }}"#
+            )
+        };
+        let hidden = parse(&v7(r#"{ "visible": false, "collapsed": false }"#)).unwrap();
+        assert_eq!(hidden.version, CURRENT_VERSION);
+        assert!(hidden.hub.widgets.collapsed, "a hidden panel becomes the rail");
+        assert!(hidden.hub.all_apps.visible && !hidden.hub.recent.collapsed);
+        let json = serde_json::to_value(&hidden).unwrap();
+        assert_eq!(
+            json["hub"],
+            serde_json::json!({
+                "recent": { "visible": true, "collapsed": false },
+                "allApps": { "visible": true, "collapsed": false },
+                "widgets": { "collapsed": true }
+            })
+        );
+        assert!(!parse(&v7(r#"{ "visible": true, "collapsed": false }"#)).unwrap().hub.widgets.collapsed);
+        assert!(parse(&v7(r#"{ "visible": true, "collapsed": true }"#)).unwrap().hub.widgets.collapsed);
+    }
+
+    #[test]
+    fn the_main_window_placement_stays_on_this_pc() {
+        let mut cfg = sample();
+        cfg.main_window = Some(MainWindow { x: 10, y: 20, width: 900, height: 500, scale: 1.5, maximized: false });
+        assert_eq!(parse(&serde_json::to_string(&cfg).unwrap()).unwrap(), cfg);
+        assert_eq!(cfg.to_portable(&PathEnv::default()).main_window, None);
     }
 
     #[test]

@@ -22,15 +22,15 @@ use windows::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetCursorPos, GetWindowLongPtrW, GetWindowRect,
-                HWND_TOPMOST, LWA_ALPHA, MA_NOACTIVATE, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SWP_FRAMECHANGED,
-                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
-                ShowWindow, SystemParametersInfoW, WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_NCACTIVATE, WM_NCCALCSIZE,
-                WM_NCDESTROY, WM_NCPAINT, WS_BORDER, WS_CAPTION, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DLGFRAME,
-                WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
-                WS_SYSMENU, WS_THICKFRAME, WindowFromPoint,
+                GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetCursorPos, GetWindowLongPtrW, GetWindowPlacement,
+                GetWindowRect, HWND_TOPMOST, LWA_ALPHA, MA_NOACTIVATE, SPI_GETCLIENTAREAANIMATION, SW_HIDE,
+                SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
+                SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetLayeredWindowAttributes, SetWindowLongPtrW,
+                SetWindowPos, ShowWindow, SystemParametersInfoW, WINDOWPLACEMENT, WM_ERASEBKGND, WM_MOUSEACTIVATE,
+                WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCPAINT, WS_BORDER, WS_CAPTION, WS_CLIPCHILDREN,
+                WS_CLIPSIBLINGS, WS_DLGFRAME, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_LAYERED,
+                WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+                WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WindowFromPoint,
             },
         },
     },
@@ -91,6 +91,21 @@ pub fn window_rect(raw: isize) -> Option<Rect> {
         right: r.right,
         bottom: r.bottom,
     })
+}
+
+/// Outer bounds (physical px, screen coordinates) a window has when not maximized or minimized.
+pub fn restore_rect(raw: isize) -> Option<Rect> {
+    unsafe {
+        let mut placement = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        GetWindowPlacement(hwnd(raw), &mut placement).ok()?;
+        // The restore position is in work-area coordinates: shift it by the work area's offset.
+        let monitor = MonitorFromWindow(hwnd(raw), MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(monitor, &mut info);
+        let (dx, dy) = (info.rcWork.left - info.rcMonitor.left, info.rcWork.top - info.rcMonitor.top);
+        let r = placement.rcNormalPosition;
+        Some(Rect { left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy })
+    }
 }
 
 /// Moves and sizes a window (outer bounds, physical px) without touching z-order or focus.

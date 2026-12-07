@@ -160,11 +160,11 @@ fn log(name: &str, launch: bool, reports: &[Report]) {
     }
 }
 
-/// Running sets for the hub (only computed while the section or the widget is shown).
+/// Running sets for the hub (only computed while the Running sets widget is shown).
 pub fn running(state: &AppState) -> Vec<RunningSetView> {
     let sets = {
         let inner = state.lock();
-        if !inner.config.hub.running_sets.visible && !crate::widgets::wants_running_sets(&inner.config) {
+        if !crate::widgets::wants_running_sets(&inner.config) {
             return Vec::new();
         }
         inner.config.sets.clone()
