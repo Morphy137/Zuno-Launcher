@@ -43,17 +43,19 @@
 <style>
   .widgets {
     box-sizing: border-box;
-    flex: 1;
+    flex: none;
+    width: 280px;
     min-width: 0;
     overflow: hidden;
     display: flex;
     flex-direction: column;
     gap: 12px;
-    padding: 24px 23px 16px 18px;
+    padding: 12px 23px 16px 18px;
     background: var(--zuno-color-panel);
   }
   .widgets.collapsed {
-    padding: 24px 23px 16px 23px;
+    width: 80px;
+    padding: 12px 23px 16px 23px;
   }
   header {
     flex: none;

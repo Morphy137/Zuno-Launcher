@@ -604,7 +604,7 @@
     box-shadow:
       inset 0 0 0 1px var(--zuno-color-window-stroke),
       inset 0 1px 0 var(--zuno-color-highlight),
-      0 8px 24px var(--zuno-color-shadow-popup);
+      0 6px 18px var(--zuno-color-shadow-popup);
   }
   .dialog-body {
     padding: 20px 20px 16px;

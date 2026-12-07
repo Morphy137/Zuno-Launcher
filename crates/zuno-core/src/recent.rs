@@ -1,13 +1,20 @@
 //! "Recent" launches. History is state, not configuration, so it lives next to the catalog cache
 //! (`%LOCALAPPDATA%\Zuno\recent.json`) and never travels with a config export.
 
-use std::fs;
+use std::{collections::BTreeMap, fs};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{config::Item, fsutil::write_atomic};
 
 pub const MAX_RECENT: usize = 12;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Usage {
+    pub count: u32,
+    pub last_at: u64,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,6 +27,8 @@ pub struct RecentLaunch {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RecentList {
     entries: Vec<RecentLaunch>,
+    #[serde(default)]
+    usage: BTreeMap<String, Usage>,
 }
 
 impl RecentList {
@@ -27,11 +36,21 @@ impl RecentList {
         &self.entries
     }
 
+    pub fn usage_of(&self, id: &str) -> Usage {
+        if let Some(&usage) = self.usage.get(id) {
+            return usage;
+        }
+        self.entries.iter().find(|e| e.item.id == id).map(|e| Usage { count: 1, last_at: e.at }).unwrap_or_default()
+    }
+
     /// Moves `item` to the front, replacing an earlier launch of the same item.
     pub fn record(&mut self, item: &Item, at: u64) {
         self.entries.retain(|e| e.item.id != item.id);
         self.entries.insert(0, RecentLaunch { item: item.clone(), at });
         self.entries.truncate(MAX_RECENT);
+        let stats = self.usage.entry(item.id.clone()).or_default();
+        stats.count = stats.count.saturating_add(1);
+        stats.last_at = at;
     }
 
     pub fn load(path: &std::path::Path) -> Self {
@@ -87,5 +106,26 @@ mod tests {
         assert_eq!(RecentList::load(&path), list);
         fs::write(&path, "{ nope").unwrap();
         assert_eq!(RecentList::load(&path), RecentList::default());
+
+        let legacy = r#"{"entries":[{"item":{"id":"x","name":"x","target":{"kind":"folder","path":"x"}},"at":42}]}"#;
+        fs::write(&path, legacy).unwrap();
+        let loaded = RecentList::load(&path);
+        assert_eq!(loaded.usage_of("x"), Usage { count: 1, last_at: 42 });
+        assert_eq!(loaded.usage_of("missing"), Usage::default());
+    }
+
+    #[test]
+    fn tracks_usage_counts_and_last_launch_across_persistence() {
+        let tmp = TempDir::new("recent-usage");
+        let path = tmp.0.join("recent.json");
+        let mut list = RecentList::default();
+        list.record(&item("a"), 10);
+        list.record(&item("b"), 20);
+        list.record(&item("a"), 30);
+        assert_eq!(list.usage_of("a"), Usage { count: 2, last_at: 30 });
+        assert_eq!(list.usage_of("b"), Usage { count: 1, last_at: 20 });
+        list.save(&path).unwrap();
+        let loaded = RecentList::load(&path);
+        assert_eq!(loaded.usage_of("a"), Usage { count: 2, last_at: 30 });
     }
 }

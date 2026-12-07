@@ -7,12 +7,15 @@
     createSet,
     deleteSet,
     hideMain,
+    isMainMaximized,
     launchItem,
+    minimizeMain,
     onMainClosing,
     pinItem,
     reportPaint,
     setSection,
     setSettingsOpen,
+    toggleMaximizeMain,
     unpinItem,
     type ItemView,
     type SectionId,
@@ -51,6 +54,7 @@
   // The settings view (v8 SA) replaces the hub content inside the same window.
   let settingsOpen = $state(false);
   let settingsPage = $state<SettingsPage>('general');
+  let maximized = $state(false);
 
   const data = $derived(hub());
   const config = $derived(data.hub);
@@ -58,8 +62,6 @@
   const widgets = $derived(config.widgets);
   // Right-hand area of the window that overlays leave clear: divider plus panel or rail.
   const widgetsWidth = $derived(!widgets.visible ? 0 : widgets.collapsed ? 80 : 280);
-  // Left column stays 580 px wide across all states so search and header controls never shift.
-  const leftWidth = 580;
   const pinnedIds = $derived(
     new Set(data.pinned.flatMap((p) => (p.type === 'item' ? [p.item.id] : []))),
   );
@@ -70,24 +72,75 @@
     | { type: 'set'; setId: string; name: string; count: number; preview: ItemView[] }
     | { type: 'item'; item: ItemView };
 
-  // One flat list: matching sets, matching pinned folders/scripts/apps, then the rest of the catalog.
+  // Flat search list ranked by frequency and recency first, then prefix/pinned/alphabetical order.
   const results = $derived.by<Result[]>(() => {
     if (!searching) return [];
     const matches = (name: string) => name.toLowerCase().includes(needle);
-    const out: Result[] = [];
+    const ranked: {
+      result: Result;
+      launchCount: number;
+      lastUsedAt: number;
+      startsWith: boolean;
+      pinned: boolean;
+      name: string;
+    }[] = [];
     const seen = new Set<string>();
     for (const p of data.pinned) {
-      if (p.type === 'set' ? matches(p.name) : matches(p.item.name)) {
-        out.push(p);
-        if (p.type === 'item') seen.add(p.item.id);
+      if (p.type === 'set') {
+        if (matches(p.name)) {
+          ranked.push({
+            result: p,
+            launchCount: 0,
+            lastUsedAt: 0,
+            startsWith: p.name.toLowerCase().startsWith(needle),
+            pinned: true,
+            name: p.name,
+          });
+        }
+      } else if (matches(p.item.name)) {
+        seen.add(p.item.id);
+        ranked.push({
+          result: p,
+          launchCount: p.item.launchCount,
+          lastUsedAt: p.item.lastUsedAt,
+          startsWith: p.item.name.toLowerCase().startsWith(needle),
+          pinned: true,
+          name: p.item.name,
+        });
       }
     }
     for (const app of data.apps) {
       if (!seen.has(app.id) && matches(app.name)) {
-        out.push({ type: 'item', item: { id: app.id, name: app.name, kind: 'app', icon: app.icon, missing: false } });
+        ranked.push({
+          result: {
+            type: 'item',
+            item: {
+              id: app.id,
+              name: app.name,
+              kind: 'app',
+              icon: app.icon,
+              missing: false,
+              launchCount: app.launchCount,
+              lastUsedAt: app.lastUsedAt,
+            },
+          },
+          launchCount: app.launchCount,
+          lastUsedAt: app.lastUsedAt,
+          startsWith: app.name.toLowerCase().startsWith(needle),
+          pinned: app.pinned,
+          name: app.name,
+        });
       }
     }
-    return out;
+    ranked.sort(
+      (a, b) =>
+        b.launchCount - a.launchCount ||
+        b.lastUsedAt - a.lastUsedAt ||
+        Number(b.startsWith) - Number(a.startsWith) ||
+        Number(b.pinned) - Number(a.pinned) ||
+        a.name.localeCompare(b.name),
+    );
+    return ranked.map((entry) => entry.result);
   });
 
   function showNotice(message: string) {
@@ -168,6 +221,14 @@
     setSection('widgets', widgets.visible ? { visible: false } : { visible: true, collapsed: false });
   }
 
+  async function toggleMaximize() {
+    maximized = await toggleMaximizeMain();
+  }
+
+  function syncMaximized() {
+    isMainMaximized().then((m) => (maximized = m));
+  }
+
   function openSettings(page: SettingsPage = 'general') {
     popover = undefined;
     settingsPage = page;
@@ -228,6 +289,7 @@
 
   onMount(() => {
     search?.focus();
+    syncMaximized();
     // First paint after load (cold) and after every show (warm), for the performance budget.
     const reportAfterPaint = (kind: 'cold' | 'warm') =>
       requestAnimationFrame(() => requestAnimationFrame(() => reportPaint(kind)));
@@ -237,6 +299,7 @@
       else {
         closing = false;
         entering = true;
+        syncMaximized();
         search?.focus();
         reportAfterPaint('warm');
       }
@@ -245,8 +308,10 @@
       entering = false;
       closing = true;
     });
+    window.addEventListener('resize', syncMaximized);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      window.removeEventListener('resize', syncMaximized);
       document.removeEventListener('visibilitychange', onVisibility);
       unlistenClosing.then((u) => u());
     };
@@ -255,12 +320,58 @@
 
 <svelte:window {onkeydown} />
 
-<div class="window" class:entering class:closing>
-  <!-- Drag from the top edge (above every layer) and from the empty header areas. -->
-  <div class="drag" data-tauri-drag-region></div>
+<div class="window" class:entering class:closing class:maximized>
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <header class="titlebar" data-tauri-drag-region ondblclick={toggleMaximize}>
+    <div class="title-brand" aria-hidden="true">
+      <span class="title-mark">Z</span>
+      <span class="title-text">{t('main.title')}</span>
+    </div>
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="win-controls" ondblclick={(e) => e.stopPropagation()}>
+      <button
+        class="win-btn"
+        title={t('window.minimize')}
+        aria-label={t('window.minimize')}
+        onclick={minimizeMain}
+      >
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M1 5h8" stroke="currentColor" stroke-width="1" stroke-linecap="round" />
+        </svg>
+      </button>
+      <button
+        class="win-btn"
+        title={t(maximized ? 'window.restore' : 'window.maximize')}
+        aria-label={t(maximized ? 'window.restore' : 'window.maximize')}
+        onclick={toggleMaximize}
+      >
+        {#if maximized}
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+            <rect x="1.5" y="3" width="5.5" height="5.5" rx="0.8" fill="none" stroke="currentColor" stroke-width="1" />
+            <path d="M3 3V1.8c0-.44.36-.8.8-.8H8.2c.44 0 .8.36.8.8v4.4c0 .44-.36.8-.8.8H7" fill="none" stroke="currentColor" stroke-width="1" />
+          </svg>
+        {:else}
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+            <rect x="1.5" y="1.5" width="7" height="7" rx="0.8" fill="none" stroke="currentColor" stroke-width="1" />
+          </svg>
+        {/if}
+      </button>
+      <button
+        class="win-btn close"
+        title={t('window.close')}
+        aria-label={t('window.close')}
+        onclick={hideMain}
+      >
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" />
+        </svg>
+      </button>
+    </div>
+  </header>
 
+  <div class="workspace">
   <div class="hub" class:away={settingsOpen} inert={settingsOpen} onanimationend={(e) => e.target === e.currentTarget && (entering = false)}>
-  <div class="left" style:width="{leftWidth}px" data-tauri-drag-region>
+  <div class="left" data-tauri-drag-region>
     <div class="bar" data-tauri-drag-region>
       <label class="search">
         <Glyph name="search" size={16} />
@@ -488,6 +599,7 @@
       onerror={(name) => showNotice(t('error.launch', { name }))}
     />
   {/if}
+  </div>
 </div>
 
 {#if menu}
@@ -506,10 +618,31 @@
           <button
             class="row"
             data-nav
-            onclick={() => open({ id: app.id, name: app.name, kind: 'app', icon: app.icon, missing: false })}
+            onclick={() =>
+              open({
+                id: app.id,
+                name: app.name,
+                kind: 'app',
+                icon: app.icon,
+                missing: false,
+                launchCount: app.launchCount,
+                lastUsedAt: app.lastUsedAt,
+              })}
             oncontextmenu={(e) => {
               e.preventDefault();
-              itemMenu({ id: app.id, name: app.name, kind: 'app', icon: app.icon, missing: false }, e, e.currentTarget);
+              itemMenu(
+                {
+                  id: app.id,
+                  name: app.name,
+                  kind: 'app',
+                  icon: app.icon,
+                  missing: false,
+                  launchCount: app.launchCount,
+                  lastUsedAt: app.lastUsedAt,
+                },
+                e,
+                e.currentTarget,
+              );
             }}
           >
             <AppIcon kind="app" icon={app.icon} size={20} />
@@ -528,9 +661,20 @@
     position: relative;
     height: 100%;
     display: flex;
+    flex-direction: column;
     overflow: hidden;
     background: linear-gradient(var(--zuno-color-surface-top), var(--zuno-color-surface));
     border-radius: var(--zuno-radius-window);
+  }
+  .window.maximized {
+    border-radius: 0;
+  }
+  .workspace {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
   }
   :global([data-material='solid']) .window {
     background: linear-gradient(var(--zuno-color-surface-top), var(--zuno-color-surface-solid));
@@ -617,22 +761,85 @@
     inset: 0;
     z-index: 5;
   }
-  .drag {
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    height: 12px;
+  .titlebar {
+    flex: none;
+    height: 34px;
+    padding-left: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    user-select: none;
     z-index: 50;
+  }
+  .title-brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .title-mark {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    display: grid;
+    place-items: center;
+    font-size: 10px;
+    font-weight: var(--zuno-font-weight-semibold);
+    line-height: 1;
+    color: var(--zuno-color-mark-glyph);
+    background: linear-gradient(180deg, var(--zuno-color-mark-start), var(--zuno-color-mark-end));
+  }
+  .title-text {
+    font-size: var(--zuno-font-size-caption);
+    font-weight: var(--zuno-font-weight-semibold);
+    color: var(--zuno-color-text-secondary);
+  }
+  .win-controls {
+    display: flex;
+    align-items: stretch;
+    height: 100%;
+  }
+  .win-btn {
+    width: 44px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--zuno-color-text-secondary);
+    cursor: default;
+    transition:
+      background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
+      color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+  }
+  .win-btn:hover {
+    background: var(--zuno-color-subtle-hover);
+    color: var(--zuno-color-text-primary);
+  }
+  .win-btn:active {
+    background: var(--zuno-color-subtle-pressed);
+  }
+  .win-btn.close:hover {
+    background: var(--zuno-color-danger);
+    color: var(--zuno-color-text-on-accent);
+  }
+  .win-btn.close:active {
+    opacity: 0.9;
+  }
+  .win-btn:focus-visible {
+    outline: 2px solid var(--zuno-color-accent);
+    outline-offset: -2px;
   }
   .left {
     position: relative;
     box-sizing: border-box;
-    flex: none;
+    flex: 1;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 12px;
-    padding: 24px 24px 16px;
+    padding: 12px 24px 16px;
   }
   .vrule {
     flex: none;
@@ -758,7 +965,7 @@
   }
   .grid {
     display: grid;
-    grid-template-columns: repeat(4, 126px);
+    grid-template-columns: repeat(auto-fill, 126px);
     gap: 4px;
   }
   .empty {

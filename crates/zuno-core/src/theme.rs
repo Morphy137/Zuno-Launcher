@@ -168,7 +168,7 @@ mod tests {
         assert_eq!(t.color["surfaceTop"], "#F6F7F9");
         assert_eq!(t.color["highlight"], "#FFFFFFCC");
         assert_eq!(t.color["accent"], "#2F6BEB");
-        assert_eq!(t.color["accentGlow"], "#2F6BEB33");
+        assert_eq!(t.color["accentGlow"], "#2F6BEB1A");
         assert_eq!(t.radius["window"], "8px");
         assert!(!t.is_dark());
     }

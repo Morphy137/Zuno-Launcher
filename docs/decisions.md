@@ -13,7 +13,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 
 ## App structure
 - Zuno starts by showing the **dock**. On first run it also opens the **main window**.
-- Afterwards the main window opens from the dock's Zuno button (or a hotkey), anchored above the dock; clicking `Z` brings an unfocused or minimized main window to the front and only hides it when already focused in front.
+- Afterwards the main window opens from the dock's Zuno button (or a hotkey), anchored above the dock; clicking `Z` hides an open non-minimized main window and opens or restores a hidden or minimized one.
 - The main window works like the Windows Start menu "Pinned" grid: apps and **sets shown as
   folders** (2×2 mini-icon tiles). Opening a set expands it in place with its actions.
 - Base structure: **W10 (apps + widgets)**, made dynamic: every section (Pinned, Recent, Running
@@ -90,7 +90,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   hotkey grows the notch straight into the expanded dock; there is never an intermediate pill. The dwell
   is armed once per visit and checked in Rust against the notch window, so a pointer that only crosses
   the edge does not open the dock; leave is decided from the drawn geometry. One surface morphs notch →
-  expanded (≈ 260 ms, content fades in after it grows) and shrinks back into the notch on collapse. An empty section still shows the whole dock with a borderless icon-only `+` slot (`plus` glyph, no circle or pill frame); dock controls avoid inline text labels and native Windows `title` tooltips in favor of a unified custom themed tooltip positioned below the dock (reported in `SetWindowRgn` `extra` so it never clips while gliding). Hovering app slots runs simple in-place spring scale, accent radial glow, color boost, and a click hop bounce (pointer-active only). The notch fades to 40 % after 3 s. Animations follow the Windows "Animation effects"
+  expanded (≈ 260 ms, content fades in after it grows) and shrinks back into the notch on collapse. An empty section still shows the whole dock with a borderless icon-only `+` slot (`plus` glyph, `38 × 40 px` matching an app slot so empty sets never resize the dock); dock controls avoid inline text labels and native Windows `title` tooltips in favor of a unified custom themed tooltip positioned below the dock (reported in `SetWindowRgn` `extra` so it never clips while gliding). Hovering app slots runs simple in-place spring scale, subtle ambient glow, color boost, and a click hop bounce (pointer-active only). The notch fades to 40 % after 3 s. Animations follow the Windows "Animation effects"
   setting.
 - Hidden style (M5): micro notch (default), hairline (44 × 3 px at 25 % ink, 3 px below the edge) or invisible
   (only the 2 px hot band). All three are the same native layered window, so the band stays the hot zone.
@@ -100,22 +100,12 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 ## App window
 - v6 window design (V1–V4) approved as is.
 
-- M2 main window: undecorated 860×440 Mica flyout (drag from the top edge, Esc hides it, Alt+F4 only hides),
-  not in the taskbar. Esc closes the innermost layer first (menu, picker, set, search) and hides Zuno when
-  nothing is left. Typing anywhere focuses the search; arrows move focus spatially across tiles and rows.
+- Main window: undecorated, resizable and maximizable Mica window (`860 × 474` default with widgets expanded, min `580 × 400`, shown in the taskbar while visible) with a 34 px frameless titlebar hosting Minimize, Maximize/Restore and Close (hides) controls. Esc closes the innermost layer first (menu, picker, set, search) and hides Zuno when nothing is left. Typing anywhere focuses the search; arrows move focus spatially across tiles and rows; search results and the set picker rank most-used (`recent.json` launch counts) and most-recent apps first.
 - Default layout is exactly the V1 frame: search, Pinned (with an "All apps ›" link), Recent (collapsed), an
   "Edit sections" footer and the widgets panel. Running sets and the All apps list are optional sections that
   only appear when enabled from the "Show sections" menu (the ⋯ button or the footer); "All apps ›" opens the
   A–Z list as its own view with a back button, like the Windows 11 Start menu.
-- The window width follows the widgets state: panel 860, icon rail 660, hidden 580 (height stays 440; the
-  design's shorter V3/V4 frames omit the footer, which Zuno keeps because it hosts Settings). A width
-  change keeps the left edge where the user left the window (clamped to the work area) and animates;
-  the left column stays 580 px wide with all header buttons consistently placed across every state, while
-  the unified widgets panel fills the remaining right width (`flex: 1`) with a matching 34 px header and
-  directional toggle chevron (`<` collapses left, `>` expands right). The
-  window opens anchored under the dock. Drag works from the top edge (above every layer) and from the
-  empty header, widgets panel and settings areas. Recent shows as
-  rows with a relative time; the "· N items" hint only appears while a section is collapsed.
+- The window width follows the widgets state: panel 860, icon rail 660, hidden 580 (440 px workspace plus the 34 px titlebar; the design's shorter V3/V4 frames omit the footer, which Zuno keeps because it hosts Settings). A width change keeps the left edge where the user left the window (clamped to the work area) and animates when not maximized; the left column fills remaining width (`flex: 1`) with header controls consistently placed across every state, while the fixed-width widgets panel (`280` / `80` px) keeps a matching 34 px header and directional toggle chevron (`<` collapses left, `>` expands right). The window opens anchored under the dock. Drag works from the 34 px titlebar and empty header, widgets panel and settings areas. Recent shows as rows with a relative time; the "· N items" hint only appears while a section is collapsed.
 - Settings (v8): **SA + SC**. Settings is a view inside the main window (SA: back arrow, nav list General /
   Dock / Apps / Backup / About, Windows 11 setting cards), so it adds no window or WebView2 renderer. The gear
   opens a quick flyout (SC: Start with Windows, Auto-hide dock, Language, "All settings" → SA). The standalone
@@ -183,8 +173,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   the hub window follows the app mode and the dock the system/taskbar mode, live). `fluent-light` is
   retired; config v6 migrates it to Frost.
 - v9 depth: surfaces are a vertical gradient (`surfaceTop` → `surface`) with a 1 px top `highlight`;
-  cards are a `cardTop` → `cardBottom` gradient with a `cardStroke` and layered shadows (`shadow.*`)
-  instead of white cards with grey hairlines; active indicators and toggles glow with `accentGlow`;
+  cards are a `cardTop` → `cardBottom` gradient with a `cardStroke` and restrained layered shadows
+  (`shadow.*`) for subtle depth rather than heavy glow (`accentGlow` and popup/hover shadows stay muted);
   key chips are keycaps (bottom inner edge).
 - Settings › **Personalization** (between General and Dock) holds the theme: four preview cards drawn in
   each theme's own colors. Picking one applies it live to the window (material and DWM dark mode

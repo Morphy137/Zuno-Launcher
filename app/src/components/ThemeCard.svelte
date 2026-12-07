@@ -84,7 +84,7 @@
   .card.selected {
     box-shadow:
       inset 0 0 0 2px var(--zuno-color-accent),
-      0 0 0 3px var(--zuno-color-accent-glow),
+      0 0 0 2px var(--zuno-color-accent-glow),
       var(--zuno-shadow-setting-card);
   }
   .card:focus-visible {
@@ -224,7 +224,7 @@
   .selected .radio {
     box-shadow:
       inset 0 0 0 5px var(--zuno-color-accent),
-      0 0 6px var(--zuno-color-accent-glow);
+      0 0 3px var(--zuno-color-accent-glow);
   }
   .text {
     min-width: 0;
