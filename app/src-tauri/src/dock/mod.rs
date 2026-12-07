@@ -2,6 +2,10 @@
 //! primary monitor, a native micro notch as the collapsed state and hover hot zone, and a native
 //! click-through shadow window. States: hidden (notch) → peek → expanded.
 //!
+//! The dock window stays shown and its page stays live: collapsing clips it to an empty region.
+//! Hiding and suspending it on every collapse made each reveal wait for WebView2 to present fresh
+//! frames, so the screen kept the previous frame while the reveal animation already ran.
+//!
 //! Everything here runs on the UI thread (Win32 callbacks, sync commands, `run_on_main_thread`),
 //! so the state lives in a thread-local with plain `Cell`s. Nothing polls: the notch window's
 //! mouse move reveals, the page reports pointer enter/leave, WinEvents report window changes.
@@ -16,7 +20,6 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
-use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller;
 use zuno_core::{
     catalog::lookup::Lookup,
     config::HiddenStyle,
@@ -48,6 +51,8 @@ const DEFAULT_PEEK_WIDTH: f64 = 228.0;
 /// Gap between the dock body and the main window opened from it.
 const MAIN_GAP: f64 = 8.0;
 
+/// Hovering the peek this long expands it (R2 dwell).
+const DWELL_MS: u32 = 300;
 /// Pointer left the dock: collapse after this delay unless it came back.
 const LEAVE_DELAY_MS: u32 = 400;
 /// Micro notch fades to 40 % after this long collapsed (R1).
@@ -69,6 +74,12 @@ const TIMER_SHADOW_FADE: usize = 3;
 const TIMER_EXIT: usize = 4;
 const TIMER_RESCAN: usize = 5;
 const TIMER_HUB_RUNNING: usize = 6;
+const TIMER_DWELL: usize = 7;
+/// The page draws the anti-aliased shape; the region (hit-testing only) is grown by this much so
+/// it never cuts the soft edge.
+const REGION_MARGIN: f64 = 2.0;
+/// Pointer slack around the drawn shape before it counts as having left.
+const POINTER_SLACK: f64 = 4.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -122,7 +133,6 @@ struct Dock {
     hwnd: isize,
     notch: Notch,
     shadow: LayeredWindow,
-    controller: RefCell<Option<ICoreWebView2Controller>>,
     monitor: Cell<Monitor>,
     mode: Cell<Mode>,
     /// Exit animation running; the window is still shown.
@@ -208,7 +218,6 @@ pub fn create(app: &AppHandle, title: &str) -> tauri::Result<()> {
         hwnd,
         notch,
         shadow,
-        controller: RefCell::new(None),
         monitor: Cell::new(monitor),
         mode: Cell::new(Mode::Hidden),
         leaving: Cell::new(false),
@@ -231,10 +240,13 @@ pub fn create(app: &AppHandle, title: &str) -> tauri::Result<()> {
     with(|d| {
         let _ = d.window.with_webview(|wv| {
             webview::harden(&wv.controller());
-            with(|d| *d.controller.borrow_mut() = Some(wv.controller()));
         });
     });
     layout();
+    with(|d| {
+        platform::clear_region(d.hwnd);
+        platform::show_no_activate(d.hwnd);
+    });
     winevents::install(on_win_event);
     media::start(|info| on_main(move || set_media(info)));
     if auto_hide() {
@@ -266,8 +278,10 @@ fn layout() {
         d.applied.set(None);
     });
     paint_notch();
-    if let Some(report) = with(|d| d.shapes.borrow().get(&d.mode.get()).copied()).flatten() {
-        apply_shape(report);
+    match with(|d| (d.mode.get(), d.shapes.borrow().get(&d.mode.get()).copied())) {
+        Some((Mode::Hidden, _)) => with(|d| platform::clear_region(d.hwnd)).unwrap_or(()),
+        Some((_, Some(report))) => apply_shape(report),
+        _ => {}
     }
 }
 
@@ -347,7 +361,7 @@ fn apply_shape(report: ShapeReport) {
             right: phys(r.x + r.width, scale),
             bottom: phys(r.y + r.height, scale),
         });
-        platform::apply_notch_region(d.hwnd, &report.spec, offset, scale, 0.0, extra);
+        platform::apply_notch_region(d.hwnd, &report.spec, offset, scale, REGION_MARGIN, extra);
         match report.shadow {
             Some(kind) if previous_shadow != Some((kind, report.spec.width, report.left)) => {
                 show_shadow(d, kind, &report.spec, offset)
@@ -396,13 +410,9 @@ fn step_shadow_fade() {
     });
 }
 
-fn controller() -> Option<ICoreWebView2Controller> {
-    with(|d| d.controller.borrow().clone()).flatten()
-}
-
 fn emit_mode(by_hotkey: bool) {
     with(|d| {
-        let payload = ModePayload { mode: d.mode.get(), by_hotkey, pointer_inside: platform::cursor_over(d.hwnd) };
+        let payload = ModePayload { mode: d.mode.get(), by_hotkey, pointer_inside: pointer_over_dock() };
         let _ = d.app.emit_to(LABEL, EVENT_MODE, payload);
     });
 }
@@ -449,9 +459,6 @@ fn reveal(mode: Mode, sticky: bool) {
     let (was, leaving) = was;
     if was == Mode::Hidden && !leaving {
         hide_notch();
-        if let Some(c) = controller() {
-            webview::resume(&c);
-        }
         with(|d| {
             winevents::watch_windows(Watcher::Dock, true);
             d.tracker.borrow_mut().rescan();
@@ -470,14 +477,24 @@ fn reveal(mode: Mode, sticky: bool) {
         .expect("dock exists");
         let report = with(|d| d.shapes.borrow().get(&mode).copied()).flatten().unwrap_or(default);
         apply_shape(ShapeReport { shadow: None, ..report });
-        with(|d| platform::show_no_activate(d.hwnd));
+    } else if let Some(report) = with(|d| d.shapes.borrow().get(&mode).copied()).flatten() {
+        // Peek → expanded: the clickable area grows before the page morphs into it.
+        apply_shape(ShapeReport { shadow: None, ..report });
     }
+    // Also re-asserts the z-order over other topmost windows.
+    with(|d| platform::show_no_activate(d.hwnd));
     push_state(true);
     emit_mode(sticky);
-    if !sticky {
-        // Collapse again if the pointer never enters the dock.
-        with(|d| d.notch.set_timer(TIMER_LEAVE, LEAVE_DELAY_MS));
-    }
+    with(|d| {
+        d.notch.kill_timer(TIMER_DWELL);
+        if mode == Mode::Peek && !sticky {
+            d.notch.set_timer(TIMER_DWELL, DWELL_MS);
+        }
+        if !sticky {
+            // Collapse again if the pointer never enters the dock.
+            d.notch.set_timer(TIMER_LEAVE, LEAVE_DELAY_MS);
+        }
+    });
 }
 
 /// Starts collapsing: the page plays its exit animation and reports back (or the fallback fires).
@@ -489,6 +506,7 @@ fn collapse(animate: bool) {
         d.mode.set(Mode::Hidden);
         d.sticky.set(false);
         d.notch.kill_timer(TIMER_LEAVE);
+        d.notch.kill_timer(TIMER_DWELL);
         hide_shadow(d);
         let animate = animate && d.animations.get() && d.page_ready.get();
         d.leaving.set(animate);
@@ -500,10 +518,10 @@ fn collapse(animate: bool) {
     .flatten() else {
         return;
     };
-    emit_mode(false);
     if !animate {
         finish_collapse();
     }
+    emit_mode(false);
 }
 
 fn finish_collapse() {
@@ -513,22 +531,39 @@ fn finish_collapse() {
         }
         d.leaving.set(false);
         d.notch.kill_timer(TIMER_EXIT);
-        platform::hide(d.hwnd);
+        platform::clear_region(d.hwnd);
+        hide_shadow(d);
+        d.applied.set(None);
         winevents::watch_windows(Watcher::Dock, false);
         true
     })
     .unwrap_or(false);
-    if !done {
-        return;
+    if done {
+        show_notch();
     }
-    if let Some(c) = controller() {
-        webview::suspend(&c);
-    }
-    show_notch();
 }
 
+/// The pointer is on the shape the dock shows now (with a little slack). Geometry, not
+/// `WindowFromPoint`: another topmost window or a region update in flight must not make a
+/// pointer that sits on the dock count as gone.
 fn pointer_over_dock() -> bool {
-    with(|d| platform::cursor_over(d.hwnd)).unwrap_or(false)
+    with(|d| {
+        let Some((x, y)) = platform::cursor_pos() else { return false };
+        let Some((report, _)) = d.applied.get() else { return false };
+        let monitor = d.monitor.get();
+        let (m, scale) = (monitor.rect, monitor.scale);
+        let slack = phys(POINTER_SLACK, scale);
+        let left = m.left + phys(report.left, scale) - slack;
+        let right = m.left + phys(report.left + report.spec.width, scale) + slack;
+        let bottom = m.top + phys(report.spec.height, scale) + slack;
+        let on_shape = x >= left && x < right && y >= m.top && y < bottom;
+        let on_extra = report.extra.is_some_and(|r| {
+            let (l, t) = (m.left + phys(r.x, scale), m.top + phys(r.y, scale));
+            x >= l && x < l + phys(r.width, scale) && y >= t && y < t + phys(r.height, scale)
+        });
+        on_shape || on_extra
+    })
+    .unwrap_or(false)
 }
 
 fn on_notch_event(event: NotchEvent) {
@@ -544,6 +579,18 @@ fn on_notch_event(event: NotchEvent) {
             with(|d| d.parked_cursor.set(None));
             if with(|d| d.mode.get() == Mode::Hidden).unwrap_or(false) {
                 reveal(Mode::Peek, false);
+            }
+        }
+        NotchEvent::Click => {
+            if with(|d| d.mode.get() != Mode::Expanded).unwrap_or(false) {
+                reveal(Mode::Expanded, false);
+            }
+        }
+        NotchEvent::Timer(TIMER_DWELL) => {
+            let peeking = with(|d| d.mode.get() == Mode::Peek && !d.leaving.get()).unwrap_or(false);
+            if peeking && pointer_over_dock() {
+                let sticky = with(|d| d.sticky.get()).unwrap_or(false);
+                reveal(Mode::Expanded, sticky);
             }
         }
         NotchEvent::Timer(TIMER_LEAVE) => {
@@ -633,7 +680,10 @@ fn check_fullscreen(hwnd: isize) {
     if fullscreen {
         collapse(false);
         hide_notch();
+        // Nothing of Zuno stays over a fullscreen app, not even the empty dock window.
+        with(|d| platform::hide(d.hwnd));
     } else if with(|d| d.mode.get() == Mode::Hidden).unwrap_or(false) {
+        with(|d| platform::show_no_activate(d.hwnd));
         if auto_hide() {
             show_notch();
         } else {
@@ -696,6 +746,7 @@ pub struct DockGeometry {
     height: f64,
     peek_height: f64,
     window_height: f64,
+    notch: NotchSpec,
 }
 
 pub fn geometry_payload() -> DockGeometry {
@@ -705,6 +756,7 @@ pub fn geometry_payload() -> DockGeometry {
         height: DOCK_HEIGHT,
         peek_height: PEEK_HEIGHT,
         window_height: DOCK_WINDOW_HEIGHT,
+        notch: geometry::MICRO,
     }
 }
 
@@ -717,6 +769,12 @@ pub fn dock_state() -> Option<DockView> {
         *d.last_view.borrow_mut() = Some(view.clone());
         view
     })
+}
+
+/// The current state, for a page that loaded after the last mode event.
+#[tauri::command]
+pub fn dock_mode() -> Option<Mode> {
+    with(|d| d.mode.get())
 }
 
 #[tauri::command]

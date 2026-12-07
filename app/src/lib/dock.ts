@@ -68,6 +68,7 @@ export const EVENT_DOCK = 'zuno://dock';
 export const EVENT_DOCK_MODE = 'zuno://dock-mode';
 
 export const dockState = () => invoke<DockView | null>('dock_state');
+export const dockMode = () => invoke<DockMode | null>('dock_mode');
 export const onDockState = (handler: (view: DockView) => void): Promise<UnlistenFn> =>
   listen<DockView>(EVENT_DOCK, (e) => handler(e.payload));
 export const onDockMode = (handler: (change: ModeChange) => void): Promise<UnlistenFn> =>
@@ -82,14 +83,6 @@ export const activateItem = (id: string) => invoke<void>('dock_activate', { id }
 export const openMain = () => invoke<void>('dock_open_main');
 export const mediaCommand = (command: MediaCommand) => invoke<void>('dock_media', { command });
 export const launchSet = (setId: string) => invoke<void>('launch_set', { setId });
-
-/** SVG path of a notch (same formula as `NotchSpec::svg_path` in Rust). */
-export function notchPath({ width: w, height: h, shoulder: s, corner: c }: NotchSpec): string {
-  return (
-    `M0 0 A${s} ${s} 0 0 1 ${s} ${s} L${s} ${h - c} A${c} ${c} 0 0 0 ${s + c} ${h} ` +
-    `L${w - s - c} ${h} A${c} ${c} 0 0 0 ${w - s} ${h - c} L${w - s} ${s} A${s} ${s} 0 0 1 ${w} 0 Z`
-  );
-}
 
 let initial: DockView | null = null;
 

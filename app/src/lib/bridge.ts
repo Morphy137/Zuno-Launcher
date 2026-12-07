@@ -25,6 +25,8 @@ export interface DockGeometry {
   height: number;
   peekHeight: number;
   windowHeight: number;
+  /** The collapsed micro notch the dock grows out of and shrinks back into. */
+  notch: { width: number; height: number; shoulder: number; corner: number };
 }
 
 export interface Bootstrap {

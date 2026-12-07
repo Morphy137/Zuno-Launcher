@@ -137,6 +137,17 @@ pub fn apply_notch_region(raw: isize, spec: &NotchSpec, offset_x: i32, scale: f6
     }
 }
 
+/// Clips the window to nothing: it stays shown (its webview keeps rendering) but draws nothing
+/// and lets every click through.
+pub fn clear_region(raw: isize) {
+    unsafe {
+        let region = CreateRectRgn(0, 0, 0, 0);
+        if SetWindowRgn(hwnd(raw), Some(region), true) == 0 {
+            let _ = DeleteObject(region.into());
+        }
+    }
+}
+
 pub fn cursor_pos() -> Option<(i32, i32)> {
     let mut pt = POINT::default();
     unsafe { GetCursorPos(&mut pt).ok().map(|_| (pt.x, pt.y)) }
