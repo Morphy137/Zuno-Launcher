@@ -442,7 +442,7 @@ mod tests {
     fn edge_band_is_invisible_but_hit_testable() {
         let bmp = edge_band_bitmap(1.5, 468.0);
         assert_eq!((bmp.width, bmp.height), (702, 3));
-        assert!(bmp.pixels.chunks_exact(4).all(|p| p == [0, 0, 0, 1]));
+        assert!(bmp.pixels.as_chunks::<4>().0.iter().all(|&p| p == [0, 0, 0, 1]));
     }
 
     const SCALES: [f64; 3] = [1.0, 1.25, 1.5];
