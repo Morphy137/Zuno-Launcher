@@ -48,6 +48,9 @@ $env:ZUNO_ISOLATED = '1'; $env:APPDATA = "$env:TEMP\zuno-qa\roaming"; $env:LOCAL
 ..\target\release\zuno.exe
 ```
 
+An isolated instance also keeps its own WebView2 data in `%LOCALAPPDATA%\Zuno\WebView2`, and
+`$env:ZUNO_DEVTOOLS_PORT = '9333'` opens a WebView2 remote debugging port for it (Chrome DevTools Protocol).
+
 Quality gates (run from the repository root unless noted):
 
 ```powershell
