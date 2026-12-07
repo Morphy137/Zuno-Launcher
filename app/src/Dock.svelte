@@ -38,12 +38,6 @@
   const TOOLTIP_DELAY_MS = 100;
   const TOOLTIP_MARGIN = 12;
 
-  /** Fixed slot layout metrics for zero-reflow fisheye magnification. */
-  const SLOT_WIDTH = 38;
-  const SLOT_GAP = 6;
-  const SLOT_STEP = SLOT_WIDTH + SLOT_GAP;
-  const MAG_RADIUS = 96;
-
   let view = $state<DockView>(initialView() ?? { sections: [], active: 0, media: null, animations: true });
   let mode = $state<DockMode>('hidden');
   /** Shape is at rest: the native shadow may show under it. */
@@ -55,8 +49,6 @@
   /** Active hover / focus state (zero cost when pointer is away). */
   let hoveredId = $state<string | null>(null);
   let hoppingId = $state<string | null>(null);
-  let appsPointerX = $state<number | null>(null);
-  let appsOriginLeft = 0;
 
   /** Unified custom dock tooltip state. */
   let tip = $state<TooltipData | null>(null);
@@ -64,7 +56,6 @@
   let tipWidth = $state(120);
 
   let rowEl: HTMLDivElement;
-  let appsEl = $state<HTMLDivElement>();
   let tooltipEl = $state<HTMLDivElement>();
 
   const section = $derived(view.sections[view.active] ?? view.sections[0]);
@@ -95,24 +86,6 @@
   const motion = (name: string) =>
     getComputedStyle(document.documentElement).getPropertyValue(`--zuno-motion-${name}`).trim();
   const ms = (name: string) => (view.animations ? parseFloat(motion(`duration-${name}`)) : 0);
-
-  function slotMag(index: number): { scale: number; dx: number; dy: number; glow: number } {
-    if (!view.animations || appsPointerX === null) {
-      return { scale: 1, dx: 0, dy: 0, glow: 0 };
-    }
-    const center = index * SLOT_STEP + SLOT_WIDTH / 2;
-    const delta = center - appsPointerX;
-    const dist = Math.abs(delta);
-    if (dist >= MAG_RADIUS) {
-      return { scale: 1, dx: 0, dy: 0, glow: 0 };
-    }
-    const cos = Math.cos((dist / MAG_RADIUS) * (Math.PI / 2));
-    const influence = cos * cos;
-    const scale = 1 + 0.34 * influence;
-    const dy = 2.5 * influence;
-    const dx = dist > 1 ? Math.sign(delta) * 4.5 * Math.sin((dist / MAG_RADIUS) * Math.PI) : 0;
-    return { scale, dx, dy, glow: influence };
-  }
 
   // ---- Shape reports: Rust clips hit-testing to them and paints the shadow ---------------------
 
@@ -154,9 +127,6 @@
 
   function measure(): void {
     rowWidth = even(rowEl.getBoundingClientRect().width);
-    if (appsEl) {
-      appsOriginLeft = appsEl.getBoundingClientRect().left;
-    }
   }
 
   // ---- Reveal / collapse ----------------------------------------------------------------------
@@ -168,7 +138,6 @@
 
   function resetHover(): void {
     hoveredId = null;
-    appsPointerX = null;
     hideTooltip();
   }
 
@@ -234,7 +203,6 @@
     const target = view.sections[index];
     if (!target || index === view.active) return;
     lastSwitch = performance.now();
-    appsPointerX = null;
     for (const a of running) a.cancel();
     running = [];
     const flipped = Array.from(rowEl.querySelectorAll<HTMLElement>('[data-flip]'));
@@ -273,20 +241,6 @@
       duration: ms('fast'),
       css: (t: number) => `opacity: ${Math.min(1, Math.max(0, t))}; transform: translateY(${(1 - t) * 5}px) scale(${0.96 + 0.04 * t})`,
     };
-  }
-
-  function onAppsEnter(e: PointerEvent): void {
-    if (!appsEl) return;
-    appsOriginLeft = appsEl.getBoundingClientRect().left;
-    appsPointerX = e.clientX - appsOriginLeft;
-  }
-
-  function onAppsMove(e: PointerEvent): void {
-    appsPointerX = e.clientX - appsOriginLeft;
-  }
-
-  function onAppsLeave(): void {
-    appsPointerX = null;
   }
 
   function clickItem(id: string): void {
@@ -398,28 +352,15 @@
       </div>
       <div class="divider" data-flip></div>
       {#key section?.id}
-        <div
-          class="apps"
-          bind:this={appsEl}
-          in:appsIn
-          onpointerenter={onAppsEnter}
-          onpointermove={onAppsMove}
-          onpointerleave={onAppsLeave}
-          role="group"
-        >
+        <div class="apps" in:appsIn role="group">
           {#each section?.items ?? [] as item, i (item.id)}
             {@const slotId = `item:${item.id}`}
-            {@const mag = slotMag(i)}
             <button
               class="slot"
               class:active={item.active}
               class:hovered={hoveredId === slotId}
               class:hopping={hoppingId === item.id}
               style:--stagger="{Math.min(i * 22, 130)}ms"
-              style:--mag-scale={mag.scale.toFixed(3)}
-              style:--mag-dx="{mag.dx.toFixed(2)}px"
-              style:--mag-dy="{mag.dy.toFixed(2)}px"
-              style:--mag-glow={mag.glow.toFixed(3)}
               aria-label={item.running ? t('dock.item.running', { name: item.name }) : item.name}
               onclick={() => clickItem(item.id)}
               onpointerenter={(e) =>
@@ -628,7 +569,12 @@
   .dock {
     --d: var(--zuno-motion-duration-normal);
     --e: var(--zuno-motion-easing-bounce);
-    --fill: linear-gradient(var(--zuno-color-surface-solid), var(--zuno-color-surface-top));
+    --fill: linear-gradient(
+      to bottom,
+      var(--zuno-color-surface-solid) 0%,
+      var(--zuno-color-surface-solid) var(--dock-s),
+      var(--zuno-color-surface-top) 100%
+    );
     --content-delay: 90ms;
   }
   /* Collapse: the shape shrinks back into the notch cleanly without bounce overshoot. */
@@ -661,7 +607,7 @@
       --dock-c var(--d) var(--e),
       opacity 0s;
   }
-  /* Shoulders overlap the body by 1 px so no seam shows between them. */
+  /* Shoulders overlap the body by 1 px so no seam shows; drawn with pure radial-gradient (no CSS mask). */
   .surface::before,
   .surface::after {
     content: '';
@@ -669,15 +615,22 @@
     top: 0;
     width: calc(var(--dock-s) + 1px);
     height: var(--dock-s);
-    background: var(--fill) 0 0 / 100% var(--dock-full-h) no-repeat;
   }
   .surface::before {
     left: calc(-1 * var(--dock-s));
-    mask: radial-gradient(circle at 0 100%, transparent calc(var(--dock-s) - 0.5px), #000 calc(var(--dock-s) + 0.5px));
+    background: radial-gradient(
+      circle at 0 100%,
+      transparent calc(var(--dock-s) - 0.5px),
+      var(--zuno-color-surface-solid) calc(var(--dock-s) + 0.5px)
+    );
   }
   .surface::after {
     right: calc(-1 * var(--dock-s));
-    mask: radial-gradient(circle at 100% 100%, transparent calc(var(--dock-s) - 0.5px), #000 calc(var(--dock-s) + 0.5px));
+    background: radial-gradient(
+      circle at 100% 100%,
+      transparent calc(var(--dock-s) - 0.5px),
+      var(--zuno-color-surface-solid) calc(var(--dock-s) + 0.5px)
+    );
   }
 
   /* Content fades and pops in once the surface has grown, and leaves first on the way out. */
@@ -806,7 +759,7 @@
     gap: 6px;
   }
 
-  /* ---- App Slots: Fisheye Magnification, Glow & Hop ---- */
+  /* ---- App Slots: Simple In-Place Hover Magnification, Glow & Hop ---- */
   .slot {
     width: 38px;
     height: 40px;
@@ -819,7 +772,7 @@
     padding-top: 2px;
     transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
   }
-  /* Ambient radial accent glow behind hovered/magnified app icons (no box border). */
+  /* Ambient radial accent glow behind hovered icons (no box border). */
   .slot::before,
   .action::before,
   .add::before {
@@ -834,9 +787,10 @@
       opacity var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
       transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
-  .slot::before {
-    opacity: calc(var(--mag-glow, 0) * 0.85);
-    transform: scale(calc(0.85 + 0.3 * var(--mag-glow, 0)));
+  .slot:hover::before,
+  .slot:focus-visible::before {
+    opacity: 0.85;
+    transform: scale(1.12);
   }
   .slot.active {
     background: var(--zuno-color-subtle-hover);
@@ -845,34 +799,35 @@
     position: relative;
     display: grid;
     place-items: center;
-    transform-origin: center top;
-    transform: translate3d(var(--mag-dx, 0px), var(--mag-dy, 0px), 0) scale(var(--mag-scale, 1));
+    transform-origin: center center;
     transition:
-      transform 110ms var(--zuno-motion-easing-enter),
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring),
       filter var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
-    will-change: transform;
   }
+  .slot:hover .slot-icon,
+  .slot:focus-visible .slot-icon,
   .slot.hovered .slot-icon {
-    filter: drop-shadow(0 3px 8px var(--zuno-color-accent-glow)) brightness(1.07) saturate(1.18);
+    transform: scale(1.26) translateY(1px);
+    filter: drop-shadow(0 3px 8px var(--zuno-color-accent-glow)) brightness(1.08) saturate(1.18);
   }
   .slot:active .slot-icon {
-    transform: translate3d(var(--mag-dx, 0px), calc(var(--mag-dy, 0px) + 1px), 0) scale(0.92);
+    transform: scale(0.92);
   }
   .slot.hopping .slot-icon {
     animation: dock-hop 420ms var(--zuno-motion-easing-spring);
   }
   @keyframes dock-hop {
     0% {
-      transform: translate3d(var(--mag-dx, 0px), var(--mag-dy, 0px), 0) scale(var(--mag-scale, 1));
+      transform: scale(1);
     }
     25% {
-      transform: translate3d(var(--mag-dx, 0px), calc(var(--mag-dy, 0px) - 1px), 0) scale(1.14, 0.88);
+      transform: scale(1.12, 0.88);
     }
     60% {
-      transform: translate3d(var(--mag-dx, 0px), calc(var(--mag-dy, 0px) + 4px), 0) scale(1.24);
+      transform: translateY(3px) scale(1.26);
     }
     100% {
-      transform: translate3d(var(--mag-dx, 0px), var(--mag-dy, 0px), 0) scale(var(--mag-scale, 1));
+      transform: scale(1);
     }
   }
   .indicator {
