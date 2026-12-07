@@ -14,3 +14,7 @@ The `.fig` file stays the source of truth: re-export when a frame changes.
 | `dock-hidden-states` | Hidden state; H1 micro notch is the default |
 | `dock-reveal-sequence` | Hidden → peek → expanded |
 | `dock-expanded-l2` | Expanded dock: P10 slots with the L2 left cluster (mark + section dots) |
+| `settings-sa1-general` | Settings view inside the main window: nav list + General page |
+| `settings-sa2-dock` | Settings · Dock page (auto-hide, hidden style, edge reveal, fullscreen, sections) |
+| `settings-sa3-backup` | Settings · Backup page (export, import, reset) |
+| `settings-sc-quick-flyout` | Quick settings flyout above the gear (links to the full settings view) |
