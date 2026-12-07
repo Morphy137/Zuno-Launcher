@@ -79,14 +79,15 @@ pub fn fit_main<R: Runtime>(app: &AppHandle<R>) {
         let left = from.left.min(work.right - outer).max(work.left);
         let to = Rect { left, top: from.top, right: left + outer, bottom: from.bottom };
         let visible = main.is_visible().unwrap_or(false) && !HIDING.load(Ordering::SeqCst);
-        let duration = if visible { motion::duration(&app, "normal") } else { Default::default() };
-        let ease = motion::easing(&app, "bounce");
+        let duration = if visible { motion::duration(&app, "fast") } else { Default::default() };
+        let ease = motion::easing(&app, "enter");
         motion::run(
             &app,
             &RESIZE,
             duration,
             ease,
             move |p| {
+                let p = p.clamp(0.0, 1.0);
                 let (l, r) = (motion::lerp(from.left, to.left, p), motion::lerp(from.right, to.right, p));
                 platform::move_window(hwnd, Rect { left: l, right: r, ..to });
             },

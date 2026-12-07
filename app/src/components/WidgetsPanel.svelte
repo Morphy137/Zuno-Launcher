@@ -1,102 +1,85 @@
 <script lang="ts">
   import { setSection } from '../lib/bridge';
   import { t } from '../lib/i18n.svelte';
+  import { shift } from '../lib/motion';
   import Glyph from './Glyph.svelte';
 
   let { collapsed }: { collapsed: boolean } = $props();
 </script>
 
-{#if collapsed}
-  <aside class="rail" data-tauri-drag-region>
-    <button
-      class="rail-btn"
-      data-nav
-      title={t('widgets.expand')}
-      aria-label={t('widgets.expand')}
-      onclick={() => setSection('widgets', { collapsed: false })}
-    >
-      <Glyph name="chevronLeft" size={14} />
-    </button>
-  </aside>
-{:else}
-  <aside class="panel" data-tauri-drag-region>
-    <header data-tauri-drag-region>
-      <h2>{t('widgets.title')}</h2>
-      <button class="icon" disabled title={t('widgets.add')} aria-label={t('widgets.add')}>
+<aside class="widgets" class:collapsed data-tauri-drag-region>
+  <header data-tauri-drag-region>
+    {#if !collapsed}
+      <h2 in:shift={{ size: 'fast', ease: 'enter', dx: 8 }}>{t('widgets.title')}</h2>
+      <button
+        class="icon"
+        disabled
+        title={t('widgets.add')}
+        aria-label={t('widgets.add')}
+        in:shift={{ size: 'fast', ease: 'enter', dx: 8 }}
+      >
         <Glyph name="add" size={16} />
       </button>
-      <button
-        class="icon secondary"
-        data-nav
-        title={t('widgets.collapse')}
-        aria-label={t('widgets.collapse')}
-        onclick={() => setSection('widgets', { collapsed: true })}
-      >
-        <Glyph name="chevronRight" size={14} />
-      </button>
-    </header>
-    <p class="empty">{t('widgets.empty')}</p>
-  </aside>
-{/if}
+    {/if}
+    <button
+      class="toggle-btn"
+      data-nav
+      title={t(collapsed ? 'widgets.expand' : 'widgets.collapse')}
+      aria-label={t(collapsed ? 'widgets.expand' : 'widgets.collapse')}
+      onclick={() => setSection('widgets', { collapsed: !collapsed })}
+    >
+      <span class="arrow" class:collapsed>
+        <Glyph name="chevronLeft" size={14} />
+      </span>
+    </button>
+  </header>
+  {#if !collapsed}
+    <div class="body" in:shift={{ size: 'fast', ease: 'enter', dx: 10 }}>
+      <p class="empty">{t('widgets.empty')}</p>
+    </div>
+  {/if}
+</aside>
 
 <style>
-  .panel {
+  .widgets {
     box-sizing: border-box;
-    flex: none;
-    width: 279px;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 18px;
+    gap: 12px;
+    padding: 24px 23px 16px 18px;
     background: var(--zuno-color-panel);
   }
-  .rail {
-    box-sizing: border-box;
+  .widgets.collapsed {
+    padding: 24px 23px 16px 23px;
+  }
+  header {
     flex: none;
-    width: 56px;
+    height: 34px;
     display: flex;
-    flex-direction: column;
     align-items: center;
-    padding-top: 24px;
-    background: var(--zuno-color-panel);
+    gap: 8px;
   }
-  .rail-btn {
+  h2 {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--zuno-font-size-body);
+    font-weight: var(--zuno-font-weight-semibold);
+  }
+  .icon,
+  .toggle-btn {
+    flex: none;
     width: 32px;
     height: 32px;
     display: grid;
     place-items: center;
-    color: var(--zuno-color-text-secondary);
-    background: none;
-    border: 0;
-    border-radius: var(--zuno-radius-control);
-    transition:
-      background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
-      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
-  }
-  .rail-btn:hover {
-    background: var(--zuno-color-card);
-    transform: translateX(-2px);
-  }
-  .rail-btn:active {
-    transform: scale(0.93);
-  }
-  header {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    height: 19px;
-  }
-  h2 {
-    flex: 1;
-    margin: 0;
-    font-size: var(--zuno-font-size-body);
-    font-weight: var(--zuno-font-weight-semibold);
-  }
-  /* Bare glyphs as in the design; padding and a negative margin enlarge the hit area without moving them. */
-  .icon {
-    display: grid;
-    padding: 6px;
-    margin: -6px;
+    padding: 0;
     color: var(--zuno-color-glyph);
     background: none;
     border: 0;
@@ -105,14 +88,25 @@
       background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
       transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
-  .icon.secondary {
+  .toggle-btn {
+    margin-left: auto;
     color: var(--zuno-color-text-secondary);
   }
-  .icon:hover:not(:disabled) {
-    background: var(--zuno-color-card);
-    transform: scale(1.1);
+  .arrow {
+    display: grid;
+    transition: transform var(--zuno-motion-duration-normal) var(--zuno-motion-easing-spring);
   }
-  .icon:active:not(:disabled) {
+  /* Expanded: chevronLeft (<) collapses left. Collapsed: rotated 180 deg (>) expands right. */
+  .arrow.collapsed {
+    transform: rotate(180deg);
+  }
+  .icon:hover:not(:disabled),
+  .toggle-btn:hover {
+    background: var(--zuno-color-subtle-hover);
+    transform: scale(1.08);
+  }
+  .icon:active:not(:disabled),
+  .toggle-btn:active {
     transform: scale(0.92);
   }
   /* No widget catalog yet: the button keeps its designed look but does nothing. */
@@ -120,8 +114,12 @@
     cursor: default;
   }
   .icon:focus-visible,
-  .rail-btn:focus-visible {
+  .toggle-btn:focus-visible {
     outline: 2px solid var(--zuno-color-accent);
+    outline-offset: 1px;
+  }
+  .body {
+    min-width: 220px;
   }
   /* No widgets exist yet: the empty state keeps the card styling widgets will use. */
   .empty {

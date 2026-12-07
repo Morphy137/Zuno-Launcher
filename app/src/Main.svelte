@@ -56,12 +56,10 @@
   const config = $derived(data.hub);
   const openSet = $derived(data.sets.find((s) => s.id === openSetId));
   const widgets = $derived(config.widgets);
-  const railOnly = $derived(widgets.visible && widgets.collapsed);
   // Right-hand area of the window that overlays leave clear: divider plus panel or rail.
-  const widgetsWidth = $derived(!widgets.visible ? 0 : widgets.collapsed ? 57 : 280);
-  // The left column has the width the final window leaves it (860 / 660 / 580 px windows), so it
-  // never reflows while the window width animates.
-  const leftWidth = $derived((!widgets.visible ? 580 : widgets.collapsed ? 660 : 860) - widgetsWidth);
+  const widgetsWidth = $derived(!widgets.visible ? 0 : widgets.collapsed ? 80 : 280);
+  // Left column stays 580 px wide across all states so search and header controls never shift.
+  const leftWidth = 580;
   const pinnedIds = $derived(
     new Set(data.pinned.flatMap((p) => (p.type === 'item' ? [p.item.id] : []))),
   );
@@ -257,11 +255,11 @@
 
 <svelte:window {onkeydown} />
 
-<div class="window" class:entering class:closing onanimationend={(e) => e.target === e.currentTarget && (entering = false)}>
+<div class="window" class:entering class:closing>
   <!-- Drag from the top edge (above every layer) and from the empty header areas. -->
   <div class="drag" data-tauri-drag-region></div>
 
-  <div class="hub" class:away={settingsOpen} inert={settingsOpen}>
+  <div class="hub" class:away={settingsOpen} inert={settingsOpen} onanimationend={(e) => e.target === e.currentTarget && (entering = false)}>
   <div class="left" style:width="{leftWidth}px" data-tauri-drag-region>
     <div class="bar" data-tauri-drag-region>
       <label class="search">
@@ -277,19 +275,17 @@
           spellcheck="false"
         />
       </label>
-      {#if !railOnly}
-        <button
-          class="square"
-          class:on={widgets.visible}
-          aria-pressed={widgets.visible}
-          title={t(widgets.visible ? 'widgets.hide' : 'widgets.show')}
-          aria-label={t(widgets.visible ? 'widgets.hide' : 'widgets.show')}
-          data-nav
-          onclick={toggleWidgets}
-        >
-          <Glyph name="panel" size={16} on={widgets.visible} />
-        </button>
-      {/if}
+      <button
+        class="square"
+        class:on={widgets.visible}
+        aria-pressed={widgets.visible}
+        title={t(widgets.visible ? 'widgets.hide' : 'widgets.show')}
+        aria-label={t(widgets.visible ? 'widgets.hide' : 'widgets.show')}
+        data-nav
+        onclick={toggleWidgets}
+      >
+        <Glyph name="panel" size={16} on={widgets.visible} />
+      </button>
       <button
         class="square"
         class:on={popover === 'sections'}
@@ -527,20 +523,14 @@
 {/snippet}
 
 <style>
-  /* v9 surface: a vertical gradient (surface top → surface), over Mica / Mica Alt where the theme
-     has one; solid themes end on the opaque surface. */
+  /* v9 surface: keeps 100% flush with the DWM Mica frame (never scaled/translated at root). */
   .window {
     position: relative;
     height: 100%;
     display: flex;
     overflow: hidden;
-    transform-origin: top center;
     background: linear-gradient(var(--zuno-color-surface-top), var(--zuno-color-surface));
     border-radius: var(--zuno-radius-window);
-    transition: transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-exit);
-  }
-  .window.closing {
-    transform: scale(0.96) translateY(-6px);
   }
   :global([data-material='solid']) .window {
     background: linear-gradient(var(--zuno-color-surface-top), var(--zuno-color-surface-solid));
@@ -558,14 +548,22 @@
       inset 0 0 0 1px var(--zuno-color-window-stroke),
       inset 0 1px 0 var(--zuno-color-highlight);
   }
-  /* Rust drops and fades the whole window (Mica included); the content springs open in step. */
-  .window.entering {
-    animation: window-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-bounce);
+  /* Rust drops and fades the whole window (Mica included); inner content animates flush inside. */
+  .window.entering .hub {
+    animation: hub-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter);
   }
-  @keyframes window-in {
+  @keyframes hub-in {
     from {
-      transform: scale(0.94) translateY(-6px);
+      opacity: 0.75;
+      transform: translateY(-4px);
     }
+  }
+  .window.closing .hub {
+    opacity: 0.7;
+    transform: translateY(-4px);
+    transition:
+      opacity var(--zuno-motion-duration-fast) var(--zuno-motion-easing-exit),
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-exit);
   }
   /* Tiles and rows pop in one after another as the window opens (≤ 150 ms of stagger). */
   .window.entering :global(:is(.grid, .rows) > *) {
