@@ -65,20 +65,27 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Dock material is a **solid theme surface**, not Mica: DWM backdrops ignore `SetWindowRgn` and
   would fill the whole window rectangle (S2). Mica is used only on rectangular windows.
 - The collapsed dock is a **native layered micro-notch window** (no webview) that doubles as the
-  hover hot zone; the dock webview stays hidden and suspended while collapsed. No global mouse hook,
-  no polling (S2).
-- M3 dock window: as wide as the primary monitor and 112 px tall, clipped by `SetWindowRgn` to the
-  exact shape the page draws (the page reports it; the body width fits its content). The soft
-  shadow is a separate **click-through layered window** painted from the same geometry, so the
-  shadow never swallows clicks and is never cut by the region (no visible rectangle or edge).
+  hover hot zone. No global mouse hook, no polling (S2). The dock webview window stays shown with a
+  live page and an empty region while collapsed (low WebView2 memory target, no suspend): hiding and
+  suspending it made every reveal wait for WebView2 to present fresh frames, so reveal motion ran unseen
+  and the dock could look stuck on the pill (MVP feedback).
+- M3 dock window: as wide as the primary monitor and 112 px tall, transparent (per-pixel alpha). The
+  page draws the shape anti-aliased (CSS body + radial-gradient shoulders; an SVG path only got four
+  coverage levels and looked jagged) and reports it; `SetWindowRgn` only limits hit-testing, grown 2 px
+  outside the drawn edge so it never cuts it. The soft shadow is a separate **click-through layered
+  window** painted from the same geometry, so the shadow never swallows clicks and is never cut.
 - Dock sections are the sets listed in `dock.sections` (default: every set, in order); with no sets
   the dock shows the pinned items as one section. The active section is remembered.
 - Dock app slots: click launches, or focuses the app's window when it runs (minimizes it when it is
   already in front, like the taskbar). Running/active state is computed only while the dock is
   visible (window WinEvent hooks installed on reveal, removed on collapse).
 - Dock hotkey is separate from the main window's: default **Ctrl+Alt+D** (`dock.hotkey`).
-- Reveal: hover on the micro notch → peek; dwell 300 ms or click → expanded; hotkey → expanded.
-  The notch fades to 40 % after 3 s. Animations follow the Windows "Animation effects" setting.
+- Reveal: hover on the micro notch → peek; dwell 300 ms or click → expanded; hotkey or a click on the
+  notch → expanded. Dwell and leave are decided in Rust from the drawn geometry, not from page pointer
+  events. One surface morphs notch → peek → expanded (≈ 260 ms, content fades in after it grows) and
+  shrinks back into the notch on collapse. An empty section still shows the whole dock with an
+  "Add apps" slot. The notch fades to 40 % after 3 s. Animations follow the Windows "Animation effects"
+  setting.
 - Hidden style (M5): micro notch (default), hairline (44 × 3 px at 25 % ink, 3 px below the edge) or invisible
   (only the 2 px hot band). All three are the same native layered window, so the band stays the hot zone.
   "Show at the screen edge" off ignores the hover (the hotkey still reveals). Dock options apply live; turning
@@ -95,7 +102,11 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   only appear when enabled from the "Show sections" menu (the ⋯ button or the footer); "All apps ›" opens the
   A–Z list as its own view with a back button, like the Windows 11 Start menu.
 - The window width follows the widgets state: panel 860, icon rail 660, hidden 580 (height stays 440; the
-  design's shorter V3/V4 frames omit the footer, which Zuno keeps because it hosts Settings). Recent shows as
+  design's shorter V3/V4 frames omit the footer, which Zuno keeps because it hosts Settings). A width
+  change keeps the left edge where the user left the window (clamped to the work area) and animates;
+  the left column keeps its final width, so the widgets panel slides in or out at the right edge. The
+  window opens anchored under the dock. Drag works from the top edge (above every layer) and from the
+  empty header, widgets panel and settings areas. Recent shows as
   rows with a relative time; the "· N items" hint only appears while a section is collapsed.
 - Settings (v8): **SA + SC**. Settings is a view inside the main window (SA: back arrow, nav list General /
   Dock / Apps / Backup / About, Windows 11 setting cards), so it adds no window or WebView2 renderer. The gear
@@ -111,9 +122,16 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   inside the same flyout. Esc closes the innermost layer (dropdown, recording, dialog, Sections, settings).
 - Shortcut changes are validated by registering them: Zuno's other shortcut is a conflict, a shortcut Windows
   refuses is "used by another app"; the old one stays in both cases.
-- Motion uses the `--zuno-motion-*` tokens and only runs during interaction: 100 ms hover/press, 200 ms
-  section collapse (height + opacity), set overlay scale 0.96 to 1 + fade (200 ms in, 150 ms out), All apps
-  slide and window show fade. The Windows "Animation effects" setting (reduced motion) turns all of it off.
+- Motion uses the `--zuno-motion-*` tokens and only runs during interaction. Tokens (MVP feedback: the
+  first 100–200 ms values with a very front-loaded curve were imperceptible): faster 120, fast 180,
+  normal 260, slow 360 ms; enter `cubic-bezier(0.22, 0.9, 0.32, 1)`, exit `cubic-bezier(0.55, 0, 0.8, 0.4)`.
+  The main window opens with a native whole-window fade (layered alpha, Mica included) and an 8 px rise
+  while its content scales 0.98 → 1 and tiles/rows fade in with ≤ 150 ms of stagger; it closes with a faster
+  fade and a 4 px sink. Tiles lift 2 px on hover and press to 0.97; sections, set overlay, All apps, settings
+  and the quick flyout use the same tokens. The Windows "Animation effects" setting turns all of it off.
+- Zuno pages behave like app surfaces, not a browser: no default context menu, zoom, pinch or swipe
+  navigation, and in release builds no browser shortcuts (refresh, print, find, back) or DevTools. App
+  menus still open on right-click.
 - Sets are always pinned as a folder tile (creating one pins it; deleting it removes the tile). Pinned apps,
   folders and scripts and sets share one ordered grid. Reordering by drag is deferred.
 - M4: "Edit layout" opens a compact layout panel inside the set overlay (each item's saved monitor and

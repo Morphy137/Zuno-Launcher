@@ -5,6 +5,7 @@ mod commands;
 mod dock;
 mod hotkey;
 mod hub;
+mod motion;
 mod perf;
 mod running;
 mod sets;
@@ -63,6 +64,7 @@ fn main() {
             hub::refresh_catalog,
             commands::report_paint,
             dock::dock_state,
+            dock::dock_mode,
             dock::dock_shape,
             dock::dock_expand,
             dock::dock_pointer,

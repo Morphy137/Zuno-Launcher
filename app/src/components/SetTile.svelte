@@ -63,13 +63,16 @@
     cursor: default;
     transition:
       background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
-      transform var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
   }
+  /* Subtle lift on hover, a press that sinks in. */
   .tile:hover {
     background: var(--zuno-color-card);
+    transform: translateY(-2px);
   }
   .tile:active {
     transform: scale(0.97);
+    transition-duration: var(--zuno-motion-duration-faster);
   }
   .tile:focus-visible {
     outline: 0;

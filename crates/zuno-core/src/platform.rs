@@ -11,17 +11,17 @@ use windows::{
         Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME},
         Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_COLOR_NONE, DwmSetWindowAttribute},
         Graphics::Gdi::{
-            CombineRgn, CreateRectRgn, DeleteObject, GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
-            MonitorFromPoint, RGN_OR, SetWindowRgn,
+            CombineRgn, CreateRectRgn, DeleteObject, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST,
+            MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, MonitorFromWindow, RGN_OR, SetWindowRgn,
         },
         UI::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             WindowsAndMessaging::{
-                GA_ROOT, GWL_EXSTYLE, GetAncestor, GetCursorPos, GetWindowLongPtrW, HWND_TOPMOST,
-                SPI_GETCLIENTAREAANIMATION, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-                SystemParametersInfoW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-                WindowFromPoint,
+                GA_ROOT, GWL_EXSTYLE, GetAncestor, GetCursorPos, GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST,
+                LWA_ALPHA, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+                SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+                SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW,
+                WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WindowFromPoint,
             },
         },
     },
@@ -69,6 +69,56 @@ pub fn primary_monitor() -> Monitor {
         Monitor {
             rect: Rect { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
             scale: dpi_x as f64 / 96.0,
+        }
+    }
+}
+
+/// Outer bounds of a window in physical px.
+pub fn window_rect(raw: isize) -> Option<Rect> {
+    let mut r = Default::default();
+    unsafe { GetWindowRect(hwnd(raw), &mut r) }.ok().map(|_| Rect {
+        left: r.left,
+        top: r.top,
+        right: r.right,
+        bottom: r.bottom,
+    })
+}
+
+/// Moves and sizes a window (outer bounds, physical px) without touching z-order or focus.
+pub fn move_window(raw: isize, r: Rect) {
+    unsafe {
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        let _ = SetWindowPos(hwnd(raw), None, r.left, r.top, r.width(), r.height(), flags);
+    }
+}
+
+/// Work area (monitor minus the taskbar) of the monitor a window is on, physical px.
+pub fn work_area(raw: isize) -> Rect {
+    unsafe {
+        let monitor = MonitorFromWindow(hwnd(raw), MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(monitor, &mut info);
+        let r = info.rcWork;
+        Rect { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+    }
+}
+
+/// Whole-window opacity (backdrop included) for open / close motion. `None` drops the layered
+/// style again so the window renders normally at rest.
+pub fn set_window_alpha(raw: isize, alpha: Option<u8>) {
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd(raw), GWL_EXSTYLE) as u32;
+        match alpha {
+            Some(a) => {
+                if ex & WS_EX_LAYERED.0 == 0 {
+                    SetWindowLongPtrW(hwnd(raw), GWL_EXSTYLE, (ex | WS_EX_LAYERED.0) as isize);
+                }
+                let _ = SetLayeredWindowAttributes(hwnd(raw), Default::default(), a, LWA_ALPHA);
+            }
+            None if ex & WS_EX_LAYERED.0 != 0 => {
+                SetWindowLongPtrW(hwnd(raw), GWL_EXSTYLE, (ex & !WS_EX_LAYERED.0) as isize);
+            }
+            None => {}
         }
     }
 }
@@ -131,6 +181,17 @@ pub fn apply_notch_region(raw: isize, spec: &NotchSpec, offset_x: i32, scale: f6
             add(r.left, r.top, r.right, r.bottom);
         }
         // The system owns the region after a successful call.
+        if SetWindowRgn(hwnd(raw), Some(region), true) == 0 {
+            let _ = DeleteObject(region.into());
+        }
+    }
+}
+
+/// Clips the window to nothing: it stays shown (its webview keeps rendering) but draws nothing
+/// and lets every click through.
+pub fn clear_region(raw: isize) {
+    unsafe {
+        let region = CreateRectRgn(0, 0, 0, 0);
         if SetWindowRgn(hwnd(raw), Some(region), true) == 0 {
             let _ = DeleteObject(region.into());
         }

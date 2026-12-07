@@ -57,3 +57,10 @@ a short `FINDINGS.md`: what works, what does not, recommended approach, measured
 - Private working set, zuno + 7 WebView2 processes: 12.8 MB with the hub never shown, 52.7 MB right after the
   hub was shown and hidden, 16.8 MB a minute later (suspended pages are trimmed).
 - Idle, dock and hub hidden: 0 ms CPU in zuno.exe over 45 s; 16 ms in one WebView2 process.
+
+## MVP feedback check (release build, isolated instance, 1920×1080 @ 100 %)
+- Dock reveal (hotkey or notch hover) to first dock pixels on screen: ~35–45 ms; the grow-out-of-the-notch
+  motion then plays on screen (the page stays live while collapsed).
+- Private working set, zuno + 7 WebView2 processes: 40.7 MB with the hub never shown, 47.9 MB right after
+  the hub was shown and hidden, 19.6 MB a minute later.
+- Idle, dock collapsed and hub hidden: 0 ms CPU in zuno.exe and its WebView2 processes over 45 s.

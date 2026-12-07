@@ -71,7 +71,7 @@
   "dock.mark": "Abrir Zuno",
   "dock.action.openZuno": "Abrir Zuno",
   "dock.action.launchSet": "Abrir {name}",
-  "dock.empty": "No hay apps en esta sección",
+  "dock.addApps": "Añadir apps",
   "dock.media.previous": "Anterior",
   "dock.media.play": "Reproducir",
   "dock.media.pause": "Pausar",

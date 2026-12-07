@@ -52,12 +52,12 @@
     "shadowFlyout": "#00000024"
   },
   "motion": {
-    "durationFaster": "100ms",
-    "durationFast": "150ms",
-    "durationNormal": "200ms",
-    "durationSlow": "300ms",
-    "easingEnter": "cubic-bezier(0.1, 0.9, 0.2, 1)",
-    "easingExit": "cubic-bezier(0.7, 0, 1, 0.5)",
+    "durationFaster": "120ms",
+    "durationFast": "180ms",
+    "durationNormal": "260ms",
+    "durationSlow": "360ms",
+    "easingEnter": "cubic-bezier(0.22, 0.9, 0.32, 1)",
+    "easingExit": "cubic-bezier(0.55, 0, 0.8, 0.4)",
     "easingStandard": "cubic-bezier(0.33, 0, 0.67, 1)"
   }
 }

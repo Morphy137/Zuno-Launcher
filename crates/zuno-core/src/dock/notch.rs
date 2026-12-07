@@ -9,7 +9,8 @@ use windows::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
         UI::WindowsAndMessaging::{
             DefWindowProcW, KillTimer, MA_NOACTIVATE, SPI_SETCLIENTAREAANIMATION, SPI_SETWORKAREA, SetTimer,
-            WM_DISPLAYCHANGE, WM_DPICHANGED, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_SETTINGCHANGE, WM_TIMER,
+            WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_SETTINGCHANGE,
+            WM_TIMER,
         },
     },
     core::{Result, w},
@@ -21,6 +22,8 @@ use super::layered::{LayeredWindow, hwnd};
 pub enum NotchEvent {
     /// The pointer reached the notch or the edge band.
     Hover,
+    /// The notch was clicked.
+    Click,
     /// A timer armed with [`Notch::set_timer`] elapsed (one-shot: it is already killed).
     Timer(usize),
     /// Monitors, DPI or the work area changed.
@@ -76,6 +79,7 @@ fn dispatch(event: NotchEvent) {
 unsafe extern "system" fn wnd_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_MOUSEMOVE => dispatch(NotchEvent::Hover),
+        WM_LBUTTONDOWN => dispatch(NotchEvent::Click),
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_TIMER => {
             unsafe {
