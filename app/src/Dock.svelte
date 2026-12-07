@@ -23,6 +23,7 @@
   } from './lib/dock';
   import { t } from './lib/i18n.svelte';
   import { appIconSources } from './lib/icon-scheme.svelte';
+  import { PointerGate } from './lib/pointer-gate.svelte';
 
   interface TooltipData {
     id: string;
@@ -56,6 +57,9 @@
   let tipWidth = $state(120);
 
   let rowEl: HTMLDivElement;
+  let dockEl: HTMLDivElement;
+  /** No hover, tooltips or clicks while the dock grows or shrinks. */
+  const gate = new PointerGate();
   let tooltipEl = $state<HTMLDivElement>();
 
   const section = $derived(view.sections[view.active] ?? view.sections[0]);
@@ -150,12 +154,14 @@
     settled = false;
     clearTimeout(settleTimer);
     if (next === 'hidden') {
+      gate.close();
       resetHover();
       // Rust shows the native notch again once the shape is back in it.
       settleTimer = setTimeout(() => mode === 'hidden' && collapsed(), ms('normal') + 20);
       return;
     }
     tick().then(measure);
+    gate.settle(dockEl);
     settleTimer = setTimeout(() => {
       if (mode === next) settled = true;
     }, ms('normal') + 20);
@@ -164,7 +170,7 @@
   // ---- Custom tooltips ------------------------------------------------------------------------
 
   function showTip(el: HTMLElement | null | undefined, data: Omit<TooltipData, 'anchorX'>): void {
-    if (mode !== 'expanded' || !el) return;
+    if (mode !== 'expanded' || gate.blocked || !el) return;
     hoveredId = data.id;
     const r = el.getBoundingClientRect();
     const anchorX = r.left + r.width / 2;
@@ -296,7 +302,9 @@
   });
 </script>
 
-<div class="dock" class:still={!view.animations} class:leaving={mode === 'hidden'}>
+<svelte:window onpointermove={gate.move} />
+
+<div class="dock" class:still={!view.animations} class:leaving={mode === 'hidden'} class:blocked={gate.blocked} bind:this={dockEl}>
   <!-- One surface for every state: notch → expanded. -->
   <div
     class="surface"
@@ -657,6 +665,9 @@
     transition:
       opacity var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter) var(--content-delay),
       transform var(--zuno-motion-duration-normal) var(--zuno-motion-easing-bounce) var(--content-delay);
+  }
+  .dock.blocked .content.on {
+    pointer-events: none;
   }
   .content.on :is(.mark, .slot, .add, .media, .action) {
     animation: dock-item-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-spring)
