@@ -4804,7 +4804,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zuno"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "serde",
  "tauri",
@@ -4818,7 +4818,7 @@ dependencies = [
 
 [[package]]
 name = "zuno-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "png",
  "roxmltree",
