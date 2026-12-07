@@ -78,8 +78,8 @@
       box-shadow var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard);
   }
   .track.on {
-    background: var(--zuno-color-accent);
-    box-shadow: none;
+    background: linear-gradient(var(--zuno-color-accent-top), var(--zuno-color-accent-bottom));
+    box-shadow: var(--zuno-shadow-toggle);
   }
   .knob {
     position: absolute;

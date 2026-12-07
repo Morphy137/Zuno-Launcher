@@ -65,7 +65,7 @@
       onblur={() => (recording = false)}
       onkeydowncapture={onkeydown}
     >
-      <Glyph name="edit" size={14} />
+      <Glyph name="edit" size={14} on={recording} />
     </button>
   </span>
 </SettingCard>
@@ -89,12 +89,16 @@
     color: var(--zuno-color-text-primary);
     background: var(--zuno-color-card-solid);
     border-radius: var(--zuno-radius-control);
-    box-shadow: inset 0 0 0 1px var(--zuno-color-stroke-strong);
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-stroke-strong),
+      var(--zuno-shadow-keycap);
   }
   .chip.recording {
     font-weight: var(--zuno-font-weight-regular);
     color: var(--zuno-color-accent);
-    box-shadow: inset 0 0 0 1px var(--zuno-color-accent);
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-accent),
+      0 0 0 3px var(--zuno-color-accent-glow);
   }
   .edit {
     width: 28px;

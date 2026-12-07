@@ -276,7 +276,7 @@
           data-nav
           onclick={toggleWidgets}
         >
-          <Glyph name="panel" size={16} />
+          <Glyph name="panel" size={16} on={widgets.visible} />
         </button>
       {/if}
       <button
@@ -289,7 +289,7 @@
         onpointerdown={(e) => popover === 'sections' && e.stopPropagation()}
         onclick={() => (popover = popover === 'sections' ? undefined : 'sections')}
       >
-        <Glyph name="more" size={16} />
+        <Glyph name="more" size={16} on={popover === 'sections'} />
       </button>
     </div>
 
@@ -427,7 +427,7 @@
     <div class="rule"></div>
     <footer>
       <button class="text-btn" data-nav onclick={() => (popover = 'sections')}>
-        <Glyph name="edit" size={14} />{t('footer.editSections')}
+        <Glyph name="edit" size={14} on={popover === 'sections'} />{t('footer.editSections')}
       </button>
       {#if notice}<span class="notice" role="status">{notice}</span>{/if}
       <button
@@ -440,7 +440,7 @@
         onpointerdown={(e) => popover === 'settings' && e.stopPropagation()}
         onclick={() => (popover = popover === 'settings' ? undefined : 'settings')}
       >
-        <Glyph name="settings" size={16} />
+        <Glyph name="settings" size={16} on={popover === 'settings'} />
       </button>
     </footer>
 
@@ -512,15 +512,21 @@
 {/snippet}
 
 <style>
+  /* v9 surface: a vertical gradient (surface top → surface), over Mica / Mica Alt where the theme
+     has one; solid themes end on the opaque surface. */
   .window {
     position: relative;
     height: 100%;
     display: flex;
     overflow: hidden;
-    background: var(--zuno-color-surface);
+    background: linear-gradient(var(--zuno-color-surface-top), var(--zuno-color-surface));
     border-radius: var(--zuno-radius-window);
   }
-  /* The 1px window stroke is drawn over the content so it takes no layout room (860 = 580 + 1 + 279). */
+  :global([data-material='solid']) .window {
+    background: linear-gradient(var(--zuno-color-surface-top), var(--zuno-color-surface-solid));
+  }
+  /* The 1px window stroke and the 1px top light edge are drawn over the content so they take no
+     layout room (860 = 580 + 1 + 279). */
   .window::after {
     content: '';
     position: absolute;
@@ -528,7 +534,9 @@
     z-index: 40;
     pointer-events: none;
     border-radius: inherit;
-    box-shadow: inset 0 0 0 1px var(--zuno-color-stroke-strong);
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-window-stroke),
+      inset 0 1px 0 var(--zuno-color-highlight);
   }
   /* Rust fades and raises the whole window (Mica included); the content scales up in step. */
   .window.entering {
@@ -635,7 +643,9 @@
     color: var(--zuno-color-text-secondary);
     background: var(--zuno-color-card-solid);
     border-radius: var(--zuno-radius-control);
-    box-shadow: inset 0 0 0 1px var(--zuno-color-stroke-strong);
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-stroke-strong),
+      var(--zuno-shadow-field);
   }
   .search input {
     flex: 1;
@@ -658,28 +668,31 @@
     box-sizing: border-box;
     display: grid;
     place-items: center;
-    color: var(--zuno-color-text-primary);
+    color: var(--zuno-color-glyph);
     background: none;
     border: 0;
     border-radius: var(--zuno-radius-control);
     transition:
       background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
+      box-shadow var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard),
       transform var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
   }
   .square.small {
     width: 30px;
     height: 30px;
   }
-  .square:hover,
-  .square.on {
-    background: var(--zuno-color-card);
+  .square:hover {
+    background: var(--zuno-color-subtle-hover);
   }
   .square:active {
     transform: scale(0.95);
   }
-  .square.on:not(.small) {
-    color: var(--zuno-color-accent);
-    box-shadow: inset 0 0 0 1px var(--zuno-color-stroke);
+  /* Toggled (widgets panel shown, menu open): raised onto a card. */
+  .square.on {
+    background: var(--zuno-color-card);
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-stroke),
+      var(--zuno-shadow-card);
   }
   .square:focus-visible,
   .text-btn:focus-visible,
@@ -768,9 +781,11 @@
     padding: 0 10px;
     font-size: var(--zuno-font-size-caption);
     color: var(--zuno-color-text-secondary);
-    background: var(--zuno-color-card);
+    background: linear-gradient(var(--zuno-color-card-top), var(--zuno-color-card-bottom));
     border-radius: var(--zuno-radius-control);
-    box-shadow: inset 0 0 0 1px var(--zuno-color-stroke);
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-card-stroke),
+      var(--zuno-shadow-card);
   }
   .dot {
     flex: none;
@@ -781,6 +796,7 @@
   }
   .dot.live {
     background: var(--zuno-color-success);
+    box-shadow: var(--zuno-shadow-success);
   }
   .strip-name {
     font-weight: var(--zuno-font-weight-semibold);
@@ -841,7 +857,7 @@
     color: var(--zuno-color-text-tertiary);
   }
   .row:hover {
-    background: var(--zuno-color-card);
+    background: var(--zuno-color-subtle-hover);
   }
   .apps-head {
     height: 32px;
@@ -863,14 +879,14 @@
     height: 32px;
     display: grid;
     place-items: center;
-    color: var(--zuno-color-text-primary);
+    color: var(--zuno-color-glyph);
     background: none;
     border: 0;
     border-radius: var(--zuno-radius-control);
     transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
   }
   .back:hover {
-    background: var(--zuno-color-card);
+    background: var(--zuno-color-subtle-hover);
   }
   footer {
     flex: none;
@@ -892,8 +908,11 @@
     border-radius: var(--zuno-radius-control);
     transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
   }
+  .text-btn > :global(.glyph) {
+    color: var(--zuno-color-glyph);
+  }
   .text-btn:hover {
-    background: var(--zuno-color-card);
+    background: var(--zuno-color-subtle-hover);
   }
   .notice {
     flex: 1;

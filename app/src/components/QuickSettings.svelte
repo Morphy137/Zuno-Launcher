@@ -88,7 +88,7 @@
       aria-checked={settings.startWithWindows}
       onclick={() => setStartWithWindows(!settings.startWithWindows).catch(() => {})}
     >
-      <Glyph name="power" size={16} />
+      <Glyph name="power" size={16} on={settings.startWithWindows} />
       <span class="label">{t('quick.startup')}</span>
       <Toggle checked={settings.startWithWindows} name={t('quick.startup')} interactive={false} />
     </button>
@@ -98,7 +98,7 @@
       aria-checked={settings.dock.autoHide}
       onclick={() => setDockOption({ option: 'autoHide', value: !settings.dock.autoHide })}
     >
-      <Glyph name="eyeOff" size={16} />
+      <Glyph name="eyeOff" size={16} on={settings.dock.autoHide} />
       <span class="label">{t('quick.autoHide')}</span>
       <Toggle checked={settings.dock.autoHide} name={t('quick.autoHide')} interactive={false} />
     </button>
@@ -129,10 +129,11 @@
     flex-direction: column;
     gap: 2px;
     padding: 6px;
-    background: var(--zuno-color-popup);
+    background: linear-gradient(var(--zuno-color-surface-top), var(--zuno-color-popup));
     border-radius: var(--zuno-radius-window);
     box-shadow:
-      inset 0 0 0 1px var(--zuno-color-stroke),
+      inset 0 0 0 1px var(--zuno-color-window-stroke),
+      inset 0 1px 0 var(--zuno-color-highlight),
       0 8px 16px var(--zuno-color-shadow-flyout);
     transform-origin: bottom right;
     outline: none;
@@ -154,6 +155,9 @@
     border-radius: var(--zuno-radius-control);
     outline: none;
     transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+  }
+  .row > :global(.glyph) {
+    color: var(--zuno-color-glyph);
   }
   .row:hover,
   .row:focus-visible {

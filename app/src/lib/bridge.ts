@@ -10,10 +10,12 @@ export interface Locale {
   entries: Record<string, string>;
 }
 
+export type Material = 'mica' | 'micaAlt' | 'solid';
+
 export interface ThemePayload {
   id: string;
   scheme: string;
-  material: string;
+  material: Material;
   iconMode: string;
   variables: [string, string][];
 }
@@ -22,8 +24,8 @@ export interface ThemePayload {
 export interface DockGeometry {
   shoulder: number;
   corner: number;
+  /** Body height: the real Windows taskbar height. */
   height: number;
-  peekHeight: number;
   windowHeight: number;
   /** The collapsed micro notch the dock grows out of and shrinks back into. */
   notch: { width: number; height: number; shoulder: number; corner: number };
@@ -36,6 +38,7 @@ export interface Bootstrap {
 }
 
 export const EVENT_LOCALE = 'zuno://locale';
+export const EVENT_THEME = 'zuno://theme';
 
 export const bootstrap = () => invoke<Bootstrap>('bootstrap');
 
@@ -46,6 +49,10 @@ export const setLanguage = (pref: LanguagePref) => invoke<void>('set_language', 
 
 export const onLocale = (handler: (locale: Locale) => void): Promise<UnlistenFn> =>
   listen<Locale>(EVENT_LOCALE, (e) => handler(e.payload));
+
+/** The theme changed (Settings › Personalization, or the Windows mode under Adaptive). */
+export const onTheme = (handler: (theme: ThemePayload) => void): Promise<UnlistenFn> =>
+  listen<ThemePayload>(EVENT_THEME, (e) => handler(e.payload));
 
 // ---- Main window ----------------------------------------------------------------------------
 
@@ -114,6 +121,15 @@ export type HubConfig = Record<SectionId, SectionPrefs>;
 
 export type HiddenStyle = 'microNotch' | 'hairline' | 'invisible';
 
+export type ThemeId = 'frost' | 'graphite' | 'midnight' | 'adaptive';
+
+/** A theme card: `--preview-*` colors of its palette (Adaptive has a light and a dark one). */
+export interface ThemeOption {
+  id: ThemeId;
+  light: [string, string][];
+  dark: [string, string][] | null;
+}
+
 export interface SectionChoice {
   id: string;
   name: string;
@@ -123,7 +139,8 @@ export interface SectionChoice {
 export interface SettingsView {
   /** Real "Start with Windows" state (the Run key), not only the stored preference. */
   startWithWindows: boolean;
-  theme: string;
+  theme: ThemeId;
+  themes: ThemeOption[];
   dock: {
     autoHide: boolean;
     hiddenStyle: HiddenStyle;
@@ -220,6 +237,7 @@ export type ImportError = 'newer' | 'invalid';
 
 /** The settings view always uses the full-width window; Rust resizes it. */
 export const setSettingsOpen = (open: boolean) => invoke<void>('set_settings_open', { open });
+export const setTheme = (id: ThemeId) => invoke<void>('set_theme', { id });
 export const setStartWithWindows = (enabled: boolean) => invoke<void>('set_start_with_windows', { enabled });
 export const setDockOption = (change: DockOption) => invoke<void>('set_dock_option', { change });
 export const setDockSections = (ids: string[]) => invoke<void>('set_dock_sections', { ids });

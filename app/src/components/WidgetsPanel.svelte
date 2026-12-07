@@ -91,7 +91,7 @@
     display: grid;
     padding: 6px;
     margin: -6px;
-    color: var(--zuno-color-text-primary);
+    color: var(--zuno-color-glyph);
     background: none;
     border: 0;
     border-radius: var(--zuno-radius-control);
@@ -118,7 +118,9 @@
     border-radius: 8px;
     font-size: var(--zuno-font-size-caption);
     color: var(--zuno-color-text-secondary);
-    background: var(--zuno-color-card-solid);
-    box-shadow: inset 0 0 0 1px var(--zuno-color-stroke);
+    background: linear-gradient(var(--zuno-color-card-top), var(--zuno-color-card-bottom));
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-card-stroke),
+      var(--zuno-shadow-card-raised);
   }
 </style>
