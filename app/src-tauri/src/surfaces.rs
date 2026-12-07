@@ -7,17 +7,14 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use tauri::{
-    AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-    window::{Effect, EffectsBuilder},
-};
+use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use zuno_core::{
     geometry::{Rect, phys},
     platform,
-    theme::Material,
+    theme::Theme,
 };
 
-use crate::{catalog, dock, hub, motion, state::AppState, webview};
+use crate::{appearance, catalog, dock, hub, motion, state::AppState, webview};
 
 pub const MAIN: &str = "main";
 
@@ -34,8 +31,9 @@ static RESIZE: AtomicU64 = AtomicU64::new(0);
 /// The close motion is running: the window is still shown but already on its way out.
 static HIDING: AtomicBool = AtomicBool::new(false);
 
-pub fn create_main<R: Runtime>(app: &AppHandle<R>, title: &str, material: Material, width: f64) -> tauri::Result<()> {
-    let mut builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
+pub fn create_main<R: Runtime>(app: &AppHandle<R>, title: &str, theme: &Theme, width: f64) -> tauri::Result<()> {
+    // Always transparent: a live theme switch can move between a DWM backdrop and a solid surface.
+    let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title(title)
         .inner_size(width, MAIN_HEIGHT)
         .decorations(false)
@@ -43,11 +41,10 @@ pub fn create_main<R: Runtime>(app: &AppHandle<R>, title: &str, material: Materi
         .maximizable(false)
         .skip_taskbar(true)
         .center()
+        .transparent(true)
         .visible(false);
-    if material == Material::Mica {
-        builder = builder.transparent(true).effects(EffectsBuilder::new().effect(Effect::Mica).build());
-    }
     let main = webview::isolate(builder).build()?;
+    appearance::apply_material(&main, theme);
     let _ = main.with_webview(|wv| webview::harden(&wv.controller()));
     platform::hide_accent_border(main.hwnd()?.0 as isize);
     Ok(())
@@ -114,7 +111,10 @@ fn show_now<R: Runtime>(app: &AppHandle<R>) {
         let _ = main.set_focus();
         dock::watch_hub(true);
     }
-    // Fresh data for the page that just woke up, and the safety net for missed notifications.
+    // Fresh data for the page that just woke up, and the safety net for missed notifications
+    // (a suspended page may miss a theme change; it skips one it already shows).
+    let theme = app.state::<AppState>().window_theme();
+    let _ = app.emit_to(MAIN, appearance::EVENT_THEME, appearance::ThemePayload::of(&theme, false));
     hub::emit(app);
     catalog::reconcile_if_stale(app);
 }

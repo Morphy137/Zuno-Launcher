@@ -60,7 +60,7 @@ pub fn duration<R: Runtime>(app: &AppHandle<R>, size: &str) -> Duration {
     let key = format!("duration{}{}", size[..1].to_uppercase(), &size[1..]);
     let ms = app
         .state::<AppState>()
-        .theme
+        .window_theme()
         .motion
         .get(&key)
         .and_then(|v| v.trim().strip_suffix("ms")?.trim().parse::<f64>().ok())
@@ -71,7 +71,7 @@ pub fn duration<R: Runtime>(app: &AppHandle<R>, size: &str) -> Duration {
 /// Easing token (`"enter"`, `"exit"`, `"standard"`).
 pub fn easing<R: Runtime>(app: &AppHandle<R>, kind: &str) -> Bezier {
     let key = format!("easing{}{}", kind[..1].to_uppercase(), &kind[1..]);
-    app.state::<AppState>().theme.motion.get(&key).and_then(|v| Bezier::parse(v)).unwrap_or(Bezier::LINEAR)
+    app.state::<AppState>().window_theme().motion.get(&key).and_then(|v| Bezier::parse(v)).unwrap_or(Bezier::LINEAR)
 }
 
 /// Runs `step(progress)` on the UI thread every frame for `duration`, then `done`. Starting another

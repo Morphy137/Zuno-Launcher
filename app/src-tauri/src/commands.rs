@@ -3,25 +3,16 @@
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
-use zuno_core::{i18n::LanguagePref, theme::Material};
+use zuno_core::i18n::LanguagePref;
 
 use crate::{
+    appearance::ThemePayload,
     dock,
     state::{AppState, LocalePayload},
     surfaces, tray,
 };
 
 pub const EVENT_LOCALE: &str = "zuno://locale";
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ThemePayload {
-    id: String,
-    scheme: String,
-    material: Material,
-    icon_mode: String,
-    variables: Vec<(String, String)>,
-}
 
 #[derive(Serialize)]
 pub struct Bootstrap {
@@ -33,16 +24,10 @@ pub struct Bootstrap {
 #[tauri::command]
 pub fn bootstrap(window: WebviewWindow, state: State<'_, AppState>) -> Bootstrap {
     let is_dock = window.label() == dock::LABEL;
-    let theme = &state.theme;
+    let themes = state.themes();
     Bootstrap {
         locale: state.locale(),
-        theme: ThemePayload {
-            id: theme.id.clone(),
-            scheme: theme.scheme.clone(),
-            material: if is_dock { theme.material.dock } else { theme.material.window },
-            icon_mode: theme.icon_mode.clone(),
-            variables: theme.css_variables(),
-        },
+        theme: if is_dock { ThemePayload::of(&themes.dock, true) } else { ThemePayload::of(&themes.window, false) },
         dock: is_dock.then(dock::geometry_payload),
     }
 }

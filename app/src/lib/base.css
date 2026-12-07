@@ -10,10 +10,8 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Mica is painted by DWM behind a transparent page; other materials draw the surface here. */
-:root:not([data-material='mica']) body {
-  background: var(--zuno-color-surface);
-}
+/* The page is transparent: DWM paints Mica / Mica Alt behind it and every surface (window,
+   dock) draws its own theme gradient. */
 
 #app {
   height: 100%;
