@@ -36,6 +36,7 @@ pub struct HubState {
     hotkey: String,
     dock_hotkey: String,
     catalog_ready: bool,
+    settings: crate::settings::SettingsView,
 }
 
 /// A launched item and when (Unix seconds); the UI renders it as a relative time.
@@ -109,6 +110,7 @@ pub fn build(state: &AppState) -> HubState {
     // Before taking the config lock: both read it.
     let running_sets = sets::running(state);
     let displays = native::displays();
+    let (catalog_busy, scanned_at) = (state.reconciling(), state.last_reconcile_unix());
     let inner = state.lock();
     let lookup = Lookup::new(&inner.apps);
     let catalog_ready = !inner.apps.is_empty();
@@ -172,6 +174,7 @@ pub fn build(state: &AppState) -> HubState {
         hotkey: inner.config.general.hotkey.clone(),
         dock_hotkey: inner.config.dock.hotkey.clone(),
         catalog_ready,
+        settings: crate::settings::build(&inner.config, catalog_busy, scanned_at),
     }
 }
 

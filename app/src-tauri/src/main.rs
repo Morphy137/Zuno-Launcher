@@ -8,6 +8,7 @@ mod hub;
 mod perf;
 mod running;
 mod sets;
+mod settings;
 mod state;
 mod surfaces;
 mod tray;
@@ -71,6 +72,14 @@ fn main() {
             dock::dock_open_main,
             dock::dock_media,
             dock::set_dock_hotkey,
+            settings::set_settings_open,
+            settings::set_start_with_windows,
+            settings::set_dock_option,
+            settings::set_dock_sections,
+            settings::export_settings,
+            settings::import_settings,
+            settings::reset_settings,
+            settings::open_config_folder,
         ])
         .on_window_event(|window, event| {
             // Closing the hub only hides Zuno; Quit lives in the tray.
@@ -86,7 +95,7 @@ fn main() {
             app.manage(AppState::load());
             let handle = app.handle();
             let state = handle.state::<AppState>();
-            let width = state.lock().config.hub.window_width();
+            let width = state.main_width();
             surfaces::create_main(handle, &state.text("main.title"), state.theme.material.window, width)?;
             dock::create(handle, &state.text("dock.label"))?;
             app.manage(tray::create(handle, &state)?);

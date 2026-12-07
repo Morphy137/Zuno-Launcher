@@ -1,0 +1,242 @@
+//! Settings view (SA) and quick flyout (SC): what they show and the commands they call. The view
+//! is part of `HubState`, so every change reaches the page through the usual `zuno://hub` push.
+
+use std::path::Path;
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, Runtime, State, WebviewWindow};
+use zuno_core::{
+    autostart,
+    config::{Config, ConfigError, ConfigStore, ExportRecord, HiddenStyle, PathEnv},
+    dialog::{self, SettingsFilter},
+};
+
+use crate::{commands::EVENT_LOCALE, dock, hotkey, hub, state::AppState, surfaces, tray};
+
+/// Suggested file name for an export.
+const EXPORT_FILE_NAME: &str = "zuno-settings.json";
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsView {
+    /// Real Run-key state, not the stored preference.
+    start_with_windows: bool,
+    theme: String,
+    dock: DockSettingsView,
+    catalog_busy: bool,
+    /// Unix seconds of the last app scan.
+    catalog_scanned_at: u64,
+    last_export: Option<ExportRecord>,
+    version: &'static str,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DockSettingsView {
+    auto_hide: bool,
+    hidden_style: HiddenStyle,
+    edge_reveal: bool,
+    hide_on_fullscreen: bool,
+    /// Every set, in order, and whether the dock shows it.
+    sections: Vec<SectionChoice>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct SectionChoice {
+    id: String,
+    name: String,
+    enabled: bool,
+}
+
+/// `catalog_busy` and `scanned_at` come from [`AppState`] before its config lock is taken.
+pub fn build(config: &Config, catalog_busy: bool, scanned_at: u64) -> SettingsView {
+    let dock = &config.dock;
+    SettingsView {
+        start_with_windows: autostart::is_enabled(),
+        theme: config.appearance.theme.clone(),
+        dock: DockSettingsView {
+            auto_hide: dock.auto_hide,
+            hidden_style: dock.hidden_style,
+            edge_reveal: dock.edge_reveal,
+            hide_on_fullscreen: dock.hide_on_fullscreen,
+            sections: config
+                .sets
+                .iter()
+                .map(|s| SectionChoice {
+                    id: s.id.clone(),
+                    name: s.name.clone(),
+                    enabled: dock.sections.as_ref().is_none_or(|ids| ids.contains(&s.id)),
+                })
+                .collect(),
+        },
+        catalog_busy,
+        catalog_scanned_at: scanned_at,
+        last_export: config.backup.last_export.clone(),
+        version: env!("CARGO_PKG_VERSION"),
+    }
+}
+
+fn exe_path() -> Result<String, String> {
+    std::env::current_exe().map_err(|e| e.to_string()).map(|p| p.to_string_lossy().into_owned())
+}
+
+fn apply_autostart(enabled: bool) -> Result<(), String> {
+    if enabled { autostart::set(Some(&exe_path()?)) } else { autostart::set(None) }
+}
+
+/// The settings view opened or closed: it always uses the full 860 px window.
+#[tauri::command]
+pub fn set_settings_open(app: AppHandle, state: State<'_, AppState>, open: bool) {
+    if state.set_settings_open(open) {
+        surfaces::fit_main(&app);
+    }
+}
+
+#[tauri::command]
+pub fn set_start_with_windows(app: AppHandle, state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+    let result = apply_autostart(enabled);
+    if result.is_ok() {
+        state.edit_config(|c| c.general.start_with_windows = enabled);
+    }
+    // Either way the toggle must show the real state again.
+    hub::emit(&app);
+    result
+}
+
+/// One dock option changed from Settings or the quick flyout.
+#[derive(serde::Deserialize)]
+#[serde(tag = "option", content = "value", rename_all = "camelCase")]
+pub enum DockOption {
+    AutoHide(bool),
+    HiddenStyle(HiddenStyle),
+    EdgeReveal(bool),
+    HideOnFullscreen(bool),
+}
+
+#[tauri::command]
+pub fn set_dock_option(app: AppHandle, state: State<'_, AppState>, change: DockOption) {
+    state.edit_config(|c| match change {
+        DockOption::AutoHide(v) => c.dock.auto_hide = v,
+        DockOption::HiddenStyle(v) => c.dock.hidden_style = v,
+        DockOption::EdgeReveal(v) => c.dock.edge_reveal = v,
+        DockOption::HideOnFullscreen(v) => c.dock.hide_on_fullscreen = v,
+    });
+    dock::apply_settings();
+    hub::emit(&app);
+}
+
+/// Sets the dock shows as sections, in set order. Every set stored as "all sets" (`None`), so
+/// sets created later appear in the dock too.
+#[tauri::command]
+pub fn set_dock_sections(app: AppHandle, state: State<'_, AppState>, ids: Vec<String>) {
+    state.edit_config(|c| {
+        let ordered: Vec<String> = c.sets.iter().filter(|s| ids.contains(&s.id)).map(|s| s.id.clone()).collect();
+        c.dock.sections = (ordered.len() != c.sets.len()).then_some(ordered);
+    });
+    dock::apply_settings();
+    hub::emit(&app);
+}
+
+fn owner(window: &WebviewWindow) -> isize {
+    window.hwnd().map_or(0, |h| h.0 as isize)
+}
+
+fn file_name(path: &str) -> String {
+    Path::new(path).file_name().map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Exports with portable paths. `None` when the user cancels.
+#[tauri::command]
+pub async fn export_settings(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    let filter = state.text("backup.fileType");
+    let Some(path) = dialog::save_settings(
+        owner(&window),
+        &state.text("backup.export.dialog"),
+        EXPORT_FILE_NAME,
+        SettingsFilter { label: &filter },
+    ) else {
+        return Ok(None);
+    };
+    let config = state.lock().config.clone();
+    ConfigStore::export(&config, Path::new(&path), &PathEnv::from_system()).map_err(|e| e.to_string())?;
+    let name = file_name(&path);
+    state.edit_config(|c| c.backup.last_export = Some(ExportRecord { at: now(), file: name.clone() }));
+    hub::emit(&app);
+    Ok(Some(name))
+}
+
+/// Why an import failed, for a localized message.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ImportError {
+    /// Written by a newer Zuno.
+    Newer,
+    /// Not a Zuno settings file, or unreadable.
+    Invalid,
+}
+
+/// Replaces the current setup with an exported file; paths expand for this PC. `None` on cancel.
+#[tauri::command]
+pub async fn import_settings(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Option<String>, ImportError> {
+    let filter = state.text("backup.fileType");
+    let Some(path) =
+        dialog::pick_settings(owner(&window), &state.text("backup.import.dialog"), SettingsFilter { label: &filter })
+    else {
+        return Ok(None);
+    };
+    let mut config = ConfigStore::import(Path::new(&path), &PathEnv::from_system()).map_err(|e| match e {
+        ConfigError::NewerVersion { .. } => ImportError::Newer,
+        _ => ImportError::Invalid,
+    })?;
+    config.backup = state.lock().config.backup.clone();
+    let name = file_name(&path);
+    let main = app.clone();
+    let _ = app.run_on_main_thread(move || apply_config(&main, config));
+    Ok(Some(name))
+}
+
+/// Back to defaults (sets and pinned items included); the last-export note stays.
+#[tauri::command]
+pub fn reset_settings(app: AppHandle, state: State<'_, AppState>) {
+    let mut config = Config::default();
+    config.backup = state.lock().config.backup.clone();
+    apply_config(&app, config);
+}
+
+/// Installs a whole new config and brings every live part in line with it.
+fn apply_config<R: Runtime>(app: &AppHandle<R>, config: Config) {
+    let state = app.state::<AppState>();
+    if let Err(e) = apply_autostart(config.general.start_with_windows) {
+        eprintln!("start with Windows not applied: {e}");
+    }
+    state.replace_config(config);
+    hotkey::register_saved(app);
+    tray::relabel(app);
+    if let Some(main) = app.get_webview_window(surfaces::MAIN) {
+        let _ = main.set_title(&state.text("main.title"));
+    }
+    let _ = app.emit(EVENT_LOCALE, state.locale());
+    surfaces::fit_main(app);
+    dock::apply_settings();
+    hub::emit(app);
+}
+
+/// About › Settings folder: opens `%APPDATA%\Zuno` in Explorer.
+#[tauri::command]
+pub fn open_config_folder() -> Result<(), String> {
+    let dir = ConfigStore::default_dir().ok_or("no settings folder")?;
+    let _ = std::fs::create_dir_all(&dir);
+    zuno_core::launch::launch(&zuno_core::config::Item::folder(&dir.to_string_lossy()))
+}

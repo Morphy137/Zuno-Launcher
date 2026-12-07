@@ -69,6 +69,9 @@ fn migrate(mut value: serde_json::Value) -> Result<serde_json::Value, ConfigErro
     if found < 4 {
         migrate_v3_to_v4(&mut value);
     }
+    if found < 5 {
+        migrate_v4_to_v5(&mut value);
+    }
     // Future steps go here as `if found < N { ... }`, each rewriting `value` from N-1 to N.
     if let Some(obj) = value.as_object_mut() {
         obj.insert("version".into(), CURRENT_VERSION.into());
@@ -105,10 +108,23 @@ fn migrate_v3_to_v4(value: &mut serde_json::Value) {
     }
 }
 
+/// v5 adds the dock's hidden style and edge reveal. Earlier docks always showed the micro notch
+/// and revealed on hover, so those are written explicitly rather than left to future defaults.
+fn migrate_v4_to_v5(value: &mut serde_json::Value) {
+    let Some(root) = value.as_object_mut() else { return };
+    let dock = root.entry("dock").or_insert_with(|| serde_json::json!({}));
+    if let Some(dock) = dock.as_object_mut() {
+        dock.entry("hiddenStyle").or_insert_with(|| "microNotch".into());
+        dock.entry("edgeReveal").or_insert_with(|| true.into());
+    }
+}
+
 impl Config {
-    /// Copy with every path contracted to environment variables, for export.
+    /// Copy with every path contracted to environment variables, for export. Local bookkeeping
+    /// (last export) stays on this PC.
     pub fn to_portable(&self, env: &PathEnv) -> Self {
         let mut out = self.clone();
+        out.backup = BackupInfo::default();
         out.paths_mut().for_each(|p| *p = env.contract(p));
         out
     }
@@ -299,6 +315,36 @@ mod tests {
         assert_eq!(hub.window_width(), 660.0);
         hub.widgets.visible = false;
         assert_eq!(hub.window_width(), 580.0);
+    }
+
+    #[test]
+    fn migrates_v4_dock_to_the_v5_defaults() {
+        let v4 = r#"{ "version": 4, "dock": { "autoHide": false, "hotkey": "ctrl+alt+q" } }"#;
+        let cfg = parse(v4).unwrap();
+        assert_eq!(cfg.version, CURRENT_VERSION);
+        assert!(!cfg.dock.auto_hide);
+        assert_eq!(cfg.dock.hotkey, "ctrl+alt+q");
+        assert_eq!(cfg.dock.hidden_style, HiddenStyle::MicroNotch);
+        assert!(cfg.dock.edge_reveal);
+        assert_eq!(parse(&serde_json::to_string(&cfg).unwrap()).unwrap(), cfg);
+    }
+
+    #[test]
+    fn hidden_style_serializes_in_camel_case() {
+        let mut cfg = Config::default();
+        cfg.dock.hidden_style = HiddenStyle::Hairline;
+        let json = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(json["dock"]["hiddenStyle"], "hairline");
+        assert_eq!(json["dock"]["edgeReveal"], true);
+    }
+
+    #[test]
+    fn export_drops_local_bookkeeping() {
+        let mut cfg = sample();
+        cfg.backup.last_export = Some(ExportRecord { at: 1, file: "zuno-settings.json".into() });
+        let portable = cfg.to_portable(&PathEnv::default());
+        assert_eq!(portable.backup, BackupInfo::default());
+        assert!(serde_json::to_value(&portable).unwrap()["backup"].get("lastExport").is_none());
     }
 
     #[test]

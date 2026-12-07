@@ -8,6 +8,11 @@ export function setLocale(next: Locale): void {
   document.documentElement.lang = next.language;
 }
 
+/** Resolved BCP 47 tag (`en`, `es`) for `Intl` formatting. */
+export function languageTag(): string {
+  return locale.language;
+}
+
 export function languagePref(): LanguagePref {
   return locale.pref;
 }

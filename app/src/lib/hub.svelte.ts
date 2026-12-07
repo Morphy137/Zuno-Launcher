@@ -16,6 +16,15 @@ const empty: HubState = {
   hotkey: '',
   dockHotkey: '',
   catalogReady: false,
+  settings: {
+    startWithWindows: false,
+    theme: 'fluent-light',
+    dock: { autoHide: true, hiddenStyle: 'microNotch', edgeReveal: true, hideOnFullscreen: true, sections: [] },
+    catalogBusy: false,
+    catalogScannedAt: 0,
+    lastExport: null,
+    version: '',
+  },
 };
 
 // Replaced wholesale on every push from Rust, so shallow reactivity is enough.

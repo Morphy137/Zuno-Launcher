@@ -37,10 +37,10 @@ export function acceleratorFrom(e: KeyboardEvent): string | undefined {
   return [...mods, key].join('+');
 }
 
-/** `ctrl+alt+z` → `Ctrl + Alt + Z`. */
-export function prettyAccelerator(accelerator: string): string {
+/** `ctrl+alt+z` → `['Ctrl', 'Alt', 'Z']`, one entry per key chip. */
+export function acceleratorKeys(accelerator: string): string[] {
   return accelerator
     .split('+')
-    .map((part) => (part === 'super' ? 'Win' : part.charAt(0).toUpperCase() + part.slice(1)))
-    .join(' + ');
+    .filter(Boolean)
+    .map((part) => (part === 'super' ? 'Win' : part.charAt(0).toUpperCase() + part.slice(1)));
 }

@@ -3,7 +3,10 @@
 
 use std::{
     path::PathBuf,
-    sync::{Mutex, MutexGuard},
+    sync::{
+        Mutex, MutexGuard,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -28,6 +31,8 @@ pub struct AppState {
     inner: Mutex<Inner>,
     reconcile: Mutex<ReconcileFlags>,
     runtime: Mutex<crate::sets::Runtime>,
+    /// The main window shows the settings view (it is always 860 px wide).
+    settings_open: AtomicBool,
 }
 
 pub struct Inner {
@@ -87,6 +92,7 @@ impl AppState {
             }),
             reconcile: Mutex::new(ReconcileFlags::default()),
             runtime: Mutex::new(crate::sets::Runtime::default()),
+            settings_open: AtomicBool::new(false),
         }
     }
 
@@ -118,6 +124,46 @@ impl AppState {
             }
         }
         Ok(self.locale())
+    }
+
+    /// Replaces the whole config (import, reset), re-resolves the language and persists it.
+    pub fn replace_config(&self, config: Config) {
+        let mut inner = self.lock();
+        inner.messages = Messages::new(i18n::resolve(config.general.language, &self.system_languages));
+        inner.config = config;
+        if self.can_save
+            && let Err(e) = self.store.save(&inner.config)
+        {
+            eprintln!("config save failed: {e}");
+        }
+    }
+
+    pub fn settings_open(&self) -> bool {
+        self.settings_open.load(Ordering::Relaxed)
+    }
+
+    /// Returns true when the value changed.
+    pub fn set_settings_open(&self, open: bool) -> bool {
+        self.settings_open.swap(open, Ordering::Relaxed) != open
+    }
+
+    /// Logical main-window width: the widgets state decides, except in the settings view.
+    pub fn main_width(&self) -> f64 {
+        if self.settings_open() { zuno_core::config::HubConfig::default().window_width() } else { self.lock().config.hub.window_width() }
+    }
+
+    /// An app catalog scan is running.
+    pub fn reconciling(&self) -> bool {
+        self.reconcile.lock().unwrap_or_else(|e| e.into_inner()).running
+    }
+
+    /// Unix seconds of the last finished catalog scan (or of start-up).
+    pub fn last_reconcile_unix(&self) -> u64 {
+        let age = self.lock().last_reconcile.elapsed();
+        std::time::SystemTime::now()
+            .checked_sub(age)
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs())
     }
 
     /// Runs `edit` on the config and persists the result. A config written by a newer Zuno is

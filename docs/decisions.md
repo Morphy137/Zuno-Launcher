@@ -79,6 +79,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Dock hotkey is separate from the main window's: default **Ctrl+Alt+D** (`dock.hotkey`).
 - Reveal: hover on the micro notch → peek; dwell 300 ms or click → expanded; hotkey → expanded.
   The notch fades to 40 % after 3 s. Animations follow the Windows "Animation effects" setting.
+- Hidden style (M5): micro notch (default), hairline (44 × 3 px at 25 % ink, 3 px below the edge) or invisible
+  (only the 2 px hot band). All three are the same native layered window, so the band stays the hot zone.
+  "Show at the screen edge" off ignores the hover (the hotkey still reveals). Dock options apply live; turning
+  auto-hide off shows the expanded dock at once, also when a fullscreen app closes.
 
 ## App window
 - v6 window design (V1–V4) approved as is.
@@ -97,6 +101,16 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   Dock / Apps / Backup / About, Windows 11 setting cards), so it adds no window or WebView2 renderer. The gear
   opens a quick flyout (SC: Start with Windows, Auto-hide dock, Language, "All settings" → SA). The standalone
   settings window (SB) was rejected.
+- M5 settings: the view is always 860 px wide (the window widens while it is open when widgets are folded or
+  hidden, and returns on close or hide). Pages: General (language, start with Windows, theme read-only, both
+  shortcuts as key chips with an edit button that records a new one), Dock (auto-hide, hidden style, edge
+  reveal, fullscreen, Sections drill-in with a toggle per set), Apps (refresh catalog, installed count, All apps
+  section toggle), Backup (export, import, reset with an in-window confirmation) and About (version, settings
+  folder, icon credits). A project link waits for a public repository URL.
+- Quick flyout rows toggle on a click anywhere on the row; "Language ›" swaps the rows for the language list
+  inside the same flyout. Esc closes the innermost layer (dropdown, recording, dialog, Sections, settings).
+- Shortcut changes are validated by registering them: Zuno's other shortcut is a conflict, a shortcut Windows
+  refuses is "used by another app"; the old one stays in both cases.
 - Motion uses the `--zuno-motion-*` tokens and only runs during interaction: 100 ms hover/press, 200 ms
   section collapse (height + opacity), set overlay scale 0.96 to 1 + fade (200 ms in, 150 ms out), All apps
   slide and window show fade. The Windows "Animation effects" setting (reduced motion) turns all of it off.
@@ -156,6 +170,14 @@ ecent.json` (state, never exported); sets and pinned items live in
   pinned item gets `type: "item"`); v2 files get the v3 defaults (Running sets and All apps hidden, widgets
   folded into a section); files from a newer Zuno are never overwritten.
 - Personal use first, intended to be open source; avoid design choices that block public release.
+- Config schema v5 adds `dock.hiddenStyle`, `dock.edgeReveal` and `backup.lastExport` (local bookkeeping, never
+  exported); v4 files get micro notch and edge reveal on.
+- Export writes the config with portable paths (`%VAR%`, AUMIDs) and without `backup`; Recent is not included.
+  Import replaces the whole setup, expands paths for this PC and applies everything live (language, shortcuts,
+  start with Windows, dock, window width); a file from a newer Zuno is refused with a message. Reset restores
+  defaults (sets and pinned items included) after confirmation.
+- "Start with Windows" is the `HKCU\…\Run` value `Zuno`; the toggle reads the registry (and Task Manager's
+  `StartupApproved` disable), so it shows the real state. Enabling clears a Task Manager disable.
 - No cloud sync. Provide **config export/import** that tolerates different paths across PCs.
 
 ## i18n

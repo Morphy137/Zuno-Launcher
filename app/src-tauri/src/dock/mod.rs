@@ -19,6 +19,7 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWi
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller;
 use zuno_core::{
     catalog::lookup::Lookup,
+    config::HiddenStyle,
     dock::{
         layered::LayeredWindow,
         media::{self, MediaCommand, MediaInfo},
@@ -133,7 +134,7 @@ struct Dock {
     animations: Cell<bool>,
     shapes: RefCell<HashMap<Mode, ShapeReport>>,
     applied: Cell<Option<(ShapeReport, f64)>>,
-    notch_key: Cell<(u64, u64)>,
+    notch_key: Cell<(u64, u64, HiddenStyle)>,
     shadow_cache: RefCell<HashMap<(ShadowKind, u64, u64), Bitmap>>,
     shadow_alpha: Cell<u8>,
     tracker: RefCell<Tracker>,
@@ -217,7 +218,7 @@ pub fn create(app: &AppHandle, title: &str) -> tauri::Result<()> {
         animations: Cell::new(platform::animations_enabled()),
         shapes: RefCell::new(HashMap::new()),
         applied: Cell::new(None),
-        notch_key: Cell::new((0, 0)),
+        notch_key: Cell::new((0, 0, HiddenStyle::MicroNotch)),
         shadow_cache: RefCell::new(HashMap::new()),
         shadow_alpha: Cell::new(0),
         tracker: RefCell::new(Tracker::default()),
@@ -247,6 +248,10 @@ fn auto_hide() -> bool {
     with(|d| d.app.state::<AppState>().lock().config.dock.auto_hide).unwrap_or(true)
 }
 
+fn edge_reveal() -> bool {
+    with(|d| d.app.state::<AppState>().lock().config.dock.edge_reveal).unwrap_or(true)
+}
+
 /// Places the dock window on the primary monitor and repaints the notch for its DPI.
 fn layout() {
     with(|d| {
@@ -255,7 +260,7 @@ fn layout() {
         let m = monitor.rect;
         let height = phys(DOCK_WINDOW_HEIGHT, monitor.scale);
         platform::set_topmost_bounds(d.hwnd, Rect { left: m.left, top: m.top, right: m.right, bottom: m.top + height });
-        d.notch_key.set((0, 0));
+        d.notch_key.set((0, 0, HiddenStyle::MicroNotch));
         d.shadow_cache.borrow_mut().clear();
         d.applied.set(None);
     });
@@ -270,18 +275,34 @@ fn band_width() -> f64 {
     with(|d| d.shapes.borrow().get(&Mode::Expanded).map(|s| s.spec.width)).flatten().unwrap_or(DEFAULT_DOCK_WIDTH)
 }
 
+fn hidden_style() -> HiddenStyle {
+    with(|d| d.app.state::<AppState>().lock().config.dock.hidden_style).unwrap_or_default()
+}
+
 fn paint_notch() {
     let width = band_width();
+    let style = hidden_style();
     with(|d| {
         let monitor = d.monitor.get();
-        let key = (width.to_bits(), monitor.scale.to_bits());
+        let key = (width.to_bits(), monitor.scale.to_bits(), style);
         if d.notch_key.get() == key {
             return;
         }
         d.notch_key.set(key);
-        let fill = theme_color(&d.app, "surfaceNotch", [0xF3, 0xF3, 0xF3, 0xCC]);
-        let shadow = Shadow { offset_y: 1.0, blur: 3.0, color: theme_color(&d.app, "shadowNotch", [0, 0, 0, 0x1A]) };
-        let bmp = geometry::micro_notch_bitmap(monitor.scale, width, fill, &shadow);
+        let bmp = match style {
+            HiddenStyle::MicroNotch => {
+                let fill = theme_color(&d.app, "surfaceNotch", [0xF3, 0xF3, 0xF3, 0xCC]);
+                let shadow =
+                    Shadow { offset_y: 1.0, blur: 3.0, color: theme_color(&d.app, "shadowNotch", [0, 0, 0, 0x1A]) };
+                geometry::micro_notch_bitmap(monitor.scale, width, fill, &shadow)
+            }
+            HiddenStyle::Hairline => geometry::hairline_bitmap(
+                monitor.scale,
+                width,
+                theme_color(&d.app, "notchHairline", [0x1A, 0x1A, 0x1A, 0x40]),
+            ),
+            HiddenStyle::Invisible => geometry::edge_band_bitmap(monitor.scale, width),
+        };
         let m = monitor.rect;
         let x = m.left + (m.width() - bmp.width) / 2;
         if let Err(e) = d.notch.window().update(x, m.top, &bmp, 255) {
@@ -512,6 +533,9 @@ fn pointer_over_dock() -> bool {
 fn on_notch_event(event: NotchEvent) {
     match event {
         NotchEvent::Hover => {
+            if !edge_reveal() {
+                return;
+            }
             let parked = with(|d| d.parked_cursor.get().is_some() && d.parked_cursor.get() == platform::cursor_pos());
             if parked == Some(true) {
                 return;
@@ -609,7 +633,11 @@ fn check_fullscreen(hwnd: isize) {
         collapse(false);
         hide_notch();
     } else if with(|d| d.mode.get() == Mode::Hidden).unwrap_or(false) {
-        show_notch();
+        if auto_hide() {
+            show_notch();
+        } else {
+            reveal(Mode::Expanded, true);
+        }
     }
 }
 
@@ -817,6 +845,26 @@ pub fn set_dock_hotkey(app: AppHandle, state: tauri::State<'_, AppState>, accele
     state.edit_config(|c| c.dock.hotkey = accelerator);
     crate::hub::emit(&app);
     Ok(())
+}
+
+/// Dock options changed in Settings: repaint the hidden state, re-check fullscreen and follow
+/// auto-hide right away. Callable from any thread.
+pub fn apply_settings() {
+    on_main(|| {
+        with(|d| d.notch_key.set((0, 0, HiddenStyle::MicroNotch)));
+        paint_notch();
+        check_fullscreen(winevents::foreground());
+        let Some((mode, suppressed)) = with(|d| (d.mode.get(), d.suppressed.get())) else { return };
+        if suppressed {
+            return;
+        }
+        if !auto_hide() && mode == Mode::Hidden {
+            reveal(Mode::Expanded, true);
+        } else if auto_hide() && mode != Mode::Hidden && !pointer_over_dock() {
+            collapse(true);
+        }
+        push_state(false);
+    });
 }
 
 /// Config or catalog changed: refresh a visible dock.
