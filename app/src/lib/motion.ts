@@ -41,3 +41,25 @@ export function pop(_node: Element, params: { size: DurationToken; ease: EasingT
 export function veil(_node: Element, params: { size: DurationToken; ease: EasingToken }): TransitionConfig {
   return { duration: duration(params.size), easing: easing(params.ease), css: (t) => `opacity: ${t};` };
 }
+
+/** Flyout open/close: fade, a slight rise and scale from its anchor corner. */
+export function rise(_node: Element, params: { size: DurationToken; ease: EasingToken }): TransitionConfig {
+  return {
+    duration: duration(params.size),
+    easing: easing(params.ease),
+    css: (t) => `opacity: ${t}; transform: translateY(${(1 - t) * 6}px) scale(${0.98 + 0.02 * t});`,
+  };
+}
+
+/** View switch: fade plus a short slide from (`dx`, `dy`) px. */
+export function shift(
+  _node: Element,
+  params: { size: DurationToken; ease: EasingToken; dx?: number; dy?: number },
+): TransitionConfig {
+  const { dx = 0, dy = 0 } = params;
+  return {
+    duration: duration(params.size),
+    easing: easing(params.ease),
+    css: (t) => `opacity: ${t}; transform: translate(${(1 - t) * dx}px, ${(1 - t) * dy}px);`,
+  };
+}

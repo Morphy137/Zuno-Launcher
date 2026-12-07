@@ -11,13 +11,14 @@
     pinItem,
     reportPaint,
     setSection,
+    setSettingsOpen,
     unpinItem,
     type ItemView,
     type SectionId,
   } from './lib/bridge';
   import { hub } from './lib/hub.svelte';
   import { t } from './lib/i18n.svelte';
-  import { duration } from './lib/motion';
+  import { duration, shift } from './lib/motion';
   import { arrowDirections, moveFocus } from './lib/nav';
   import { relativeTime } from './lib/time';
   import AppIcon from './components/AppIcon.svelte';
@@ -27,7 +28,8 @@
   import SectionMenu from './components/SectionMenu.svelte';
   import SetDialog from './components/SetDialog.svelte';
   import SetTile from './components/SetTile.svelte';
-  import SettingsPopover from './components/SettingsPopover.svelte';
+  import QuickSettings from './components/QuickSettings.svelte';
+  import SettingsView, { type SettingsPage } from './components/SettingsView.svelte';
   import Tile from './components/Tile.svelte';
   import WidgetsPanel from './components/WidgetsPanel.svelte';
 
@@ -44,6 +46,9 @@
   let appsMounted = $state(false);
   let unmountTimer: ReturnType<typeof setTimeout> | undefined;
   let entering = $state(false);
+  // The settings view (v8 SA) replaces the hub content inside the same window.
+  let settingsOpen = $state(false);
+  let settingsPage = $state<SettingsPage>('general');
 
   const data = $derived(hub());
   const config = $derived(data.hub);
@@ -160,7 +165,21 @@
     setSection('widgets', widgets.visible ? { visible: false } : { visible: true, collapsed: false });
   }
 
+  function openSettings(page: SettingsPage = 'general') {
+    popover = undefined;
+    settingsPage = page;
+    settingsOpen = true;
+    setSettingsOpen(true);
+  }
+
+  function closeSettings() {
+    settingsOpen = false;
+    setSettingsOpen(false);
+    search?.focus();
+  }
+
   function resetView() {
+    settingsOpen = false;
     query = '';
     openSetId = undefined;
     renameNewSet = false;
@@ -171,6 +190,8 @@
   }
 
   function onkeydown(e: KeyboardEvent) {
+    // The settings view handles its own keys.
+    if (settingsOpen) return;
     if (e.key === 'Escape') {
       // Overlays (set, popovers, menu) own Esc while open; whichever listener runs first, the
       // event is either already defaultPrevented or an overlay is still registered here.
@@ -225,6 +246,7 @@
 <div class="window" class:entering onanimationend={(e) => e.target === e.currentTarget && (entering = false)}>
   <div class="drag" data-tauri-drag-region></div>
 
+  <div class="hub" class:away={settingsOpen} inert={settingsOpen}>
   <div class="left">
     <div class="bar">
       <label class="search">
@@ -404,7 +426,16 @@
         <Glyph name="edit" size={14} />{t('footer.editSections')}
       </button>
       {#if notice}<span class="notice" role="status">{notice}</span>{/if}
-      <button class="square small" title={t('settings.title')} aria-label={t('settings.title')} data-nav onclick={() => (popover = 'settings')}>
+      <button
+        class="square small"
+        title={t('quick.title')}
+        aria-label={t('quick.title')}
+        aria-haspopup="dialog"
+        aria-expanded={popover === 'settings'}
+        data-nav
+        onpointerdown={(e) => popover === 'settings' && e.stopPropagation()}
+        onclick={() => (popover = popover === 'settings' ? undefined : 'settings')}
+      >
         <Glyph name="settings" size={16} />
       </button>
     </footer>
@@ -412,11 +443,21 @@
     {#if popover === 'sections'}
       <SectionMenu {config} onclose={() => (popover = undefined)} oncreate={create} />
     {/if}
+    {#if popover === 'settings'}
+      <QuickSettings onclose={() => (popover = undefined)} onall={() => openSettings()} />
+    {/if}
   </div>
 
   {#if widgets.visible}
     <div class="vrule"></div>
     <WidgetsPanel collapsed={widgets.collapsed} />
+  {/if}
+  </div>
+
+  {#if settingsOpen}
+    <div class="settings-layer" transition:shift={{ size: 'normal', ease: 'enter', dx: 24 }}>
+      <SettingsView bind:page={settingsPage} onclose={closeSettings} />
+    </div>
   {/if}
 
   {#if openSet}
@@ -431,9 +472,6 @@
       }}
       onerror={(name) => showNotice(t('error.launch', { name }))}
     />
-  {/if}
-  {#if popover === 'settings'}
-    <SettingsPopover hotkey={data.hotkey} dockHotkey={data.dockHotkey} onclose={() => (popover = undefined)} />
   {/if}
 </div>
 
@@ -496,6 +534,30 @@
       opacity: 0;
       transform: translateY(8px);
     }
+  }
+  /* Hub content and the settings view are stacked; only opacity and transform animate. */
+  .hub {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    transition:
+      opacity var(--zuno-motion-duration-normal) var(--zuno-motion-easing-standard),
+      transform var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter),
+      visibility 0s;
+  }
+  .hub.away {
+    visibility: hidden;
+    opacity: 0;
+    transform: translateX(-24px);
+    transition:
+      opacity var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard),
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-exit),
+      visibility 0s linear var(--zuno-motion-duration-fast);
+  }
+  .settings-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
   }
   .drag {
     position: absolute;

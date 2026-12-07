@@ -110,6 +110,32 @@ export type SectionId = 'pinned' | 'recent' | 'runningSets' | 'allApps' | 'widge
 
 export type HubConfig = Record<SectionId, SectionPrefs>;
 
+export type HiddenStyle = 'microNotch' | 'hairline' | 'invisible';
+
+export interface SectionChoice {
+  id: string;
+  name: string;
+  enabled: boolean;
+}
+
+export interface SettingsView {
+  /** Real "Start with Windows" state (the Run key), not only the stored preference. */
+  startWithWindows: boolean;
+  theme: string;
+  dock: {
+    autoHide: boolean;
+    hiddenStyle: HiddenStyle;
+    edgeReveal: boolean;
+    hideOnFullscreen: boolean;
+    sections: SectionChoice[];
+  };
+  catalogBusy: boolean;
+  /** Unix seconds. */
+  catalogScannedAt: number;
+  lastExport: { at: number; file: string } | null;
+  version: string;
+}
+
 export interface HubState {
   pinned: PinnedView[];
   sets: SetView[];
@@ -120,6 +146,7 @@ export interface HubState {
   hotkey: string;
   dockHotkey: string;
   catalogReady: boolean;
+  settings: SettingsView;
 }
 
 export const EVENT_HUB = 'zuno://hub';
@@ -176,3 +203,28 @@ export const hideMain = () => invoke<void>('hide_main');
 
 /** Performance instrumentation: first paint after load (`cold`) and after each show (`warm`). */
 export const reportPaint = (kind: 'cold' | 'warm') => invoke<void>('report_paint', { kind });
+
+// ---- Settings -------------------------------------------------------------------------------
+
+export type DockOption =
+  | { option: 'autoHide'; value: boolean }
+  | { option: 'hiddenStyle'; value: HiddenStyle }
+  | { option: 'edgeReveal'; value: boolean }
+  | { option: 'hideOnFullscreen'; value: boolean };
+
+/** Hotkey commands reject with one of these codes. */
+export type HotkeyError = 'conflict' | 'unavailable';
+export type ImportError = 'newer' | 'invalid';
+
+/** The settings view always uses the full-width window; Rust resizes it. */
+export const setSettingsOpen = (open: boolean) => invoke<void>('set_settings_open', { open });
+export const setStartWithWindows = (enabled: boolean) => invoke<void>('set_start_with_windows', { enabled });
+export const setDockOption = (change: DockOption) => invoke<void>('set_dock_option', { change });
+export const setDockSections = (ids: string[]) => invoke<void>('set_dock_sections', { ids });
+/** Resolves the exported file name, or null when the user cancels. */
+export const exportSettings = () => invoke<string | null>('export_settings');
+/** Resolves the imported file name, or null on cancel; rejects with an `ImportError`. */
+export const importSettings = () => invoke<string | null>('import_settings');
+export const resetSettings = () => invoke<void>('reset_settings');
+export const openConfigFolder = () => invoke<void>('open_config_folder');
+export const refreshCatalog = () => invoke<void>('refresh_catalog');
