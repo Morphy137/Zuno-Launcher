@@ -116,7 +116,7 @@
         onpointerdown={(e) => picker && e.stopPropagation()}
         onclick={() => (picker = !picker)}
       >
-        <Glyph name="add" size={16} on={picker} />
+        <Glyph name="plus" size={16} on={picker} />
       </button>
     {/if}
     <button
@@ -179,7 +179,7 @@
         </div>
       {:else}
         <button class="placeholder" data-nav onclick={() => (picker = true)}>
-          <Glyph name="widgetAdd" size={20} />
+          <Glyph name="plus" size={24} />
           <span>{t('widgets.none')}</span>
         </button>
       {/each}
@@ -202,7 +202,9 @@
             <span class="pick-name">{label(entry.kind)}</span>
             <span class="pick-desc">{t(`widgets.kind.${entry.kind}.desc`)}</span>
           </span>
-          {#if added.has(entry.kind)}<span class="pick-added"><Glyph name="check" size={14} /></span>{/if}
+          <span class="pick-trail">
+            <Glyph name={added.has(entry.kind) ? 'check' : 'plus'} size={14} />
+          </span>
         </button>
       {/each}
     </div>
@@ -502,8 +504,11 @@
     font-size: var(--zuno-font-size-small);
     color: var(--zuno-color-text-secondary);
   }
-  .pick-added {
+  .pick-trail {
     display: grid;
     color: var(--zuno-color-text-tertiary);
+  }
+  .pick:not(:disabled):hover .pick-trail {
+    color: var(--zuno-color-text-primary);
   }
 </style>

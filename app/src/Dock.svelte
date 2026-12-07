@@ -408,7 +408,7 @@
               onfocus={(e) => showTip(e.currentTarget, { id: 'add', label: t('dock.addApps') })}
               onblur={() => clearTip('add')}
             >
-              <Glyph name="plus" size={18} on={hoveredId === 'add'} />
+              <Glyph name="plus" size={24} on={hoveredId === 'add'} />
             </button>
           {/each}
         </div>

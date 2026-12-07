@@ -259,7 +259,7 @@
             <button class="row" data-nav onclick={() => addToSet(set.id, app.id)}>
               <AppIcon kind="app" icon={app.icon} size={20} />
               <span>{app.name}</span>
-              <Glyph name="add" size={14} />
+              <Glyph name="plus" size={14} />
             </button>
           {:else}
             <p class="empty">{t('picker.empty')}</p>
@@ -329,9 +329,14 @@
             oncontext={(e, a) => itemMenu(item, e, a)}
           />
         {/each}
-        <button class="add" data-nav aria-label={t('set.add')} onclick={() => ((pickQuery = ''), (picking = true))}>
-          <span class="plus"><Glyph name="add" size={14} /></span>
-          <span>{t('set.add')}</span>
+        <button
+          class="add"
+          data-nav
+          title={t('set.add')}
+          aria-label={t('set.add')}
+          onclick={() => ((pickQuery = ''), (picking = true))}
+        >
+          <span class="plus"><Glyph name="plus" size={36} /></span>
         </button>
       </div>
 
@@ -456,13 +461,8 @@
     max-height: 176px;
   }
   .add {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    font: inherit;
-    font-size: var(--zuno-font-size-caption);
+    display: grid;
+    place-items: center;
     color: var(--zuno-color-text-secondary);
     background: none;
     border: 0;
@@ -472,17 +472,14 @@
       transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
   .plus {
-    width: 30px;
-    height: 30px;
     display: grid;
-    place-items: center;
-    border-radius: var(--zuno-radius-control);
-    box-shadow: inset 0 0 0 1px var(--zuno-color-stroke-strong);
-    transition: transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
+    transition:
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring),
+      color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
   }
   .add:hover {
+    color: var(--zuno-color-text-primary);
     background: var(--zuno-color-card);
-    transform: translateY(-2px);
   }
   .add:hover .plus {
     transform: scale(1.08);

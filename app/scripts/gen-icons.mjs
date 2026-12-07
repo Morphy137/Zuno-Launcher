@@ -22,7 +22,6 @@ const MAP = {
   settings: ['settings-bold-duotone', 'settings-24'],
   play: ['play-bold-duotone', null],
   layout: ['widget-4-bold-duotone', null],
-  add: ['add-circle-bold-duotone', 'add-circle-24'],
   close: ['close-circle-bold-duotone', null],
   check: ['check-read-linear', null],
   folder: ['folder-bold-duotone', null],
@@ -55,7 +54,6 @@ const MAP = {
   link: ['link-round-angle-bold-duotone', 'link-24'],
   arrowUp: ['arrow-up-linear', null],
   arrowDown: ['arrow-down-linear', null],
-  widgetAdd: ['widget-add-bold-duotone', null],
   textSize: ['magnifer-zoom-in-bold-duotone', null],
   monitor: ['monitor-bold-duotone', null],
 };
