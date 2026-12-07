@@ -18,10 +18,11 @@ pub struct NotchSpec {
 /// v6 dock shape: shoulders 24, outer corners 12.
 pub const SHOULDER: f64 = 24.0;
 pub const CORNER: f64 = 12.0;
-/// Expanded dock body height (P10).
-pub const DOCK_HEIGHT: f64 = 64.0;
-/// Peek pill height (reveal sequence, step 2).
-pub const PEEK_HEIGHT: f64 = 36.0;
+/// Expanded dock body height: the Windows 11 taskbar at 100 % (v9). The live height follows the
+/// real taskbar, see [`dock_height`].
+pub const DOCK_HEIGHT: f64 = 48.0;
+/// Taskbar heights outside this range (logical px) are not a plausible Windows 11 taskbar.
+const DOCK_HEIGHT_RANGE: (f64, f64) = (40.0, 72.0);
 /// Expanded width before the page has measured its content (v6 S0 frame).
 pub const DEFAULT_DOCK_WIDTH: f64 = 468.0;
 
@@ -61,11 +62,11 @@ impl Rect {
 impl NotchSpec {
     /// The dock shape for a body that is `width` px wide between the screen-edge ends.
     pub fn dock(width: f64) -> Self {
-        Self { width, height: DOCK_HEIGHT, shoulder: SHOULDER, corner: CORNER }
+        Self::dock_with(width, DOCK_HEIGHT)
     }
 
-    pub fn peek(width: f64) -> Self {
-        Self { width, height: PEEK_HEIGHT, shoulder: SHOULDER, corner: CORNER }
+    pub fn dock_with(width: f64, height: f64) -> Self {
+        Self { width, height, shoulder: SHOULDER, corner: CORNER }
     }
 
     /// Rejects shapes the page could report by mistake (NaN, negative, absurdly large).
@@ -169,6 +170,14 @@ impl NotchSpec {
             w - s,
         )
     }
+}
+
+/// Dock body height (logical px) matching a taskbar `thickness` physical px thick at `scale`,
+/// whole device pixels; [`DOCK_HEIGHT`] when the taskbar is unknown or implausible.
+pub fn dock_height(thickness: Option<i32>, scale: f64) -> f64 {
+    let Some(px) = thickness else { return DOCK_HEIGHT };
+    let logical = px as f64 / scale;
+    if (DOCK_HEIGHT_RANGE.0..=DOCK_HEIGHT_RANGE.1).contains(&logical) { logical } else { DOCK_HEIGHT }
 }
 
 /// Physical size of a logical length, rounded like Windows rounds window sizes.
@@ -455,17 +464,18 @@ mod tests {
 
     #[test]
     fn svg_path_matches_v6_design() {
-        assert_eq!(NotchSpec::dock(468.0), DOCK);
+        assert_eq!(NotchSpec::dock_with(468.0, 64.0), DOCK);
+        assert_eq!(NotchSpec::dock(468.0).height, 48.0);
         assert_eq!(
             DOCK.svg_path(),
             "M0 0 A24 24 0 0 1 24 24 L24 52 A12 12 0 0 0 36 64 L432 64 A12 12 0 0 0 444 52 \
              L444 24 A24 24 0 0 1 468 0 Z"
         );
-        // Peek (R2): 228 × 36, no straight side.
+        // v9 taskbar height: 48 px, 12 px of straight side.
         assert_eq!(
-            NotchSpec::peek(228.0).svg_path(),
-            "M0 0 A24 24 0 0 1 24 24 L24 24 A12 12 0 0 0 36 36 L192 36 A12 12 0 0 0 204 24 \
-             L204 24 A24 24 0 0 1 228 0 Z"
+            NotchSpec::dock(468.0).svg_path(),
+            "M0 0 A24 24 0 0 1 24 24 L24 36 A12 12 0 0 0 36 48 L432 48 A12 12 0 0 0 444 36 \
+             L444 24 A24 24 0 0 1 468 0 Z"
         );
         assert_eq!(
             MICRO.svg_path(),
@@ -476,7 +486,7 @@ mod tests {
     #[test]
     fn sanity_rejects_bad_reports() {
         assert!(NotchSpec::dock(632.0).is_sane());
-        assert!(NotchSpec::peek(228.0).is_sane());
+        assert!(NotchSpec::dock_with(228.0, 64.0).is_sane());
         assert!(!NotchSpec::dock(f64::NAN).is_sane());
         assert!(!NotchSpec::dock(40.0).is_sane());
         assert!(!NotchSpec { height: 500.0, ..DOCK }.is_sane());
@@ -487,7 +497,7 @@ mod tests {
         for s in SCALES {
             // Content-driven widths are fractional: text, odd numbers of slots.
             for width in [228.0, 468.0, 632.0, 517.5, 333.25] {
-                for spec in [NotchSpec::dock(width), NotchSpec::peek(width)] {
+                for spec in [NotchSpec::dock(width), NotchSpec::dock_with(width, 64.0)] {
                     let spans = spec.region_spans(s, 0.0);
                     assert_eq!(spans.len() as i32, (spec.height * s).ceil() as i32);
                     let w = spec.width * s;
@@ -540,10 +550,21 @@ mod tests {
     #[test]
     fn micro_notch_sizes_are_integral() {
         for s in SCALES {
-            for v in [MICRO.width, MICRO.height, DOCK_WINDOW_HEIGHT, DOCK_HEIGHT, PEEK_HEIGHT] {
+            for v in [MICRO.width, MICRO.height, DOCK_WINDOW_HEIGHT, DOCK_HEIGHT] {
                 assert!(((v * s) - (v * s).round()).abs() < 1e-9, "{v} at {s}");
             }
         }
+    }
+
+    #[test]
+    fn dock_height_follows_a_plausible_taskbar() {
+        assert_eq!(dock_height(Some(48), 1.0), 48.0);
+        assert_eq!(dock_height(Some(60), 1.25), 48.0);
+        assert_eq!(dock_height(Some(72), 1.5), 48.0);
+        // Small-taskbar tweaks and odd builds still match the real bar.
+        assert_eq!(dock_height(Some(80), 2.0), 40.0);
+        assert_eq!(dock_height(Some(1080), 1.0), DOCK_HEIGHT);
+        assert_eq!(dock_height(None, 1.5), DOCK_HEIGHT);
     }
 
     #[test]
