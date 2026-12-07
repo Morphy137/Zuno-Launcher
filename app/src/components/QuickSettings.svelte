@@ -17,14 +17,15 @@
   let panel = $state<HTMLDivElement>();
   let languageList = $state(false);
 
-  async function focusFirst() {
+  // The panel takes focus (no ring); arrow keys then move between rows.
+  async function focusPanel() {
     await tick();
-    panel?.querySelector<HTMLElement>('[aria-checked="true"], button')?.focus();
+    panel?.focus({ preventScroll: true });
   }
 
   async function showLanguages(open: boolean) {
     languageList = open;
-    await focusFirst();
+    await focusPanel();
   }
 
   function pick(pref: LanguagePref) {
@@ -45,12 +46,12 @@
       e.stopPropagation();
       const rows = [...(panel?.querySelectorAll<HTMLElement>('button') ?? [])];
       const at = rows.indexOf(document.activeElement as HTMLElement);
-      const step = e.key === 'ArrowDown' ? 1 : rows.length - 1;
-      rows[(at + step) % rows.length]?.focus();
+      const next = at < 0 ? (e.key === 'ArrowDown' ? 0 : rows.length - 1) : at + (e.key === 'ArrowDown' ? 1 : -1);
+      rows[(next + rows.length) % rows.length]?.focus();
     }
   }
 
-  onMount(focusFirst);
+  onMount(focusPanel);
 </script>
 
 <svelte:window

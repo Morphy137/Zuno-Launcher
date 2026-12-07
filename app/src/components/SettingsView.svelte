@@ -3,7 +3,7 @@
 </script>
 
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount } from 'svelte';
   import {
     exportSettings,
     importSettings,
@@ -53,7 +53,7 @@
   let startupFailed = $state(false);
   /** Backup result shown in the info bar instead of the last-export note. */
   let backupNotice = $state<{ text: string; error: boolean }>();
-  let nav = $state<HTMLElement>();
+  let root = $state<HTMLElement>();
   let content = $state<HTMLElement>();
 
   const enabledSections = $derived(dock.sections.filter((s) => s.enabled));
@@ -128,16 +128,15 @@
     else onclose();
   }
 
-  onMount(async () => {
-    await tick();
-    nav?.querySelector<HTMLElement>('[aria-current="page"]')?.focus({ preventScroll: true });
-  });
+  // Focus goes to the view itself, not a control, so opening never draws a focus ring; Tab then
+  // starts at the back button.
+  onMount(() => root?.focus({ preventScroll: true }));
 </script>
 
 <svelte:window {onkeydown} />
 
-<div class="settings" inert={confirmReset}>
-  <nav bind:this={nav} aria-label={t('settings.title')}>
+<div class="settings" inert={confirmReset} tabindex="-1" bind:this={root}>
+  <nav aria-label={t('settings.title')}>
     <button class="head" data-nav title={t('settings.back')} aria-label={t('settings.back')} onclick={onclose}>
       <Glyph name="back" size={16} />
       <span>{t('settings.title')}</span>
@@ -368,6 +367,7 @@
     position: absolute;
     inset: 0;
     display: flex;
+    outline: none;
   }
   nav {
     flex: none;
