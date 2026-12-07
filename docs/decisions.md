@@ -173,7 +173,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   drawn by Windows and do not scale; the dock's own tooltips do.
 
 ## Releases
-- Pre-MVP test builds start at **0.0.1**; the MVP will be 0.1.0. `cargo tauri build` produces an
+- Pre-MVP test builds started at **0.0.1**; **0.1.0** is the MVP release (tag `v0.1.0`, merged into `main`). `cargo tauri build` produces an
   unsigned per-user NSIS installer (WebView2 bootstrapper downloaded when missing) with bilingual (`English`, `Spanish`) custom strings (`app/src-tauri/windows/l10n/`) wording in-place updates clearly without uninstalling. `scripts/update-local.ps1` (`npm run update:local`) builds and runs the installer with `/P /UPDATE /R` for one-command local updates.
 
 ## Visual iteration rules
