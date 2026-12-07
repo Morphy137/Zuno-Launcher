@@ -34,8 +34,8 @@ pub const HAIRLINE_TOP: f64 = 3.0;
 /// Collapsed micro notch (H1).
 pub const MICRO: NotchSpec = NotchSpec { width: 56.0, height: 8.0, shoulder: 4.0, corner: 3.0 };
 
-/// Height of the dock window: the body plus room for the section tooltip under it.
-pub const DOCK_WINDOW_HEIGHT: f64 = 112.0;
+/// Height of the dock window: the body plus room for custom tooltips, shadows and hover motion.
+pub const DOCK_WINDOW_HEIGHT: f64 = 124.0;
 
 /// Invisible but hit-testable band along the screen edge of the micro notch window.
 pub const EDGE_BAND: f64 = 2.0;
