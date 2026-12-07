@@ -5,10 +5,13 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::i18n::LanguagePref;
+use crate::{
+    i18n::LanguagePref,
+    widgets::{self, Widget},
+};
 
 /// Bump when a change needs a migration step in [`super::migrate`].
-pub const CURRENT_VERSION: u32 = 6;
+pub const CURRENT_VERSION: u32 = 7;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -21,6 +24,12 @@ pub struct Config {
     /// The Pinned grid of the main window, in display order: items and sets mixed.
     pub pinned: Vec<Pinned>,
     pub sets: Vec<Set>,
+    /// Widgets panel, in display order, each with its settings (v7).
+    #[serde(deserialize_with = "widgets::lenient")]
+    pub widgets: Vec<Widget>,
+    /// Catalog app ids hidden from All apps and search (v7).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hidden_apps: Vec<String>,
     /// Local bookkeeping (last export); never part of an exported file.
     pub backup: BackupInfo,
 }
@@ -35,6 +44,8 @@ impl Default for Config {
             hub: HubConfig::default(),
             pinned: Vec::new(),
             sets: Vec::new(),
+            widgets: widgets::defaults(),
+            hidden_apps: Vec::new(),
             backup: BackupInfo::default(),
         }
     }
@@ -121,11 +132,23 @@ pub struct ExportRecord {
 #[serde(default, rename_all = "camelCase")]
 pub struct Appearance {
     pub theme: String,
+    /// Interface size in percent (one of [`UI_SCALES`]), on top of the Windows display scaling.
+    pub ui_scale: u32,
+}
+
+/// Interface sizes offered in Settings › Personalization.
+pub const UI_SCALES: [u32; 5] = [50, 75, 100, 125, 150];
+
+impl Appearance {
+    /// Page zoom factor of every Zuno surface; an unknown stored value means 100 %.
+    pub fn zoom(&self) -> f64 {
+        if UI_SCALES.contains(&self.ui_scale) { f64::from(self.ui_scale) / 100.0 } else { 1.0 }
+    }
 }
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { theme: crate::theme::DEFAULT_THEME_ID.into() }
+        Self { theme: crate::theme::DEFAULT_THEME_ID.into(), ui_scale: 100 }
     }
 }
 
@@ -192,6 +215,16 @@ pub enum Pinned {
     Set {
         set_id: String,
     },
+}
+
+impl Pinned {
+    /// Stable key of a tile in the Pinned grid: the item id, or `set:<id>` for a set.
+    pub fn key(&self) -> String {
+        match self {
+            Pinned::Item(item) => item.id.clone(),
+            Pinned::Set { set_id } => format!("set:{set_id}"),
+        }
+    }
 }
 
 /// A launchable entry: pinned in the hub or part of a set.

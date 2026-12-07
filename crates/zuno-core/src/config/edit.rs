@@ -3,7 +3,10 @@
 use std::{collections::BTreeMap, path::Path};
 
 use super::{Config, Item, Pinned, Set, Target, WindowLayout};
-use crate::catalog::model::{AppKind, CatalogApp};
+use crate::{
+    catalog::model::{AppKind, CatalogApp},
+    widgets::{Subscription, Widget, WidgetKind},
+};
 
 impl Item {
     /// Pins by launch handle: Store apps by AUMID, classic apps by AppsFolder parsing name.
@@ -64,6 +67,101 @@ impl Config {
         let before = self.pinned.len();
         self.pinned.retain(|p| !matches!(p, Pinned::Item(i) if i.id == item_id));
         self.pinned.len() != before
+    }
+
+    /// Moves the tile with `key` (see [`Pinned::key`]) to position `to` of the Pinned grid
+    /// (clamped). False when nothing moved.
+    pub fn move_pinned(&mut self, key: &str, to: usize) -> bool {
+        let Some(from) = self.pinned.iter().position(|p| p.key() == key) else { return false };
+        let to = to.min(self.pinned.len() - 1);
+        if from == to {
+            return false;
+        }
+        let tile = self.pinned.remove(from);
+        self.pinned.insert(to, tile);
+        true
+    }
+
+    /// Adds a widget at the end of the panel. False when the panel already has one of that kind.
+    pub fn add_widget(&mut self, kind: WidgetKind) -> bool {
+        if self.widgets.iter().any(|w| w.kind() == kind) {
+            return false;
+        }
+        self.widgets.push(kind.create());
+        true
+    }
+
+    /// Removes a widget with its settings.
+    pub fn remove_widget(&mut self, kind: WidgetKind) -> bool {
+        let before = self.widgets.len();
+        self.widgets.retain(|w| w.kind() != kind);
+        self.widgets.len() != before
+    }
+
+    /// Moves a widget one place up (`-1`) or down (`1`). False at either end.
+    pub fn move_widget(&mut self, kind: WidgetKind, delta: i32) -> bool {
+        let Some(from) = self.widgets.iter().position(|w| w.kind() == kind) else { return false };
+        let to = from as i64 + i64::from(delta.signum());
+        if to < 0 || to as usize >= self.widgets.len() || delta == 0 {
+            return false;
+        }
+        self.widgets.swap(from, to as usize);
+        true
+    }
+
+    fn subscriptions_mut(&mut self) -> Option<&mut Vec<Subscription>> {
+        self.widgets.iter_mut().find_map(|w| match w {
+            Widget::Subscriptions { entries } => Some(entries),
+            _ => None,
+        })
+    }
+
+    /// Adds (empty `id`) or replaces a subscription; blank names are refused. Returns its id, or
+    /// `None` when the Subscriptions widget is not in the panel.
+    pub fn save_subscription(&mut self, mut entry: Subscription) -> Option<String> {
+        entry.name = entry.name.trim().to_string();
+        if entry.name.is_empty() {
+            return None;
+        }
+        let entries = self.subscriptions_mut()?;
+        if let Some(existing) = entries.iter_mut().find(|e| !entry.id.is_empty() && e.id == entry.id) {
+            *existing = entry;
+            return Some(existing.id.clone());
+        }
+        entry.id = (1..)
+            .map(|n| format!("sub-{n}"))
+            .find(|candidate| entries.iter().all(|e| &e.id != candidate))
+            .expect("unbounded range");
+        let id = entry.id.clone();
+        entries.push(entry);
+        Some(id)
+    }
+
+    pub fn remove_subscription(&mut self, id: &str) -> bool {
+        self.subscriptions_mut().is_some_and(|entries| {
+            let before = entries.len();
+            entries.retain(|e| e.id != id);
+            entries.len() != before
+        })
+    }
+
+    pub fn is_hidden(&self, app_id: &str) -> bool {
+        self.hidden_apps.iter().any(|id| id == app_id)
+    }
+
+    /// Hides a catalog app from All apps and search.
+    pub fn hide_app(&mut self, app_id: &str) -> bool {
+        if self.is_hidden(app_id) {
+            return false;
+        }
+        self.hidden_apps.push(app_id.to_string());
+        true
+    }
+
+    pub fn unhide_app(&mut self, app_id: &str) -> bool {
+        let before = self.hidden_apps.len();
+        self.hidden_apps.retain(|id| id != app_id);
+        self.hidden_apps.len() != before
     }
 
     /// Creates an empty set and pins it as a folder tile. Returns its id.
@@ -204,6 +302,74 @@ mod tests {
         assert!(cfg.remove_from_set(&id, r"folder:c:\a"));
         assert!(!cfg.remove_from_set(&id, r"folder:c:\a"));
         assert_eq!(cfg.set(&id).unwrap().items.len(), 1);
+    }
+
+    #[test]
+    fn pinned_tiles_move_by_key() {
+        let mut cfg = Config::default();
+        cfg.pin(Item::folder(r"C:\a"));
+        let set = cfg.create_set("Dev");
+        cfg.pin(Item::folder(r"C:\b"));
+        let keys = |c: &Config| c.pinned.iter().map(Pinned::key).collect::<Vec<_>>();
+        assert_eq!(keys(&cfg), [r"folder:c:\a", "set:set-1", r"folder:c:\b"]);
+        assert!(cfg.move_pinned(r"folder:c:\b", 0));
+        assert!(cfg.move_pinned(&format!("set:{set}"), 0));
+        assert!(cfg.move_pinned(&format!("set:{set}"), 99));
+        assert_eq!(keys(&cfg), [r"folder:c:\b", r"folder:c:\a", "set:set-1"]);
+        assert!(!cfg.move_pinned("set:set-1", 2));
+        assert!(!cfg.move_pinned("missing", 0));
+    }
+
+    #[test]
+    fn widgets_are_unique_and_reorderable() {
+        let mut cfg = Config::default();
+        let kinds = |c: &Config| c.widgets.iter().map(Widget::kind).collect::<Vec<_>>();
+        assert_eq!(kinds(&cfg), WidgetKind::ALL);
+        assert!(!cfg.add_widget(WidgetKind::Media));
+        assert!(cfg.move_widget(WidgetKind::Subscriptions, -1));
+        assert!(!cfg.move_widget(WidgetKind::Media, -1));
+        assert_eq!(kinds(&cfg), [WidgetKind::Media, WidgetKind::Subscriptions, WidgetKind::RunningSets]);
+        assert!(cfg.remove_widget(WidgetKind::Media));
+        assert!(!cfg.remove_widget(WidgetKind::Media));
+        assert!(cfg.add_widget(WidgetKind::Media));
+        assert_eq!(kinds(&cfg).last(), Some(&WidgetKind::Media));
+    }
+
+    #[test]
+    fn subscriptions_are_saved_inside_their_widget() {
+        use crate::widgets::{Date, Repeat};
+        let mut cfg = Config::default();
+        let entry = |id: &str, name: &str| Subscription {
+            id: id.into(),
+            name: name.into(),
+            app: None,
+            date: Date::new(2026, 12, 20).unwrap(),
+            repeat: Repeat::Monthly,
+        };
+        assert_eq!(cfg.save_subscription(entry("", " Spotify ")).as_deref(), Some("sub-1"));
+        assert_eq!(cfg.save_subscription(entry("", "ChatGPT")).as_deref(), Some("sub-2"));
+        assert_eq!(cfg.save_subscription(entry("", "  ")), None);
+        assert_eq!(cfg.save_subscription(entry("sub-1", "Spotify Duo")).as_deref(), Some("sub-1"));
+        let Some(Widget::Subscriptions { entries }) =
+            cfg.widgets.iter().find(|w| w.kind() == WidgetKind::Subscriptions)
+        else {
+            panic!("subscriptions widget");
+        };
+        assert_eq!(entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["Spotify Duo", "ChatGPT"]);
+        assert!(cfg.remove_subscription("sub-1"));
+        assert!(!cfg.remove_subscription("sub-1"));
+        cfg.remove_widget(WidgetKind::Subscriptions);
+        assert_eq!(cfg.save_subscription(entry("", "Netflix")), None);
+    }
+
+    #[test]
+    fn apps_hide_and_unhide_once() {
+        let mut cfg = Config::default();
+        assert!(cfg.hide_app("win32:x"));
+        assert!(!cfg.hide_app("win32:x"));
+        assert!(cfg.is_hidden("win32:x"));
+        assert!(cfg.unhide_app("win32:x"));
+        assert!(!cfg.unhide_app("win32:x"));
     }
 
     fn at(x: i32) -> WindowLayout {
