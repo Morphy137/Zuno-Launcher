@@ -76,8 +76,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   suspending it made every reveal wait for WebView2 to present fresh frames, so reveal motion ran unseen
   and the dock could look stuck on the pill (MVP feedback).
 - M3 dock window: as wide as the primary monitor and 124 px tall (`DOCK_WINDOW_HEIGHT`), transparent (per-pixel alpha), stripped to a bare `WS_POPUP` tool window (`prepare_dock_window`) and passing `bRedraw = false` to `SetWindowRgn` so Windows never paints a classic non-client caption frame behind the shoulders on clicks. The
-  page draws the shape anti-aliased (CSS body + radial-gradient shoulders; an SVG path only got four
-  coverage levels and looked jagged) and reports it; `SetWindowRgn` only limits hit-testing, grown 2 px
+  page draws the shape anti-aliased (CSS body + radial-gradient shoulders — drawn directly with
+  `background: radial-gradient(...)` instead of CSS `mask` so offscreen mask compositing never leaks
+  a border) and reports it; `SetWindowRgn` only limits hit-testing, grown 2 px
   outside the drawn edge so it never cuts it. The soft shadow is a separate **click-through layered
   window** painted from the same geometry, so the shadow never swallows clicks and is never cut.
 - Dock sections are the sets listed in `dock.sections` (default: every set, in order); with no sets
@@ -90,7 +91,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   hotkey grows the notch straight into the expanded dock; there is never an intermediate pill. The dwell
   is armed once per visit and checked in Rust against the notch window, so a pointer that only crosses
   the edge does not open the dock; leave is decided from the drawn geometry. One surface morphs notch →
-  expanded (≈ 260 ms, content fades in after it grows) and shrinks back into the notch on collapse. An empty section still shows the whole dock with a borderless icon-only `+` slot (`plus` glyph, no circle or pill frame); dock controls avoid inline text labels and native Windows `title` tooltips in favor of a unified custom themed tooltip positioned below the dock (reported in `SetWindowRgn` `extra` so it never clips while gliding). Hovering app slots runs GPU-composited fisheye magnification, neighbor parting, accent radial glow, color boost, and a click hop bounce (zero layout reflow; pointer-active only). The notch fades to 40 % after 3 s. Animations follow the Windows "Animation effects"
+  expanded (≈ 260 ms, content fades in after it grows) and shrinks back into the notch on collapse. An empty section still shows the whole dock with a borderless icon-only `+` slot (`plus` glyph, no circle or pill frame); dock controls avoid inline text labels and native Windows `title` tooltips in favor of a unified custom themed tooltip positioned below the dock (reported in `SetWindowRgn` `extra` so it never clips while gliding). Hovering app slots runs simple in-place spring scale, accent radial glow, color boost, and a click hop bounce (pointer-active only). The notch fades to 40 % after 3 s. Animations follow the Windows "Animation effects"
   setting.
 - Hidden style (M5): micro notch (default), hairline (44 × 3 px at 25 % ink, 3 px below the edge) or invisible
   (only the 2 px hot band). All three are the same native layered window, so the band stays the hot zone.
@@ -110,7 +111,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - The window width follows the widgets state: panel 860, icon rail 660, hidden 580 (height stays 440; the
   design's shorter V3/V4 frames omit the footer, which Zuno keeps because it hosts Settings). A width
   change keeps the left edge where the user left the window (clamped to the work area) and animates;
-  the left column keeps its final width, so the widgets panel slides in or out at the right edge. The
+  the left column stays 580 px wide with all header buttons consistently placed across every state, while
+  the unified widgets panel fills the remaining right width (`flex: 1`) with a matching 34 px header and
+  directional toggle chevron (`<` collapses left, `>` expands right). The
   window opens anchored under the dock. Drag works from the top edge (above every layer) and from the
   empty header, widgets panel and settings areas. Recent shows as
   rows with a relative time; the "· N items" hint only appears while a section is collapsed.
@@ -131,7 +134,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Motion uses the `--zuno-motion-*` tokens (including `easingSpring` and `easingBounce` overshoot curves) and only runs during interaction. Tokens: faster 120, fast 190,
   normal 280, slow 380 ms; enter `cubic-bezier(0.22, 0.9, 0.32, 1)`, exit `cubic-bezier(0.55, 0, 0.8, 0.4)`, spring `cubic-bezier(0.34, 1.56, 0.64, 1)`, bounce `cubic-bezier(0.22, 1.22, 0.36, 1)`.
   The main window opens with a native whole-window fade (layered alpha, Mica included) and a 12 px bounce drop from the dock
-  while its content scales 0.94 → 1 and tiles/rows pop in with ≤ 132 ms of stagger; it closes with a fast
+  while its root surface stays 100% flush with the DWM Mica frame (no root scale/translate) and inner tiles/rows pop in with ≤ 132 ms of stagger; it closes with a fast
   fade and a 10 px upward tuck back toward the dock. Tiles lift 3 px with icon scale/glow on hover and press to 0.94; sections, set overlay, All apps, settings,
   dialogs, menus, and the quick flyout scale their motion by action impact using the same tokens. The Windows "Animation effects" setting turns all of it off.
 - Zuno pages behave like app surfaces, not a browser: no default context menu, zoom, pinch or swipe
