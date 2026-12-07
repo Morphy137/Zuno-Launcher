@@ -154,10 +154,13 @@ export interface SectionPrefs {
   collapsed: boolean;
 }
 
-/** `widgets.collapsed` is the icon-rail state of the panel. */
-export type SectionId = 'pinned' | 'recent' | 'runningSets' | 'allApps' | 'widgets';
+/** Optional hub sections, shown or hidden from the ⋯ menu. */
+export type SectionId = 'recent' | 'allApps';
 
-export type HubConfig = Record<SectionId, SectionPrefs>;
+export type HubConfig = Record<SectionId, SectionPrefs> & {
+  /** `collapsed`: the widgets panel shows as the icon rail. */
+  widgets: { collapsed: boolean };
+};
 
 export type HiddenStyle = 'microNotch' | 'hairline' | 'invisible';
 
@@ -204,7 +207,6 @@ export interface HubState {
   sets: SetView[];
   recent: RecentView[];
   apps: AppView[];
-  runningSets: RunningSetView[];
   widgets: WidgetView[];
   /** Apps hidden from All apps and search. */
   hidden: AppView[];
@@ -225,7 +227,6 @@ export const launchItem = (id: string) => invoke<void>('launch_item', { id });
 /** Starts launching a set with its layout; per-item progress arrives through `onSetProgress`. */
 export const launchSet = (setId: string) => invoke<void>('launch_set', { setId });
 /** Moves the set's open windows back to their saved positions. */
-export const arrangeSet = (setId: string) => invoke<void>('arrange_set', { setId });
 export const saveLayout = (setId: string) => invoke<{ saved: number; total: number }>('save_layout', { setId });
 /** Forgets one item's position, or all of them without `itemId`. */
 export const clearLayout = (setId: string, itemId?: string) => invoke<void>('clear_layout', { setId, itemId });
@@ -297,7 +298,11 @@ export const hideMain = () => invoke<void>('hide_main');
 export const minimizeMain = () => invoke<void>('minimize_main');
 export const toggleMaximizeMain = () => invoke<boolean>('toggle_maximize_main');
 export const isMainMaximized = () => invoke<boolean>('is_main_maximized');
+export const setWidgetsCollapsed = (collapsed: boolean) => invoke<void>('set_widgets_collapsed', { collapsed });
 export const EVENT_MAIN_CLOSING = 'zuno://main-closing';
+/** The window finished a widgets width change. */
+export const EVENT_MAIN_RESIZED = 'zuno://main-resized';
+export const onMainResized = (handler: () => void): Promise<UnlistenFn> => listen<void>(EVENT_MAIN_RESIZED, () => handler());
 export const onMainClosing = (handler: () => void): Promise<UnlistenFn> => listen<void>(EVENT_MAIN_CLOSING, () => handler());
 
 /** Performance instrumentation: first paint after load (`cold`) and after each show (`warm`). */
@@ -316,7 +321,6 @@ export type HotkeyError = 'conflict' | 'unavailable';
 export type ImportError = 'newer' | 'invalid';
 
 /** The settings view always uses the full-width window; Rust resizes it. */
-export const setSettingsOpen = (open: boolean) => invoke<void>('set_settings_open', { open });
 export const setTheme = (id: ThemeId) => invoke<void>('set_theme', { id });
 export const setStartWithWindows = (enabled: boolean) => invoke<void>('set_start_with_windows', { enabled });
 export const setDockOption = (change: DockOption) => invoke<void>('set_dock_option', { change });

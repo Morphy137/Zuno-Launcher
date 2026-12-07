@@ -15,17 +15,15 @@
     oncreate: (what: 'set' | 'folder' | 'script') => void;
   } = $props();
 
+  /** The optional sections; the Pinned grid and the widgets panel always show. */
   const sections: { id: SectionId; label: string }[] = [
-    { id: 'pinned', label: 'section.pinned' },
-    { id: 'runningSets', label: 'section.runningSets' },
     { id: 'recent', label: 'section.recent' },
-    { id: 'widgets', label: 'widgets.title' },
     { id: 'allApps', label: 'sections.allAppsAz' },
   ];
 
   let menu: HTMLDivElement;
 
-  const items = () => [...menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+  const items = () => [...menu.querySelectorAll<HTMLButtonElement>('button')];
 
   // Focus lands on the menu itself so no row looks hovered; the first arrow key enters the rows.
   onMount(() => menu.focus());
@@ -54,14 +52,23 @@
 <div
   class="menu"
   role="menu"
-  aria-label={t('editSections.title')}
+  aria-label={t('header.more')}
   tabindex="-1"
   bind:this={menu}
   {onkeydown}
   in:pop={{ size: 'fast', ease: 'bounce', start: 0.94 }}
   out:pop={{ size: 'faster', ease: 'exit', start: 0.96 }}
 >
-  <div class="heading">{t('editSections.title')}</div>
+  <button class="row" role="menuitem" onclick={() => oncreate('set')}>
+    <Glyph name="plus" size={14} /><span>{t('header.more.newSet')}</span>
+  </button>
+  <button class="row" role="menuitem" onclick={() => oncreate('folder')}>
+    <Glyph name="folder" size={14} /><span>{t('header.more.addFolder')}</span>
+  </button>
+  <button class="row" role="menuitem" onclick={() => oncreate('script')}>
+    <Glyph name="script" size={14} /><span>{t('header.more.addScript')}</span>
+  </button>
+  <div class="rule"></div>
   {#each sections as { id, label } (id)}
     <button
       class="row"
@@ -73,21 +80,6 @@
       <span>{t(label)}</span>
     </button>
   {/each}
-  <div class="rule"></div>
-  <button class="row" role="menuitem" disabled title={t('sections.reorder.soon')}>
-    <Glyph name="edit" size={14} />
-    <span>{t('sections.reorder')}</span>
-  </button>
-  <div class="rule"></div>
-  <button class="row" role="menuitem" onclick={() => oncreate('set')}>
-    <Glyph name="plus" size={14} /><span>{t('header.more.newSet')}</span>
-  </button>
-  <button class="row" role="menuitem" onclick={() => oncreate('folder')}>
-    <Glyph name="folder" size={14} /><span>{t('header.more.addFolder')}</span>
-  </button>
-  <button class="row" role="menuitem" onclick={() => oncreate('script')}>
-    <Glyph name="script" size={14} /><span>{t('header.more.addScript')}</span>
-  </button>
 </div>
 
 <style>
@@ -111,11 +103,6 @@
       0 8px 24px var(--zuno-color-shadow-menu);
     transform-origin: top right;
   }
-  .heading {
-    padding: 6px 10px;
-    font-size: var(--zuno-font-size-small);
-    color: var(--zuno-color-text-tertiary);
-  }
   .row {
     height: 32px;
     box-sizing: border-box;
@@ -134,17 +121,14 @@
       background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
       transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
-  .row:hover:not(:disabled),
+  .row:hover,
   .row:focus-visible {
     outline: 0;
     background: var(--zuno-color-subtle);
     transform: translateX(2px);
   }
-  .row:active:not(:disabled) {
+  .row:active {
     transform: scale(0.97);
-  }
-  .row:disabled {
-    opacity: 0.45;
   }
   .check {
     display: grid;
