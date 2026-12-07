@@ -54,15 +54,21 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Docked look: notch-style shape with concave "shoulders" where it meets the edge (top, bottom,
   left, right). Bottom dock grows out of the taskbar. Floating look: regular rounded flyout.
 - Auto-hide collapses the dock into a small notch on its edge (or fully invisible, configurable).
-- Shape (v6): concave shoulders 24 px where it meets the edge, outer corners 12 px.
+- Shape (v6): concave shoulders 24 px where it meets the edge, outer corners 12 px (kept at the v9
+  48 px height: 24 + 12 leaves a 12 px straight side).
 - Hidden state must be subtle: default **micro notch** (~56×8 px); alternatives hairline or
-  invisible hot zone. Reveal: hidden → peek (section + running apps) → expanded.
+  invisible hot zone. Reveal (v9): hidden → expanded, with no intermediate peek stage.
+- v9 height: the dock body is as tall as the Windows 11 taskbar (48 px at 100 %). The real taskbar
+  thickness is read with `SHAppBarMessage(ABM_GETTASKBARPOS)` and converted to logical px (40–72 px
+  accepted, else 48), so it matches at 125 / 150 % too. Content is scaled to it: 28 px mark, 36 × 40
+  app slots with 24 px icons (like the taskbar), 34 px media card, 30 px actions.
 - Dock content structure: **P10 modular slots** (section, apps, widgets, actions; other layouts are
-  presets of it). Left cluster: **L2** — Zuno mark (32 px) + vertical section dots; the section
-  name shows in a tooltip, scroll or click a dot to switch.
+  presets of it). Left cluster: **L2** — Zuno mark (28 px at the v9 height) + vertical section
+  dots; the section name shows in a tooltip, scroll or click a dot to switch.
 - Brand mark: Z1–Z4 rejected for now; a proper app logo comes later. Until then the dock uses a
   placeholder mark slot (32 px).
-- Dock material is a **solid theme surface**, not Mica: DWM backdrops ignore `SetWindowRgn` and
+- Dock material is a **solid theme surface** (v9: a vertical gradient from surface solid at the screen
+  edge to surface top, shoulders included), not Mica: DWM backdrops ignore `SetWindowRgn` and
   would fill the whole window rectangle (S2). Mica is used only on rectangular windows.
 - The collapsed dock is a **native layered micro-notch window** (no webview) that doubles as the
   hover hot zone. No global mouse hook, no polling (S2). The dock webview window stays shown with a
@@ -80,10 +86,11 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   already in front, like the taskbar). Running/active state is computed only while the dock is
   visible (window WinEvent hooks installed on reveal, removed on collapse).
 - Dock hotkey is separate from the main window's: default **Ctrl+Alt+D** (`dock.hotkey`).
-- Reveal: hover on the micro notch → peek; dwell 300 ms or click → expanded; hotkey or a click on the
-  notch → expanded. Dwell and leave are decided in Rust from the drawn geometry, not from page pointer
-  events. One surface morphs notch → peek → expanded (≈ 260 ms, content fades in after it grows) and
-  shrinks back into the notch on collapse. An empty section still shows the whole dock with an
+- Reveal (v9, replaces the peek sequence): resting on the notch for a 60 ms dwell, a click on it or the
+  hotkey grows the notch straight into the expanded dock; there is never an intermediate pill. The dwell
+  is armed once per visit and checked in Rust against the notch window, so a pointer that only crosses
+  the edge does not open the dock; leave is decided from the drawn geometry. One surface morphs notch →
+  expanded (≈ 260 ms, content fades in after it grows) and shrinks back into the notch on collapse. An empty section still shows the whole dock with an
   "Add apps" slot. The notch fades to 40 % after 3 s. Animations follow the Windows "Animation effects"
   setting.
 - Hidden style (M5): micro notch (default), hairline (44 × 3 px at 25 % ink, 3 px below the edge) or invisible
@@ -138,6 +145,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   size, "Save current layout", "Clear position"); the visual layout editor stays post-MVP. "Launch set"
   places every window at its saved position and shows per-item progress on the tiles.
 
+## Releases
+- Pre-MVP test builds start at **0.0.1**; the MVP will be 0.1.0. `cargo tauri build` produces an
+  unsigned per-user NSIS installer (WebView2 bootstrapper downloaded when missing).
+
 ## Visual iteration rules
 - Proposals are shown in **light mode, English, Fluent/Mica** until the structure is fixed;
   other themes and Spanish come after.
@@ -164,9 +175,26 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Prototypes live in `design/` as OpenPencil files.
 - **Themes are a core feature**: the UI reads only theme tokens (surface, text, accent, border,
   radius, material, font, icon mode); no hardcoded colors. Users can switch, create, import
-  and export themes. Candidate built-ins: Glass Dark, Clean Light, Fluent/Mica, Mono, Warm Paper.
+  and export themes.
 - Themes are JSON token files (`resources/themes`); Rust serves them and the UI applies them as
-  `--zuno-*` CSS custom properties. First built-in: `fluent-light` (v6 tokens).
+  `--zuno-*` CSS custom properties (`color`, `shadow`, `font`, `radius`, `motion` groups).
+- v9 built-ins (owner picked all four): **Frost** (default, light, Mica), **Graphite** (dark, Mica Alt),
+  **Midnight** (navy + violet, solid) and **Adaptive** (Frost when Windows is light, Graphite when dark;
+  the hub window follows the app mode and the dock the system/taskbar mode, live). `fluent-light` is
+  retired; config v6 migrates it to Frost.
+- v9 depth: surfaces are a vertical gradient (`surfaceTop` → `surface`) with a 1 px top `highlight`;
+  cards are a `cardTop` → `cardBottom` gradient with a `cardStroke` and layered shadows (`shadow.*`)
+  instead of white cards with grey hairlines; active indicators and toggles glow with `accentGlow`;
+  key chips are keycaps (bottom inner edge).
+- Settings › **Personalization** (between General and Dock) holds the theme: four preview cards drawn in
+  each theme's own colors. Picking one applies it live to the window (material and DWM dark mode
+  included), the dock, the notch and the dock shadow; pages crossfade with a view transition.
+- Icons (v9): UI glyphs are **Solar Bold Duotone** (480 Design, CC BY 4.0), monochrome in theme colors
+  with the duotone layer at 50 %. A selected, active or toggled item lights up: its glyph swaps to the
+  **Fluent Color** version (Microsoft, MIT) with a fade and scale. The 9 glyphs Fluent Color lacks
+  (search, chevrons, power, keyboard, dock, info, more, back, play) and other unmatched ones instead
+  take the accent with a soft `accentGlow`. Only used glyphs are bundled, as inline SVG generated by
+  `app/scripts/gen-icons.mjs` (no runtime fetch, no icon font); credits are in About.
 
 - Catalog freshness (verified M2): Start Menu `Programs` directory changes (user + all-users) and
   `PackageCatalog` install/update/uninstall events both fire for an unpackaged process. Signals are
@@ -188,6 +216,7 @@ ecent.json` (state, never exported); sets and pinned items live in
   pinned item gets `type: "item"`); v2 files get the v3 defaults (Running sets and All apps hidden, widgets
   folded into a section); files from a newer Zuno are never overwritten.
 - Personal use first, intended to be open source; avoid design choices that block public release.
+- Config schema v6 retires the `fluent-light` theme: v5 files that chose it get `frost`.
 - Config schema v5 adds `dock.hiddenStyle`, `dock.edgeReveal` and `backup.lastExport` (local bookkeeping, never
   exported); v4 files get micro notch and edge reveal on.
 - Export writes the config with portable paths (`%VAR%`, AUMIDs) and without `backup`; Recent is not included.

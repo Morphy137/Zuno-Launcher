@@ -15,11 +15,11 @@ Approved scope for the first usable version. Decisions behind it live in `decisi
 - **Config**: local file under `%APPDATA%\Zuno`; export/import that survives different paths
   (environment-variable paths, AUMIDs for Store apps).
 - **Settings**: hotkey, start with Windows, auto-hide behavior, export/import.
-- **Theme**: Fluent/Mica light only, but read exclusively from theme tokens.
+- **Theme**: v9 built-ins (Frost default, Graphite, Midnight, Adaptive), read exclusively from theme tokens.
 - **i18n**: infrastructure plus `en` and `es` dictionaries.
 
 ## Out of scope (later)
-Other themes, multiple docks, vertical/floating docks, "Edit dock" drag mode (presets only),
+User-made themes, multiple docks, vertical/floating docks, "Edit dock" drag mode (presets only),
 other widgets (AI quotas, messages), visual layout editor, taskbar integration, plugins, final logo.
 
 ## Performance budget
