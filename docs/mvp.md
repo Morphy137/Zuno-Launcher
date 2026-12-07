@@ -50,3 +50,10 @@ a short `FINDINGS.md`: what works, what does not, recommended approach, measured
   CPU and memory.
 - **S3 — App catalog**: enumerate Start menu apps (Win32 shortcuts + Store/UWP via the AppsFolder /
   PackageManager), resolve launch targets, extract icons to PNG at 32/64 px, and time a full scan.
+
+## M5 performance check (release build, isolated instance, 1920×1080 @ 100 %)
+- Cold start to dock (micro notch visible): 456–489 ms. Dock reveal from an edge hover to the dock window
+  shown: 5–9 ms.
+- Private working set, zuno + 7 WebView2 processes: 12.8 MB with the hub never shown, 52.7 MB right after the
+  hub was shown and hidden, 16.8 MB a minute later (suspended pages are trimmed).
+- Idle, dock and hub hidden: 0 ms CPU in zuno.exe over 45 s; 16 ms in one WebView2 process.
