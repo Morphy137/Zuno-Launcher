@@ -46,7 +46,6 @@ pub fn create_main<R: Runtime>(app: &AppHandle<R>, title: &str, theme: &Theme, w
     let main = webview::isolate(builder).build()?;
     appearance::apply_material(&main, theme);
     let _ = main.with_webview(|wv| webview::harden(&wv.controller()));
-    platform::hide_accent_border(main.hwnd()?.0 as isize);
     Ok(())
 }
 

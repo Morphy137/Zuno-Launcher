@@ -6,7 +6,10 @@ use tauri::{
     AppHandle, Emitter, Manager, Runtime, WebviewWindow,
     window::{Effect, EffectsBuilder},
 };
-use zuno_core::theme::{self, Material, Theme};
+use zuno_core::{
+    geometry, platform,
+    theme::{self, Material, Theme},
+};
 
 use crate::{dock, hub, state::AppState, surfaces};
 
@@ -46,6 +49,16 @@ pub fn apply_material<R: Runtime>(window: &WebviewWindow<R>, theme: &Theme) {
         Material::Solid => None,
     };
     let _ = window.set_effects(effect.map(|e| EffectsBuilder::new().effect(e).build()));
+    // The DWM caption row (1 px, the top edge) takes the surface's top color, so neither the accent
+    // nor a tinted backdrop line shows there; a theme or backdrop change resets it.
+    if let Ok(hwnd) = window.hwnd() {
+        let raw = hwnd.0 as isize;
+        platform::hide_accent_border(raw);
+        let top = theme.color.get("surfaceTop").and_then(|c| geometry::parse_hex_color(c));
+        if let Some([r, g, b, _]) = top {
+            platform::set_caption_color(raw, [r, g, b]);
+        }
+    }
 }
 
 /// Settings › Personalization picked a theme: store it and apply it everywhere.

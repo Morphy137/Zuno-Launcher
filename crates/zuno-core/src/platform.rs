@@ -275,3 +275,13 @@ pub fn taskbar_thickness() -> Option<i32> {
     let thickness = (r.right - r.left).min(r.bottom - r.top);
     (thickness > 0).then_some(thickness)
 }
+
+/// Paints the 1 px DWM caption row of an undecorated window in `rgb`, so the top edge continues
+/// the page's own surface instead of showing the accent or a backdrop-tinted line.
+pub fn set_caption_color(raw: isize, [r, g, b]: [u8; 3]) {
+    use windows::Win32::Graphics::Dwm::DWMWA_CAPTION_COLOR;
+    let color = u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16);
+    unsafe {
+        let _ = DwmSetWindowAttribute(hwnd(raw), DWMWA_CAPTION_COLOR, (&raw const color).cast(), size_of::<u32>() as u32);
+    }
+}
