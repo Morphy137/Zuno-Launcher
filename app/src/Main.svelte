@@ -30,6 +30,7 @@
   import { flip } from 'svelte/animate';
   import { duration, easing, shift } from './lib/motion';
   import { arrowDirections, moveFocus } from './lib/nav';
+  import { PointerGate } from './lib/pointer-gate.svelte';
   import { relativeTime } from './lib/time';
   import AppIcon from './components/AppIcon.svelte';
   import ContextMenu, { type MenuEntry } from './components/ContextMenu.svelte';
@@ -57,6 +58,9 @@
   let appsMounted = $state(false);
   let unmountTimer: ReturnType<typeof setTimeout> | undefined;
   let entering = $state(false);
+  let windowEl: HTMLDivElement;
+  /** No hover or clicks while the window opens or closes. */
+  const gate = new PointerGate();
   let closing = $state(false);
   // The settings view (v8 SA) replaces the hub content inside the same window.
   let settingsOpen = $state(false);
@@ -444,6 +448,7 @@
       else {
         closing = false;
         entering = true;
+        gate.settle(windowEl);
         syncMaximized();
         search?.focus();
         reportAfterPaint('warm');
@@ -452,6 +457,7 @@
     const unlistenClosing = onMainClosing(() => {
       entering = false;
       closing = true;
+      gate.close();
     });
     const unlistenScale = onUiScale(() => {
       rescaling = false;
@@ -468,9 +474,9 @@
   });
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window {onkeydown} onpointermove={gate.move} />
 
-<div class="window" class:entering class:closing class:maximized class:rescaling>
+<div class="window" class:entering class:closing class:maximized class:rescaling class:blocked={gate.blocked} bind:this={windowEl}>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <header class="titlebar" data-tauri-drag-region ondblclick={toggleMaximize}>
     <div class="title-brand" aria-hidden="true">
@@ -875,6 +881,9 @@
     box-shadow:
       inset 0 0 0 1px var(--zuno-color-window-stroke),
       inset 0 1px 0 var(--zuno-color-highlight);
+  }
+  .window.blocked {
+    pointer-events: none;
   }
   /* Rust drops and fades the whole window (Mica included); inner content animates flush inside. */
   .window.entering .hub {

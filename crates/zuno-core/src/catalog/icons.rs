@@ -1,6 +1,8 @@
-//! Icon extraction to 32/64 px PNG. Store apps use the package's unplated assets when it ships
-//! them (transparent, no tile plate); everything else comes from `IShellItemImageFactory`,
-//! exactly as Explorer renders it. Shell bitmaps carry straight (non-premultiplied) alpha.
+//! Icon extraction to 32/64 px PNG. Store apps use the package's own logo assets, picked the way
+//! Start picks them: `altform-unplated` (light glyph) for dark backgrounds and, when the package
+//! ships it, `altform-lightunplated` (dark glyph) for light ones, written as a `-light` sibling
+//! file. Everything else comes from `IShellItemImageFactory`, exactly as Explorer renders it.
+//! Shell bitmaps carry straight (non-premultiplied) alpha.
 
 use std::{
     path::{Path, PathBuf},
@@ -21,7 +23,7 @@ use windows::{
 };
 
 use super::{
-    cache::{CatalogCache, ICON_SIZES, icon_stem},
+    cache::{CatalogCache, ICON_SIZES, IconScheme, icon_stem},
     model::{AppKind, CatalogApp},
 };
 
@@ -68,14 +70,20 @@ pub fn extract_all(cache: &CatalogCache, apps: &mut [CatalogApp], indexes: &[usi
 }
 
 /// Writes both sizes; `None` unless both succeeded, so a cached stem always has a full pair.
+/// The light-scheme variant is written only when the package ships one.
 fn extract_one(cache: &CatalogCache, app: &CatalogApp) -> Option<String> {
     let stem = icon_stem(app);
+    let assets = (app.kind == AppKind::Store).then(|| store_logo_assets(app)).flatten().unwrap_or_default();
     for size in ICON_SIZES {
-        let from_package = (app.kind == AppKind::Store)
-            .then(|| store_unplated_asset(app, size).and_then(|p| decode_png(&p)).map(|img| fit(img, size)))
-            .flatten();
+        let from_package = best_asset(&assets, &[AssetVariant::Dark, AssetVariant::Plain], size)
+            .and_then(|p| decode_png(&p))
+            .map(|img| fit(img, size));
         let image = from_package.or_else(|| shell_icon(&app.shell_path, size))?;
-        write_png(&cache.icon_path(&stem, size), &image).ok()?;
+        write_png(&cache.icon_path(&stem, size, IconScheme::Dark), &image).ok()?;
+        let light = best_asset(&assets, &[AssetVariant::Light], size).and_then(|p| decode_png(&p));
+        if let Some(light) = light {
+            write_png(&cache.icon_path(&stem, size, IconScheme::Light), &fit(light, size)).ok()?;
+        }
     }
     Some(stem)
 }
@@ -222,8 +230,21 @@ fn write_png(path: &Path, image: &Rgba) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Best unplated PNG of the app's `Square44x44Logo`: smallest asset >= `want`, else the largest.
-fn store_unplated_asset(app: &CatalogApp, want: u32) -> Option<PathBuf> {
+/// What a logo asset is meant for, from its resource qualifiers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AssetVariant {
+    /// `altform-unplated`: light glyph, drawn by Start on dark backgrounds.
+    Dark,
+    /// `altform-lightunplated` (or unplated with `theme-light`): dark glyph for light backgrounds.
+    Light,
+    /// No `altform`: the asset Start draws on the tile plate.
+    Plain,
+}
+
+type LogoAsset = (AssetVariant, u32, PathBuf);
+
+/// Every usable size of the app's `Square44x44Logo` (contrast assets are skipped).
+fn store_logo_assets(app: &CatalogApp) -> Option<Vec<LogoAsset>> {
     let install = Path::new(app.install_location.as_deref()?);
     let app_id = app.target.aumid.as_deref()?.split_once('!')?.1;
     let manifest = std::fs::read_to_string(install.join("AppxManifest.xml")).ok()?;
@@ -232,17 +253,26 @@ fn store_unplated_asset(app: &CatalogApp, want: u32) -> Option<PathBuf> {
     let dir = base.parent()?;
     let stem = base.file_stem()?.to_string_lossy().to_lowercase();
     let ext = base.extension()?.to_string_lossy().to_lowercase();
-    let mut candidates: Vec<(u32, PathBuf)> = std::fs::read_dir(dir)
+    let assets = std::fs::read_dir(dir)
         .ok()?
         .flatten()
         .filter_map(|entry| {
             let lower = entry.file_name().to_string_lossy().to_lowercase();
             let qualifiers = lower.strip_prefix(&format!("{stem}."))?.strip_suffix(&format!(".{ext}"))?.to_owned();
-            unplated_size(&qualifiers).map(|size| (size, entry.path()))
+            classify_asset(&qualifiers).map(|(variant, size)| (variant, size, entry.path()))
         })
         .collect();
-    candidates.sort_by_key(|c| c.0);
-    candidates.iter().find(|c| c.0 >= want).or(candidates.last()).map(|c| c.1.clone())
+    Some(assets)
+}
+
+/// The first variant in `order` that has any asset; of it, the smallest size >= `want`, else the
+/// largest.
+fn best_asset(assets: &[LogoAsset], order: &[AssetVariant], want: u32) -> Option<PathBuf> {
+    order.iter().find_map(|&variant| {
+        let mut sizes: Vec<&LogoAsset> = assets.iter().filter(|a| a.0 == variant).collect();
+        sizes.sort_by_key(|a| a.1);
+        sizes.iter().find(|a| a.1 >= want).or(sizes.last()).map(|a| a.2.clone())
+    })
 }
 
 fn manifest_logo(manifest: &str, app_id: &str) -> Option<String> {
@@ -254,19 +284,26 @@ fn manifest_logo(manifest: &str, app_id: &str) -> Option<String> {
         .map(String::from)
 }
 
-/// Pixel size of an asset qualifier set such as `targetsize-48_altform-unplated`, if it is a
-/// plain unplated asset (no contrast/dark variants; `lightunplated` is the dark-glyph variant
-/// for light backgrounds and is skipped).
-fn unplated_size(qualifiers: &str) -> Option<u32> {
+/// Variant and pixel size of an asset qualifier set such as `targetsize-48_altform-unplated`.
+/// `None` for high-contrast assets and for anything without a size.
+fn classify_asset(qualifiers: &str) -> Option<(AssetVariant, u32)> {
     let tokens: Vec<&str> = qualifiers.split('_').collect();
-    let unplated = tokens.iter().any(|t| t.starts_with("altform-") && t.contains("unplated"));
-    let excluded =
-        tokens.iter().any(|t| t.starts_with("contrast-") || *t == "theme-dark" || t.contains("lightunplated"));
-    if !unplated || excluded {
+    if tokens.iter().any(|t| t.starts_with("contrast-")) {
         return None;
     }
+    let has = |token: &str| tokens.contains(&token);
+    let variant = if has("altform-lightunplated") || (has("altform-unplated") && has("theme-light")) {
+        AssetVariant::Light
+    } else if has("altform-unplated") {
+        AssetVariant::Dark
+    } else if tokens.iter().any(|t| t.starts_with("altform-") || t.starts_with("theme-")) {
+        return None;
+    } else {
+        AssetVariant::Plain
+    };
     let number = |prefix: &str| tokens.iter().find_map(|t| t.strip_prefix(prefix)).and_then(|s| s.parse::<u32>().ok());
-    number("targetsize-").or_else(|| number("scale-").map(|s| 44 * s / 100))
+    let size = number("targetsize-").or_else(|| number("scale-").map(|s| 44 * s / 100))?;
+    Some((variant, size))
 }
 
 #[cfg(test)]
@@ -274,14 +311,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn picks_plain_unplated_assets_only() {
-        assert_eq!(unplated_size("targetsize-48_altform-unplated"), Some(48));
-        assert_eq!(unplated_size("altform-unplated_targetsize-256"), Some(256));
-        assert_eq!(unplated_size("scale-200_altform-unplated"), Some(88));
-        assert_eq!(unplated_size("targetsize-48"), None);
-        assert_eq!(unplated_size("targetsize-48_altform-lightunplated"), None);
-        assert_eq!(unplated_size("targetsize-48_altform-unplated_contrast-white"), None);
-        assert_eq!(unplated_size("altform-unplated_theme-dark_targetsize-48"), None);
+    fn classifies_assets_like_start() {
+        use AssetVariant::*;
+        assert_eq!(classify_asset("targetsize-48_altform-unplated"), Some((Dark, 48)));
+        assert_eq!(classify_asset("altform-unplated_targetsize-256"), Some((Dark, 256)));
+        assert_eq!(classify_asset("scale-200_altform-unplated"), Some((Dark, 88)));
+        assert_eq!(classify_asset("altform-unplated_theme-dark_targetsize-48"), Some((Dark, 48)));
+        assert_eq!(classify_asset("targetsize-48_altform-lightunplated"), Some((Light, 48)));
+        assert_eq!(classify_asset("altform-unplated_theme-light_targetsize-48"), Some((Light, 48)));
+        assert_eq!(classify_asset("targetsize-48"), Some((Plain, 48)));
+        assert_eq!(classify_asset("scale-100"), Some((Plain, 44)));
+        assert_eq!(classify_asset("targetsize-48_altform-unplated_contrast-white"), None);
+        assert_eq!(classify_asset("targetsize-48_theme-light"), None);
+        assert_eq!(classify_asset("altform-unplated"), None);
+    }
+
+    #[test]
+    fn prefers_the_scheme_variant_then_falls_back() {
+        use AssetVariant::*;
+        let assets: Vec<LogoAsset> = vec![
+            (Plain, 32, "p32".into()),
+            (Dark, 24, "d24".into()),
+            (Dark, 48, "d48".into()),
+            (Light, 256, "l256".into()),
+        ];
+        assert_eq!(best_asset(&assets, &[Dark, Plain], 32), Some("d48".into()));
+        assert_eq!(best_asset(&assets, &[Dark, Plain], 64), Some("d48".into()));
+        assert_eq!(best_asset(&assets, &[Light], 32), Some("l256".into()));
+        let plain_only: Vec<LogoAsset> = vec![(Plain, 32, "p32".into())];
+        assert_eq!(best_asset(&plain_only, &[Dark, Plain], 32), Some("p32".into()));
+        assert_eq!(best_asset(&plain_only, &[Light], 32), None);
     }
 
     #[test]

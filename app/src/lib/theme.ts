@@ -1,4 +1,5 @@
 import type { ThemePayload } from './bridge';
+import { setIconScheme } from './icon-scheme.svelte';
 
 let current = '';
 
@@ -6,6 +7,7 @@ function apply(theme: ThemePayload): void {
   const root = document.documentElement;
   for (const [name, value] of theme.variables) root.style.setProperty(name, value);
   root.style.colorScheme = theme.scheme;
+  setIconScheme(theme.scheme);
   root.dataset.theme = theme.id;
   root.dataset.material = theme.material;
   root.dataset.iconMode = theme.iconMode;

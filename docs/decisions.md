@@ -18,7 +18,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   folders** (2×2 mini-icon tiles). Opening a set expands it in place with its actions.
 - Base structure: **W10 (apps + widgets)**, made dynamic: every section (Pinned, Recent, Running
   sets, Widgets, All apps) can collapse or be hidden; the widgets panel can collapse to an icon rail.
-- Opening a set shows it **on top of the window**, like a Windows 11 Start folder (inline rename,
+- Opening a set shows it **on top of the window**, like a Windows 11 Start folder (inline rename: clicking the centered title edits it in a box of the same size, no pencil,
   Launch set, Edit layout). Supersedes the in-place expansion above.
 
 ## Sets
@@ -93,7 +93,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   hotkey grows the notch straight into the expanded dock; there is never an intermediate pill. The dwell
   is armed once per visit and checked in Rust against the notch window, so a pointer that only crosses
   the edge does not open the dock; leave is decided from the drawn geometry. One surface morphs notch →
-  expanded (≈ 260 ms, content fades in after it grows) and shrinks back into the notch on collapse. An empty section still shows the whole dock with a borderless icon-only `+` slot (`plus` glyph, `38 × 40 px` matching an app slot so empty sets never resize the dock); dock controls avoid inline text labels and native Windows `title` tooltips in favor of a unified custom themed tooltip positioned below the dock (reported in `SetWindowRgn` `extra` so it never clips while gliding). Hovering app slots runs simple in-place spring scale, subtle ambient glow, color boost, and a click hop bounce (pointer-active only). The notch fades to 40 % after 3 s. Animations follow the Windows "Animation effects"
+  expanded (≈ 260 ms, content fades in after it grows) and shrinks back into the notch on collapse. An empty section still shows the whole dock with a borderless icon-only `+` slot (`plus` glyph, `38 × 40 px` matching an app slot so empty sets never resize the dock); dock controls avoid inline text labels and native Windows `title` tooltips in favor of a unified custom themed tooltip positioned below the dock (reported in `SetWindowRgn` `extra` so it never clips while gliding). Hovering app slots expands the icon smoothly to 1.12 (enter easing, no overshoot) with a subtle ambient glow and color boost; a click plays one press-and-settle (92 % and back, 280 ms, no overshoot), never a repeated hop. While the dock grows or shrinks, pointer events, hover and tooltips stay off until every finite animation ends and then until the pointer really moves, so an item that slid under a still cursor does not light up. The notch fades to 40 % after 3 s by repainting its bitmap (never the window alpha, which would make the alpha-1 hot band click-through) and re-asserts its topmost place on every foreground change. "Hide over fullscreen" ignores cloaked windows and maximized resizable windows (they cover the monitor when the taskbar auto-hides). Animations follow the Windows "Animation effects"
   setting.
 - Hidden style (M5): micro notch (default), hairline (44 × 3 px at 25 % ink, 3 px below the edge) or invisible
   (only the 2 px hot band). All three are the same native layered window, so the band stays the hot zone.
@@ -127,7 +127,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   normal 280, slow 380 ms; enter `cubic-bezier(0.22, 0.9, 0.32, 1)`, exit `cubic-bezier(0.55, 0, 0.8, 0.4)`, spring `cubic-bezier(0.34, 1.56, 0.64, 1)`, bounce `cubic-bezier(0.22, 1.22, 0.36, 1)`.
   The main window opens with a native whole-window fade (layered alpha, Mica included) and a 12 px bounce drop from the dock
   while its root surface stays 100% flush with the DWM Mica frame (no root scale/translate) and inner tiles/rows pop in with ≤ 132 ms of stagger; it closes with a fast
-  fade and a 10 px upward tuck back toward the dock. Tiles lift 3 px with icon scale/glow on hover and press to 0.94; sections, set overlay, All apps, settings,
+  fade and a 10 px upward tuck back toward the dock. Tiles raise onto a card and expand the icon to 1.1 on hover (no lift, no overshoot) and play the same single press as the dock on click; the window ignores the pointer while it opens or closes, until the pointer moves; sections, set overlay, All apps, settings,
   dialogs, menus, and the quick flyout scale their motion by action impact using the same tokens. The Windows "Animation effects" setting turns all of it off.
 - Zuno pages behave like app surfaces, not a browser: no default context menu, zoom, pinch or swipe
   navigation, and in release builds no browser shortcuts (refresh, print, find, back) or DevTools. App
@@ -222,6 +222,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   (search, chevrons, power, keyboard, dock, info, more, back, play) and other unmatched ones instead
   take the accent with a soft `accentGlow`. Only used glyphs are bundled, as inline SVG generated by
   `app/scripts/gen-icons.mjs` (no runtime fetch, no icon font); credits are in About.
+- Every add action uses one bare `plus` glyph (no circle, no "Add" label): the set Add tile shows it at
+  36 px like an app icon, the dock `+` at the 24 px app icon size; labels and tooltips stay localized.
 
 - Catalog freshness (verified M2): Start Menu `Programs` directory changes (user + all-users) and
   `PackageCatalog` install/update/uninstall events both fire for an unpackaged process. Signals are
@@ -230,7 +232,11 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   window is shown after 30 min without one.
 - The catalog helper is the app executable itself (`zuno.exe --catalog-helper <dir>`, below-normal
   priority, no window): scan + icons run there and the app only reads `catalog.json`. Icons are served to
-  the webviews by a `zuno-icon` URI scheme straight from the cache folder.
+  the webviews by a `zuno-icon` URI scheme straight from the cache folder. Packaged apps pick their logo the way
+  Start does: `altform-unplated` for dark themes and, when shipped, `altform-lightunplated` for light ones
+  (a `-light` sibling file the page asks for from the theme scheme; the route falls back to the dark file),
+  then the plain targetsize/scale assets. The cache schema version is hashed into icon file names, so a bump
+  re-extracts every icon under new names.
 - Scripts launch in a visible PowerShell console with `-ExecutionPolicy RemoteSigned` for that process only.
 - "Recent" lives in `%LOCALAPPDATA%\Zuno
 ecent.json` (state, never exported); sets and pinned items live in

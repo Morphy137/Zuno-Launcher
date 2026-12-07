@@ -80,7 +80,7 @@
   </button>
   <div class="rule"></div>
   <button class="row" role="menuitem" onclick={() => oncreate('set')}>
-    <Glyph name="add" size={14} /><span>{t('header.more.newSet')}</span>
+    <Glyph name="plus" size={14} /><span>{t('header.more.newSet')}</span>
   </button>
   <button class="row" role="menuitem" onclick={() => oncreate('folder')}>
     <Glyph name="folder" size={14} /><span>{t('header.more.addFolder')}</span>

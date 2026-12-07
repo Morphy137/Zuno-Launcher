@@ -100,7 +100,16 @@ pub fn serve_icon<R: Runtime>(app: &AppHandle<R>, path: &str) -> Response<Vec<u8
         .expect("static response parts are valid");
     }
     let valid = name.ends_with(".png") && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
-    let bytes = valid.then(|| std::fs::read(app.state::<AppState>().cache.icons_dir().join(name)).ok()).flatten();
+    let icons = app.state::<AppState>().cache.icons_dir();
+    // `<stem>-<size>-light.png` exists only for packaged apps with a dark-glyph asset; every
+    // other app draws the same icon on both schemes.
+    let bytes = valid
+        .then(|| {
+            std::fs::read(icons.join(name))
+                .or_else(|_| std::fs::read(icons.join(name.replace("-light.png", ".png"))))
+                .ok()
+        })
+        .flatten();
     match bytes {
         Some(bytes) => Response::builder()
             .header(header::CONTENT_TYPE, "image/png")

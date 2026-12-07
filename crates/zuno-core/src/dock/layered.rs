@@ -121,6 +121,14 @@ impl LayeredWindow {
         }
     }
 
+    /// Puts a shown window back on top of the topmost band, without showing or activating it.
+    pub fn raise(&self) {
+        unsafe {
+            let _ =
+                SetWindowPos(hwnd(self.raw), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+
     /// Shows without activating, topmost, right below `above` when given.
     pub fn show(&self, above: Option<isize>) {
         unsafe {
