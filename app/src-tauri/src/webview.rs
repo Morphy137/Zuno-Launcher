@@ -86,3 +86,16 @@ pub fn isolate<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
         Err(_) => builder,
     }
 }
+
+/// Memory target of a page that stays live while unseen (the collapsed dock): low lets WebView2
+/// trim caches without suspending the page or hiding its surface, so the next reveal is instant.
+pub fn set_low_memory(controller: &ICoreWebView2Controller, low: bool) {
+    let level =
+        if low { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
+    let result = unsafe {
+        controller.CoreWebView2().and_then(|core| core.cast::<ICoreWebView2_19>()?.SetMemoryUsageTargetLevel(level))
+    };
+    if let Err(e) = result {
+        eprintln!("webview memory target failed: {e:?}");
+    }
+}

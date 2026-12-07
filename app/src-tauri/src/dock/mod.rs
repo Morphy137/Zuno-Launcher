@@ -19,6 +19,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use zuno_core::{
     catalog::lookup::Lookup,
@@ -133,6 +134,7 @@ struct Dock {
     hwnd: isize,
     notch: Notch,
     shadow: LayeredWindow,
+    controller: RefCell<Option<ICoreWebView2Controller>>,
     monitor: Cell<Monitor>,
     mode: Cell<Mode>,
     /// Exit animation running; the window is still shown.
@@ -218,6 +220,7 @@ pub fn create(app: &AppHandle, title: &str) -> tauri::Result<()> {
         hwnd,
         notch,
         shadow,
+        controller: RefCell::new(None),
         monitor: Cell::new(monitor),
         mode: Cell::new(Mode::Hidden),
         leaving: Cell::new(false),
@@ -240,6 +243,8 @@ pub fn create(app: &AppHandle, title: &str) -> tauri::Result<()> {
     with(|d| {
         let _ = d.window.with_webview(|wv| {
             webview::harden(&wv.controller());
+            webview::set_low_memory(&wv.controller(), true);
+            with(|d| *d.controller.borrow_mut() = Some(wv.controller()));
         });
     });
     layout();
@@ -459,6 +464,7 @@ fn reveal(mode: Mode, sticky: bool) {
     let (was, leaving) = was;
     if was == Mode::Hidden && !leaving {
         hide_notch();
+        set_low_memory(false);
         with(|d| {
             winevents::watch_windows(Watcher::Dock, true);
             d.tracker.borrow_mut().rescan();
@@ -540,6 +546,13 @@ fn finish_collapse() {
     .unwrap_or(false);
     if done {
         show_notch();
+        set_low_memory(true);
+    }
+}
+
+fn set_low_memory(low: bool) {
+    if let Some(c) = with(|d| d.controller.borrow().clone()).flatten() {
+        webview::set_low_memory(&c, low);
     }
 }
 
