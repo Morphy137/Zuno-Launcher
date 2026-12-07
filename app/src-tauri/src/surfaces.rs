@@ -83,7 +83,8 @@ pub fn rescale_main<R: Runtime>(app: &AppHandle<R>, from: f64, to: f64) {
         let work = platform::work_area(hwnd);
         let outer_w = (phys(app.state::<AppState>().main_width(), scale) + frame_w).min(work.width());
         // Through whole page pixels, so repeated size changes never drift the height.
-        let page_h = (f64::from(inner.height) / (scale * from)).round();
+        let page_h = f64::from(inner.height) / (scale * from);
+        let page_h = if (page_h - MAIN_HEIGHT).abs() < 1.5 { MAIN_HEIGHT } else { page_h.round() };
         let outer_h = (phys(page_h * to, scale) + frame_h).min(work.height());
         let left = from_rect.left.min(work.right - outer_w).max(work.left);
         // A window anchored under the dock stays anchored to the dock's new height.
