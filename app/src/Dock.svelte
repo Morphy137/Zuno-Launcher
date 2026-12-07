@@ -8,7 +8,6 @@
     collapsed,
     dockMode,
     initialView,
-    launchSet,
     mediaCommand,
     onDockGeometry,
     onDockMode,
@@ -312,26 +311,24 @@
     role="presentation"
   ></div>
 
-  <!-- Expanded (P10 + L2): left cluster, apps, widgets, actions. -->
+  <!-- Expanded (P10 + L2): Open Zuno and section dots, apps, media. -->
   <div class="content full" class:on={mode === 'expanded'} style:left="{leftOf(fullSpec.width) + geo.shoulder}px">
     <div class="row" style:height="{geo.height}px" bind:this={rowEl} onpointerleave={resetHover} role="group" aria-label={t('dock.label')}>
       <div class="left" data-flip onwheel={onWheel} role="group">
         <button
-          class="mark hover"
+          class="open hover"
           style:--stagger="0ms"
           onclick={() => {
             hideTooltip();
             openMain();
           }}
-          onpointerenter={(e) => showTip(e.currentTarget, { id: 'mark', label: t('dock.mark') })}
-          onpointerleave={() => clearTip('mark')}
-          onfocus={(e) => showTip(e.currentTarget, { id: 'mark', label: t('dock.mark') })}
-          onblur={() => clearTip('mark')}
-          aria-label={t('dock.mark')}
+          onpointerenter={(e) => showTip(e.currentTarget, { id: 'open', label: t('dock.openZuno') })}
+          onpointerleave={() => clearTip('open')}
+          onfocus={(e) => showTip(e.currentTarget, { id: 'open', label: t('dock.openZuno') })}
+          onblur={() => clearTip('open')}
+          aria-label={t('dock.openZuno')}
         >
-          <svg width="12" height="12" viewBox="0 0 14 14" aria-hidden="true">
-            <path d="M1 1L13 1L1 13L13 13" />
-          </svg>
+          <Glyph name="apps" size={20} on={hoveredId === 'open'} />
         </button>
         <div class="dots">
           {#each view.sections as s, i (s.id)}
@@ -491,61 +488,6 @@
           </button>
         </div>
       {/if}
-      <div class="divider" data-flip></div>
-      <div class="actions" data-flip>
-        <button
-          class="action hover"
-          style:--stagger="100ms"
-          aria-label={t('dock.action.openZuno')}
-          onclick={() => {
-            hideTooltip();
-            openMain();
-          }}
-          onpointerenter={(e) => showTip(e.currentTarget, { id: 'action:open', label: t('dock.action.openZuno') })}
-          onpointerleave={() => clearTip('action:open')}
-          onfocus={(e) => showTip(e.currentTarget, { id: 'action:open', label: t('dock.action.openZuno') })}
-          onblur={() => clearTip('action:open')}
-        >
-          <Glyph name="apps" size={16} on={hoveredId === 'action:open'} />
-        </button>
-        {#if section?.isSet}
-          <button
-            class="action hover"
-            style:--stagger="120ms"
-            aria-label={section.open > 0
-              ? t('dock.action.launchSet.running', { name: section.name, open: section.open, total: section.items.length })
-              : t('dock.action.launchSet', { name: section.name })}
-            onclick={() => {
-              hideTooltip();
-              launchSet(section.id);
-            }}
-            onpointerenter={(e) =>
-              showTip(e.currentTarget, {
-                id: 'action:launch',
-                label: t('dock.action.launchSet', { name: section.name }),
-                sub:
-                  section.open > 0
-                    ? t('dock.action.launchSet.count', { open: section.open, total: section.items.length })
-                    : undefined,
-                live: section.open > 0,
-              })}
-            onpointerleave={() => clearTip('action:launch')}
-            onfocus={(e) =>
-              showTip(e.currentTarget, {
-                id: 'action:launch',
-                label: t('dock.action.launchSet', { name: section.name }),
-                sub:
-                  section.open > 0
-                    ? t('dock.action.launchSet.count', { open: section.open, total: section.items.length })
-                    : undefined,
-                live: section.open > 0,
-              })}
-            onblur={() => clearTip('action:launch')}
-          >
-            <Glyph name="play" size={16} on={section.open > 0 || hoveredId === 'action:launch'} />
-          </button>
-        {/if}
-      </div>
     </div>
   </div>
 </div>
@@ -663,7 +605,7 @@
   .dock.blocked .content.on {
     pointer-events: none;
   }
-  .content.on :is(.mark, .slot, .add, .media, .action) {
+  .content.on :is(.open, .slot, .add, .media) {
     animation: dock-item-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-spring)
       calc(var(--content-delay) + var(--stagger, 0ms)) backwards;
   }
@@ -678,7 +620,7 @@
   .still .content.on {
     transition: none;
   }
-  .still .content.on :is(.mark, .slot, .add, .media, .action) {
+  .still .content.on :is(.open, .slot, .add, .media) {
     animation: none;
   }
 
@@ -697,33 +639,29 @@
     align-items: center;
     gap: 6px;
   }
-  .mark {
-    width: 28px;
-    height: 28px;
-    border-radius: 7px;
+  /* Opens the main window: a borderless glyph like the app slots, with the same glow. */
+  .open {
+    width: 32px;
+    height: 32px;
+    border-radius: var(--zuno-radius-control);
     display: grid;
     place-items: center;
-    background: linear-gradient(180deg, var(--zuno-color-mark-start), var(--zuno-color-mark-end));
-    box-shadow: var(--zuno-shadow-mark);
-    transition:
-      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring),
-      box-shadow var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard),
-      filter var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard);
+    color: var(--zuno-color-glyph);
+    transition: transform var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
   }
-  .mark:hover {
-    transform: scale(1.14);
-    box-shadow: var(--zuno-shadow-mark);
-    filter: brightness(1.04);
+  .open :global(.glyph) {
+    position: relative;
+    transition: scale var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
   }
-  .mark:active {
-    transform: scale(0.92);
+  .open:hover :global(.glyph) {
+    scale: 1.12;
   }
-  .mark path {
-    fill: none;
-    stroke: var(--zuno-color-mark-glyph);
-    stroke-width: 2.4;
-    stroke-linecap: round;
-    stroke-linejoin: round;
+  .open:hover::before {
+    opacity: 0.32;
+    transform: scale(1.08);
+  }
+  .open:active {
+    transform: scale(0.9);
   }
   .dots {
     display: flex;
@@ -783,7 +721,7 @@
   }
   /* Ambient radial accent glow behind hovered icons (no box border). */
   .slot::before,
-  .action::before,
+  .open::before,
   .add::before {
     content: '';
     position: absolute;
@@ -931,36 +869,6 @@
     opacity: 0.35;
   }
 
-  /* ---- Actions (borderless icon buttons with glow and a smooth hover expand) ---- */
-  .actions {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .action {
-    width: 32px;
-    height: 32px;
-    border-radius: var(--zuno-radius-control);
-    display: grid;
-    place-items: center;
-    color: var(--zuno-color-glyph);
-    transition: transform var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
-  }
-  .action :global(.glyph) {
-    position: relative;
-    transition: scale var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
-  }
-  .action:hover :global(.glyph) {
-    scale: 1.12;
-  }
-  .action:hover::before {
-    opacity: 0.32;
-    transform: scale(1.08);
-  }
-  .action:active {
-    transform: scale(0.9);
-  }
-
   /* Hover and press fade a subtle overlay (opacity only). */
   .hover::after {
     content: '';
@@ -977,12 +885,6 @@
   }
   .hover:active::after {
     background: var(--zuno-color-subtle-pressed);
-  }
-  .mark.hover::after {
-    background: var(--zuno-color-mark-glyph);
-  }
-  .mark.hover:hover::after {
-    opacity: 0.14;
   }
 
   /* ---- Custom Unified Dock Tooltip ---- */
@@ -1027,13 +929,13 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .tooltip,
-    .content.on :is(.mark, .slot, .add, .media, .action) {
+    .content.on :is(.open, .slot, .add, .media) {
       animation: none;
     }
     .tooltip,
     .slot-icon,
     .add :global(.glyph),
-    .action :global(.glyph) {
+    .open :global(.glyph) {
       transition: none;
     }
   }

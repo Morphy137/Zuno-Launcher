@@ -86,7 +86,6 @@ export const switchSection = (section: string) => invoke<void>('dock_switch', { 
 export const activateItem = (id: string) => invoke<void>('dock_activate', { id });
 export const openMain = () => invoke<void>('dock_open_main');
 export const mediaCommand = (command: MediaCommand) => invoke<void>('dock_media', { command });
-export const launchSet = (setId: string) => invoke<void>('launch_set', { setId });
 
 let initial: DockView | null = null;
 
