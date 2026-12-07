@@ -60,8 +60,8 @@
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 8px 8px 10px;
+    gap: 8px;
+    padding: 8px 8px 9px;
     font: inherit;
     color: var(--zuno-color-text-primary);
     text-align: left;
@@ -94,7 +94,7 @@
 
   .preview {
     position: relative;
-    height: 104px;
+    height: 80px;
     display: flex;
     overflow: hidden;
     border-radius: var(--zuno-radius-control);
@@ -103,7 +103,7 @@
     flex: 1;
     min-width: 0;
     display: flex;
-    padding: 12px 12px 0;
+    padding: 10px 12px 0;
     background: linear-gradient(160deg, var(--preview-accent), var(--preview-mark-end));
   }
   .split .mini:first-child {
@@ -134,8 +134,8 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 9px 9px 0;
+    gap: 5px;
+    padding: 8px 9px 0;
   }
   .search {
     height: 10px;
@@ -149,7 +149,7 @@
   }
   .tile {
     flex: 1;
-    height: 30px;
+    height: 22px;
     display: grid;
     place-items: center;
     border-radius: 3px;
@@ -183,7 +183,7 @@
     display: flex;
     flex-direction: column;
     gap: 5px;
-    padding: 9px 7px 0;
+    padding: 8px 7px 0;
     background: var(--preview-panel);
     box-shadow: inset 1px 0 0 var(--preview-stroke);
   }
@@ -191,7 +191,7 @@
     display: none;
   }
   .widget {
-    height: 22px;
+    height: 18px;
     display: flex;
     align-items: flex-end;
     padding: 0 5px 5px;

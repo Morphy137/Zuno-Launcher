@@ -329,7 +329,7 @@
       <div class="divider" data-flip></div>
       <div class="actions" data-flip>
         <button class="action hover" onclick={() => openMain()} title={t('dock.action.openZuno')}>
-          <Glyph name="open" size={16} />
+          <Glyph name="apps" size={16} />
         </button>
         {#if section?.isSet}
           <button
@@ -451,7 +451,7 @@
       transform var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter) var(--content-delay);
   }
   .dock {
-    --content-delay: 70ms;
+    --content-delay: 110ms;
   }
   .still .surface,
   .still .content,
