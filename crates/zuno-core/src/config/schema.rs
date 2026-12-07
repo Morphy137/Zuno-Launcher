@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::i18n::LanguagePref;
 
 /// Bump when a change needs a migration step in [`super::migrate`].
-pub const CURRENT_VERSION: u32 = 4;
+pub const CURRENT_VERSION: u32 = 5;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -21,6 +21,8 @@ pub struct Config {
     /// The Pinned grid of the main window, in display order: items and sets mixed.
     pub pinned: Vec<Pinned>,
     pub sets: Vec<Set>,
+    /// Local bookkeeping (last export); never part of an exported file.
+    pub backup: BackupInfo,
 }
 
 impl Default for Config {
@@ -33,6 +35,7 @@ impl Default for Config {
             hub: HubConfig::default(),
             pinned: Vec::new(),
             sets: Vec::new(),
+            backup: BackupInfo::default(),
         }
     }
 }
@@ -59,6 +62,10 @@ pub struct DockConfig {
     pub hide_on_fullscreen: bool,
     /// The dock's own global hotkey (the main window has `general.hotkey`).
     pub hotkey: String,
+    /// What stays on screen while the dock is collapsed.
+    pub hidden_style: HiddenStyle,
+    /// Reveal the dock when the pointer reaches the screen edge (the hotkey always works).
+    pub edge_reveal: bool,
     /// Set ids shown as dock sections, in order. `None` shows every set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sections: Option<Vec<String>>,
@@ -73,10 +80,41 @@ impl Default for DockConfig {
             auto_hide: true,
             hide_on_fullscreen: true,
             hotkey: "ctrl+alt+d".into(),
+            hidden_style: HiddenStyle::default(),
+            edge_reveal: true,
             sections: None,
             active_section: None,
         }
     }
+}
+
+/// Collapsed dock look (v6 H1–H3).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HiddenStyle {
+    /// 56 × 8 px notch in the dock material.
+    #[default]
+    MicroNotch,
+    /// 44 × 3 px line, like a phone home indicator.
+    Hairline,
+    /// Nothing drawn; only the edge hot zone remains.
+    Invisible,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct BackupInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_export: Option<ExportRecord>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportRecord {
+    /// Unix seconds.
+    pub at: u64,
+    /// File name only (no folder), as shown in Settings.
+    pub file: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

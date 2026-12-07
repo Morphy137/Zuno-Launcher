@@ -25,6 +25,11 @@ pub const PEEK_HEIGHT: f64 = 36.0;
 /// Expanded width before the page has measured its content (v6 S0 frame).
 pub const DEFAULT_DOCK_WIDTH: f64 = 468.0;
 
+/// Hairline hidden state (H2): a 44 × 3 line, 3 px below the edge.
+pub const HAIRLINE_WIDTH: f64 = 44.0;
+pub const HAIRLINE_HEIGHT: f64 = 3.0;
+pub const HAIRLINE_TOP: f64 = 3.0;
+
 /// Collapsed micro notch (H1).
 pub const MICRO: NotchSpec = NotchSpec { width: 56.0, height: 8.0, shoulder: 4.0, corner: 3.0 };
 
@@ -357,9 +362,79 @@ pub fn micro_notch_bitmap(scale: f64, band_width: f64, fill: [u8; 4], shadow: &S
     Bitmap { left: -notch_x, top: 0, width, height, pixels }
 }
 
+/// Hairline hidden state (H2): a rounded `color` line centred in a band `band_width` wide whose
+/// top `EDGE_BAND` rows stay hit-testable.
+pub fn hairline_bitmap(scale: f64, band_width: f64, color: [u8; 4]) -> Bitmap {
+    let width = phys(band_width, scale);
+    let height = phys(HAIRLINE_TOP + HAIRLINE_HEIGHT, scale).max(phys(EDGE_BAND, scale)) + 1;
+    let (w, h, top) = (HAIRLINE_WIDTH * scale, HAIRLINE_HEIGHT * scale, HAIRLINE_TOP * scale);
+    let left = (f64::from(width) - w) / 2.0;
+    let radius = h / 2.0;
+    // Distance-based coverage of a capsule, sampled 4 × 4 per pixel.
+    let inside = |x: f64, y: f64| {
+        let cx = x.clamp(left + radius, left + w - radius);
+        let cy = top + radius;
+        (x - cx).powi(2) + (y - cy).powi(2) <= radius * radius
+    };
+    let [r, g, b, a] = color;
+    let mut pixels = vec![0u8; (width * height * 4) as usize];
+    let band_rows = phys(EDGE_BAND, scale);
+    for py in 0..height {
+        for px in 0..width {
+            let mut hits = 0;
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let x = f64::from(px) + (f64::from(sx) + 0.5) / 4.0;
+                    let y = f64::from(py) + (f64::from(sy) + 0.5) / 4.0;
+                    hits += i32::from(inside(x, y));
+                }
+            }
+            let alpha = f32::from(a) / 255.0 * hits as f32 / 16.0;
+            let out = &mut pixels[((py * width + px) * 4) as usize..][..4];
+            for (c, src) in [b, g, r].into_iter().enumerate() {
+                out[c] = (f32::from(src) * alpha).round() as u8;
+            }
+            out[3] = (alpha * 255.0).round() as u8;
+            if out[3] == 0 && py < band_rows {
+                out[3] = 1;
+            }
+        }
+    }
+    Bitmap { left: 0, top: 0, width, height, pixels }
+}
+
+/// Invisible hidden state (H3): only the hit-testable edge band, nothing drawn.
+pub fn edge_band_bitmap(scale: f64, band_width: f64) -> Bitmap {
+    let width = phys(band_width, scale);
+    let height = phys(EDGE_BAND, scale);
+    let mut pixels = vec![0u8; (width * height * 4) as usize];
+    pixels.chunks_exact_mut(4).for_each(|p| p[3] = 1);
+    Bitmap { left: 0, top: 0, width, height, pixels }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hairline_is_a_centred_line_over_a_hot_band() {
+        for s in SCALES {
+            let bmp = hairline_bitmap(s, 468.0, [0x1A, 0x1A, 0x1A, 0x40]);
+            assert_eq!(bmp.width, phys(468.0, s));
+            let px = |x: i32, y: i32| &bmp.pixels[((y * bmp.width + x) * 4) as usize..][..4];
+            assert_eq!(px(bmp.width / 2, phys(4.5, s))[3], 0x40);
+            assert_eq!(px(0, 0)[3], 1);
+            // Outside the 44 px line nothing is drawn below the band.
+            assert_eq!(px(bmp.width / 2 - phys(30.0, s), phys(4.5, s))[3], 0);
+        }
+    }
+
+    #[test]
+    fn edge_band_is_invisible_but_hit_testable() {
+        let bmp = edge_band_bitmap(1.5, 468.0);
+        assert_eq!((bmp.width, bmp.height), (702, 3));
+        assert!(bmp.pixels.chunks_exact(4).all(|p| p == [0, 0, 0, 1]));
+    }
 
     const SCALES: [f64; 3] = [1.0, 1.25, 1.5];
     const DOCK: NotchSpec = NotchSpec { width: 468.0, height: 64.0, shoulder: 24.0, corner: 12.0 };
