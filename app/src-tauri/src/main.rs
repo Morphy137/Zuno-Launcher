@@ -5,6 +5,7 @@ mod commands;
 mod dock;
 mod hotkey;
 mod hub;
+mod motion;
 mod perf;
 mod running;
 mod sets;

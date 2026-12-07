@@ -136,7 +136,7 @@
 <svelte:window {onkeydown} />
 
 <div class="settings" inert={confirmReset} tabindex="-1" bind:this={root}>
-  <nav aria-label={t('settings.title')}>
+  <nav aria-label={t('settings.title')} data-tauri-drag-region>
     <button class="head" data-nav title={t('settings.back')} aria-label={t('settings.back')} onclick={onclose}>
       <Glyph name="back" size={16} />
       <span>{t('settings.title')}</span>
@@ -158,9 +158,9 @@
     <span class="version">{t('settings.version', { version: settings.version })}</span>
   </nav>
 
-  <div class="content" bind:this={content}>
+  <div class="content" bind:this={content} data-tauri-drag-region>
     {#key `${page}:${sectionsOpen}`}
-      <section class="page" in:shift={{ size: 'normal', ease: 'enter', dy: 8 }}>
+      <section class="page" in:shift={{ size: 'normal', ease: 'enter', dy: 8 }} data-tauri-drag-region>
         {#if page === 'dock' && sectionsOpen}
           <h1 class="crumbs">
             <button class="crumb" data-nav title={t('settings.dock.sections.back')} onclick={() => (sectionsOpen = false)}>
@@ -170,7 +170,7 @@
             <span>{t('settings.dock.sections')}</span>
           </h1>
         {:else}
-          <h1>{t(`settings.nav.${page}`)}</h1>
+          <h1 data-tauri-drag-region>{t(`settings.nav.${page}`)}</h1>
         {/if}
         <div class="spacer"></div>
 

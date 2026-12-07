@@ -19,7 +19,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use zuno_core::{
     catalog::lookup::Lookup,
     config::HiddenStyle,
@@ -723,14 +723,12 @@ pub fn collapse_now() {
     }
 }
 
-/// Moves the main window under the dock, centred on the dock's monitor.
-pub fn anchor_main<R: tauri::Runtime>(main: &WebviewWindow<R>) {
-    let Some(monitor) = with(|d| d.monitor.get()) else { return };
-    let Ok(size) = main.outer_size() else { return };
+/// Where the main window opens: under the dock, centred on the dock's monitor (top-left corner of
+/// a window `outer_width` physical px wide).
+pub fn main_anchor(outer_width: i32) -> Option<(i32, i32)> {
+    let monitor = with(|d| d.monitor.get())?;
     let m = monitor.rect;
-    let x = m.left + (m.width() - size.width as i32) / 2;
-    let y = m.top + phys(DOCK_HEIGHT + MAIN_GAP, monitor.scale);
-    let _ = main.set_position(PhysicalPosition::new(x, y));
+    Some((m.left + (m.width() - outer_width) / 2, m.top + phys(DOCK_HEIGHT + MAIN_GAP, monitor.scale)))
 }
 
 /// The page loaded: a dock that is still collapsed can be suspended now.

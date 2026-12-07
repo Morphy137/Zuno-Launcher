@@ -57,6 +57,9 @@
   const railOnly = $derived(widgets.visible && widgets.collapsed);
   // Right-hand area of the window that overlays leave clear: divider plus panel or rail.
   const widgetsWidth = $derived(!widgets.visible ? 0 : widgets.collapsed ? 57 : 280);
+  // The left column has the width the final window leaves it (860 / 660 / 580 px windows), so it
+  // never reflows while the window width animates.
+  const leftWidth = $derived((!widgets.visible ? 580 : widgets.collapsed ? 660 : 860) - widgetsWidth);
   const pinnedIds = $derived(
     new Set(data.pinned.flatMap((p) => (p.type === 'item' ? [p.item.id] : []))),
   );
@@ -244,11 +247,12 @@
 <svelte:window {onkeydown} />
 
 <div class="window" class:entering onanimationend={(e) => e.target === e.currentTarget && (entering = false)}>
+  <!-- Drag from the top edge (above every layer) and from the empty header areas. -->
   <div class="drag" data-tauri-drag-region></div>
 
   <div class="hub" class:away={settingsOpen} inert={settingsOpen}>
-  <div class="left">
-    <div class="bar">
+  <div class="left" style:width="{leftWidth}px" data-tauri-drag-region>
+    <div class="bar" data-tauri-drag-region>
       <label class="search">
         <Glyph name="search" size={16} />
         <input
@@ -526,13 +530,41 @@
     border-radius: inherit;
     box-shadow: inset 0 0 0 1px var(--zuno-color-stroke-strong);
   }
+  /* Rust fades and raises the whole window (Mica included); the content scales up in step. */
   .window.entering {
     animation: window-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter);
   }
   @keyframes window-in {
     from {
+      transform: scale(0.98);
+    }
+  }
+  /* Tiles and rows fade in one after another as the window opens (≤ 150 ms of stagger). */
+  .window.entering :global(:is(.grid, .rows) > *) {
+    animation: item-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter) backwards;
+  }
+  .window.entering :global(:is(.grid, .rows) > :nth-child(2)) {
+    animation-delay: 25ms;
+  }
+  .window.entering :global(:is(.grid, .rows) > :nth-child(3)) {
+    animation-delay: 50ms;
+  }
+  .window.entering :global(:is(.grid, .rows) > :nth-child(4)) {
+    animation-delay: 75ms;
+  }
+  .window.entering :global(:is(.grid, .rows) > :nth-child(5)) {
+    animation-delay: 100ms;
+  }
+  .window.entering :global(:is(.grid, .rows) > :nth-child(6)) {
+    animation-delay: 125ms;
+  }
+  .window.entering :global(:is(.grid, .rows) > :nth-child(n + 7)) {
+    animation-delay: 150ms;
+  }
+  @keyframes item-in {
+    from {
       opacity: 0;
-      transform: translateY(8px);
+      transform: translateY(6px);
     }
   }
   /* Hub content and the settings view are stacked; only opacity and transform animate. */
@@ -564,14 +596,13 @@
     top: 0;
     left: 0;
     right: 0;
-    height: 10px;
-    z-index: 1;
+    height: 12px;
+    z-index: 50;
   }
   .left {
     position: relative;
     box-sizing: border-box;
-    flex: 1;
-    min-width: 0;
+    flex: none;
     display: flex;
     flex-direction: column;
     gap: 12px;

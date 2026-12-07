@@ -7,7 +7,7 @@
 </script>
 
 {#if collapsed}
-  <aside class="rail">
+  <aside class="rail" data-tauri-drag-region>
     <button
       class="rail-btn"
       data-nav
@@ -19,8 +19,8 @@
     </button>
   </aside>
 {:else}
-  <aside class="panel">
-    <header>
+  <aside class="panel" data-tauri-drag-region>
+    <header data-tauri-drag-region>
       <h2>{t('widgets.title')}</h2>
       <button class="icon" disabled title={t('widgets.add')} aria-label={t('widgets.add')}>
         <Glyph name="add" size={16} />
