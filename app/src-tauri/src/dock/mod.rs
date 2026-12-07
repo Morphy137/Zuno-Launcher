@@ -184,10 +184,10 @@ fn theme_color(app: &AppHandle, key: &str, fallback: [u8; 4]) -> [u8; 4] {
 }
 
 fn shadow_of(app: &AppHandle, kind: ShadowKind) -> Shadow {
-    // Offsets and blur come from the v9 top-dock frames; colors from the theme.
+    // Offsets and blur kept subtle for depth; colors come from the theme.
     match kind {
         ShadowKind::Dock => {
-            Shadow { offset_y: 8.0, blur: 24.0, color: theme_color(app, "shadowDock", [0, 0, 0, 0x33]) }
+            Shadow { offset_y: 4.0, blur: 14.0, color: theme_color(app, "shadowDock", [0, 0, 0, 0x2B]) }
         }
     }
 }

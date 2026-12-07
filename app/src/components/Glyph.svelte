@@ -57,6 +57,6 @@
   .on:not(.swap) .mono {
     color: var(--zuno-color-accent-glyph);
     transform: scale(1.08);
-    filter: drop-shadow(0 0 4px var(--zuno-color-accent-glow));
+    filter: drop-shadow(0 0 2px var(--zuno-color-accent-glow));
   }
 </style>

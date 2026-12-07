@@ -93,11 +93,19 @@
     }
   }
   const inSet = $derived(new Set(set.items.map((i) => i.id)));
-  const candidates = $derived(
-    apps
-      .filter((a) => !inSet.has(a.id) && a.name.toLowerCase().includes(pickQuery.trim().toLowerCase()))
-      .slice(0, 80),
-  );
+  const candidates = $derived.by(() => {
+    const q = pickQuery.trim().toLowerCase();
+    return apps
+      .filter((a) => !inSet.has(a.id) && a.name.toLowerCase().includes(q))
+      .sort(
+        (a, b) =>
+          b.launchCount - a.launchCount ||
+          b.lastUsedAt - a.lastUsedAt ||
+          (q ? Number(b.name.toLowerCase().startsWith(q)) - Number(a.name.toLowerCase().startsWith(q)) : 0) ||
+          a.name.localeCompare(b.name),
+      )
+      .slice(0, 80);
+  });
 
   onMount(() => {
     // Results of a launch that finished while the set was closed are stale.
@@ -379,7 +387,7 @@
     box-shadow:
       inset 0 0 0 1px var(--zuno-color-window-stroke),
       inset 0 1px 0 var(--zuno-color-highlight),
-      0 16px 48px var(--zuno-color-shadow-popup);
+      0 6px 20px var(--zuno-color-shadow-popup);
   }
   .title {
     display: flex;

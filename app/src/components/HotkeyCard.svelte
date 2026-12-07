@@ -98,7 +98,7 @@
     color: var(--zuno-color-accent);
     box-shadow:
       inset 0 0 0 1px var(--zuno-color-accent),
-      0 0 0 3px var(--zuno-color-accent-glow);
+      0 0 0 2px var(--zuno-color-accent-glow);
   }
   .edit {
     width: 28px;

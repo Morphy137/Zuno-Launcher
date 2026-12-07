@@ -19,8 +19,10 @@ use crate::{appearance, catalog, dock, hub, motion, state::AppState, webview};
 pub const MAIN: &str = "main";
 pub const EVENT_MAIN_CLOSING: &str = "zuno://main-closing";
 
-/// v6 "App window" height; the width follows the widgets state (`HubConfig::window_width`).
-const MAIN_HEIGHT: f64 = 440.0;
+/// v6 "App window" workspace (440 px) plus 34 px custom titlebar.
+const MAIN_HEIGHT: f64 = 474.0;
+const MAIN_MIN_WIDTH: f64 = 580.0;
+const MAIN_MIN_HEIGHT: f64 = 400.0;
 /// The window drops smoothly down from the dock while opening and tucks back up while closing.
 const OPEN_DROP: f64 = 12.0;
 const CLOSE_TUCK: f64 = 10.0;
@@ -37,10 +39,12 @@ pub fn create_main<R: Runtime>(app: &AppHandle<R>, title: &str, theme: &Theme, w
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title(title)
         .inner_size(width, MAIN_HEIGHT)
+        .min_inner_size(MAIN_MIN_WIDTH, MAIN_MIN_HEIGHT)
         .decorations(false)
-        .resizable(false)
-        .maximizable(false)
-        .skip_taskbar(true)
+        .resizable(true)
+        .maximizable(true)
+        .minimizable(true)
+        .skip_taskbar(false)
         .center()
         .transparent(true)
         .visible(false);
@@ -65,6 +69,9 @@ pub fn fit_main<R: Runtime>(app: &AppHandle<R>) {
     let app = app.clone();
     let _ = app.clone().run_on_main_thread(move || {
         let Some(main) = app.get_webview_window(MAIN) else { return };
+        if main.is_maximized().unwrap_or(false) {
+            return;
+        }
         let (Some(hwnd), Ok(scale), Ok(inner)) = (raw(&main), main.scale_factor(), main.inner_size()) else {
             return;
         };
@@ -107,9 +114,11 @@ fn show_now<R: Runtime>(app: &AppHandle<R>) {
         let was_shown = main.is_visible().unwrap_or(false) && !HIDING.swap(false, Ordering::SeqCst);
         if !was_shown && let Some(hwnd) = raw(&main) {
             open_motion(app, &main, hwnd);
-            zuno_core::window::desktop::activate(hwnd);
         }
         let _ = main.unminimize();
+        if let Some(hwnd) = raw(&main) {
+            zuno_core::window::desktop::activate(hwnd);
+        }
         let _ = main.set_focus();
         dock::watch_hub(true);
     }
@@ -123,10 +132,29 @@ fn show_now<R: Runtime>(app: &AppHandle<R>) {
 
 /// Anchors the window under the dock and opens it: whole-window fade plus a bounce drop from the dock.
 fn open_motion<R: Runtime>(app: &AppHandle<R>, main: &WebviewWindow<R>, hwnd: isize) {
+    let duration = motion::duration(app, "normal");
+    if main.is_maximized().unwrap_or(false) {
+        if !duration.is_zero() {
+            platform::set_window_alpha(hwnd, Some(0));
+        }
+        resume(main);
+        let _ = main.show();
+        motion::run(
+            app,
+            &VISIBILITY,
+            duration,
+            motion::easing(app, "bounce"),
+            move |p| {
+                let alpha = (p.clamp(0.0, 1.0) * 255.0).round() as u8;
+                platform::set_window_alpha(hwnd, Some(alpha));
+            },
+            move || platform::set_window_alpha(hwnd, None),
+        );
+        return;
+    }
     let (Some(rect), Ok(scale)) = (platform::window_rect(hwnd), main.scale_factor()) else { return };
     let (left, top) = dock::main_anchor(rect.width()).unwrap_or((rect.left, rect.top));
     let at = Rect { left, top, right: left + rect.width(), bottom: top + rect.height() };
-    let duration = motion::duration(app, "normal");
     let drop = phys(OPEN_DROP, scale);
     if !duration.is_zero() {
         platform::set_window_alpha(hwnd, Some(0));
@@ -151,21 +179,44 @@ fn open_motion<R: Runtime>(app: &AppHandle<R>, main: &WebviewWindow<R>, hwnd: is
     );
 }
 
-/// Hotkey / Z-button behavior: hide when the main window is up and focused in front,
-/// otherwise open or bring Zuno to the front.
+/// Hotkey / Z-button behavior: hide when the main window is up and not minimized, otherwise open
+/// or restore Zuno to the front.
 pub fn toggle_main<R: Runtime>(app: &AppHandle<R>) {
     let app = app.clone();
     let _ = app.clone().run_on_main_thread(move || {
         let main = app.get_webview_window(MAIN);
         let visible = main.as_ref().and_then(|w| w.is_visible().ok()).unwrap_or(false);
         let minimized = main.as_ref().and_then(|w| w.is_minimized().ok()).unwrap_or(false);
-        let in_front = main.as_ref().and_then(raw).is_some_and(|h| zuno_core::dock::winevents::foreground() == h);
-        if visible && !minimized && in_front && !HIDING.load(Ordering::SeqCst) {
+        if visible && !minimized && !HIDING.load(Ordering::SeqCst) {
             hide_now(&app);
         } else {
             show_now(&app);
         }
     });
+}
+
+pub fn minimize_main<R: Runtime>(app: &AppHandle<R>) {
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        if let Some(main) = app.get_webview_window(MAIN) {
+            let _ = main.minimize();
+        }
+    });
+}
+
+pub fn toggle_maximize_main<R: Runtime>(app: &AppHandle<R>) -> bool {
+    let Some(main) = app.get_webview_window(MAIN) else { return false };
+    let maximized = main.is_maximized().unwrap_or(false);
+    if maximized {
+        let _ = main.unmaximize();
+    } else {
+        let _ = main.maximize();
+    }
+    !maximized
+}
+
+pub fn is_main_maximized<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.get_webview_window(MAIN).and_then(|m| m.is_maximized().ok()).unwrap_or(false)
 }
 
 pub fn hide_all<R: Runtime>(app: &AppHandle<R>) {
@@ -185,6 +236,7 @@ fn hide_now<R: Runtime>(app: &AppHandle<R>) {
         return;
     }
     let _ = app.emit_to(MAIN, EVENT_MAIN_CLOSING, ());
+    let maximized = main.is_maximized().unwrap_or(false);
     let (Some(at), Ok(scale)) = (platform::window_rect(hwnd), main.scale_factor()) else { return };
     let tuck = phys(CLOSE_TUCK, scale);
     let done_app = app.clone();
@@ -194,8 +246,10 @@ fn hide_now<R: Runtime>(app: &AppHandle<R>) {
         motion::duration(app, "fast"),
         motion::easing(app, "exit"),
         move |p| {
-            let dy = motion::lerp(0, -tuck, p);
-            platform::move_window(hwnd, Rect { top: at.top + dy, bottom: at.bottom + dy, ..at });
+            if !maximized {
+                let dy = motion::lerp(0, -tuck, p);
+                platform::move_window(hwnd, Rect { top: at.top + dy, bottom: at.bottom + dy, ..at });
+            }
             let alpha = ((1.0 - p).clamp(0.0, 1.0) * 255.0).round() as u8;
             platform::set_window_alpha(hwnd, Some(alpha));
         },
@@ -203,7 +257,9 @@ fn hide_now<R: Runtime>(app: &AppHandle<R>) {
             if let Some(main) = done_app.get_webview_window(MAIN) {
                 let _ = main.hide();
             }
-            platform::move_window(hwnd, at);
+            if !maximized {
+                platform::move_window(hwnd, at);
+            }
             platform::set_window_alpha(hwnd, None);
             finish_hide(&done_app);
         },

@@ -171,7 +171,7 @@
     box-shadow:
       inset 0 0 0 1px var(--zuno-color-window-stroke),
       inset 0 1px 0 var(--zuno-color-highlight),
-      0 8px 16px var(--zuno-color-shadow-menu);
+      0 4px 12px var(--zuno-color-shadow-menu);
     transform-origin: center;
   }
   .option {

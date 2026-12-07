@@ -112,7 +112,7 @@
   }
   .tile:hover .icon {
     transform: scale(1.12) translateY(-1px);
-    filter: drop-shadow(0 3px 6px var(--zuno-color-accent-glow));
+    filter: drop-shadow(0 2px 3px var(--zuno-color-shadow-tooltip));
   }
   .tile:active {
     transform: scale(0.94);

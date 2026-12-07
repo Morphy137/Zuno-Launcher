@@ -65,6 +65,8 @@ export interface ItemView {
   /** Icon file stem served by the `zuno-icon` scheme; null for folders, scripts and unknown apps. */
   icon: string | null;
   missing: boolean;
+  launchCount: number;
+  lastUsedAt: number;
 }
 
 /** An item launched at `at` (Unix seconds). */
@@ -107,6 +109,8 @@ export interface AppView {
   name: string;
   icon: string | null;
   pinned: boolean;
+  launchCount: number;
+  lastUsedAt: number;
 }
 
 export interface SectionPrefs {
@@ -219,6 +223,9 @@ export const setSection = (section: SectionId, change: Partial<SectionPrefs>) =>
 export const setHotkey = (accelerator: string) => invoke<void>('set_hotkey', { accelerator });
 export const setDockHotkey = (accelerator: string) => invoke<void>('set_dock_hotkey', { accelerator });
 export const hideMain = () => invoke<void>('hide_main');
+export const minimizeMain = () => invoke<void>('minimize_main');
+export const toggleMaximizeMain = () => invoke<boolean>('toggle_maximize_main');
+export const isMainMaximized = () => invoke<boolean>('is_main_maximized');
 export const EVENT_MAIN_CLOSING = 'zuno://main-closing';
 export const onMainClosing = (handler: () => void): Promise<UnlistenFn> => listen<void>(EVENT_MAIN_CLOSING, () => handler());
 

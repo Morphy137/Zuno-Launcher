@@ -10,6 +10,7 @@ use zuno_core::{
     config::{HubConfig, Item, Pinned, SectionPrefs, Target},
     dialog::{self, PickKind},
     placement::native,
+    recent::RecentList,
 };
 
 use crate::{
@@ -57,6 +58,8 @@ pub struct ItemView {
     icon: Option<String>,
     /// The app is no longer installed, or the folder/script is gone.
     missing: bool,
+    launch_count: u32,
+    last_used_at: u64,
 }
 
 #[derive(Clone, Serialize)]
@@ -99,11 +102,14 @@ pub struct ItemLayoutView {
 }
 
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppView {
     id: String,
     name: String,
     icon: Option<String>,
     pinned: bool,
+    launch_count: u32,
+    last_used_at: u64,
 }
 
 pub fn build(state: &AppState) -> HubState {
@@ -114,7 +120,7 @@ pub fn build(state: &AppState) -> HubState {
     let inner = state.lock();
     let lookup = Lookup::new(&inner.apps);
     let catalog_ready = !inner.apps.is_empty();
-    let view = |item: &Item| item_view(item, &lookup, catalog_ready);
+    let view = |item: &Item| item_view(item, &lookup, &inner.recent, catalog_ready);
 
     let sets: Vec<SetView> = inner
         .config
@@ -161,11 +167,16 @@ pub fn build(state: &AppState) -> HubState {
         apps: inner
             .apps
             .iter()
-            .map(|a| AppView {
-                id: a.id.clone(),
-                name: a.name.clone(),
-                icon: a.icon.clone(),
-                pinned: inner.config.is_pinned(&a.id),
+            .map(|a| {
+                let usage = inner.recent.usage_of(&a.id);
+                AppView {
+                    id: a.id.clone(),
+                    name: a.name.clone(),
+                    icon: a.icon.clone(),
+                    pinned: inner.config.is_pinned(&a.id),
+                    launch_count: usage.count,
+                    last_used_at: usage.last_at,
+                }
             })
             .collect(),
         sets,
@@ -178,7 +189,7 @@ pub fn build(state: &AppState) -> HubState {
     }
 }
 
-fn item_view(item: &Item, lookup: &Lookup<'_>, catalog_ready: bool) -> ItemView {
+fn item_view(item: &Item, lookup: &Lookup<'_>, recent: &RecentList, catalog_ready: bool) -> ItemView {
     let (kind, icon, missing) = match &item.target {
         Target::StoreApp { .. } | Target::Win32App { .. } => {
             let app = lookup.find(item);
@@ -187,7 +198,16 @@ fn item_view(item: &Item, lookup: &Lookup<'_>, catalog_ready: bool) -> ItemView 
         Target::Folder { path } => ("folder", None, !Path::new(path).is_dir()),
         Target::Script { path } => ("script", None, !Path::new(path).is_file()),
     };
-    ItemView { id: item.id.clone(), name: item.name.clone(), kind, icon, missing }
+    let usage = recent.usage_of(&item.id);
+    ItemView {
+        id: item.id.clone(),
+        name: item.name.clone(),
+        kind,
+        icon,
+        missing,
+        launch_count: usage.count,
+        last_used_at: usage.last_at,
+    }
 }
 
 /// Pushes the current state to every window.
@@ -353,6 +373,21 @@ pub fn set_hotkey(app: AppHandle, state: State<'_, AppState>, accelerator: Strin
 #[tauri::command]
 pub fn hide_main(app: AppHandle) {
     surfaces::hide_all(&app);
+}
+
+#[tauri::command]
+pub fn minimize_main(app: AppHandle) {
+    surfaces::minimize_main(&app);
+}
+
+#[tauri::command]
+pub fn toggle_maximize_main(app: AppHandle) -> bool {
+    surfaces::toggle_maximize_main(&app)
+}
+
+#[tauri::command]
+pub fn is_main_maximized(app: AppHandle) -> bool {
+    surfaces::is_main_maximized(&app)
 }
 
 #[tauri::command]

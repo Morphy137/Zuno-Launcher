@@ -701,10 +701,8 @@
   }
   .mark:hover {
     transform: scale(1.14);
-    box-shadow:
-      0 0 12px var(--zuno-color-accent-glow),
-      var(--zuno-shadow-mark);
-    filter: brightness(1.08);
+    box-shadow: var(--zuno-shadow-mark);
+    filter: brightness(1.04);
   }
   .mark:active {
     transform: scale(0.92);
@@ -789,8 +787,8 @@
   }
   .slot:hover::before,
   .slot:focus-visible::before {
-    opacity: 0.85;
-    transform: scale(1.12);
+    opacity: 0.36;
+    transform: scale(1.1);
   }
   .slot.active {
     background: var(--zuno-color-subtle-hover);
@@ -808,7 +806,7 @@
   .slot:focus-visible .slot-icon,
   .slot.hovered .slot-icon {
     transform: scale(1.26) translateY(1px);
-    filter: drop-shadow(0 3px 8px var(--zuno-color-accent-glow)) brightness(1.08) saturate(1.18);
+    filter: drop-shadow(0 2px 4px var(--zuno-color-shadow-tooltip)) brightness(1.04) saturate(1.06);
   }
   .slot:active .slot-icon {
     transform: scale(0.92);
@@ -849,10 +847,10 @@
     box-shadow: var(--zuno-shadow-indicator);
   }
 
-  /* ---- Icon-only borderless Add button ---- */
+  /* ---- Icon-only borderless Add button (matches slot footprint so empty sets never shrink) ---- */
   .add {
-    width: 34px;
-    height: 34px;
+    width: 38px;
+    height: 40px;
     display: grid;
     place-items: center;
     border-radius: var(--zuno-radius-control);
@@ -871,8 +869,8 @@
     transform: scale(1.22);
   }
   .add:hover::before {
-    opacity: 0.75;
-    transform: scale(1.1);
+    opacity: 0.32;
+    transform: scale(1.08);
   }
   .add:active {
     transform: scale(0.9);
@@ -971,8 +969,8 @@
     transform: scale(1.2);
   }
   .action:hover::before {
-    opacity: 0.75;
-    transform: scale(1.1);
+    opacity: 0.32;
+    transform: scale(1.08);
   }
   .action:active {
     transform: scale(0.9);
@@ -1019,7 +1017,7 @@
     box-shadow:
       inset 0 0 0 1px var(--zuno-color-window-stroke),
       inset 0 1px 0 var(--zuno-color-highlight),
-      0 4px 12px var(--zuno-color-shadow-tooltip);
+      0 2px 8px var(--zuno-color-shadow-tooltip);
     transition: left var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
     animation: tooltip-in var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
@@ -1028,7 +1026,7 @@
     height: 6px;
     border-radius: 50%;
     background: var(--zuno-color-accent);
-    box-shadow: 0 0 6px var(--zuno-color-accent-glow);
+    box-shadow: 0 0 3px var(--zuno-color-accent-glow);
   }
   .tooltip .name {
     font-weight: var(--zuno-font-weight-semibold);
