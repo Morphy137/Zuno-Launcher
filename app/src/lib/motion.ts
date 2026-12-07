@@ -2,7 +2,7 @@ import type { TransitionConfig } from 'svelte/transition';
 
 /** Motion tokens as the JS side of Svelte transitions; CSS animations read the same custom properties directly. */
 type DurationToken = 'faster' | 'fast' | 'normal' | 'slow';
-type EasingToken = 'enter' | 'exit' | 'standard';
+type EasingToken = 'enter' | 'exit' | 'standard' | 'spring' | 'bounce';
 
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -28,18 +28,20 @@ export function easing(kind: EasingToken): (t: number) => number {
   };
 }
 
+const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
+
 /** Win11 Start-folder style: fade plus a slight scale from `start`. */
 export function pop(_node: Element, params: { size: DurationToken; ease: EasingToken; start?: number }): TransitionConfig {
   const start = params.start ?? 0.96;
   return {
     duration: duration(params.size),
     easing: easing(params.ease),
-    css: (t) => `opacity: ${t}; transform: scale(${start + (1 - start) * t});`,
+    css: (t) => `opacity: ${clamp01(t)}; transform: scale(${start + (1 - start) * t});`,
   };
 }
 
 export function veil(_node: Element, params: { size: DurationToken; ease: EasingToken }): TransitionConfig {
-  return { duration: duration(params.size), easing: easing(params.ease), css: (t) => `opacity: ${t};` };
+  return { duration: duration(params.size), easing: easing(params.ease), css: (t) => `opacity: ${clamp01(t)};` };
 }
 
 /** Flyout open/close: fade, a slight rise and scale from its anchor corner. */
@@ -47,7 +49,7 @@ export function rise(_node: Element, params: { size: DurationToken; ease: Easing
   return {
     duration: duration(params.size),
     easing: easing(params.ease),
-    css: (t) => `opacity: ${t}; transform: translateY(${(1 - t) * 6}px) scale(${0.98 + 0.02 * t});`,
+    css: (t) => `opacity: ${clamp01(t)}; transform: translateY(${(1 - t) * 6}px) scale(${0.98 + 0.02 * t});`,
   };
 }
 
@@ -60,6 +62,6 @@ export function shift(
   return {
     duration: duration(params.size),
     easing: easing(params.ease),
-    css: (t) => `opacity: ${t}; transform: translate(${(1 - t) * dx}px, ${(1 - t) * dy}px);`,
+    css: (t) => `opacity: ${clamp01(t)}; transform: translate(${(1 - t) * dx}px, ${(1 - t) * dy}px);`,
   };
 }

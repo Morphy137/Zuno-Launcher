@@ -71,7 +71,9 @@ impl ThemeChoice {
     pub fn parse(id: &str) -> Self {
         match id {
             ADAPTIVE_ID => Self::Adaptive,
-            _ => Self::Fixed(CHOICES.iter().copied().find(|c| *c == id && *c != ADAPTIVE_ID).unwrap_or(DEFAULT_THEME_ID)),
+            _ => {
+                Self::Fixed(CHOICES.iter().copied().find(|c| *c == id && *c != ADAPTIVE_ID).unwrap_or(DEFAULT_THEME_ID))
+            }
         }
     }
 
@@ -126,7 +128,9 @@ impl Theme {
             ("motion", &self.motion),
         ]
         .into_iter()
-        .flat_map(|(group, tokens)| tokens.iter().map(move |(k, v)| (format!("--zuno-{group}-{}", kebab(k)), v.clone())))
+        .flat_map(|(group, tokens)| {
+            tokens.iter().map(move |(k, v)| (format!("--zuno-{group}-{}", kebab(k)), v.clone()))
+        })
         .collect()
     }
 }
@@ -176,13 +180,13 @@ mod tests {
             assert!(t.color.values().all(|v| is_hex_color(v)), "{}", t.id);
             assert_eq!(t.color.keys().collect::<Vec<_>>(), all[0].color.keys().collect::<Vec<_>>(), "{}", t.id);
             assert_eq!(t.shadow.keys().collect::<Vec<_>>(), all[0].shadow.keys().collect::<Vec<_>>(), "{}", t.id);
+            assert_eq!(t.motion.keys().collect::<Vec<_>>(), all[0].motion.keys().collect::<Vec<_>>(), "{}", t.id);
             assert_eq!(t.id, Theme::resolve(&t.id).id);
         }
-        assert_eq!(all.iter().map(|t| t.material.window).collect::<Vec<_>>(), [
-            Material::Mica,
-            Material::MicaAlt,
-            Material::Solid
-        ]);
+        assert_eq!(
+            all.iter().map(|t| t.material.window).collect::<Vec<_>>(),
+            [Material::Mica, Material::MicaAlt, Material::Solid]
+        );
     }
 
     #[test]

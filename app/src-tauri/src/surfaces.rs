@@ -17,12 +17,13 @@ use zuno_core::{
 use crate::{appearance, catalog, dock, hub, motion, state::AppState, webview};
 
 pub const MAIN: &str = "main";
+pub const EVENT_MAIN_CLOSING: &str = "zuno://main-closing";
 
 /// v6 "App window" height; the width follows the widgets state (`HubConfig::window_width`).
 const MAIN_HEIGHT: f64 = 440.0;
-/// The window rises this far while it opens and sinks this far while it closes (logical px).
-const OPEN_RISE: f64 = 8.0;
-const CLOSE_SINK: f64 = 4.0;
+/// The window drops smoothly down from the dock while opening and tucks back up while closing.
+const OPEN_DROP: f64 = 12.0;
+const CLOSE_TUCK: f64 = 10.0;
 
 /// Show / hide motion; a new one cancels the running one.
 static VISIBILITY: AtomicU64 = AtomicU64::new(0);
@@ -79,7 +80,7 @@ pub fn fit_main<R: Runtime>(app: &AppHandle<R>) {
         let to = Rect { left, top: from.top, right: left + outer, bottom: from.bottom };
         let visible = main.is_visible().unwrap_or(false) && !HIDING.load(Ordering::SeqCst);
         let duration = if visible { motion::duration(&app, "normal") } else { Default::default() };
-        let ease = motion::easing(&app, "standard");
+        let ease = motion::easing(&app, "bounce");
         motion::run(
             &app,
             &RESIZE,
@@ -118,16 +119,16 @@ fn show_now<R: Runtime>(app: &AppHandle<R>) {
     catalog::reconcile_if_stale(app);
 }
 
-/// Anchors the window under the dock and opens it: whole-window fade plus an 8 px rise.
+/// Anchors the window under the dock and opens it: whole-window fade plus a bounce drop from the dock.
 fn open_motion<R: Runtime>(app: &AppHandle<R>, main: &WebviewWindow<R>, hwnd: isize) {
     let (Some(rect), Ok(scale)) = (platform::window_rect(hwnd), main.scale_factor()) else { return };
     let (left, top) = dock::main_anchor(rect.width()).unwrap_or((rect.left, rect.top));
     let at = Rect { left, top, right: left + rect.width(), bottom: top + rect.height() };
     let duration = motion::duration(app, "normal");
-    let rise = phys(OPEN_RISE, scale);
+    let drop = phys(OPEN_DROP, scale);
     if !duration.is_zero() {
         platform::set_window_alpha(hwnd, Some(0));
-        platform::move_window(hwnd, Rect { top: at.top + rise, bottom: at.bottom + rise, ..at });
+        platform::move_window(hwnd, Rect { top: at.top - drop, bottom: at.bottom - drop, ..at });
     } else {
         platform::move_window(hwnd, at);
     }
@@ -137,11 +138,12 @@ fn open_motion<R: Runtime>(app: &AppHandle<R>, main: &WebviewWindow<R>, hwnd: is
         app,
         &VISIBILITY,
         duration,
-        motion::easing(app, "enter"),
+        motion::easing(app, "bounce"),
         move |p| {
-            let dy = motion::lerp(rise, 0, p);
+            let dy = motion::lerp(-drop, 0, p);
             platform::move_window(hwnd, Rect { top: at.top + dy, bottom: at.bottom + dy, ..at });
-            platform::set_window_alpha(hwnd, Some((p * 255.0).round() as u8));
+            let alpha = (p.clamp(0.0, 1.0) * 255.0).round() as u8;
+            platform::set_window_alpha(hwnd, Some(alpha));
         },
         move || platform::set_window_alpha(hwnd, None),
     );
@@ -165,7 +167,7 @@ pub fn hide_all<R: Runtime>(app: &AppHandle<R>) {
     let _ = app.clone().run_on_main_thread(move || hide_now(&app));
 }
 
-/// Closes with a faster fade and a short sink, then hides and suspends the page.
+/// Closes with a fast fade and an upward tuck back toward the dock, then hides and suspends the page.
 fn hide_now<R: Runtime>(app: &AppHandle<R>) {
     dock::collapse_now();
     let Some(main) = app.get_webview_window(MAIN) else { return };
@@ -176,19 +178,20 @@ fn hide_now<R: Runtime>(app: &AppHandle<R>) {
     if HIDING.swap(true, Ordering::SeqCst) {
         return;
     }
+    let _ = app.emit_to(MAIN, EVENT_MAIN_CLOSING, ());
     let (Some(at), Ok(scale)) = (platform::window_rect(hwnd), main.scale_factor()) else { return };
-    let sink = phys(CLOSE_SINK, scale);
+    let tuck = phys(CLOSE_TUCK, scale);
     let done_app = app.clone();
     motion::run(
         app,
         &VISIBILITY,
         motion::duration(app, "fast"),
-        // Standard, not exit, easing: an accelerating fade reads as a pop on a large window.
-        motion::easing(app, "standard"),
+        motion::easing(app, "exit"),
         move |p| {
-            let dy = motion::lerp(0, sink, p);
+            let dy = motion::lerp(0, -tuck, p);
             platform::move_window(hwnd, Rect { top: at.top + dy, bottom: at.bottom + dy, ..at });
-            platform::set_window_alpha(hwnd, Some(((1.0 - p) * 255.0).round() as u8));
+            let alpha = ((1.0 - p).clamp(0.0, 1.0) * 255.0).round() as u8;
+            platform::set_window_alpha(hwnd, Some(alpha));
         },
         move || {
             if let Some(main) = done_app.get_webview_window(MAIN) {

@@ -219,6 +219,8 @@ export const setSection = (section: SectionId, change: Partial<SectionPrefs>) =>
 export const setHotkey = (accelerator: string) => invoke<void>('set_hotkey', { accelerator });
 export const setDockHotkey = (accelerator: string) => invoke<void>('set_dock_hotkey', { accelerator });
 export const hideMain = () => invoke<void>('hide_main');
+export const EVENT_MAIN_CLOSING = 'zuno://main-closing';
+export const onMainClosing = (handler: () => void): Promise<UnlistenFn> => listen<void>(EVENT_MAIN_CLOSING, () => handler());
 
 /** Performance instrumentation: first paint after load (`cold`) and after each show (`warm`). */
 export const reportPaint = (kind: 'cold' | 'warm') => invoke<void>('report_paint', { kind });
