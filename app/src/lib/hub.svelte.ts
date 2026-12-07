@@ -18,7 +18,8 @@ const empty: HubState = {
   catalogReady: false,
   settings: {
     startWithWindows: false,
-    theme: 'fluent-light',
+    theme: 'frost',
+    themes: [],
     dock: { autoHide: true, hiddenStyle: 'microNotch', edgeReveal: true, hideOnFullscreen: true, sections: [] },
     catalogBusy: false,
     catalogScannedAt: 0,

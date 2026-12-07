@@ -224,3 +224,64 @@ pub fn animations_enabled() -> bool {
     }
     enabled.as_bool()
 }
+
+/// Windows light/dark mode: `apps` is the app mode (windows), otherwise the system mode (taskbar,
+/// Start). True when dark. Missing values mean light, as on a fresh Windows install.
+pub fn uses_dark_mode(apps: bool) -> bool {
+    use windows::{
+        Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
+        core::w,
+    };
+    let value = if apps { w!("AppsUseLightTheme") } else { w!("SystemUsesLightTheme") };
+    let mut light = 1u32;
+    let mut size = size_of::<u32>() as u32;
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+            value,
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut light).cast()),
+            Some(&mut size),
+        )
+    };
+    read.is_ok() && light == 0
+}
+
+/// DWM dark mode for a window's frame and backdrop (Mica tints dark with it).
+pub fn set_dark_frame(raw: isize, dark: bool) {
+    use windows::Win32::Graphics::Dwm::DWMWA_USE_IMMERSIVE_DARK_MODE;
+    let value = BOOL::from(dark);
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd(raw),
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            (&raw const value).cast(),
+            size_of::<BOOL>() as u32,
+        );
+    }
+}
+
+/// Thickness of the Windows taskbar in physical px (its height when it sits at the bottom), or
+/// `None` when it cannot be read.
+pub fn taskbar_thickness() -> Option<i32> {
+    use windows::Win32::UI::Shell::{ABM_GETTASKBARPOS, APPBARDATA, SHAppBarMessage};
+    let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, ..Default::default() };
+    if unsafe { SHAppBarMessage(ABM_GETTASKBARPOS, &mut data) } == 0 {
+        return None;
+    }
+    let r = data.rc;
+    let thickness = (r.right - r.left).min(r.bottom - r.top);
+    (thickness > 0).then_some(thickness)
+}
+
+/// Paints the 1 px DWM caption row of an undecorated window in `rgb`, so the top edge continues
+/// the page's own surface instead of showing the accent or a backdrop-tinted line.
+pub fn set_caption_color(raw: isize, [r, g, b]: [u8; 3]) {
+    use windows::Win32::Graphics::Dwm::DWMWA_CAPTION_COLOR;
+    let color = u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16);
+    unsafe {
+        let _ = DwmSetWindowAttribute(hwnd(raw), DWMWA_CAPTION_COLOR, (&raw const color).cast(), size_of::<u32>() as u32);
+    }
+}

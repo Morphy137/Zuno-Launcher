@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type SettingsPage = 'general' | 'dock' | 'apps' | 'backup' | 'about';
+  export type SettingsPage = 'general' | 'personalization' | 'dock' | 'apps' | 'backup' | 'about';
 </script>
 
 <script lang="ts">
@@ -17,10 +17,11 @@
     setLanguage,
     setSection,
     setStartWithWindows,
+    setTheme,
     type HiddenStyle,
     type LanguagePref,
   } from '../lib/bridge';
-  import type { GlyphName } from '../lib/glyphs';
+  import type { GlyphName } from '../lib/icons';
   import { hub } from '../lib/hub.svelte';
   import { languagePref, languageTag, t } from '../lib/i18n.svelte';
   import { pop, shift, veil } from '../lib/motion';
@@ -29,15 +30,17 @@
   import Glyph from './Glyph.svelte';
   import HotkeyCard from './HotkeyCard.svelte';
   import SettingCard from './SettingCard.svelte';
+  import ThemeCard from './ThemeCard.svelte';
   import Toggle from './Toggle.svelte';
 
   let { page = $bindable('general'), onclose }: { page?: SettingsPage; onclose: () => void } = $props();
 
   const pages: { id: SettingsPage; icon: GlyphName }[] = [
     { id: 'general', icon: 'settings' },
-    { id: 'dock', icon: 'dockPanel' },
+    { id: 'personalization', icon: 'palette' },
+    { id: 'dock', icon: 'dock' },
     { id: 'apps', icon: 'apps' },
-    { id: 'backup', icon: 'archive' },
+    { id: 'backup', icon: 'backup' },
     { id: 'about', icon: 'info' },
   ];
   const languages: LanguagePref[] = ['system', 'en', 'es'];
@@ -151,7 +154,7 @@
         onclick={() => go(item.id)}
       >
         <span class="pill"></span>
-        <Glyph name={item.icon} size={16} />
+        <Glyph name={item.icon} size={16} on={page === item.id} />
         <span>{t(`settings.nav.${item.id}`)}</span>
       </button>
     {/each}
@@ -191,15 +194,6 @@
           >
             <Toggle label name={t('settings.startup')} checked={settings.startWithWindows} onchange={toggleStartup} />
           </SettingCard>
-          <SettingCard icon="color" title={t('settings.theme')} description={t('settings.theme.desc')}>
-            <Dropdown
-              name={t('settings.theme')}
-              value={settings.theme}
-              options={[{ value: settings.theme, label: t(`theme.${settings.theme}`) }]}
-              disabled
-              onchange={() => {}}
-            />
-          </SettingCard>
           <HotkeyCard
             title={t('settings.hotkey.main')}
             description={t('settings.hotkey.main.desc')}
@@ -212,6 +206,15 @@
             hotkey={data.dockHotkey}
             save={setDockHotkey}
           />
+        {:else if page === 'personalization'}
+          <SettingCard icon="palette" title={t('settings.theme')} description={t('settings.theme.desc')}>
+            <span class="summary">{t(`theme.${settings.theme}`)}</span>
+          </SettingCard>
+          <div class="themes" role="radiogroup" aria-label={t('settings.theme')}>
+            {#each settings.themes as option (option.id)}
+              <ThemeCard {option} selected={settings.theme === option.id} onselect={() => setTheme(option.id)} />
+            {/each}
+          </div>
         {:else if page === 'dock' && sectionsOpen}
           {#each dock.sections as section (section.id)}
             <SettingCard icon="apps" title={section.name}>
@@ -239,7 +242,7 @@
             />
           </SettingCard>
           <SettingCard
-            icon="dockPanel"
+            icon="dock"
             title={t('settings.dock.hiddenStyle')}
             description={t('settings.dock.hiddenStyle.desc')}
           >
@@ -298,7 +301,7 @@
           <SettingCard icon="app" title={t('settings.apps.count')} description={t('settings.apps.count.desc')}>
             <span class="summary">{data.catalogReady ? data.apps.length : '…'}</span>
           </SettingCard>
-          <SettingCard icon="dockPanel" title={t('settings.apps.allApps')} description={t('settings.apps.allApps.desc')}>
+          <SettingCard icon="dock" title={t('settings.apps.allApps')} description={t('settings.apps.allApps.desc')}>
             <Toggle
               label
               name={t('settings.apps.allApps')}
@@ -332,7 +335,7 @@
           <SettingCard icon="folder" title={t('settings.about.folder')} description={t('settings.about.folder.desc')}>
             <button class="action" data-nav onclick={() => openConfigFolder()}>{t('settings.about.folder.button')}</button>
           </SettingCard>
-          <SettingCard icon="color" title={t('settings.about.credits')} description={t('settings.about.credits.desc')} />
+          <SettingCard icon="palette" title={t('settings.about.credits')} description={t('settings.about.credits.desc')} />
         {/if}
       </section>
     {/key}
@@ -378,6 +381,9 @@
     gap: 2px;
     padding: 18px 10px 14px;
   }
+  .head :global(.glyph) {
+    color: var(--zuno-color-glyph);
+  }
   .head {
     align-self: flex-start;
     height: 32px;
@@ -419,9 +425,15 @@
   .item:hover {
     background: var(--zuno-color-subtle-hover);
   }
+  .item :global(.glyph) {
+    color: var(--zuno-color-glyph-muted);
+  }
   .item.selected {
     font-weight: var(--zuno-font-weight-semibold);
-    background: var(--zuno-color-card);
+    background: linear-gradient(var(--zuno-color-card-top), var(--zuno-color-card-bottom));
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-card-stroke),
+      var(--zuno-shadow-card);
   }
   .pill {
     flex: none;
@@ -436,6 +448,7 @@
   }
   .selected .pill {
     background: var(--zuno-color-accent);
+    box-shadow: var(--zuno-shadow-indicator);
     transform: none;
   }
   .version {
@@ -515,8 +528,21 @@
     background: var(--zuno-color-card-solid);
     border: 0;
     border-radius: var(--zuno-radius-control);
-    box-shadow: inset 0 0 0 1px var(--zuno-color-stroke-strong);
-    transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-stroke-strong),
+      var(--zuno-shadow-control);
+    transition:
+      background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
+      transform var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+  }
+  .action:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  .themes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 4px;
   }
   .action:hover:not(:disabled) {
     background: var(--zuno-color-popup);
@@ -540,10 +566,12 @@
     color: var(--zuno-color-text-secondary);
     background: var(--zuno-color-card-subtle);
     border-radius: var(--zuno-radius-control);
-    box-shadow: inset 0 0 0 1px var(--zuno-color-stroke);
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-card-stroke),
+      var(--zuno-shadow-card);
   }
   .info :global(svg) {
-    color: var(--zuno-color-accent);
+    color: var(--zuno-color-accent-glyph);
   }
   .info span {
     flex: 1;
@@ -571,10 +599,11 @@
   .dialog {
     width: 340px;
     overflow: hidden;
-    background: var(--zuno-color-popup);
+    background: linear-gradient(var(--zuno-color-surface-top), var(--zuno-color-popup));
     border-radius: var(--zuno-radius-window);
     box-shadow:
-      inset 0 0 0 1px var(--zuno-color-stroke),
+      inset 0 0 0 1px var(--zuno-color-window-stroke),
+      inset 0 1px 0 var(--zuno-color-highlight),
       0 8px 24px var(--zuno-color-shadow-popup);
   }
   .dialog-body {

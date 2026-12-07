@@ -71,6 +71,7 @@
   }
   .chevron {
     display: grid;
+    color: var(--zuno-color-text-secondary);
     transition: transform var(--zuno-motion-duration-normal) var(--zuno-motion-easing-standard);
   }
   .chevron.collapsed {

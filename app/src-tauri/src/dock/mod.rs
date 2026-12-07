@@ -1,6 +1,7 @@
 //! The dock (M3, S2 approach): a full-width, region-clipped WebView window on the top edge of the
 //! primary monitor, a native micro notch as the collapsed state and hover hot zone, and a native
-//! click-through shadow window. States: hidden (notch) → peek → expanded.
+//! click-through shadow window. States: hidden (notch) → expanded; a hover on the notch reveals
+//! the dock after a short dwell, a click or the hotkey at once. There is no intermediate stage.
 //!
 //! The dock window stays shown and its page stays live: collapsing clips it to an empty region.
 //! Hiding and suspending it on every collapse made each reveal wait for WebView2 to present fresh
@@ -31,29 +32,28 @@ use zuno_core::{
         winevents::{self, Watcher, WinEvent},
     },
     geometry::{
-        self, Bitmap, CORNER, DEFAULT_DOCK_WIDTH, DOCK_HEIGHT, DOCK_WINDOW_HEIGHT, NotchSpec, PEEK_HEIGHT, Rect,
-        SHOULDER, Shadow, phys,
+        self, Bitmap, CORNER, DEFAULT_DOCK_WIDTH, DOCK_HEIGHT, DOCK_WINDOW_HEIGHT, NotchSpec, Rect, SHOULDER, Shadow,
+        phys,
     },
     platform::{self, Monitor},
     window::{desktop, identity::AppIdentity},
 };
 
 use crate::running::Tracker;
-use crate::{state::AppState, surfaces, webview};
+use crate::{appearance, state::AppState, surfaces, webview};
 pub use view::DockView;
 
 pub const LABEL: &str = "dock";
 pub const EVENT_STATE: &str = "zuno://dock";
 pub const EVENT_MODE: &str = "zuno://dock-mode";
-
-/// Peek width before the page has measured itself (v6 R2 frame).
-const DEFAULT_PEEK_WIDTH: f64 = 228.0;
+pub const EVENT_GEOMETRY: &str = "zuno://dock-geometry";
 
 /// Gap between the dock body and the main window opened from it.
 const MAIN_GAP: f64 = 8.0;
 
-/// Hovering the peek this long expands it (R2 dwell).
-const DWELL_MS: u32 = 300;
+/// Resting on the notch this long reveals the dock: a pointer that only crosses the top edge
+/// does not open it.
+const DWELL_MS: u32 = 60;
 /// Pointer left the dock: collapse after this delay unless it came back.
 const LEAVE_DELAY_MS: u32 = 400;
 /// Micro notch fades to 40 % after this long collapsed (R1).
@@ -86,7 +86,6 @@ const POINTER_SLACK: f64 = 4.0;
 #[serde(rename_all = "camelCase")]
 pub enum Mode {
     Hidden,
-    Peek,
     Expanded,
 }
 
@@ -94,7 +93,6 @@ pub enum Mode {
 #[serde(rename_all = "camelCase")]
 pub enum ShadowKind {
     Dock,
-    Peek,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
@@ -136,6 +134,8 @@ struct Dock {
     shadow: LayeredWindow,
     controller: RefCell<Option<ICoreWebView2Controller>>,
     monitor: Cell<Monitor>,
+    /// Body height in logical px: the real taskbar height (v9).
+    height: Cell<f64>,
     mode: Cell<Mode>,
     /// Exit animation running; the window is still shown.
     leaving: Cell<bool>,
@@ -155,6 +155,8 @@ struct Dock {
     /// Cursor position when the notch reappeared: Windows sends a synthetic mouse move to a
     /// window that appears under a still cursor, which must not reveal the dock again.
     parked_cursor: Cell<Option<(i32, i32)>>,
+    /// The dwell timer runs for a pointer resting on the notch.
+    dwelling: Cell<bool>,
     /// The hub is visible: window events refresh its Running sets.
     hub_watch: Cell<bool>,
 }
@@ -178,15 +180,14 @@ fn on_main(f: impl FnOnce() + Send + 'static) {
 
 fn theme_color(app: &AppHandle, key: &str, fallback: [u8; 4]) -> [u8; 4] {
     let state = app.state::<AppState>();
-    state.theme.color.get(key).and_then(|v| geometry::parse_hex_color(v)).unwrap_or(fallback)
+    state.dock_theme().color.get(key).and_then(|v| geometry::parse_hex_color(v)).unwrap_or(fallback)
 }
 
 fn shadow_of(app: &AppHandle, kind: ShadowKind) -> Shadow {
-    // Offsets and blur come from the v6 frames; colors from the theme.
+    // Offsets and blur come from the v9 top-dock frames; colors from the theme.
     match kind {
-        ShadowKind::Dock => Shadow { offset_y: 8.0, blur: 24.0, color: theme_color(app, "shadow", [0, 0, 0, 0x29]) },
-        ShadowKind::Peek => {
-            Shadow { offset_y: 4.0, blur: 12.0, color: theme_color(app, "shadowPeek", [0, 0, 0, 0x24]) }
+        ShadowKind::Dock => {
+            Shadow { offset_y: 8.0, blur: 24.0, color: theme_color(app, "shadowDock", [0, 0, 0, 0x33]) }
         }
     }
 }
@@ -222,6 +223,7 @@ pub fn create(app: &AppHandle, title: &str) -> tauri::Result<()> {
         shadow,
         controller: RefCell::new(None),
         monitor: Cell::new(monitor),
+        height: Cell::new(DOCK_HEIGHT),
         mode: Cell::new(Mode::Hidden),
         leaving: Cell::new(false),
         sticky: Cell::new(false),
@@ -237,6 +239,7 @@ pub fn create(app: &AppHandle, title: &str) -> tauri::Result<()> {
         media: RefCell::new(None),
         last_view: RefCell::new(None),
         parked_cursor: Cell::new(None),
+        dwelling: Cell::new(false),
         hub_watch: Cell::new(false),
     };
     DOCK.with(|d| d.set(dock).ok());
@@ -270,11 +273,16 @@ fn edge_reveal() -> bool {
     with(|d| d.app.state::<AppState>().lock().config.dock.edge_reveal).unwrap_or(true)
 }
 
-/// Places the dock window on the primary monitor and repaints the notch for its DPI.
+/// Places the dock window on the primary monitor, matches the taskbar height and repaints the
+/// notch for its DPI.
 fn layout() {
     with(|d| {
         let monitor = platform::primary_monitor();
         d.monitor.set(monitor);
+        let height = geometry::dock_height(platform::taskbar_thickness(), monitor.scale);
+        if d.height.replace(height) != height {
+            let _ = d.app.emit_to(LABEL, EVENT_GEOMETRY, geometry_payload());
+        }
         let m = monitor.rect;
         let height = phys(DOCK_WINDOW_HEIGHT, monitor.scale);
         platform::set_topmost_bounds(d.hwnd, Rect { left: m.left, top: m.top, right: m.right, bottom: m.top + height });
@@ -470,13 +478,10 @@ fn reveal(mode: Mode, sticky: bool) {
             d.tracker.borrow_mut().rescan();
             d.last_view.borrow_mut().take();
         });
-        // Before the page has measured itself: the v6 default body, centred like the page does.
+        // Before the page has measured itself: the default body, centred like the page does.
         let default = with(|d| {
             let monitor = d.monitor.get();
-            let spec = match mode {
-                Mode::Peek => NotchSpec::peek(DEFAULT_PEEK_WIDTH),
-                _ => NotchSpec::dock(DEFAULT_DOCK_WIDTH),
-            };
+            let spec = NotchSpec::dock_with(DEFAULT_DOCK_WIDTH, d.height.get());
             let left = geometry::centred_left(monitor.rect.width(), spec.width, monitor.scale);
             ShapeReport { mode, left, spec, shadow: None, extra: None }
         })
@@ -484,7 +489,6 @@ fn reveal(mode: Mode, sticky: bool) {
         let report = with(|d| d.shapes.borrow().get(&mode).copied()).flatten().unwrap_or(default);
         apply_shape(ShapeReport { shadow: None, ..report });
     } else if let Some(report) = with(|d| d.shapes.borrow().get(&mode).copied()).flatten() {
-        // Peek → expanded: the clickable area grows before the page morphs into it.
         apply_shape(ShapeReport { shadow: None, ..report });
     }
     // Also re-asserts the z-order over other topmost windows.
@@ -493,9 +497,6 @@ fn reveal(mode: Mode, sticky: bool) {
     emit_mode(sticky);
     with(|d| {
         d.notch.kill_timer(TIMER_DWELL);
-        if mode == Mode::Peek && !sticky {
-            d.notch.set_timer(TIMER_DWELL, DWELL_MS);
-        }
         if !sticky {
             // Collapse again if the pointer never enters the dock.
             d.notch.set_timer(TIMER_LEAVE, LEAVE_DELAY_MS);
@@ -579,6 +580,17 @@ fn pointer_over_dock() -> bool {
     .unwrap_or(false)
 }
 
+/// The pointer still rests on the notch window (the band along the edge plus the notch).
+fn pointer_over_notch() -> bool {
+    with(|d| {
+        let (Some((x, y)), Some(r)) = (platform::cursor_pos(), platform::window_rect(d.notch.window().raw())) else {
+            return false;
+        };
+        x >= r.left && x < r.right && y >= r.top && y < r.bottom
+    })
+    .unwrap_or(false)
+}
+
 fn on_notch_event(event: NotchEvent) {
     match event {
         NotchEvent::Hover => {
@@ -589,10 +601,13 @@ fn on_notch_event(event: NotchEvent) {
             if parked == Some(true) {
                 return;
             }
-            with(|d| d.parked_cursor.set(None));
-            if with(|d| d.mode.get() == Mode::Hidden).unwrap_or(false) {
-                reveal(Mode::Peek, false);
-            }
+            with(|d| {
+                d.parked_cursor.set(None);
+                // Armed once per visit: further moves on the notch do not restart the dwell.
+                if d.mode.get() == Mode::Hidden && !d.dwelling.replace(true) {
+                    d.notch.set_timer(TIMER_DWELL, DWELL_MS);
+                }
+            });
         }
         NotchEvent::Click => {
             if with(|d| d.mode.get() != Mode::Expanded).unwrap_or(false) {
@@ -600,10 +615,13 @@ fn on_notch_event(event: NotchEvent) {
             }
         }
         NotchEvent::Timer(TIMER_DWELL) => {
-            let peeking = with(|d| d.mode.get() == Mode::Peek && !d.leaving.get()).unwrap_or(false);
-            if peeking && pointer_over_dock() {
-                let sticky = with(|d| d.sticky.get()).unwrap_or(false);
-                reveal(Mode::Expanded, sticky);
+            let hidden = with(|d| {
+                d.dwelling.set(false);
+                d.mode.get() == Mode::Hidden
+            })
+            .unwrap_or(false);
+            if hidden && pointer_over_notch() {
+                reveal(Mode::Expanded, false);
             }
         }
         NotchEvent::Timer(TIMER_LEAVE) => {
@@ -629,6 +647,11 @@ fn on_notch_event(event: NotchEvent) {
         NotchEvent::AnimationSettingChanged => {
             with(|d| d.animations.set(platform::animations_enabled()));
             push_state(false);
+        }
+        NotchEvent::ColorModeChanged => {
+            if let Some(app) = with(|d| d.app.clone()) {
+                appearance::system_mode_changed(&app);
+            }
         }
     }
 }
@@ -741,7 +764,8 @@ pub fn collapse_now() {
 pub fn main_anchor(outer_width: i32) -> Option<(i32, i32)> {
     let monitor = with(|d| d.monitor.get())?;
     let m = monitor.rect;
-    Some((m.left + (m.width() - outer_width) / 2, m.top + phys(DOCK_HEIGHT + MAIN_GAP, monitor.scale)))
+    let height = with(|d| d.height.get())?;
+    Some((m.left + (m.width() - outer_width) / 2, m.top + phys(height + MAIN_GAP, monitor.scale)))
 }
 
 /// The page loaded: a dock that is still collapsed can be suspended now.
@@ -749,13 +773,12 @@ pub fn on_page_ready() {
     with(|d| d.page_ready.set(true));
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockGeometry {
     shoulder: f64,
     corner: f64,
     height: f64,
-    peek_height: f64,
     window_height: f64,
     notch: NotchSpec,
 }
@@ -764,8 +787,7 @@ pub fn geometry_payload() -> DockGeometry {
     DockGeometry {
         shoulder: SHOULDER,
         corner: CORNER,
-        height: DOCK_HEIGHT,
-        peek_height: PEEK_HEIGHT,
+        height: with(|d| d.height.get()).unwrap_or(DOCK_HEIGHT),
         window_height: DOCK_WINDOW_HEIGHT,
         notch: geometry::MICRO,
     }
@@ -810,15 +832,6 @@ pub fn dock_shape(report: ShapeReport) -> Result<(), String> {
     Ok(())
 }
 
-/// Peek → expanded (dwell or click).
-#[tauri::command]
-pub fn dock_expand() {
-    if with(|d| d.mode.get() == Mode::Peek).unwrap_or(false) {
-        let sticky = with(|d| d.sticky.get()).unwrap_or(false);
-        reveal(Mode::Expanded, sticky);
-    }
-}
-
 #[tauri::command]
 pub fn dock_pointer(inside: bool) {
     with(|d| {
@@ -832,8 +845,7 @@ pub fn dock_pointer(inside: bool) {
     });
     if inside && with(|d| d.leaving.get()).unwrap_or(false) {
         // Came back during the exit animation.
-        let mode = with(|d| d.shapes.borrow().contains_key(&Mode::Expanded)).unwrap_or(false);
-        reveal(if mode { Mode::Expanded } else { Mode::Peek }, false);
+        reveal(Mode::Expanded, false);
     }
 }
 
@@ -934,6 +946,24 @@ pub fn apply_settings() {
             collapse(true);
         }
         push_state(false);
+    });
+}
+
+/// The dock theme changed: repaint the notch and the shadow in its colors. Callable from any
+/// thread.
+pub fn apply_theme() {
+    on_main(|| {
+        with(|d| {
+            d.notch_key.set((0, 0, HiddenStyle::MicroNotch));
+            d.shadow_cache.borrow_mut().clear();
+        });
+        paint_notch();
+        let current = with(|d| d.applied.take().map(|(report, _)| report)).flatten();
+        if let Some(report) = current {
+            // Forget the shown shadow so the same shape repaints it in the new color.
+            with(hide_shadow);
+            apply_shape(report);
+        }
     });
 }
 

@@ -62,10 +62,12 @@
     display: flex;
     flex-direction: column;
     padding: 4px;
-    background: var(--zuno-color-popup);
-    border: 1px solid var(--zuno-color-stroke-strong);
+    background: linear-gradient(var(--zuno-color-surface-top), var(--zuno-color-popup));
     border-radius: var(--zuno-radius-window);
-    box-shadow: 0 8px 24px var(--zuno-color-shadow-popup);
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-window-stroke),
+      inset 0 1px 0 var(--zuno-color-highlight),
+      0 8px 24px var(--zuno-color-shadow-popup);
   }
   button {
     padding: 6px 10px;

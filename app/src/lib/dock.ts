@@ -2,9 +2,9 @@
 // the page reports the shape it draws so Rust can clip the window and paint the shadow.
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { ItemKind } from './bridge';
+import type { DockGeometry, ItemKind } from './bridge';
 
-export type DockMode = 'hidden' | 'peek' | 'expanded';
+export type DockMode = 'hidden' | 'expanded';
 
 export interface DockItem {
   id: string;
@@ -51,7 +51,7 @@ export interface ShapeReport {
   mode: Exclude<DockMode, 'hidden'>;
   left: number;
   spec: NotchSpec;
-  shadow: 'dock' | 'peek' | null;
+  shadow: 'dock' | null;
   extra: { x: number; y: number; width: number; height: number } | null;
 }
 
@@ -66,6 +66,7 @@ export type MediaCommand = 'previous' | 'togglePlayPause' | 'next';
 
 export const EVENT_DOCK = 'zuno://dock';
 export const EVENT_DOCK_MODE = 'zuno://dock-mode';
+export const EVENT_DOCK_GEOMETRY = 'zuno://dock-geometry';
 
 export const dockState = () => invoke<DockView | null>('dock_state');
 export const dockMode = () => invoke<DockMode | null>('dock_mode');
@@ -74,8 +75,11 @@ export const onDockState = (handler: (view: DockView) => void): Promise<Unlisten
 export const onDockMode = (handler: (change: ModeChange) => void): Promise<UnlistenFn> =>
   listen<ModeChange>(EVENT_DOCK_MODE, (e) => handler(e.payload));
 
+/** The taskbar height (and so the dock body) changed. */
+export const onDockGeometry = (handler: (geometry: DockGeometry) => void): Promise<UnlistenFn> =>
+  listen<DockGeometry>(EVENT_DOCK_GEOMETRY, (e) => handler(e.payload));
+
 export const reportShape = (report: ShapeReport) => invoke<void>('dock_shape', { report });
-export const expand = () => invoke<void>('dock_expand');
 export const reportPointer = (inside: boolean) => invoke<void>('dock_pointer', { inside });
 export const collapsed = () => invoke<void>('dock_collapsed');
 export const switchSection = (section: string) => invoke<void>('dock_switch', { section });

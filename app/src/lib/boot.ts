@@ -1,8 +1,8 @@
 import { mount, type Component } from 'svelte';
-import { bootstrap, onLocale, ready, type Bootstrap } from './bridge';
+import { bootstrap, onLocale, onTheme, ready, type Bootstrap } from './bridge';
 import { setLocale } from './i18n.svelte';
 import { disableBrowserBehavior } from './nobrowser';
-import { applyTheme } from './theme';
+import { applyTheme, switchTheme } from './theme';
 import './base.css';
 
 let session: Bootstrap | undefined;
@@ -23,6 +23,7 @@ export async function boot(App: Component, prepare?: () => Promise<void>): Promi
   applyTheme(session.theme);
   setLocale(session.locale);
   await onLocale(setLocale);
+  await onTheme(switchTheme);
   await prepare?.();
   mount(App, { target: document.getElementById('app')! });
   await ready();

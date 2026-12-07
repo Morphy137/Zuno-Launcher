@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import type { GlyphName } from '../lib/glyphs';
+  import type { GlyphName } from '../lib/icons';
   import Glyph from './Glyph.svelte';
 
   // Windows 11 settings card (v8 SA): 60 px, icon, title + description, trailing control. With
@@ -51,19 +51,24 @@
     font: inherit;
     color: var(--zuno-color-text-primary);
     text-align: left;
-    background: var(--zuno-color-card);
+    background: linear-gradient(var(--zuno-color-card-top), var(--zuno-color-card-bottom));
     border: 0;
     border-radius: var(--zuno-radius-control);
-    box-shadow: inset 0 0 0 1px var(--zuno-color-stroke);
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-card-stroke),
+      var(--zuno-shadow-setting-card);
+  }
+  .card > :global(.glyph) {
+    color: var(--zuno-color-glyph);
   }
   .clickable {
-    transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+    transition: transform var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
   }
   .clickable:hover {
-    background: var(--zuno-color-card-solid);
+    background: linear-gradient(var(--zuno-color-card-top), var(--zuno-color-card-top));
   }
   .clickable:active {
-    background: var(--zuno-color-card);
+    transform: scale(0.99);
   }
   .clickable:focus-visible {
     outline: 2px solid var(--zuno-color-accent);

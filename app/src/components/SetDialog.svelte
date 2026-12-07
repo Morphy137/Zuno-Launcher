@@ -304,7 +304,7 @@
         <p class="hint" role="status">{saveNote || t('layout.hint')}</p>
         <div class="picker-actions">
           <button class="btn primary" data-nav disabled={set.items.length === 0} onclick={save}>
-            <Glyph name="window" size={14} />{t('layout.save')}
+            <Glyph name="layout" size={14} />{t('layout.save')}
           </button>
         </div>
       </div>
@@ -332,7 +332,7 @@
           <Glyph name="play" size={14} />{t('set.launch')}
         </button>
         <button class="btn" data-nav disabled={set.items.length === 0} onclick={() => (editing = true)}>
-          <Glyph name="window" size={14} />{t('set.editLayout')}
+          <Glyph name="layout" size={14} />{t('set.editLayout')}
         </button>
         <button
           class="btn square"
@@ -374,10 +374,11 @@
     align-items: center;
     gap: 14px;
     padding: 24px;
-    background: var(--zuno-color-popup);
+    background: linear-gradient(var(--zuno-color-surface-top), var(--zuno-color-popup));
     border-radius: var(--zuno-radius-window);
     box-shadow:
-      inset 0 0 0 1px var(--zuno-color-stroke-strong),
+      inset 0 0 0 1px var(--zuno-color-window-stroke),
+      inset 0 1px 0 var(--zuno-color-highlight),
       0 16px 48px var(--zuno-color-shadow-popup);
   }
   .title {
@@ -496,13 +497,15 @@
     background: var(--zuno-color-card-solid);
     border: 0;
     border-radius: var(--zuno-radius-control);
-    box-shadow: inset 0 0 0 1px var(--zuno-color-stroke-strong);
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-stroke-strong),
+      var(--zuno-shadow-control);
     transition:
       background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
       transform var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
   }
   .btn:hover:not(:disabled) {
-    background: var(--zuno-color-popup);
+    background: var(--zuno-color-card-top);
   }
   .btn:active:not(:disabled) {
     transform: scale(0.97);
@@ -514,12 +517,12 @@
   .btn.primary {
     font-weight: var(--zuno-font-weight-semibold);
     color: var(--zuno-color-text-on-accent);
-    background: var(--zuno-color-accent);
-    box-shadow: none;
+    background: linear-gradient(var(--zuno-color-accent-top), var(--zuno-color-accent-bottom));
+    box-shadow: var(--zuno-shadow-toggle);
   }
   .btn.primary:hover:not(:disabled) {
-    background: var(--zuno-color-accent);
-    filter: brightness(1.1);
+    background: linear-gradient(var(--zuno-color-accent-top), var(--zuno-color-accent-bottom));
+    filter: brightness(1.08);
   }
   .btn:disabled {
     opacity: 0.45;

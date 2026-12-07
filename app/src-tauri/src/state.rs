@@ -4,7 +4,7 @@
 use std::{
     path::PathBuf,
     sync::{
-        Mutex, MutexGuard,
+        Mutex, MutexGuard, RwLock,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -17,7 +17,7 @@ use zuno_core::{
     i18n::{self, LanguagePref, Messages},
     platform,
     recent::RecentList,
-    theme::Theme,
+    theme::{Theme, ThemeChoice},
 };
 
 pub struct AppState {
@@ -25,7 +25,7 @@ pub struct AppState {
     can_save: bool,
     first_run: bool,
     system_languages: Vec<String>,
-    pub theme: Theme,
+    themes: RwLock<Themes>,
     pub cache: CatalogCache,
     recent_path: PathBuf,
     inner: Mutex<Inner>,
@@ -41,6 +41,23 @@ pub struct Inner {
     pub apps: Vec<CatalogApp>,
     pub recent: RecentList,
     last_reconcile: Instant,
+}
+
+/// The resolved theme of each surface. Adaptive resolves windows from the Windows app mode and
+/// the dock from the system (taskbar) mode, so the dock always grows out of the taskbar.
+#[derive(Clone)]
+pub struct Themes {
+    pub window: Theme,
+    pub dock: Theme,
+}
+
+impl Themes {
+    fn resolve(choice: ThemeChoice) -> Self {
+        Self {
+            window: choice.resolve(platform::uses_dark_mode(true)),
+            dock: choice.resolve(platform::uses_dark_mode(false)),
+        }
+    }
 }
 
 /// Locale as sent to the UI: resolved language, the user's preference and all messages.
@@ -76,7 +93,7 @@ impl AppState {
         // The cached catalog is read synchronously (a few ms) so the first paint already has apps.
         let apps = cache.load().apps;
         Self {
-            theme: Theme::resolve(&config.appearance.theme),
+            themes: RwLock::new(Themes::resolve(ThemeChoice::parse(&config.appearance.theme))),
             can_save: loaded.status.allows_save(),
             first_run: loaded.status == LoadStatus::Missing,
             store,
@@ -94,6 +111,29 @@ impl AppState {
             runtime: Mutex::new(crate::sets::Runtime::default()),
             settings_open: AtomicBool::new(false),
         }
+    }
+
+    pub fn themes(&self) -> Themes {
+        self.themes.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Theme of the hub window (motion tokens are shared by every theme).
+    pub fn window_theme(&self) -> Theme {
+        self.themes().window
+    }
+
+    pub fn dock_theme(&self) -> Theme {
+        self.themes().dock
+    }
+
+    /// Re-resolves the configured theme (after a change in Settings or of the Windows mode).
+    /// Returns the old and the new themes.
+    pub fn reload_theme(&self) -> (Themes, Themes) {
+        let choice = ThemeChoice::parse(&self.lock().config.appearance.theme);
+        let next = Themes::resolve(choice);
+        let mut themes = self.themes.write().unwrap_or_else(|e| e.into_inner());
+        let previous = std::mem::replace(&mut *themes, next.clone());
+        (previous, next)
     }
 
     pub fn is_first_run(&self) -> bool {

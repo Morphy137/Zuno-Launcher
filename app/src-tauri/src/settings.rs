@@ -9,6 +9,7 @@ use zuno_core::{
     autostart,
     config::{Config, ConfigError, ConfigStore, ExportRecord, HiddenStyle, PathEnv},
     dialog::{self, SettingsFilter},
+    theme::{self, ThemeChoice},
 };
 
 use crate::{commands::EVENT_LOCALE, dock, hotkey, hub, state::AppState, surfaces, tray};
@@ -21,7 +22,10 @@ const EXPORT_FILE_NAME: &str = "zuno-settings.json";
 pub struct SettingsView {
     /// Real Run-key state, not the stored preference.
     start_with_windows: bool,
+    /// The configured theme id (a [`theme::CHOICES`] entry).
     theme: String,
+    /// Every selectable theme with the colors its preview card draws.
+    themes: Vec<ThemeOption>,
     dock: DockSettingsView,
     catalog_busy: bool,
     /// Unix seconds of the last app scan.
@@ -41,6 +45,60 @@ pub struct DockSettingsView {
     sections: Vec<SectionChoice>,
 }
 
+/// A theme card in Settings › Personalization: Adaptive previews both of its palettes.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeOption {
+    id: &'static str,
+    light: ThemePreview,
+    dark: Option<ThemePreview>,
+}
+
+/// Colors the preview card needs, as `--preview-<kebab-key>` values.
+type ThemePreview = Vec<(String, String)>;
+
+const PREVIEW_KEYS: [&str; 14] = [
+    "surfaceTop",
+    "surface",
+    "panel",
+    "cardTop",
+    "cardBottom",
+    "cardStroke",
+    "stroke",
+    "highlight",
+    "accent",
+    "textPrimary",
+    "textTertiary",
+    "markStart",
+    "markEnd",
+    "windowStroke",
+];
+
+fn preview(palette: &theme::Theme) -> ThemePreview {
+    palette
+        .css_variables()
+        .into_iter()
+        .filter(|(name, _)| PREVIEW_KEYS.iter().any(|k| name == &format!("--zuno-color-{}", kebab(k))))
+        .map(|(name, value)| (name.replacen("--zuno-color-", "--preview-", 1), value))
+        .collect()
+}
+
+fn kebab(camel: &str) -> String {
+    camel.chars().flat_map(|c| if c.is_ascii_uppercase() { vec!['-', c.to_ascii_lowercase()] } else { vec![c] }).collect()
+}
+
+fn theme_options() -> Vec<ThemeOption> {
+    theme::CHOICES
+        .iter()
+        .map(|&id| {
+            let choice = ThemeChoice::parse(id);
+            let light = preview(&choice.resolve(false));
+            let dark = choice.follows_system().then(|| preview(&choice.resolve(true)));
+            ThemeOption { id, light, dark }
+        })
+        .collect()
+}
+
 #[derive(Clone, Serialize)]
 pub struct SectionChoice {
     id: String,
@@ -53,7 +111,8 @@ pub fn build(config: &Config, catalog_busy: bool, scanned_at: u64) -> SettingsVi
     let dock = &config.dock;
     SettingsView {
         start_with_windows: autostart::is_enabled(),
-        theme: config.appearance.theme.clone(),
+        theme: ThemeChoice::parse(&config.appearance.theme).id().to_string(),
+        themes: theme_options(),
         dock: DockSettingsView {
             auto_hide: dock.auto_hide,
             hidden_style: dock.hidden_style,
@@ -229,6 +288,7 @@ fn apply_config<R: Runtime>(app: &AppHandle<R>, config: Config) {
     }
     let _ = app.emit(EVENT_LOCALE, state.locale());
     surfaces::fit_main(app);
+    crate::appearance::system_mode_changed(app);
     dock::apply_settings();
     hub::emit(app);
 }

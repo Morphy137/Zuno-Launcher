@@ -30,6 +30,8 @@ pub enum NotchEvent {
     DisplayChanged,
     /// The Windows "Animation effects" setting changed.
     AnimationSettingChanged,
+    /// The Windows light/dark mode (or accent) changed.
+    ColorModeChanged,
 }
 
 type Handler = Box<dyn Fn(NotchEvent)>;
@@ -76,6 +78,16 @@ fn dispatch(event: NotchEvent) {
     });
 }
 
+/// `WM_SETTINGCHANGE` names the changed area in `lParam`; `ImmersiveColorSet` is the light/dark
+/// mode and accent.
+unsafe fn is_color_set(lparam: LPARAM) -> bool {
+    if lparam.0 == 0 {
+        return false;
+    }
+    let area = windows::core::PCWSTR(lparam.0 as *const u16);
+    unsafe { area.to_string() }.is_ok_and(|a| a == "ImmersiveColorSet")
+}
+
 unsafe extern "system" fn wnd_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_MOUSEMOVE => dispatch(NotchEvent::Hover),
@@ -92,6 +104,7 @@ unsafe extern "system" fn wnd_proc(window: HWND, msg: u32, wparam: WPARAM, lpara
         WM_SETTINGCHANGE if wparam.0 == SPI_SETCLIENTAREAANIMATION.0 as usize => {
             dispatch(NotchEvent::AnimationSettingChanged)
         }
+        WM_SETTINGCHANGE if unsafe { is_color_set(lparam) } => dispatch(NotchEvent::ColorModeChanged),
         _ => return unsafe { DefWindowProcW(window, msg, wparam, lparam) },
     }
     LRESULT(0)

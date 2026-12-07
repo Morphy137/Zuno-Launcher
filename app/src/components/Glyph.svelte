@@ -1,17 +1,61 @@
 <script lang="ts">
-  import { glyphs, type GlyphName } from '../lib/glyphs';
+  import { fluentColor, solar, type GlyphName, type IconSvg } from '../lib/icons';
 
-  let { name, size = 16 }: { name: GlyphName; size?: number } = $props();
-  const glyph = $derived(glyphs[name]);
+  /**
+   * A UI glyph: Solar Bold Duotone in the surrounding text color. `on` (selected, active,
+   * toggled) lights it up: the Fluent Color version fades in, or, for glyphs Fluent Color lacks,
+   * the Solar glyph takes the accent with a soft glow.
+   */
+  let { name, size = 16, on = false }: { name: GlyphName; size?: number; on?: boolean } = $props();
+
+  const svg = (icon: IconSvg) =>
+    `<svg width="${size}" height="${size}" viewBox="${icon.viewBox}" aria-hidden="true" focusable="false">${icon.body}</svg>`;
+  const mono = $derived(svg(solar[name]));
+  const color = $derived(fluentColor[name]);
+  const lit = $derived(color ? svg(color) : null);
 </script>
 
-<svg width={size} height={size} viewBox="0 0 {glyph.size} {glyph.size}" fill="currentColor" aria-hidden="true" focusable="false">
-  <path d={glyph.d} />
-</svg>
+<span class="glyph" class:on class:swap={!!lit} style:--size="{size}px" aria-hidden="true">
+  <span class="mono">{@html mono}</span>
+  {#if lit}<span class="lit">{@html lit}</span>{/if}
+</span>
 
 <style>
-  svg {
+  .glyph {
     flex: none;
+    display: inline-grid;
+    width: var(--size);
+    height: var(--size);
+  }
+  .mono,
+  .lit {
+    grid-area: 1 / 1;
     display: block;
+    line-height: 0;
+    transition:
+      opacity var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard),
+      transform var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter),
+      color var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard),
+      filter var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard);
+  }
+  .glyph :global(svg) {
+    display: block;
+  }
+  .lit {
+    opacity: 0;
+    transform: scale(0.82);
+  }
+  .swap.on .mono {
+    opacity: 0;
+    transform: scale(1.1);
+  }
+  .swap.on .lit {
+    opacity: 1;
+    transform: none;
+  }
+  /* No Fluent Color version: the Solar glyph lights up in the accent. */
+  .on:not(.swap) .mono {
+    color: var(--zuno-color-accent-glyph);
+    filter: drop-shadow(0 0 3px var(--zuno-color-accent-glow));
   }
 </style>

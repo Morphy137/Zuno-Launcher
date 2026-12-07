@@ -67,6 +67,8 @@
 
 <style>
   .tile {
+    position: relative;
+    isolation: isolate;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -85,9 +87,27 @@
       background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
       transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
   }
+  /* Hover and keyboard focus raise the tile onto a card (gradient, stroke, top light, lift
+     shadow); the card fades in through a pseudo-element because gradients do not transition. */
+  .tile::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: linear-gradient(var(--zuno-color-card-top), var(--zuno-color-card-bottom));
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-card-stroke),
+      var(--zuno-shadow-card);
+    opacity: 0;
+    transition: opacity var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+  }
+  .tile:hover::before,
+  .tile:focus-visible::before {
+    opacity: 1;
+  }
   /* Subtle lift on hover, a press that sinks in. */
   .tile:hover {
-    background: var(--zuno-color-card);
     transform: translateY(-2px);
   }
   .tile:active {
@@ -95,9 +115,8 @@
     transition-duration: var(--zuno-motion-duration-faster);
   }
   .tile:focus-visible {
-    outline: 0;
-    background: var(--zuno-color-card-solid);
-    box-shadow: inset 0 0 0 1px var(--zuno-color-text-primary);
+    outline: 2px solid var(--zuno-color-accent);
+    outline-offset: -1px;
   }
   .label {
     max-width: 100%;

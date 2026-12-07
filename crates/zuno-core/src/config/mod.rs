@@ -72,6 +72,9 @@ fn migrate(mut value: serde_json::Value) -> Result<serde_json::Value, ConfigErro
     if found < 5 {
         migrate_v4_to_v5(&mut value);
     }
+    if found < 6 {
+        migrate_v5_to_v6(&mut value);
+    }
     // Future steps go here as `if found < N { ... }`, each rewriting `value` from N-1 to N.
     if let Some(obj) = value.as_object_mut() {
         obj.insert("version".into(), CURRENT_VERSION.into());
@@ -116,6 +119,14 @@ fn migrate_v4_to_v5(value: &mut serde_json::Value) {
     if let Some(dock) = dock.as_object_mut() {
         dock.entry("hiddenStyle").or_insert_with(|| "microNotch".into());
         dock.entry("edgeReveal").or_insert_with(|| true.into());
+    }
+}
+
+/// v6 retires the `fluent-light` theme: files that chose it get its successor, Frost.
+fn migrate_v5_to_v6(value: &mut serde_json::Value) {
+    let Some(appearance) = value.get_mut("appearance").and_then(|a| a.as_object_mut()) else { return };
+    if appearance.get("theme").and_then(|t| t.as_str()) == Some(crate::theme::LEGACY_THEME_ID) {
+        appearance.insert("theme".into(), crate::theme::DEFAULT_THEME_ID.into());
     }
 }
 
@@ -327,6 +338,16 @@ mod tests {
         assert_eq!(cfg.dock.hidden_style, HiddenStyle::MicroNotch);
         assert!(cfg.dock.edge_reveal);
         assert_eq!(parse(&serde_json::to_string(&cfg).unwrap()).unwrap(), cfg);
+    }
+
+    #[test]
+    fn migrates_v5_fluent_light_to_frost() {
+        let v5 = r#"{ "version": 5, "appearance": { "theme": "fluent-light" } }"#;
+        let cfg = parse(v5).unwrap();
+        assert_eq!(cfg.version, CURRENT_VERSION);
+        assert_eq!(cfg.appearance.theme, "frost");
+        let other = r#"{ "version": 5, "appearance": { "theme": "midnight" } }"#;
+        assert_eq!(parse(other).unwrap().appearance.theme, "midnight");
     }
 
     #[test]

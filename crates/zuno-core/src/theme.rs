@@ -1,19 +1,33 @@
 //! Theme tokens. The UI reads only these (as CSS custom properties); Rust reads the materials.
 //! Built-in themes live in `resources/themes` as JSON so user themes can share the format later.
+//!
+//! The configured theme is a [`ThemeChoice`]: one built-in palette, or Adaptive, which follows the
+//! Windows light/dark mode with Frost (light) and Graphite (dark).
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-pub const DEFAULT_THEME_ID: &str = "fluent-light";
+pub const DEFAULT_THEME_ID: &str = "frost";
+/// Follows the Windows mode: Frost when light, Graphite when dark.
+pub const ADAPTIVE_ID: &str = "adaptive";
+/// The v0.1 prototype theme, replaced by Frost (config v6 migrates it).
+pub const LEGACY_THEME_ID: &str = "fluent-light";
 
-const FLUENT_LIGHT: &str = include_str!("../../../resources/themes/fluent-light.json");
+/// Selectable themes, in the order Settings shows them.
+pub const CHOICES: [&str; 4] = [DEFAULT_THEME_ID, "graphite", "midnight", ADAPTIVE_ID];
+
+const FROST: &str = include_str!("../../../resources/themes/frost.json");
+const GRAPHITE: &str = include_str!("../../../resources/themes/graphite.json");
+const MIDNIGHT: &str = include_str!("../../../resources/themes/midnight.json");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Material {
     /// DWM Mica backdrop: rectangular windows only (DWM ignores window regions).
     Mica,
+    /// DWM Mica Alt (tabbed) backdrop: a stronger desktop tint than Mica.
+    MicaAlt,
     /// Opaque theme surface drawn by the page.
     Solid,
 }
@@ -29,7 +43,7 @@ pub struct Materials {
 #[serde(rename_all = "camelCase")]
 pub struct Theme {
     pub id: String,
-    /// `light` or `dark`; drives CSS `color-scheme`.
+    /// `light` or `dark`; drives CSS `color-scheme` and the DWM dark mode.
     pub scheme: String,
     pub material: Materials,
     /// `color` or `mono` app icons.
@@ -37,32 +51,83 @@ pub struct Theme {
     pub font: BTreeMap<String, String>,
     pub radius: BTreeMap<String, String>,
     pub color: BTreeMap<String, String>,
+    /// Layered CSS `box-shadow` values (depth: lift, top highlight, glow).
+    #[serde(default)]
+    pub shadow: BTreeMap<String, String>,
     /// Durations and easings; animations run only on interaction (idle stays at zero CPU).
     #[serde(default)]
     pub motion: BTreeMap<String, String>,
 }
 
-impl Theme {
-    pub fn builtin(id: &str) -> Option<Self> {
+/// The theme a user picked, before it is resolved against the Windows mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThemeChoice {
+    Fixed(&'static str),
+    Adaptive,
+}
+
+impl ThemeChoice {
+    /// The configured id; unknown and retired ids fall back to the default theme.
+    pub fn parse(id: &str) -> Self {
         match id {
-            DEFAULT_THEME_ID => Some(serde_json::from_str(FLUENT_LIGHT).expect("bundled theme is valid")),
-            _ => None,
+            ADAPTIVE_ID => Self::Adaptive,
+            _ => Self::Fixed(CHOICES.iter().copied().find(|c| *c == id && *c != ADAPTIVE_ID).unwrap_or(DEFAULT_THEME_ID)),
         }
     }
 
-    /// The configured theme, or the default one when the id is unknown.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Fixed(id) => id,
+            Self::Adaptive => ADAPTIVE_ID,
+        }
+    }
+
+    /// The palette to use when Windows is in dark (`true`) or light mode.
+    pub fn resolve(self, dark: bool) -> Theme {
+        match self {
+            Self::Fixed(id) => Theme::resolve(id),
+            Self::Adaptive => Theme::resolve(if dark { "graphite" } else { DEFAULT_THEME_ID }),
+        }
+    }
+
+    /// Adaptive is the only choice that changes with the Windows mode.
+    pub fn follows_system(self) -> bool {
+        self == Self::Adaptive
+    }
+}
+
+impl Theme {
+    pub fn builtin(id: &str) -> Option<Self> {
+        let json = match id {
+            DEFAULT_THEME_ID => FROST,
+            "graphite" => GRAPHITE,
+            "midnight" => MIDNIGHT,
+            _ => return None,
+        };
+        Some(serde_json::from_str(json).expect("bundled theme is valid"))
+    }
+
+    /// The built-in palette `id`, or the default one when the id is unknown.
     pub fn resolve(id: &str) -> Self {
         Self::builtin(id).unwrap_or_else(|| Self::builtin(DEFAULT_THEME_ID).expect("default theme exists"))
     }
 
+    pub fn is_dark(&self) -> bool {
+        self.scheme == "dark"
+    }
+
     /// `(--zuno-<group>-<kebab-key>, value)` pairs, e.g. `--zuno-color-text-primary`.
     pub fn css_variables(&self) -> Vec<(String, String)> {
-        [("font", &self.font), ("radius", &self.radius), ("color", &self.color), ("motion", &self.motion)]
-            .into_iter()
-            .flat_map(|(group, tokens)| {
-                tokens.iter().map(move |(k, v)| (format!("--zuno-{group}-{}", kebab(k)), v.clone()))
-            })
-            .collect()
+        [
+            ("font", &self.font),
+            ("radius", &self.radius),
+            ("color", &self.color),
+            ("shadow", &self.shadow),
+            ("motion", &self.motion),
+        ]
+        .into_iter()
+        .flat_map(|(group, tokens)| tokens.iter().map(move |(k, v)| (format!("--zuno-{group}-{}", kebab(k)), v.clone())))
+        .collect()
     }
 }
 
@@ -87,28 +152,61 @@ mod tests {
         (v.len() == 7 || v.len() == 9) && v.starts_with('#') && v[1..].chars().all(|c| c.is_ascii_hexdigit())
     }
 
+    fn palettes() -> Vec<Theme> {
+        CHOICES.iter().filter(|id| **id != ADAPTIVE_ID).map(|id| Theme::builtin(id).unwrap()).collect()
+    }
+
     #[test]
-    fn fluent_light_matches_the_v6_tokens() {
+    fn frost_matches_the_v9_tokens() {
         let t = Theme::resolve(DEFAULT_THEME_ID);
         assert_eq!(t.material, Materials { window: Material::Mica, dock: Material::Solid });
-        assert_eq!(t.color["surface"], "#F3F3F3F2");
-        assert_eq!(t.color["card"], "#FFFFFFB3");
-        assert_eq!(t.color["accent"], "#0067C0");
+        assert_eq!(t.color["surface"], "#ECEFF3F2");
+        assert_eq!(t.color["surfaceTop"], "#F6F7F9");
+        assert_eq!(t.color["highlight"], "#FFFFFFCC");
+        assert_eq!(t.color["accent"], "#2F6BEB");
+        assert_eq!(t.color["accentGlow"], "#2F6BEB33");
         assert_eq!(t.radius["window"], "8px");
-        assert_eq!(t.radius["control"], "4px");
-        assert!(t.color.values().all(|v| is_hex_color(v)));
+        assert!(!t.is_dark());
+    }
+
+    #[test]
+    fn every_palette_has_the_same_valid_tokens() {
+        let all = palettes();
+        for t in &all {
+            assert!(t.color.values().all(|v| is_hex_color(v)), "{}", t.id);
+            assert_eq!(t.color.keys().collect::<Vec<_>>(), all[0].color.keys().collect::<Vec<_>>(), "{}", t.id);
+            assert_eq!(t.shadow.keys().collect::<Vec<_>>(), all[0].shadow.keys().collect::<Vec<_>>(), "{}", t.id);
+            assert_eq!(t.id, Theme::resolve(&t.id).id);
+        }
+        assert_eq!(all.iter().map(|t| t.material.window).collect::<Vec<_>>(), [
+            Material::Mica,
+            Material::MicaAlt,
+            Material::Solid
+        ]);
     }
 
     #[test]
     fn css_variables_are_kebab_case() {
         let vars = Theme::resolve(DEFAULT_THEME_ID).css_variables();
-        assert!(vars.contains(&("--zuno-color-text-primary".into(), "#1A1A1A".into())));
+        assert!(vars.contains(&("--zuno-color-text-primary".into(), "#141922".into())));
         assert!(vars.contains(&("--zuno-radius-control".into(), "4px".into())));
+        assert!(vars.iter().any(|(k, _)| k == "--zuno-shadow-card-raised"));
         assert!(vars.iter().any(|(k, _)| k == "--zuno-font-size-body"));
     }
 
     #[test]
-    fn unknown_theme_falls_back_to_default() {
+    fn unknown_and_retired_themes_fall_back_to_frost() {
         assert_eq!(Theme::resolve("nope").id, DEFAULT_THEME_ID);
+        assert_eq!(ThemeChoice::parse(LEGACY_THEME_ID), ThemeChoice::Fixed(DEFAULT_THEME_ID));
+        assert_eq!(ThemeChoice::parse("midnight").resolve(false).id, "midnight");
+    }
+
+    #[test]
+    fn adaptive_follows_the_windows_mode() {
+        let adaptive = ThemeChoice::parse(ADAPTIVE_ID);
+        assert!(adaptive.follows_system());
+        assert_eq!(adaptive.resolve(false).id, "frost");
+        assert_eq!(adaptive.resolve(true).id, "graphite");
+        assert!(!ThemeChoice::parse("graphite").follows_system());
     }
 }

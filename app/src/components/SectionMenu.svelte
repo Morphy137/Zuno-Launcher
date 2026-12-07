@@ -93,10 +93,11 @@
     flex-direction: column;
     gap: 2px;
     padding: 6px;
-    background: var(--zuno-color-popup);
+    background: linear-gradient(var(--zuno-color-surface-top), var(--zuno-color-popup));
     border-radius: var(--zuno-radius-window);
     box-shadow:
-      inset 0 0 0 1px var(--zuno-color-stroke-strong),
+      inset 0 0 0 1px var(--zuno-color-window-stroke),
+      inset 0 1px 0 var(--zuno-color-highlight),
       0 8px 24px var(--zuno-color-shadow-menu);
     transform-origin: top right;
     animation: menu-in var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
