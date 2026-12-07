@@ -1,0 +1,42 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  font-family: var(--zuno-font-family);
+  font-size: var(--zuno-font-size-body);
+  color: var(--zuno-color-text-primary);
+  background: transparent;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* The page is transparent: DWM paints Mica / Mica Alt behind it and every surface (window,
+   dock) draws its own theme gradient. */
+
+#app {
+  height: 100%;
+}
+
+/* Thin scrollbars built from theme tokens. */
+::-webkit-scrollbar {
+  width: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--zuno-color-stroke-strong);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--zuno-color-text-tertiary);
+}
+
+/* Honors the Windows "Animation effects" setting, which WebView2 reports as reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+}

@@ -1,0 +1,445 @@
+//! User configuration: schema, migrations, local storage and portable export/import.
+
+mod edit;
+mod portable;
+mod schema;
+mod store;
+
+use std::fmt;
+
+pub use portable::PathEnv;
+pub use schema::*;
+pub use store::{ConfigStore, LoadStatus, Loaded};
+
+#[derive(Debug)]
+pub enum ConfigError {
+    Io(std::io::Error),
+    Parse(serde_json::Error),
+    /// Written by a newer Zuno; loading it would silently drop settings.
+    NewerVersion {
+        found: u32,
+    },
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(e) => write!(f, "config i/o error: {e}"),
+            Self::Parse(e) => write!(f, "invalid config: {e}"),
+            Self::NewerVersion { found } => {
+                write!(f, "config version {found} is newer than supported version {CURRENT_VERSION}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+impl From<std::io::Error> for ConfigError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+impl From<serde_json::Error> for ConfigError {
+    fn from(e: serde_json::Error) -> Self {
+        Self::Parse(e)
+    }
+}
+
+/// Parses config JSON of any supported version into the current schema.
+pub fn parse(json: &str) -> Result<Config, ConfigError> {
+    let value = migrate(serde_json::from_str(json)?)?;
+    Ok(serde_json::from_value(value)?)
+}
+
+/// Upgrades raw config JSON step by step to [`CURRENT_VERSION`]. A file without a version is
+/// treated as version 1.
+fn migrate(mut value: serde_json::Value) -> Result<serde_json::Value, ConfigError> {
+    let found = value.get("version").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
+    if found > CURRENT_VERSION {
+        return Err(ConfigError::NewerVersion { found });
+    }
+    if found < 2 {
+        migrate_v1_to_v2(&mut value);
+    }
+    if found < 3 {
+        migrate_v2_to_v3(&mut value);
+    }
+    if found < 4 {
+        migrate_v3_to_v4(&mut value);
+    }
+    if found < 5 {
+        migrate_v4_to_v5(&mut value);
+    }
+    if found < 6 {
+        migrate_v5_to_v6(&mut value);
+    }
+    if found < 7 {
+        migrate_v6_to_v7(&mut value);
+    }
+    // Future steps go here as `if found < N { ... }`, each rewriting `value` from N-1 to N.
+    if let Some(obj) = value.as_object_mut() {
+        obj.insert("version".into(), CURRENT_VERSION.into());
+    }
+    Ok(value)
+}
+
+/// v1 pinned a plain list of items; v2 mixes items and sets, so each entry gets a `type` tag.
+fn migrate_v1_to_v2(value: &mut serde_json::Value) {
+    let Some(pinned) = value.get_mut("pinned").and_then(|p| p.as_array_mut()) else { return };
+    for entry in pinned {
+        if let Some(obj) = entry.as_object_mut() {
+            obj.entry("type").or_insert_with(|| "item".into());
+        }
+    }
+}
+
+/// v3 makes Running sets and the All apps list opt-in and folds the widgets toggle into a
+/// section, so existing files get the new defaults instead of the v2 ones.
+fn migrate_v2_to_v3(value: &mut serde_json::Value) {
+    let Some(root) = value.as_object_mut() else { return };
+    let Some(hub) = root.get_mut("hub").and_then(|h| h.as_object_mut()) else { return };
+    let widgets_open = hub.remove("widgetsOpen").and_then(|v| v.as_bool()).unwrap_or(true);
+    hub.insert("runningSets".into(), serde_json::json!({ "visible": false, "collapsed": false }));
+    hub.insert("allApps".into(), serde_json::json!({ "visible": false, "collapsed": false }));
+    hub.insert("widgets".into(), serde_json::json!({ "visible": true, "collapsed": !widgets_open }));
+}
+
+/// v4 stores a window layout per set; earlier sets start without saved positions.
+fn migrate_v3_to_v4(value: &mut serde_json::Value) {
+    let Some(sets) = value.get_mut("sets").and_then(|s| s.as_array_mut()) else { return };
+    for set in sets.iter_mut().filter_map(|s| s.as_object_mut()) {
+        set.entry("layout").or_insert_with(|| serde_json::json!({}));
+    }
+}
+
+/// v5 adds the dock's hidden style and edge reveal. Earlier docks always showed the micro notch
+/// and revealed on hover, so those are written explicitly rather than left to future defaults.
+fn migrate_v4_to_v5(value: &mut serde_json::Value) {
+    let Some(root) = value.as_object_mut() else { return };
+    let dock = root.entry("dock").or_insert_with(|| serde_json::json!({}));
+    if let Some(dock) = dock.as_object_mut() {
+        dock.entry("hiddenStyle").or_insert_with(|| "microNotch".into());
+        dock.entry("edgeReveal").or_insert_with(|| true.into());
+    }
+}
+
+/// v6 retires the `fluent-light` theme: files that chose it get its successor, Frost.
+fn migrate_v5_to_v6(value: &mut serde_json::Value) {
+    let Some(appearance) = value.get_mut("appearance").and_then(|a| a.as_object_mut()) else { return };
+    if appearance.get("theme").and_then(|t| t.as_str()) == Some(crate::theme::LEGACY_THEME_ID) {
+        appearance.insert("theme".into(), crate::theme::DEFAULT_THEME_ID.into());
+    }
+}
+
+/// v7 fills the widgets panel (until now a placeholder) with the default widgets and adds the
+/// interface size, written explicitly so a later change of defaults never moves existing setups.
+fn migrate_v6_to_v7(value: &mut serde_json::Value) {
+    let Some(root) = value.as_object_mut() else { return };
+    root.entry("widgets").or_insert_with(|| serde_json::to_value(crate::widgets::defaults()).unwrap_or_default());
+    let appearance = root.entry("appearance").or_insert_with(|| serde_json::json!({}));
+    if let Some(appearance) = appearance.as_object_mut() {
+        appearance.entry("uiScale").or_insert_with(|| 100.into());
+    }
+}
+
+impl Config {
+    /// Copy with every path contracted to environment variables, for export. Local bookkeeping
+    /// (last export) stays on this PC.
+    pub fn to_portable(&self, env: &PathEnv) -> Self {
+        let mut out = self.clone();
+        out.backup = BackupInfo::default();
+        out.paths_mut().for_each(|p| *p = env.contract(p));
+        out
+    }
+
+    /// Copy with every `%VAR%` path expanded for this PC, after import.
+    pub fn from_portable(&self, env: &PathEnv) -> Self {
+        let mut out = self.clone();
+        out.paths_mut().for_each(|p| *p = env.expand(p));
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::LanguagePref;
+
+    pub(crate) fn sample() -> Config {
+        let win32 = |path: &str| Item {
+            id: path.into(),
+            name: "App".into(),
+            target: Target::Win32App { path: path.into(), args: Some("--new-window".into()) },
+        };
+        Config {
+            general: General { language: LanguagePref::Es, ..General::default() },
+            pinned: vec![
+                Pinned::Item(win32(r"C:\Users\ana\AppData\Local\Programs\Code\Code.exe")),
+                Pinned::Item(Item {
+                    id: "calc".into(),
+                    name: "Calculator".into(),
+                    target: Target::StoreApp { aumid: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into() },
+                }),
+                Pinned::Set { set_id: "work".into() },
+            ],
+            sets: vec![Set {
+                id: "work".into(),
+                name: "Work".into(),
+                layout: [(
+                    "docs".to_string(),
+                    WindowLayout {
+                        monitor: r"\\?\DISPLAY#GSM5B09#5&1a2b&0&UID4352#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}".into(),
+                        dpi: 144,
+                        x: 12,
+                        y: 0,
+                        width: 1280,
+                        height: 1400,
+                        maximized: true,
+                    },
+                )]
+                .into(),
+                items: vec![
+                    Item {
+                        id: "docs".into(),
+                        name: "Docs".into(),
+                        target: Target::Folder { path: r"C:\Users\ana\Documents".into() },
+                    },
+                    Item {
+                        id: "s".into(),
+                        name: "Sync".into(),
+                        target: Target::Script { path: r"D:\sync.ps1".into() },
+                    },
+                ],
+            }],
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn json_round_trip() {
+        let cfg = sample();
+        let json = serde_json::to_string_pretty(&cfg).unwrap();
+        assert_eq!(parse(&json).unwrap(), cfg);
+    }
+
+    #[test]
+    fn missing_fields_take_defaults() {
+        let cfg = parse(r#"{ "general": { "language": "en" } }"#).unwrap();
+        assert_eq!(cfg.version, CURRENT_VERSION);
+        assert_eq!(cfg.general.language, LanguagePref::En);
+        assert_eq!(cfg.general.hotkey, General::default().hotkey);
+        assert_eq!(cfg.dock, DockConfig::default());
+    }
+
+    #[test]
+    fn migrates_v1_pinned_items_to_tagged_entries() {
+        let v1 = r#"{
+            "version": 1,
+            "general": { "language": "es", "hotkey": "ctrl+alt+x" },
+            "pinned": [
+                { "id": "a", "name": "A", "target": { "kind": "folder", "path": "C:\\a" } },
+                { "id": "b", "name": "B", "target": { "kind": "storeApp", "aumid": "B_x!App" } }
+            ],
+            "sets": [ { "id": "s", "name": "S", "items": [] } ]
+        }"#;
+        let cfg = parse(v1).unwrap();
+        assert_eq!(cfg.version, CURRENT_VERSION);
+        assert_eq!(cfg.general.hotkey, "ctrl+alt+x");
+        assert_eq!(cfg.pinned.len(), 2);
+        assert!(
+            matches!(&cfg.pinned[0], Pinned::Item(i) if i.id == "a" && i.target == Target::Folder { path: r"C:\a".into() })
+        );
+        assert!(matches!(&cfg.pinned[1], Pinned::Item(i) if i.id == "b"));
+        assert_eq!(cfg.sets.len(), 1);
+        // Fields new in v2 take their defaults.
+        assert_eq!(cfg.hub, HubConfig::default());
+        // A migrated config is stable: it re-parses to itself.
+        assert_eq!(parse(&serde_json::to_string(&cfg).unwrap()).unwrap(), cfg);
+    }
+
+    #[test]
+    fn versionless_files_are_treated_as_v1() {
+        let cfg = parse(r#"{ "pinned": [ { "id": "a", "name": "A", "target": { "kind": "folder", "path": "x" } } ] }"#)
+            .unwrap();
+        assert!(matches!(&cfg.pinned[0], Pinned::Item(_)));
+    }
+
+    #[test]
+    fn v2_pinned_entries_round_trip_with_sets() {
+        let json = serde_json::to_value(sample()).unwrap();
+        assert_eq!(json["pinned"][2], serde_json::json!({ "type": "set", "setId": "work" }));
+        assert_eq!(json["pinned"][0]["type"], "item");
+    }
+
+    #[test]
+    fn hub_defaults_match_the_v1_design() {
+        let hub = HubConfig::default();
+        assert!(hub.widgets.visible && !hub.widgets.collapsed);
+        assert!(!hub.pinned.collapsed && hub.recent.collapsed);
+        assert!(hub.pinned.visible && hub.recent.visible);
+        // Running sets and the All apps list only appear when enabled from the section menu.
+        assert!(!hub.running_sets.visible && !hub.all_apps.visible);
+    }
+
+    #[test]
+    fn migrates_v2_hub_to_the_v3_defaults() {
+        let v2 = r#"{
+            "version": 2,
+            "hub": {
+                "pinned": { "visible": true, "collapsed": true },
+                "recent": { "visible": false, "collapsed": false },
+                "runningSets": { "visible": true, "collapsed": false },
+                "allApps": { "visible": true, "collapsed": true },
+                "widgetsOpen": false
+            }
+        }"#;
+        let cfg = parse(v2).unwrap();
+        assert_eq!(cfg.version, CURRENT_VERSION);
+        assert!(!cfg.hub.running_sets.visible && !cfg.hub.all_apps.visible);
+        assert!(cfg.hub.widgets.visible && cfg.hub.widgets.collapsed);
+        // Choices that do not change in v3 survive.
+        assert!(cfg.hub.pinned.collapsed);
+        assert!(!cfg.hub.recent.visible);
+        assert_eq!(parse(&serde_json::to_string(&cfg).unwrap()).unwrap(), cfg);
+    }
+
+    #[test]
+    fn migrates_v3_sets_to_empty_layouts() {
+        let v3 = r#"{
+            "version": 3,
+            "sets": [ { "id": "s", "name": "S", "items": [
+                { "id": "a", "name": "A", "target": { "kind": "folder", "path": "C:\\a" } }
+            ] } ]
+        }"#;
+        let cfg = parse(v3).unwrap();
+        assert_eq!(cfg.version, CURRENT_VERSION);
+        assert_eq!(cfg.sets[0].items.len(), 1);
+        assert!(cfg.sets[0].layout.is_empty());
+        assert_eq!(parse(&serde_json::to_string(&cfg).unwrap()).unwrap(), cfg);
+    }
+
+    #[test]
+    fn layouts_serialize_compactly() {
+        let json = serde_json::to_value(sample()).unwrap();
+        let docs = &json["sets"][0]["layout"]["docs"];
+        assert_eq!(docs["dpi"], 144);
+        assert_eq!(docs["maximized"], true);
+        let mut normal = sample();
+        normal.sets[0].layout.get_mut("docs").unwrap().maximized = false;
+        let json = serde_json::to_value(normal).unwrap();
+        assert!(json["sets"][0]["layout"]["docs"].get("maximized").is_none());
+    }
+
+    #[test]
+    fn window_width_follows_the_widgets_state() {
+        let mut hub = HubConfig::default();
+        assert_eq!(hub.window_width(), 860.0);
+        hub.widgets.collapsed = true;
+        assert_eq!(hub.window_width(), 660.0);
+        hub.widgets.visible = false;
+        assert_eq!(hub.window_width(), 580.0);
+    }
+
+    #[test]
+    fn migrates_v4_dock_to_the_v5_defaults() {
+        let v4 = r#"{ "version": 4, "dock": { "autoHide": false, "hotkey": "ctrl+alt+q" } }"#;
+        let cfg = parse(v4).unwrap();
+        assert_eq!(cfg.version, CURRENT_VERSION);
+        assert!(!cfg.dock.auto_hide);
+        assert_eq!(cfg.dock.hotkey, "ctrl+alt+q");
+        assert_eq!(cfg.dock.hidden_style, HiddenStyle::MicroNotch);
+        assert!(cfg.dock.edge_reveal);
+        assert_eq!(parse(&serde_json::to_string(&cfg).unwrap()).unwrap(), cfg);
+    }
+
+    #[test]
+    fn migrates_v5_fluent_light_to_frost() {
+        let v5 = r#"{ "version": 5, "appearance": { "theme": "fluent-light" } }"#;
+        let cfg = parse(v5).unwrap();
+        assert_eq!(cfg.version, CURRENT_VERSION);
+        assert_eq!(cfg.appearance.theme, "frost");
+        let other = r#"{ "version": 5, "appearance": { "theme": "midnight" } }"#;
+        assert_eq!(parse(other).unwrap().appearance.theme, "midnight");
+    }
+
+    #[test]
+    fn migrates_v6_to_the_default_widgets_and_size() {
+        let v6 = r#"{ "version": 6, "appearance": { "theme": "graphite" }, "hub": { "widgets": { "visible": true, "collapsed": true } } }"#;
+        let cfg = parse(v6).unwrap();
+        assert_eq!(cfg.version, CURRENT_VERSION);
+        assert_eq!(cfg.appearance.theme, "graphite");
+        assert_eq!(cfg.appearance.ui_scale, 100);
+        assert_eq!(cfg.widgets, crate::widgets::defaults());
+        assert!(cfg.hidden_apps.is_empty());
+        assert!(cfg.hub.widgets.collapsed);
+        let json = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(json["widgets"][0], serde_json::json!({ "kind": "media" }));
+        assert_eq!(json["widgets"][2], serde_json::json!({ "kind": "subscriptions", "entries": [] }));
+        assert!(json.get("hiddenApps").is_none());
+        assert_eq!(parse(&serde_json::to_string(&cfg).unwrap()).unwrap(), cfg);
+    }
+
+    #[test]
+    fn v7_keeps_an_emptied_widgets_panel_and_falls_back_on_odd_sizes() {
+        let cfg = parse(r#"{ "version": 7, "widgets": [], "appearance": { "uiScale": 130 } }"#).unwrap();
+        assert!(cfg.widgets.is_empty());
+        assert_eq!(cfg.appearance.zoom(), 1.0);
+        let big = parse(r#"{ "version": 7, "appearance": { "uiScale": 150 } }"#).unwrap();
+        assert_eq!(big.appearance.zoom(), 1.5);
+        assert_eq!(big.widgets, crate::widgets::defaults());
+    }
+
+    #[test]
+    fn hidden_style_serializes_in_camel_case() {
+        let mut cfg = Config::default();
+        cfg.dock.hidden_style = HiddenStyle::Hairline;
+        let json = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(json["dock"]["hiddenStyle"], "hairline");
+        assert_eq!(json["dock"]["edgeReveal"], true);
+    }
+
+    #[test]
+    fn export_drops_local_bookkeeping() {
+        let mut cfg = sample();
+        cfg.backup.last_export = Some(ExportRecord { at: 1, file: "zuno-settings.json".into() });
+        let portable = cfg.to_portable(&PathEnv::default());
+        assert_eq!(portable.backup, BackupInfo::default());
+        assert!(serde_json::to_value(&portable).unwrap()["backup"].get("lastExport").is_none());
+    }
+
+    #[test]
+    fn rejects_newer_versions() {
+        let err = parse(&format!(r#"{{ "version": {} }}"#, CURRENT_VERSION + 1)).unwrap_err();
+        assert!(matches!(err, ConfigError::NewerVersion { .. }));
+    }
+
+    #[test]
+    fn portable_paths_move_between_pcs() {
+        let ana = PathEnv::from_pairs([
+            ("USERPROFILE".into(), r"C:\Users\ana".into()),
+            ("LOCALAPPDATA".into(), r"C:\Users\ana\AppData\Local".into()),
+        ]);
+        let bob = PathEnv::from_pairs([
+            ("USERPROFILE".into(), r"E:\Home\bob".into()),
+            ("LOCALAPPDATA".into(), r"E:\Home\bob\AppData\Local".into()),
+        ]);
+        let exported = sample().to_portable(&ana);
+        let paths: Vec<String> = exported.clone().paths_mut().map(|p| p.clone()).collect();
+        assert_eq!(paths, [r"%LOCALAPPDATA%\Programs\Code\Code.exe", r"%USERPROFILE%\Documents", r"D:\sync.ps1"]);
+
+        let imported = exported.from_portable(&bob);
+        let Pinned::Item(first) = &imported.pinned[0] else { panic!("first pin is an item") };
+        assert_eq!(
+            first.target,
+            Target::Win32App {
+                path: r"E:\Home\bob\AppData\Local\Programs\Code\Code.exe".into(),
+                args: Some("--new-window".into()),
+            }
+        );
+        // Store apps travel by AUMID, untouched.
+        assert_eq!(imported.pinned[1], sample().pinned[1]);
+        assert_eq!(imported.sets[0].items[0].target, Target::Folder { path: r"E:\Home\bob\Documents".into() });
+    }
+}

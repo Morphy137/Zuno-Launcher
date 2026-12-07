@@ -4,13 +4,49 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 
 ## Platform
 - Windows 11 first. Core written in Rust (`windows-rs` for shell integration).
-- UI stack: **pending** (Tauri 2 + Svelte vs. Slint native).
+- UI stack: **Tauri 2 + Svelte** (chosen over Slint for theming and widget flexibility, accepting
+  higher WebView2 memory). Mitigations are mandatory:
+  - All windows share one WebView2 environment (single browser process).
+  - Hidden windows suspend their webview (`TrySuspend`) and request low memory target level.
+  - No JS polling or idle animations; Rust pushes events, the UI only reacts.
+  - Heavy work (app indexing, icons, window placement) stays in Rust.
+
+## App structure
+- Zuno starts by showing the **dock**. On first run it also opens the **main window**.
+- Afterwards the main window opens from the dock's Zuno button (or a hotkey), anchored above the dock; clicking `Z` hides an open non-minimized main window and opens or restores a hidden or minimized one.
+- The main window works like the Windows Start menu "Pinned" grid: apps and **sets shown as
+  folders** (2×2 mini-icon tiles). Opening a set expands it in place with its actions.
+- Base structure: **W10 (apps + widgets)**, made dynamic: every section (Pinned, Recent, Running
+  sets, Widgets, All apps) can collapse or be hidden; the widgets panel can collapse to an icon rail.
+- Opening a set shows it **on top of the window**, like a Windows 11 Start folder (inline rename: clicking the centered title edits it in a box of the same size, no pencil,
+  Launch set, Edit layout). Supersedes the in-place expansion above.
 
 ## Sets
 - A set behaves like a folder of launchable items (apps, folders, scripts).
 - "Launch set" opens every item at once. Before first launch the user defines each
   window's position in a **layout editor** with a window preview and snap guides
   (similar to Windows Snap Layouts). Must support **multiple monitors**.
+- Window detection after launch is **event-driven**: WinEvent hooks installed only while a launch
+  is pending, removed afterwards; set items launch **concurrently** (S1).
+- M4 layouts store, per item, the visible frame (DWM extended frame bounds) relative to the monitor work
+  area in physical px, the monitor's DPI and its `QueryDisplayConfig` target device path. On launch a
+  different DPI scales the rect, a missing monitor falls back to the primary one, and the rect is kept
+  inside the work area. "Save current layout" matches each item to its open window (the window Zuno
+  launched for it, Explorer windows by folder title, apps by identity); items without one keep no position.
+- Launching a set re-places windows Zuno itself opened for that set that are still open, and opens the
+  rest; other windows of the same app are left alone. Items sharing an identity launch one after another,
+  everything else concurrently. Detection: process tree → console host (scripts; it wins over a Terminal
+  entry that shares the WT process) → new window with the item's identity → after 1 s, an existing window
+  brought to the front; timeout 15 s; each placed window is watched for 2.5 s. Results: placed, clamped
+  (the app kept its own size), opened without position, failed.
+- A set is **running** while at least one item has an open window. The opt-in Running sets section shows
+  one V3 strip per running set with "Re-arrange" (moves open windows back, launches nothing); it is kept
+  current by window WinEvents only while the hub is visible. The dock's Launch action shows the count.
+- Chrome, Edge and VS Code may restore several session windows per launch: new windows of such an item
+  that appear within 8 s of its first one are placed at the item's saved position too (best effort, not
+  watched); other apps keep the one-window rule.
+- Multi-monitor with mixed DPI and 125 / 150 % scaling are not yet verified live (spikes ran on one
+  1080p monitor at 100 %); they must be checked before M3 (dock) and M4 (sets) are closed.
 
 ## Docks
 - One dock by default; users can add more (no hard limit).
@@ -18,6 +54,134 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   needing a new dock.
 - Floats above other windows (does not reserve screen space).
 - Snapped to a screen edge by default; can be freely positioned anywhere.
+- Docked look: notch-style shape with concave "shoulders" where it meets the edge (top, bottom,
+  left, right). Bottom dock grows out of the taskbar. Floating look: regular rounded flyout.
+- Auto-hide collapses the dock into a small notch on its edge (or fully invisible, configurable).
+- Shape (v6): concave shoulders 24 px where it meets the edge, outer corners 12 px (kept at the v9
+  48 px height: 24 + 12 leaves a 12 px straight side).
+- Hidden state must be subtle: default **micro notch** (~56×8 px); alternatives hairline or
+  invisible hot zone. Reveal (v9): hidden → expanded, with no intermediate peek stage.
+- v9 height: the dock body is as tall as the Windows 11 taskbar (48 px at 100 %). The real taskbar
+  thickness is read with `SHAppBarMessage(ABM_GETTASKBARPOS)` and converted to logical px (40–72 px
+  accepted, else 48), so it matches at 125 / 150 % too. Content is scaled to it: 28 px mark, 36 × 40
+  app slots with 24 px icons (like the taskbar), 34 px media card, 30 px actions.
+- Dock content structure: **P10 modular slots** (section, apps, widgets, actions; other layouts are
+  presets of it). Left cluster: **L2** — Zuno mark (28 px at the v9 height) + vertical section
+  dots; the section name shows in a tooltip, scroll or click a dot to switch.
+- Brand mark: Z1–Z4 rejected for now; a proper app logo comes later. Until then the dock uses a
+  placeholder mark slot (32 px).
+- Dock material is a **solid theme surface** (v9: a vertical gradient from surface solid at the screen
+  edge to surface top, shoulders included), not Mica: DWM backdrops ignore `SetWindowRgn` and
+  would fill the whole window rectangle (S2). Mica is used only on rectangular windows.
+- The collapsed dock is a **native layered micro-notch window** (no webview) that doubles as the
+  hover hot zone. No global mouse hook, no polling (S2). The dock webview window stays shown with a
+  live page and an empty region while collapsed (low WebView2 memory target, no suspend): hiding and
+  suspending it made every reveal wait for WebView2 to present fresh frames, so reveal motion ran unseen
+  and the dock could look stuck on the pill (MVP feedback).
+- M3 dock window: as wide as the primary monitor and 124 px tall (`DOCK_WINDOW_HEIGHT`), transparent (per-pixel alpha), stripped to a bare `WS_POPUP` tool window (`prepare_dock_window`) with uxtheme disabled (`SetWindowTheme("", "")`), DWM non-client rendering disabled (`DWMNCRP_DISABLED`), a Win32 subclass returning `MA_NOACTIVATE` on `WM_MOUSEACTIVATE` and swallowing `WM_NCPAINT`/`WM_NCACTIVATE`/`WM_NCUAHDRAWCAPTION`/`WM_NCUAHDRAWFRAME`/`WM_ERASEBKGND`/`WM_NCCALCSIZE`, and `bRedraw = false` on `SetWindowRgn` so `uxtheme`/`DefWindowProcW` never paints the classic Aero Basic caption behind the concave shoulders. Closing the main window does not collapse the dock while the pointer is still on it (auto-hide collapses naturally after pointer leave). The page draws the shape anti-aliased (CSS body + radial-gradient shoulders — drawn directly with
+  `background: radial-gradient(...)` instead of CSS `mask` so offscreen mask compositing never leaks
+  a border) and reports it; `SetWindowRgn` only limits hit-testing, grown 2 px
+  outside the drawn edge so it never cuts it. The soft shadow is a separate **click-through layered
+  window** painted from the same geometry, so the shadow never swallows clicks and is never cut.
+- Dock sections are the sets listed in `dock.sections` (default: every set, in order); with no sets
+  the dock shows the pinned items as one section. The active section is remembered.
+- Dock app slots: click launches, or focuses the app's window when it runs (minimizes it when it is
+  already in front, like the taskbar). Running/active state is computed only while the dock is
+  visible (window WinEvent hooks installed on reveal, removed on collapse).
+- Dock hotkey is separate from the main window's: default **Ctrl+Alt+D** (`dock.hotkey`).
+- Reveal (v9, replaces the peek sequence): resting on the notch for a 60 ms dwell, a click on it or the
+  hotkey grows the notch straight into the expanded dock; there is never an intermediate pill. The dwell
+  is armed once per visit and checked in Rust against the notch window, so a pointer that only crosses
+  the edge does not open the dock; leave is decided from the drawn geometry. One surface morphs notch →
+  expanded (≈ 260 ms, content fades in after it grows) and shrinks back into the notch on collapse. An empty section still shows the whole dock with a borderless icon-only `+` slot (`plus` glyph, `38 × 40 px` matching an app slot so empty sets never resize the dock); dock controls avoid inline text labels and native Windows `title` tooltips in favor of a unified custom themed tooltip positioned below the dock (reported in `SetWindowRgn` `extra` so it never clips while gliding). Hovering app slots expands the icon smoothly to 1.12 (enter easing, no overshoot) with a subtle ambient glow and color boost; a click plays one press-and-settle (92 % and back, 280 ms, no overshoot), never a repeated hop. While the dock grows or shrinks, pointer events, hover and tooltips stay off until every finite animation ends and then until the pointer really moves, so an item that slid under a still cursor does not light up. The notch fades to 40 % after 3 s by repainting its bitmap (never the window alpha, which would make the alpha-1 hot band click-through) and re-asserts its topmost place on every foreground change. "Hide over fullscreen" ignores cloaked windows and maximized resizable windows (they cover the monitor when the taskbar auto-hides). Animations follow the Windows "Animation effects"
+  setting.
+- Hidden style (M5): micro notch (default), hairline (44 × 3 px at 25 % ink, 3 px below the edge) or invisible
+  (only the 2 px hot band). All three are the same native layered window, so the band stays the hot zone.
+  "Show at the screen edge" off ignores the hover (the hotkey still reveals). Dock options apply live; turning
+  auto-hide off shows the expanded dock at once, also when a fullscreen app closes.
+
+## App window
+- v6 window design (V1–V4) approved as is.
+
+- Main window: undecorated, resizable and maximizable Mica window (`860 × 474` default with widgets expanded, min `580 × 400`, shown in the taskbar while visible) with a 34 px frameless titlebar hosting Minimize, Maximize/Restore and Close (hides) controls. Esc closes the innermost layer first (menu, picker, set, search) and hides Zuno when nothing is left. Typing anywhere focuses the search; arrows move focus spatially across tiles and rows; search results and the set picker rank most-used (`recent.json` launch counts) and most-recent apps first.
+- Default layout is exactly the V1 frame: search, Pinned (with an "All apps ›" link), Recent (collapsed), an
+  "Edit sections" footer and the widgets panel. Running sets and the All apps list are optional sections that
+  only appear when enabled from the "Show sections" menu (the ⋯ button or the footer); "All apps ›" opens the
+  A–Z list as its own view with a back button, like the Windows 11 Start menu.
+- The window width follows the widgets state: panel 860, icon rail 660, hidden 580 (440 px workspace plus the 34 px titlebar; the design's shorter V3/V4 frames omit the footer, which Zuno keeps because it hosts Settings). A width change keeps the left edge where the user left the window (clamped to the work area) and animates when not maximized; the left column fills remaining width (`flex: 1`) with header controls consistently placed across every state, while the fixed-width widgets panel (`280` / `80` px) keeps a matching 34 px header and directional toggle chevron (`<` collapses left, `>` expands right). The window opens anchored under the dock. Drag works from the 34 px titlebar and empty header, widgets panel and settings areas. Recent shows as rows with a relative time; the "· N items" hint only appears while a section is collapsed.
+- Settings (v8): **SA + SC**. Settings is a view inside the main window (SA: back arrow, nav list General /
+  Dock / Apps / Backup / About, Windows 11 setting cards), so it adds no window or WebView2 renderer. The gear
+  opens a quick flyout (SC: Start with Windows, Auto-hide dock, Language, "All settings" → SA). The standalone
+  settings window (SB) was rejected.
+- M5 settings: the view is always 860 px wide (the window widens while it is open when widgets are folded or
+  hidden, and returns on close or hide). Pages: General (language, start with Windows, theme read-only, both
+  shortcuts as key chips with an edit button that records a new one), Dock (auto-hide, hidden style, edge
+  reveal, fullscreen, Sections drill-in with a toggle per set), Apps (refresh catalog, installed count, All apps
+  section toggle), Backup (export, import, reset with an in-window confirmation) and About (version, project
+  page `https://github.com/Morphy137/Zuno-Launcher` opened in the default browser, settings folder, icon credits).
+- Quick flyout rows toggle on a click anywhere on the row; "Language ›" swaps the rows for the language list
+  inside the same flyout. Esc closes the innermost layer (dropdown, recording, dialog, Sections, settings).
+- Shortcut changes are validated by registering them: Zuno's other shortcut is a conflict, a shortcut Windows
+  refuses is "used by another app"; the old one stays in both cases.
+- Motion uses the `--zuno-motion-*` tokens (including `easingSpring` and `easingBounce` overshoot curves) and only runs during interaction. Tokens: faster 120, fast 190,
+  normal 280, slow 380 ms; enter `cubic-bezier(0.22, 0.9, 0.32, 1)`, exit `cubic-bezier(0.55, 0, 0.8, 0.4)`, spring `cubic-bezier(0.34, 1.56, 0.64, 1)`, bounce `cubic-bezier(0.22, 1.22, 0.36, 1)`.
+  The main window opens with a native whole-window fade (layered alpha, Mica included) and a 12 px bounce drop from the dock
+  while its root surface stays 100% flush with the DWM Mica frame (no root scale/translate) and inner tiles/rows pop in with ≤ 132 ms of stagger; it closes with a fast
+  fade and a 10 px upward tuck back toward the dock. Tiles raise onto a card and expand the icon to 1.1 on hover (no lift, no overshoot) and play the same single press as the dock on click; the window ignores the pointer while it opens or closes, until the pointer moves; sections, set overlay, All apps, settings,
+  dialogs, menus, and the quick flyout scale their motion by action impact using the same tokens. The Windows "Animation effects" setting turns all of it off.
+- Zuno pages behave like app surfaces, not a browser: no default context menu, zoom, pinch or swipe
+  navigation, and in release builds no browser shortcuts (refresh, print, find, back) or DevTools. App
+  menus still open on right-click.
+- Sets are always pinned as a folder tile (creating one pins it; deleting it removes the tile). Pinned apps,
+  folders and scripts and sets share one ordered grid. Tiles reorder by dragging (pointer events, 5 px
+  threshold; the dragged tile follows the pointer raised on its card while the others reflow with the spring
+  token) and the order is saved on drop; Move left / Move right in the tile menu is the keyboard alternative.
+- Apps can be hidden from All apps and search from their menu (catalog apps outside the Pinned grid);
+  Settings › Apps lists them in a Hidden apps card with Unhide. A pinned app stays pinned.
+- M4: "Edit layout" opens a compact layout panel inside the set overlay (each item's saved monitor and
+  size, "Save current layout", "Clear position"); the visual layout editor stays post-MVP. "Launch set"
+  places every window at its saved position and shows per-item progress on the tiles.
+
+## Widgets
+- The widgets panel (v6 V1, restyled with the v9 tokens) shows widget cards from a registry; the config keeps
+  which widgets show, their order and their settings (`widgets`, config v7). A kind appears at most once.
+  Default: **Media, Running sets, Subscriptions**. The panel's + opens a picker of the registry; each card has
+  a menu (Move up, Move down, Remove), also on right-click. Collapsed to the rail (V4), each widget is a round
+  live icon with its hint as a tooltip (artwork + playing dot, running dot + count, nearest renewal "3d").
+- Media: the Windows media session (SMTC) shared with the dock, event-driven (session, media properties,
+  playback; no timeline). The artwork is read once per media-properties change, kept in memory and served at
+  `zuno-icon/media-art/<generation>`. With no session the card stays as a compact "Nothing playing" row.
+  Changes reach the hub only while it is visible; a show pushes the current state.
+- Running sets: one row per running set ("Dev set running · 5 of 7 apps open · 2 monitors"), computed with the
+  Running sets detection; kept current by window WinEvents only while the hub is visible. A click opens the set.
+- Subscriptions: manual entries (name, optional catalog app for the icon, renewal date, monthly or yearly),
+  local only, sorted by the nearest renewal and shown as Today / Tomorrow / in N days. Renewals repeat from the
+  stored date with the day clamped to short months; editing without touching the date keeps that anchor. Days
+  are computed in Rust when the hub state is built, so they recompute on every show; nothing ticks while hidden.
+
+## Interface size
+- Settings › Personalization › Interface size: 50, 75, 100 (default), 125, 150 % (`appearance.uiScale`, config
+  v7). It is the WebView2 zoom factor of every page, on top of the Windows display scaling, so CSS pixels,
+  pointer coordinates and `devicePixelRatio` stay consistent; the main window (sizes, minimum size, open/close
+  motion), the settings view, the quick flyout and the dock all scale together. A change applies live: the main
+  window resizes with the motion tokens (kept under the dock when it was anchored there) while its content
+  settles in.
+- The dock follows the size: its body is the taskbar height × the interface size, so at 100 % it is exactly the
+  taskbar height (v9) and at other sizes its content keeps the v9 proportions instead of being squeezed or
+  clipped. The page reports its shape in page pixels; Rust converts with DPI scale × zoom for the region, the
+  shadow window, the notch / hot zone and the gap to the main window. Native `title` tooltips of the hub are
+  drawn by Windows and do not scale; the dock's own tooltips do.
+
+## Releases
+- Pre-MVP test builds started at **0.0.1**; **0.1.0** is the MVP release (tag `v0.1.0`, merged into `main`). `cargo tauri build` produces an
+  unsigned per-user NSIS installer (WebView2 bootstrapper downloaded when missing) with bilingual (`English`, `Spanish`) custom strings (`app/src-tauri/windows/l10n/`) wording in-place updates clearly without uninstalling. `scripts/update-local.ps1` (`npm run update:local`) builds and runs the installer with `/P /UPDATE /R` for one-command local updates.
+
+## Visual iteration rules
+- Proposals are shown in **light mode, English, Fluent/Mica** until the structure is fixed;
+  other themes and Spanish come after.
+- Window radii follow Windows 11 (8 px window, 4 px controls); no exaggerated curves.
+- Each design iteration is a new page in `design/zuno-launcher.fig`; superseded versions are
+  moved (never deleted) into a single **History** page, one labeled row per version.
 
 ## Activation & behavior (all user-configurable)
 - Show via hotkey and/or mouse proximity to the edge.
@@ -30,14 +194,77 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 
 ## Launchable items
 - Apps (Win32 + Store/UWP), folders, and user scripts. No generic file shortcuts.
+- App catalog source is **`shell:AppsFolder`** (exactly what Start shows, Win32 and Store in one
+  pass); icon extraction runs in a short-lived helper process so the resident app stays small (S3).
 
 ## Visual direction
 - Premium, clean, ordered; never obstructs content (translucency, Mica/Acrylic, auto-hide).
 - Prototypes live in `design/` as OpenPencil files.
+- **Themes are a core feature**: the UI reads only theme tokens (surface, text, accent, border,
+  radius, material, font, icon mode); no hardcoded colors. Users can switch, create, import
+  and export themes.
+- Themes are JSON token files (`resources/themes`); Rust serves them and the UI applies them as
+  `--zuno-*` CSS custom properties (`color`, `shadow`, `font`, `radius`, `motion` groups).
+- v9 built-ins (owner picked all four): **Frost** (default, light, Mica), **Graphite** (dark, Mica Alt),
+  **Midnight** (navy + violet, solid) and **Adaptive** (Frost when Windows is light, Graphite when dark;
+  the hub window follows the app mode and the dock the system/taskbar mode, live). `fluent-light` is
+  retired; config v6 migrates it to Frost.
+- v9 depth: surfaces are a vertical gradient (`surfaceTop` → `surface`) with a 1 px top `highlight`;
+  cards are a `cardTop` → `cardBottom` gradient with a `cardStroke` and restrained layered shadows
+  (`shadow.*`) for subtle depth rather than heavy glow (`accentGlow` and popup/hover shadows stay muted);
+  key chips are keycaps (bottom inner edge).
+- Settings › **Personalization** (between General and Dock) holds the theme: four preview cards drawn in
+  each theme's own colors. Picking one applies it live to the window (material and DWM dark mode
+  included), the dock, the notch and the dock shadow; pages crossfade with a view transition.
+- Icons (v9): UI glyphs are **Solar Bold Duotone** (480 Design, CC BY 4.0), monochrome in theme colors
+  with the duotone layer at 50 %. A selected, active or toggled item lights up: its glyph swaps to the
+  **Fluent Color** version (Microsoft, MIT) with a fade and scale. The 9 glyphs Fluent Color lacks
+  (search, chevrons, power, keyboard, dock, info, more, back, play) and other unmatched ones instead
+  take the accent with a soft `accentGlow`. Only used glyphs are bundled, as inline SVG generated by
+  `app/scripts/gen-icons.mjs` (no runtime fetch, no icon font); credits are in About.
+- Every add action uses one bare `plus` glyph (no circle, no "Add" label): the set Add tile shows it at
+  36 px like an app icon, the dock `+` at the 24 px app icon size; labels and tooltips stay localized.
+
+- Catalog freshness (verified M2): Start Menu `Programs` directory changes (user + all-users) and
+  `PackageCatalog` install/update/uninstall events both fire for an unpackaged process. Signals are
+  debounced (1.5 s quiet, 15 s max) and followed by one settle pass 8 s later, because Explorer
+  registers a new shortcut slightly after the file appears. No polling; a reconcile also runs when the
+  window is shown after 30 min without one.
+- The catalog helper is the app executable itself (`zuno.exe --catalog-helper <dir>`, below-normal
+  priority, no window): scan + icons run there and the app only reads `catalog.json`. Icons are served to
+  the webviews by a `zuno-icon` URI scheme straight from the cache folder. Packaged apps pick their logo the way
+  Start does: `altform-unplated` for dark themes and, when shipped, `altform-lightunplated` for light ones
+  (a `-light` sibling file the page asks for from the theme scheme; the route falls back to the dark file),
+  then the plain targetsize/scale assets. The cache schema version is hashed into icon file names, so a bump
+  re-extracts every icon under new names.
+- Scripts launch in a visible PowerShell console with `-ExecutionPolicy RemoteSigned` for that process only.
+- "Recent" lives in `%LOCALAPPDATA%\Zuno
+ecent.json` (state, never exported); sets and pinned items live in
+  the config.
 
 ## Distribution & config
+- Config schema v4 adds a per-set `layout` (item id → window layout); v3 files migrate with empty layouts.
+- Config schema v3: `pinned` entries are tagged `item` or `set`, and `hub` stores section
+  visibility/collapsed state, including `widgets` (collapsed = icon rail). v1 files migrate on load (each
+  pinned item gets `type: "item"`); v2 files get the v3 defaults (Running sets and All apps hidden, widgets
+  folded into a section); files from a newer Zuno are never overwritten.
 - Personal use first, intended to be open source; avoid design choices that block public release.
+- Config schema v6 retires the `fluent-light` theme: v5 files that chose it get `frost`.
+- Config schema v7 adds `widgets` (the panel's widgets in order, with their settings), `hiddenApps` and
+  `appearance.uiScale`; v6 files get the default widgets and 100 %. Unknown or duplicate widget entries are
+  skipped on load instead of making the file unreadable.
+- Config schema v5 adds `dock.hiddenStyle`, `dock.edgeReveal` and `backup.lastExport` (local bookkeeping, never
+  exported); v4 files get micro notch and edge reveal on.
+- Export writes the config with portable paths (`%VAR%`, AUMIDs) and without `backup`; Recent is not included.
+  Import replaces the whole setup, expands paths for this PC and applies everything live (language, shortcuts,
+  start with Windows, dock, window width); a file from a newer Zuno is refused with a message. Reset restores
+  defaults (sets and pinned items included) after confirmation.
+- "Start with Windows" is the `HKCU\…\Run` value `Zuno`; the toggle reads the registry (and Task Manager's
+  `StartupApproved` disable), so it shows the real state. Enabling clears a Task Manager disable.
 - No cloud sync. Provide **config export/import** that tolerates different paths across PCs.
 
 ## i18n
 - All user-facing strings localized: `en` (default) and `es`.
+- One set of flat JSON dictionaries in `resources/locales`, used by Rust (tray) and sent resolved to
+  the UI; English fills missing keys. Language follows the Windows display language unless the
+  user picks one in settings (stored in the config).

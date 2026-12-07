@@ -1,0 +1,268 @@
+//! Widgets panel: the registry of widget kinds, per-widget settings as stored in the config, and
+//! the calendar math of the Subscriptions widget (local dates, no time zone handling needed).
+
+use serde::{Deserialize, Deserializer, Serialize};
+
+/// One widget of the panel with its settings. A kind appears at most once.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Widget {
+    /// The Windows media session (SMTC).
+    Media,
+    /// Sets with open windows.
+    RunningSets,
+    /// Manual renewals, local only.
+    Subscriptions {
+        #[serde(default)]
+        entries: Vec<Subscription>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WidgetKind {
+    Media,
+    RunningSets,
+    Subscriptions,
+}
+
+impl WidgetKind {
+    /// The registry, in the order the add-widget picker lists it.
+    pub const ALL: [WidgetKind; 3] = [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions];
+
+    pub fn create(self) -> Widget {
+        match self {
+            WidgetKind::Media => Widget::Media,
+            WidgetKind::RunningSets => Widget::RunningSets,
+            WidgetKind::Subscriptions => Widget::Subscriptions { entries: Vec::new() },
+        }
+    }
+}
+
+impl Widget {
+    pub fn kind(&self) -> WidgetKind {
+        match self {
+            Widget::Media => WidgetKind::Media,
+            Widget::RunningSets => WidgetKind::RunningSets,
+            Widget::Subscriptions { .. } => WidgetKind::Subscriptions,
+        }
+    }
+}
+
+/// The default panel: Media, Running sets, Subscriptions.
+pub fn defaults() -> Vec<Widget> {
+    WidgetKind::ALL.iter().map(|k| k.create()).collect()
+}
+
+/// Reads the widget list skipping entries this build does not understand (a hand edit or a kind
+/// from a newer Zuno), so one bad entry never makes the whole config unreadable.
+pub(crate) fn lenient<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Widget>, D::Error> {
+    let raw = Vec::<serde_json::Value>::deserialize(deserializer)?;
+    let mut widgets: Vec<Widget> = Vec::new();
+    for value in raw {
+        if let Ok(widget) = serde_json::from_value::<Widget>(value)
+            && widgets.iter().all(|w| w.kind() != widget.kind())
+        {
+            widgets.push(widget);
+        }
+    }
+    Ok(widgets)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Repeat {
+    #[default]
+    Monthly,
+    Yearly,
+}
+
+/// A renewal the user tracks by hand.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Subscription {
+    pub id: String,
+    pub name: String,
+    /// Catalog app id whose icon the entry shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    /// A renewal date (`YYYY-MM-DD`); later renewals repeat from it.
+    pub date: Date,
+    #[serde(default)]
+    pub repeat: Repeat,
+}
+
+/// A calendar date, serialized as `YYYY-MM-DD`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Date {
+    pub year: i32,
+    pub month: u32,
+    pub day: u32,
+}
+
+impl Date {
+    pub fn new(year: i32, month: u32, day: u32) -> Option<Self> {
+        ((1..=12).contains(&month) && day >= 1 && day <= days_in_month(year, month)).then_some(Self {
+            year,
+            month,
+            day,
+        })
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut parts = text.trim().splitn(3, '-');
+        let year = parts.next()?.parse().ok()?;
+        let month = parts.next()?.parse().ok()?;
+        let day = parts.next()?.parse().ok()?;
+        Self::new(year, month, day)
+    }
+
+    /// Days since 1970-01-01 (proleptic Gregorian), for date differences.
+    pub fn ordinal(self) -> i64 {
+        // Howard Hinnant's days_from_civil.
+        let y = i64::from(self.year) - i64::from(self.month <= 2);
+        let era = y.div_euclid(400);
+        let yoe = y - era * 400;
+        let m = i64::from(self.month);
+        let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(self.day) - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        era * 146_097 + doe - 719_468
+    }
+
+    /// The same day `months` later, clamped to the length of the target month (Jan 31 → Feb 28).
+    fn add_months(self, months: i64, anchor_day: u32) -> Self {
+        let index = i64::from(self.year) * 12 + i64::from(self.month) - 1 + months;
+        let year = index.div_euclid(12) as i32;
+        let month = (index.rem_euclid(12) + 1) as u32;
+        Self { year, month, day: anchor_day.min(days_in_month(year, month)) }
+    }
+}
+
+impl std::fmt::Display for Date {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:04}-{:02}-{:02}", self.year, self.month, self.day)
+    }
+}
+
+impl Serialize for Date {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Date {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Date::parse(&text).ok_or_else(|| serde::de::Error::custom(format!("invalid date {text}")))
+    }
+}
+
+fn is_leap(year: i32) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+fn days_in_month(year: i32, month: u32) -> u32 {
+    match month {
+        2 if is_leap(year) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+impl Subscription {
+    /// First renewal on or after `today`.
+    pub fn next_renewal(&self, today: Date) -> Date {
+        if self.date >= today {
+            return self.date;
+        }
+        let step = match self.repeat {
+            Repeat::Monthly => 1,
+            Repeat::Yearly => 12,
+        };
+        let months = (i64::from(today.year) - i64::from(self.date.year)) * 12 + i64::from(today.month)
+            - i64::from(self.date.month);
+        // Start one period before the estimate: the clamped day of that month may still be ahead.
+        let mut periods = (months / step - 1).max(0);
+        loop {
+            let candidate = self.date.add_months(periods * step, self.date.day);
+            if candidate >= today {
+                return candidate;
+            }
+            periods += 1;
+        }
+    }
+
+    /// Whole days from `today` to the next renewal (0: today).
+    pub fn days_until(&self, today: Date) -> i64 {
+        self.next_renewal(today).ordinal() - today.ordinal()
+    }
+}
+
+/// Today's local date.
+#[cfg(windows)]
+pub fn today() -> Date {
+    let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    Date { year: i32::from(now.wYear), month: u32::from(now.wMonth), day: u32::from(now.wDay) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn d(text: &str) -> Date {
+        Date::parse(text).unwrap()
+    }
+
+    fn sub(date: &str, repeat: Repeat) -> Subscription {
+        Subscription { id: "s".into(), name: "S".into(), app: None, date: d(date), repeat }
+    }
+
+    #[test]
+    fn dates_parse_validate_and_print() {
+        assert_eq!(d("2026-02-28").to_string(), "2026-02-28");
+        assert!(Date::parse("2026-02-29").is_none());
+        assert!(Date::parse("2028-02-29").is_some());
+        assert!(Date::parse("2026-13-01").is_none());
+        assert!(Date::parse("soon").is_none());
+        assert_eq!(d("1970-01-01").ordinal(), 0);
+        assert_eq!(d("2026-12-07").ordinal() - d("2026-11-07").ordinal(), 30);
+    }
+
+    #[test]
+    fn monthly_renewals_roll_forward_and_clamp_the_day() {
+        let netflix = sub("2026-01-31", Repeat::Monthly);
+        assert_eq!(netflix.next_renewal(d("2026-01-10")), d("2026-01-31"));
+        assert_eq!(netflix.next_renewal(d("2026-02-01")), d("2026-02-28"));
+        // The anchor day comes back in longer months.
+        assert_eq!(netflix.next_renewal(d("2026-03-01")), d("2026-03-31"));
+        assert_eq!(netflix.next_renewal(d("2026-12-07")), d("2026-12-31"));
+        assert_eq!(netflix.days_until(d("2026-12-07")), 24);
+        assert_eq!(sub("2026-12-07", Repeat::Monthly).days_until(d("2026-12-07")), 0);
+    }
+
+    #[test]
+    fn yearly_renewals_keep_the_month() {
+        let domain = sub("2024-02-29", Repeat::Yearly);
+        assert_eq!(domain.next_renewal(d("2026-12-07")), d("2027-02-28"));
+        assert_eq!(domain.next_renewal(d("2027-03-01")), d("2028-02-29"));
+        assert_eq!(sub("2020-06-15", Repeat::Yearly).next_renewal(d("2026-06-15")), d("2026-06-15"));
+    }
+
+    #[test]
+    fn unknown_or_duplicate_widgets_are_skipped() {
+        #[derive(Deserialize)]
+        struct Holder {
+            #[serde(deserialize_with = "lenient")]
+            widgets: Vec<Widget>,
+        }
+        let json = r#"{ "widgets": [
+            { "kind": "media" }, { "kind": "weather" }, { "kind": "media" },
+            { "kind": "subscriptions", "entries": [ { "id": "a", "name": "A", "date": "2026-01-05" } ] }
+        ] }"#;
+        let holder: Holder = serde_json::from_str(json).unwrap();
+        assert_eq!(holder.widgets.len(), 2);
+        let Widget::Subscriptions { entries } = &holder.widgets[1] else { panic!("subscriptions") };
+        assert_eq!(entries[0].repeat, Repeat::Monthly);
+    }
+}

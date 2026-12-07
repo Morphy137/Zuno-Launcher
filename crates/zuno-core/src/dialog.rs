@@ -1,0 +1,121 @@
+//! Native Open/Save dialogs (folders and scripts for sets, settings files for backup). Runs on a private STA thread;
+//! the caller blocks until the user answers, so call it from an async command, not the UI thread.
+
+use windows::{
+    Win32::{
+        Foundation::HWND,
+        System::Com::{
+            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+        },
+        UI::Shell::{
+            Common::COMDLG_FILTERSPEC, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST,
+            FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog, IFileDialog, IFileOpenDialog, IFileSaveDialog,
+            IShellItem, SIGDN_FILESYSPATH,
+        },
+    },
+    core::{HSTRING, Interface, PCWSTR, w},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickKind {
+    Folder,
+    /// PowerShell scripts (`*.ps1`).
+    Script,
+    /// Exported Zuno settings (`*.json`).
+    Settings,
+}
+
+/// Localized label of the settings file type in the dialogs' type list.
+pub struct SettingsFilter<'a> {
+    pub label: &'a str,
+}
+
+/// Shows the dialog owned by `owner` (a raw `HWND`, 0 for none). `title` is already localized.
+/// `None` when the user cancels or the dialog fails.
+pub fn pick(kind: PickKind, owner: isize, title: &str) -> Option<String> {
+    let title = title.to_string();
+    on_sta(move || show_open(kind, owner, &title, None))
+}
+
+/// Open dialog for an exported settings file.
+pub fn pick_settings(owner: isize, title: &str, filter: SettingsFilter<'_>) -> Option<String> {
+    let (title, label) = (title.to_string(), filter.label.to_string());
+    on_sta(move || show_open(PickKind::Settings, owner, &title, Some(&label)))
+}
+
+/// Save dialog for exporting settings; `file_name` is the suggested name. Asks before
+/// overwriting an existing file.
+pub fn save_settings(owner: isize, title: &str, file_name: &str, filter: SettingsFilter<'_>) -> Option<String> {
+    let (title, name, label) = (title.to_string(), file_name.to_string(), filter.label.to_string());
+    on_sta(move || show_save(owner, &title, &name, &label))
+}
+
+fn on_sta(f: impl FnOnce() -> Option<String> + Send + 'static) -> Option<String> {
+    std::thread::spawn(move || {
+        // SAFETY: balanced with CoUninitialize below, on the same thread.
+        let initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+        let path = f();
+        if initialized {
+            unsafe { CoUninitialize() };
+        }
+        path
+    })
+    .join()
+    .ok()
+    .flatten()
+}
+
+fn set_json_filter(dialog: &IFileDialog, label: &str) -> Option<()> {
+    let name = HSTRING::from(label);
+    let filter = [COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: w!("*.json") }];
+    unsafe {
+        dialog.SetFileTypes(&filter).ok()?;
+        dialog.SetDefaultExtension(w!("json")).ok()
+    }
+}
+
+fn result_path(dialog: &IFileDialog) -> Option<String> {
+    unsafe {
+        let item: IShellItem = dialog.GetResult().ok()?;
+        let name = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = name.to_string().ok();
+        windows::Win32::System::Com::CoTaskMemFree(Some(name.0 as *const _));
+        path
+    }
+}
+
+fn show_open(kind: PickKind, owner: isize, title: &str, label: Option<&str>) -> Option<String> {
+    unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let base = dialog.GetOptions().ok()?;
+        let options = match kind {
+            PickKind::Folder => base | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST,
+            PickKind::Script | PickKind::Settings => base | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST,
+        };
+        dialog.SetOptions(options).ok()?;
+        dialog.SetTitle(&HSTRING::from(title)).ok()?;
+        match kind {
+            PickKind::Script => {
+                let filter = [COMDLG_FILTERSPEC { pszName: w!("PowerShell"), pszSpec: w!("*.ps1") }];
+                dialog.SetFileTypes(&filter).ok()?;
+            }
+            PickKind::Settings => set_json_filter(&dialog.cast().ok()?, label.unwrap_or("JSON"))?,
+            PickKind::Folder => {}
+        }
+        dialog.Show(Some(HWND(owner as *mut _))).ok()?;
+        result_path(&dialog.cast().ok()?)
+    }
+}
+
+fn show_save(owner: isize, title: &str, file_name: &str, label: &str) -> Option<String> {
+    unsafe {
+        let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let base = dialog.GetOptions().ok()?;
+        dialog.SetOptions(base | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT).ok()?;
+        dialog.SetTitle(&HSTRING::from(title)).ok()?;
+        set_json_filter(&dialog.cast().ok()?, label)?;
+        dialog.SetFileName(&HSTRING::from(file_name)).ok()?;
+        dialog.Show(Some(HWND(owner as *mut _))).ok()?;
+        result_path(&dialog.cast().ok()?)
+    }
+}
