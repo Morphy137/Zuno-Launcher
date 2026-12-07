@@ -13,12 +13,7 @@ use zuno_core::{
     recent::RecentList,
 };
 
-use crate::{
-    catalog, hotkey,
-    sets::{self, RunningSetView},
-    state::AppState,
-    surfaces,
-};
+use crate::{catalog, hotkey, sets, state::AppState, surfaces};
 
 pub const EVENT_HUB: &str = "zuno://hub";
 
@@ -32,7 +27,6 @@ pub struct HubState {
     sets: Vec<SetView>,
     recent: Vec<RecentView>,
     apps: Vec<AppView>,
-    running_sets: Vec<RunningSetView>,
     widgets: Vec<crate::widgets::WidgetView>,
     /// Apps hidden from All apps and search (Settings › Apps).
     hidden: Vec<AppView>,
@@ -198,7 +192,6 @@ pub fn build(state: &AppState) -> HubState {
             .collect(),
         widgets: crate::widgets::build(&inner.config, &inner.apps, &running_sets),
         sets,
-        running_sets,
         hub: inner.config.hub.clone(),
         hotkey: inner.config.general.hotkey.clone(),
         dock_hotkey: inner.config.dock.hotkey.clone(),
@@ -358,14 +351,11 @@ pub async fn add_path(
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Section {
-    Pinned,
     Recent,
-    RunningSets,
     AllApps,
-    Widgets,
 }
 
-/// Changes one section's visibility and/or collapsed state.
+/// Changes one optional section's visibility and/or collapsed state.
 #[tauri::command]
 pub fn set_section(
     app: AppHandle,
@@ -376,11 +366,8 @@ pub fn set_section(
 ) {
     state.edit_config(|c| {
         let prefs: &mut SectionPrefs = match section {
-            Section::Pinned => &mut c.hub.pinned,
             Section::Recent => &mut c.hub.recent,
-            Section::RunningSets => &mut c.hub.running_sets,
             Section::AllApps => &mut c.hub.all_apps,
-            Section::Widgets => &mut c.hub.widgets,
         };
         if let Some(v) = visible {
             prefs.visible = v;
@@ -389,7 +376,19 @@ pub fn set_section(
             prefs.collapsed = v;
         }
     });
-    crate::surfaces::fit_main(&app);
+    emit(&app);
+}
+
+/// Expands the widgets panel or folds it into the icon rail. The window grows or shrinks by the
+/// panel's width difference only, keeping its left edge and the size the user gave it.
+#[tauri::command]
+pub fn set_widgets_collapsed(app: AppHandle, state: State<'_, AppState>, collapsed: bool) {
+    let delta = state.edit_config(|c| {
+        let before = c.hub.widgets.width();
+        c.hub.widgets.collapsed = collapsed;
+        (c.hub.widgets.width() - before) * c.appearance.zoom()
+    });
+    crate::surfaces::resize_main_by(&app, delta);
     emit(&app);
 }
 

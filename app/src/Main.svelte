@@ -3,7 +3,6 @@
   import {
     addPath,
     addToSet,
-    arrangeSet,
     createSet,
     deleteSet,
     hideApp,
@@ -13,16 +12,16 @@
     minimizeMain,
     movePinned,
     onMainClosing,
+    onMainResized,
     onUiScale,
     pinItem,
     reportPaint,
     setSection,
-    setSettingsOpen,
+    setWidgetsCollapsed,
     toggleMaximizeMain,
     unpinItem,
     type ItemView,
     type PinnedView,
-    type SectionId,
     type SubscriptionView,
   } from './lib/bridge';
   import { hub } from './lib/hub.svelte';
@@ -74,9 +73,15 @@
   const data = $derived(hub());
   const config = $derived(data.hub);
   const openSet = $derived(data.sets.find((s) => s.id === openSetId));
-  const widgets = $derived(config.widgets);
+  /** Rail or panel as last chosen here, ahead of the config Rust pushes back. */
+  let collapsedChoice = $state<boolean>();
+  const widgetsCollapsed = $derived(collapsedChoice ?? config.widgets.collapsed);
   // Right-hand area of the window that overlays leave clear: divider plus panel or rail.
-  const widgetsWidth = $derived(!widgets.visible ? 0 : widgets.collapsed ? 80 : 280);
+  const widgetsWidth = $derived(widgetsCollapsed ? 80 : 280);
+  /** Left column width held while the window changes width, so nothing in it reflows. */
+  let heldLeft = $state<number>();
+  let leftEl: HTMLDivElement;
+  let releaseTimer: ReturnType<typeof setTimeout> | undefined;
   const pinnedIds = $derived(
     new Set(data.pinned.flatMap((p) => (p.type === 'item' ? [p.item.id] : []))),
   );
@@ -84,6 +89,8 @@
   const catalogIds = $derived(new Set(data.apps.map((a) => a.id)));
   const needle = $derived(query.trim().toLowerCase());
   const searching = $derived(needle !== '');
+  /** Recent opens upward from its footer toggle, on the home view only. */
+  const recentOpen = $derived(config.recent.visible && !config.recent.collapsed && !searching && view === 'home');
 
   type Result =
     | { type: 'set'; setId: string; name: string; count: number; preview: ItemView[] }
@@ -256,6 +263,20 @@
     return ordered.length === data.pinned.length ? ordered : data.pinned;
   });
 
+  // Tiles glide only when the tile list changes (drag, move, pin, unpin). A width change (the
+  // widgets panel, a window resize) reflows them in place: animating that from the old layout
+  // made them fly across the grid and snap back.
+  let shownKeys = '';
+  let listChanged = false;
+  $effect.pre(() => {
+    const keys = pinnedShown.map(keyOf).join('\n');
+    listChanged = keys !== shownKeys;
+    shownKeys = keys;
+  });
+  function reorder(node: Element, rects: { from: DOMRect; to: DOMRect }, params: Parameters<typeof flip>[2]) {
+    return listChanged ? flip(node, rects, params) : { duration: 0 };
+  }
+
   // A pushed state replaces the provisional order (the saved one, or a change made elsewhere).
   $effect(() => {
     void data.pinned;
@@ -363,9 +384,35 @@
     unmountTimer = setTimeout(() => (appsMounted = false), duration('normal') + 60);
   }
 
-  function toggleWidgets() {
-    setSection('widgets', widgets.visible ? { visible: false } : { visible: true, collapsed: false });
+  /**
+   * Expands the widgets panel or folds it into the rail as one motion anchored at the left edge:
+   * the left column keeps its width and the final panel content is already laid out before the
+   * window starts moving, so only the window's right edge travels.
+   */
+  async function setWidgets(collapsed: boolean) {
+    if (collapsed === widgetsCollapsed) return;
+    clearTimeout(releaseTimer);
+    if (!maximized) heldLeft = leftEl.getBoundingClientRect().width;
+    collapsedChoice = collapsed;
+    await tick();
+    await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+    setWidgetsCollapsed(collapsed);
+    // Safety net if the end of the native motion is missed.
+    releaseTimer = setTimeout(releaseLeft, duration('fast') + 600);
   }
+
+  function releaseLeft() {
+    clearTimeout(releaseTimer);
+    heldLeft = undefined;
+  }
+
+  // The pushed config takes over from the local choice once it agrees.
+  $effect(() => {
+    const pushed = config.widgets.collapsed;
+    untrack(() => {
+      if (collapsedChoice === pushed) collapsedChoice = undefined;
+    });
+  });
 
   async function toggleMaximize() {
     maximized = await toggleMaximizeMain();
@@ -379,12 +426,10 @@
     popover = undefined;
     settingsPage = page;
     settingsOpen = true;
-    setSettingsOpen(true);
   }
 
   function closeSettings() {
     settingsOpen = false;
-    setSettingsOpen(false);
     search?.focus();
   }
 
@@ -459,6 +504,7 @@
       closing = true;
       gate.close();
     });
+    const unlistenResized = onMainResized(releaseLeft);
     const unlistenScale = onUiScale(() => {
       rescaling = false;
       requestAnimationFrame(() => (rescaling = true));
@@ -469,6 +515,7 @@
       window.removeEventListener('resize', syncMaximized);
       document.removeEventListener('visibilitychange', onVisibility);
       unlistenClosing.then((u) => u());
+      unlistenResized.then((u) => u());
       unlistenScale.then((u) => u());
     };
   });
@@ -527,7 +574,7 @@
 
   <div class="workspace" onanimationend={(e) => e.target === e.currentTarget && (rescaling = false)}>
   <div class="hub" class:away={settingsOpen} inert={settingsOpen} onanimationend={(e) => e.target === e.currentTarget && (entering = false)}>
-  <div class="left" data-tauri-drag-region>
+  <div class="left" data-tauri-drag-region bind:this={leftEl} style:flex={heldLeft === undefined ? null : `0 0 ${heldLeft}px`}>
     <div class="bar" data-tauri-drag-region>
       <label class="search">
         <Glyph name="search" size={16} />
@@ -542,16 +589,8 @@
           spellcheck="false"
         />
       </label>
-      <button
-        class="square"
-        class:on={widgets.visible}
-        aria-pressed={widgets.visible}
-        title={t(widgets.visible ? 'widgets.hide' : 'widgets.show')}
-        aria-label={t(widgets.visible ? 'widgets.hide' : 'widgets.show')}
-        data-nav
-        onclick={toggleWidgets}
-      >
-        <Glyph name="panel" size={16} on={widgets.visible} />
+      <button class="link all-apps" class:on={view === 'apps'} data-nav onclick={openAllApps}>
+        {t('section.allApps.link')}
       </button>
       <button
         class="square"
@@ -590,107 +629,48 @@
               </div>
             {/if}
           {:else}
-            {#if config.runningSets.visible}
-              {#each data.runningSets as running (running.setId)}
-                <div class="strip" role="status">
-                  <span class="dot live"></span>
-                  <span class="strip-name">{t('running.strip.name', { name: running.name })}</span>
-                  <span class="strip-count">{t('running.strip.count', { open: running.open, total: running.total })}</span>
-                  <button class="link accent" data-nav onclick={() => arrangeSet(running.setId)}>
-                    {t('running.strip.arrange')}
-                  </button>
-                </div>
-              {:else}
-                <div class="strip" role="status">
-                  <span class="dot"></span>
-                  <span>{t('running.strip.empty')}</span>
-                </div>
-              {/each}
-            {/if}
-            {#if config.pinned.visible}
-              <Section
-                title={t('section.pinned')}
-                collapsed={config.pinned.collapsed}
-                ontoggle={() => setSection('pinned', { collapsed: !config.pinned.collapsed })}
+            {#if data.pinned.length === 0}
+              <p class="empty">{t('pinned.empty')}</p>
+            {:else}
+              <div
+                class="grid"
+                role="list"
+                aria-label={t('section.pinned')}
+                class:sorting={drag?.active}
+                bind:this={grid}
+                onpointermove={moveDrag}
+                onpointerup={endDrag}
+                onpointercancel={endDrag}
+                onclickcapture={(e) => justDragged && e.stopPropagation()}
               >
-                {#snippet aside()}
-                  <button class="link" data-nav onclick={openAllApps}>{t('section.allApps.link')}</button>
-                {/snippet}
-                {#if data.pinned.length === 0}
-                  <p class="empty">{t('pinned.empty')}</p>
-                {:else}
+                {#each pinnedShown as pin, index (keyOf(pin))}
+                  {@const key = keyOf(pin)}
+                  {@const dragging = drag?.active && drag.key === key}
                   <div
-                    class="grid"
-                    role="list"
-                    class:sorting={drag?.active}
-                    bind:this={grid}
-                    onpointermove={moveDrag}
-                    onpointerup={endDrag}
-                    onpointercancel={endDrag}
-                    onclickcapture={(e) => justDragged && e.stopPropagation()}
+                    class="cell"
+                    role="listitem"
+                    class:dragging
+                    style:transform={dragging && dragOffset ? `translate(${dragOffset.x}px, ${dragOffset.y}px)` : null}
+                    animate:reorder={{ duration: dragging ? 0 : duration('normal'), easing: easing('spring') }}
+                    onpointerdown={(e) => startDrag(e, key, index)}
                   >
-                    {#each pinnedShown as pin, index (keyOf(pin))}
-                      {@const key = keyOf(pin)}
-                      {@const dragging = drag?.active && drag.key === key}
-                      <div
-                        class="cell"
-                        role="listitem"
-                        class:dragging
-                        style:transform={dragging && dragOffset ? `translate(${dragOffset.x}px, ${dragOffset.y}px)` : null}
-                        animate:flip={{ duration: dragging ? 0 : duration('normal'), easing: easing('spring') }}
-                        onpointerdown={(e) => startDrag(e, key, index)}
-                      >
-                        {#if pin.type === 'set'}
-                          <SetTile
-                            name={pin.name}
-                            preview={pin.preview}
-                            onopen={() => (openSetId = pin.setId)}
-                            oncontext={(e, a) => setMenu(pin.setId, e, a, index)}
-                          />
-                        {:else}
-                          <Tile
-                            item={pin.item}
-                            onopen={() => open(pin.item)}
-                            oncontext={(e, a) => itemMenu(pin.item, e, a, index)}
-                          />
-                        {/if}
-                      </div>
-                    {/each}
+                    {#if pin.type === 'set'}
+                      <SetTile
+                        name={pin.name}
+                        preview={pin.preview}
+                        onopen={() => (openSetId = pin.setId)}
+                        oncontext={(e, a) => setMenu(pin.setId, e, a, index)}
+                      />
+                    {:else}
+                      <Tile
+                        item={pin.item}
+                        onopen={() => open(pin.item)}
+                        oncontext={(e, a) => itemMenu(pin.item, e, a, index)}
+                      />
+                    {/if}
                   </div>
-                {/if}
-              </Section>
-            {/if}
-            {#if config.recent.visible}
-              <Section
-                title={t('section.recent')}
-                collapsed={config.recent.collapsed}
-                hint={data.recent.length > 0 ? t('section.items', { count: data.recent.length }) : ''}
-                ontoggle={() => setSection('recent', { collapsed: !config.recent.collapsed })}
-              >
-                {#if data.recent.length === 0}
-                  <p class="empty">{t('recent.empty')}</p>
-                {:else}
-                  <ul class="rows tight">
-                    {#each data.recent as item (item.id)}
-                      <li>
-                        <button
-                          class="row"
-                          data-nav
-                          onclick={() => open(item)}
-                          oncontextmenu={(e) => {
-                            e.preventDefault();
-                            itemMenu(item, e, e.currentTarget);
-                          }}
-                        >
-                          <AppIcon kind={item.kind} icon={item.icon} size={18} />
-                          <span class="name">{item.name}</span>
-                          <span class="when">{relativeTime(item.at)}</span>
-                        </button>
-                      </li>
-                    {/each}
-                  </ul>
-                {/if}
-              </Section>
+                {/each}
+              </div>
             {/if}
             {#if config.allApps.visible}
               <Section
@@ -722,11 +702,53 @@
       {/if}
     </div>
 
+    {#if config.recent.visible}
+      <!-- Recent opens upward from its footer toggle so the Pinned grid keeps the space. -->
+      <div class="recent" class:open={recentOpen} inert={!recentOpen}>
+        <div class="clip">
+          <div class="body">
+            {#if data.recent.length === 0}
+              <p class="empty">{t('recent.empty')}</p>
+            {:else}
+              <ul class="rows tight" aria-label={t('section.recent')}>
+                {#each data.recent as item (item.id)}
+                  <li>
+                    <button
+                      class="row"
+                      data-nav
+                      onclick={() => open(item)}
+                      oncontextmenu={(e) => {
+                        e.preventDefault();
+                        itemMenu(item, e, e.currentTarget);
+                      }}
+                    >
+                      <AppIcon kind={item.kind} icon={item.icon} size={18} />
+                      <span class="name">{item.name}</span>
+                      <span class="when">{relativeTime(item.at)}</span>
+                    </button>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          </div>
+        </div>
+      </div>
+    {/if}
     <div class="rule"></div>
     <footer>
-      <button class="text-btn" data-nav onclick={() => (popover = 'sections')}>
-        <Glyph name="edit" size={14} on={popover === 'sections'} />{t('footer.editSections')}
-      </button>
+      {#if config.recent.visible}
+        <button
+          class="text-btn recent-toggle"
+          data-nav
+          aria-expanded={recentOpen}
+          aria-label={t(config.recent.collapsed ? 'section.expand' : 'section.collapse', { name: t('section.recent') })}
+          onclick={() => setSection('recent', { collapsed: !config.recent.collapsed })}
+        >
+          <span class="chevron" class:open={!config.recent.collapsed}><Glyph name="chevronDown" size={12} /></span>
+          <span class="label">{t('section.recent')}</span>
+          {#if data.recent.length > 0}<span class="hint">· {t('section.items', { count: data.recent.length })}</span>{/if}
+        </button>
+      {/if}
       {#if notice}<span class="notice" role="status">{notice}</span>{/if}
       <button
         class="square small"
@@ -750,16 +772,19 @@
     {/if}
   </div>
 
-  {#if widgets.visible}
-    <div class="vrule"></div>
+  <div class="vrule"></div>
+  <!-- While the window changes width the slot fills what is left, so the panel is revealed or
+       covered by the moving right edge instead of reflowing. -->
+  <div class="panel-slot" class:held={heldLeft !== undefined}>
     <WidgetsPanel
-      collapsed={widgets.collapsed}
+      collapsed={widgetsCollapsed}
       widgets={data.widgets}
+      ontoggle={setWidgets}
       onmenu={(x, y, entries) => (menu = { x, y, entries })}
       onopenset={(setId) => (openSetId = setId)}
       onedit={(entry) => (editing = entry)}
     />
-  {/if}
+  </div>
   </div>
 
   {#if settingsOpen}
@@ -1049,6 +1074,16 @@
     width: 1px;
     background: var(--zuno-color-stroke);
   }
+  .panel-slot {
+    flex: none;
+    display: flex;
+    background: var(--zuno-color-panel);
+  }
+  .panel-slot.held {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+  }
   .rule {
     flex: none;
     height: 1px;
@@ -1217,51 +1252,13 @@
   .link:hover {
     color: var(--zuno-color-text-primary);
   }
-  .link.accent {
+  .all-apps {
     flex: none;
-    color: var(--zuno-color-accent);
+    height: 34px;
+    padding: 0 8px;
   }
-  .link.accent:hover {
-    color: var(--zuno-color-accent);
-    text-decoration: underline;
-  }
-  .strip {
-    height: 36px;
-    box-sizing: border-box;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 0 10px;
-    font-size: var(--zuno-font-size-caption);
-    color: var(--zuno-color-text-secondary);
-    background: linear-gradient(var(--zuno-color-card-top), var(--zuno-color-card-bottom));
-    border-radius: var(--zuno-radius-control);
-    box-shadow:
-      inset 0 0 0 1px var(--zuno-color-card-stroke),
-      var(--zuno-shadow-card);
-  }
-  .dot {
-    flex: none;
-    width: 8px;
-    height: 8px;
-    border-radius: 4px;
-    background: var(--zuno-color-text-tertiary);
-  }
-  .dot.live {
-    background: var(--zuno-color-success);
-    box-shadow: var(--zuno-shadow-success);
-  }
-  .strip-name {
-    font-weight: var(--zuno-font-weight-semibold);
+  .all-apps.on {
     color: var(--zuno-color-text-primary);
-    white-space: nowrap;
-  }
-  .strip-count {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .rows {
     margin: 0;
@@ -1353,11 +1350,62 @@
   .back:active {
     transform: scale(0.93);
   }
+  /* Recent: a drawer above the footer; the grid track animates its height. The negative margin
+     cancels the column gap while it is closed. */
+  .recent {
+    flex: none;
+    margin-top: -12px;
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition:
+      grid-template-rows var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard),
+      opacity var(--zuno-motion-duration-faster) var(--zuno-motion-easing-exit);
+  }
+  .recent.open {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    transition:
+      grid-template-rows var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter),
+      opacity var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard);
+  }
+  .recent .clip {
+    min-height: 0;
+    overflow: hidden;
+  }
+  /* About four rows; the rest scrolls. */
+  .recent .body {
+    max-height: 164px;
+    padding-top: 12px;
+    box-sizing: border-box;
+    overflow-y: auto;
+  }
   footer {
     flex: none;
+    height: 30px;
     display: flex;
     align-items: center;
     gap: 8px;
+  }
+  .recent-toggle {
+    margin-left: -8px;
+    color: var(--zuno-color-text-secondary);
+  }
+  .recent-toggle .label {
+    font-weight: var(--zuno-font-weight-semibold);
+    color: var(--zuno-color-text-primary);
+  }
+  .recent-toggle .hint {
+    color: var(--zuno-color-text-tertiary);
+  }
+  /* Points up while closed: the list opens upward. */
+  .recent-toggle .chevron {
+    display: grid;
+    transform: rotate(180deg);
+    transition: transform var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter);
+  }
+  .recent-toggle .chevron.open {
+    transform: none;
   }
   .text-btn {
     height: 30px;

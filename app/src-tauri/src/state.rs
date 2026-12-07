@@ -32,8 +32,6 @@ pub struct AppState {
     inner: Mutex<Inner>,
     reconcile: Mutex<ReconcileFlags>,
     runtime: Mutex<crate::sets::Runtime>,
-    /// The main window shows the settings view (it is always 860 px wide).
-    settings_open: AtomicBool,
     /// The hub window is shown: widgets and Running sets push live updates only then.
     hub_visible: AtomicBool,
     /// Latest media session, for the hub's Media widget (the dock keeps its own copy).
@@ -114,7 +112,6 @@ impl AppState {
             }),
             reconcile: Mutex::new(ReconcileFlags::default()),
             runtime: Mutex::new(crate::sets::Runtime::default()),
-            settings_open: AtomicBool::new(false),
             hub_visible: AtomicBool::new(false),
             media: Mutex::new(None),
         }
@@ -185,25 +182,11 @@ impl AppState {
         }
     }
 
-    pub fn settings_open(&self) -> bool {
-        self.settings_open.load(Ordering::Relaxed)
-    }
-
-    /// Returns true when the value changed.
-    pub fn set_settings_open(&self, open: bool) -> bool {
-        self.settings_open.swap(open, Ordering::Relaxed) != open
-    }
-
-    /// Logical main-window width: the widgets state decides, except in the settings view; the
+    /// Logical width of a main window the user never resized: the widgets state decides and the
     /// interface size scales it.
-    pub fn main_width(&self) -> f64 {
+    pub fn default_main_width(&self) -> f64 {
         let inner = self.lock();
-        let width = if self.settings_open() {
-            zuno_core::config::HubConfig::default().window_width()
-        } else {
-            inner.config.hub.window_width()
-        };
-        width * inner.config.appearance.zoom()
+        inner.config.hub.widgets.default_window_width() * inner.config.appearance.zoom()
     }
 
     /// Page zoom factor of every Zuno surface (Settings › Personalization › Interface size).

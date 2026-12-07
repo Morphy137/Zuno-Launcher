@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// Bump when a change needs a migration step in [`super::migrate`].
-pub const CURRENT_VERSION: u32 = 7;
+pub const CURRENT_VERSION: u32 = 8;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -32,6 +32,9 @@ pub struct Config {
     pub hidden_apps: Vec<String>,
     /// Local bookkeeping (last export); never part of an exported file.
     pub backup: BackupInfo,
+    /// Where the user left the main window (v8). Local to this PC; never exported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub main_window: Option<MainWindow>,
 }
 
 impl Default for Config {
@@ -47,6 +50,7 @@ impl Default for Config {
             widgets: widgets::defaults(),
             hidden_apps: Vec::new(),
             backup: BackupInfo::default(),
+            main_window: None,
         }
     }
 }
@@ -152,31 +156,38 @@ impl Default for Appearance {
     }
 }
 
-/// Main-window layout preferences: which sections show, which are collapsed, widgets panel.
+/// Main-window layout preferences: optional sections and the widgets panel. The Pinned grid
+/// always shows, and the widgets panel is always there, expanded or as an icon rail (v8).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct HubConfig {
-    pub pinned: SectionPrefs,
     pub recent: SectionPrefs,
-    pub running_sets: SectionPrefs,
     pub all_apps: SectionPrefs,
-    /// `collapsed` is the icon-rail state of the widgets panel.
-    pub widgets: SectionPrefs,
+    pub widgets: WidgetsPrefs,
 }
 
-/// Window widths of the three widgets states (v6 V1, V4 and V3 frames).
-const WIDTH_WIDGETS_PANEL: f64 = 860.0;
-const WIDTH_WIDGETS_RAIL: f64 = 660.0;
-const WIDTH_NO_WIDGETS: f64 = 580.0;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct WidgetsPrefs {
+    /// Icon rail instead of the expanded panel.
+    pub collapsed: bool,
+}
 
-impl HubConfig {
-    /// Logical width of the main window for the current widgets state.
-    pub fn window_width(&self) -> f64 {
-        match (self.widgets.visible, self.widgets.collapsed) {
-            (false, _) => WIDTH_NO_WIDGETS,
-            (true, true) => WIDTH_WIDGETS_RAIL,
-            (true, false) => WIDTH_WIDGETS_PANEL,
-        }
+/// Width the widgets panel takes in the main window (divider included), logical px.
+const WIDGETS_PANEL_WIDTH: f64 = 281.0;
+const WIDGETS_RAIL_WIDTH: f64 = 81.0;
+/// Default window width with the expanded panel (v6 V1 frame); the rail saves the difference.
+const DEFAULT_WINDOW_WIDTH: f64 = 860.0;
+
+impl WidgetsPrefs {
+    /// Logical width of the widgets area (panel or rail, plus its divider).
+    pub fn width(&self) -> f64 {
+        if self.collapsed { WIDGETS_RAIL_WIDTH } else { WIDGETS_PANEL_WIDTH }
+    }
+
+    /// Logical width of a main window that was never resized by the user.
+    pub fn default_window_width(&self) -> f64 {
+        DEFAULT_WINDOW_WIDTH - WIDGETS_PANEL_WIDTH + self.width()
     }
 }
 
@@ -184,13 +195,25 @@ impl Default for HubConfig {
     fn default() -> Self {
         let open = SectionPrefs::default();
         Self {
-            pinned: open,
             recent: SectionPrefs { collapsed: true, ..open },
-            running_sets: SectionPrefs { visible: false, ..open },
             all_apps: SectionPrefs { visible: false, ..open },
-            widgets: open,
+            widgets: WidgetsPrefs::default(),
         }
     }
+}
+
+/// Last placement of the main window: outer bounds in physical px at `scale` (the window's
+/// DPI scale factor then), so a display scale change can convert the size.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MainWindow {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub scale: f64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub maximized: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

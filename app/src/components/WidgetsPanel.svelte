@@ -4,7 +4,6 @@
     addWidget,
     moveWidget,
     removeWidget,
-    setSection,
     type SubscriptionView,
     type WidgetKind,
     type WidgetView,
@@ -25,12 +24,15 @@
   let {
     collapsed,
     widgets,
+    ontoggle,
     onmenu,
     onopenset,
     onedit,
   }: {
     collapsed: boolean;
     widgets: WidgetView[];
+    /** Expand the panel or fold it into the icon rail. */
+    ontoggle: (collapsed: boolean) => void;
     onmenu: (x: number, y: number, entries: MenuEntry[]) => void;
     onopenset: (setId: string) => void;
     onedit: (entry: SubscriptionView | null) => void;
@@ -126,7 +128,7 @@
       aria-label={t(collapsed ? 'widgets.expand' : 'widgets.collapse')}
       onclick={() => {
         picker = false;
-        setSection('widgets', { collapsed: !collapsed });
+        ontoggle(!collapsed);
       }}
     >
       <span class="arrow" class:collapsed>
@@ -144,7 +146,7 @@
           title={`${label(widget.kind)}\n${railHint(widget)}`}
           aria-label={`${label(widget.kind)}: ${railHint(widget)}`}
           animate:flip={flipParams()}
-          onclick={() => setSection('widgets', { collapsed: false })}
+          onclick={() => ontoggle(false)}
         >
           {#if widget.kind === 'media'}
             {#if media?.art}

@@ -70,6 +70,7 @@ fn main() {
             hub::remove_from_set,
             hub::add_path,
             hub::set_section,
+            hub::set_widgets_collapsed,
             hub::set_hotkey,
             hub::hide_main,
             hub::minimize_main,
@@ -87,7 +88,6 @@ fn main() {
             dock::dock_open_main,
             dock::dock_media,
             dock::set_dock_hotkey,
-            settings::set_settings_open,
             settings::set_start_with_windows,
             settings::set_dock_option,
             settings::set_dock_sections,
@@ -113,8 +113,7 @@ fn main() {
             app.manage(AppState::load());
             let handle = app.handle();
             let state = handle.state::<AppState>();
-            let width = state.main_width();
-            surfaces::create_main(handle, &state.text("main.title"), &state.window_theme(), width, state.zoom())?;
+            surfaces::create_main(handle, &state.text("main.title"), &state.window_theme())?;
             dock::create(handle, &state.text("dock.label"))?;
             app.manage(tray::create(handle, &state)?);
             hotkey::register_saved(handle);

@@ -28,7 +28,10 @@ pub fn create<R: Runtime>(app: &AppHandle<R>, state: &AppState) -> tauri::Result
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             SHOW => surfaces::show_all(app),
-            QUIT => app.exit(0),
+            QUIT => {
+                crate::surfaces::before_exit(app);
+                app.exit(0);
+            }
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
