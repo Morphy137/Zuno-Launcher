@@ -6,6 +6,10 @@
 //! Attribution of a window to an item, in order: launched process tree → console host (scripts)
 //! → new window with the item's identity → after a grace period, an existing window of the item
 //! brought to the front (single-instance apps reuse their window).
+//!
+//! Browsers and editors that restore a session (Chrome, Edge, VS Code) open more than one window
+//! per launch: new windows of such an item that appear shortly after its first one are placed at
+//! the same position too (best effort, not watched).
 
 use std::{
     cell::RefCell,
@@ -56,6 +60,10 @@ const WM_WAKE: u32 = WM_APP + 1;
 /// while a script is still looking for its window.
 const CONSOLE_RETRY: Duration = Duration::from_millis(250);
 const MAX_RECHECK: usize = 256;
+/// Extra session windows of a multi-window app are placed for this long after its first window.
+const EXTRAS: Duration = Duration::from_secs(8);
+/// Executables (file names) that restore several windows per launch.
+const MULTI_WINDOW_APPS: [&str; 4] = ["chrome.exe", "msedge.exe", "code.exe", "code - insiders.exe"];
 
 /// One item to bring up.
 #[derive(Clone, Debug)]
@@ -219,6 +227,8 @@ struct Session<'a> {
     location_hooks: HashMap<u32, (isize, usize)>,
     sweeps: Vec<Instant>,
     console_retry: Option<Instant>,
+    /// Entries of multi-window apps still taking extra session windows, until when.
+    extras: Vec<(usize, Instant)>,
     progress: &'a mut dyn FnMut(Progress),
 }
 
@@ -275,6 +285,7 @@ pub fn apply(requests: Vec<Request>, mut progress: impl FnMut(Progress)) -> Vec<
         location_hooks: HashMap::new(),
         sweeps: SWEEPS.iter().map(|d| start + *d).collect(),
         console_retry: None,
+        extras: Vec::new(),
         progress: &mut progress,
     };
     for i in 0..session.entries.len() {
@@ -311,6 +322,15 @@ pub fn apply(requests: Vec<Request>, mut progress: impl FnMut(Progress)) -> Vec<
     session.entries.into_iter().map(|e| e.report).collect()
 }
 
+fn is_multi_window(identity: &Option<AppIdentity>) -> bool {
+    identity.as_ref().is_some_and(|id| {
+        id.exes.iter().any(|exe| {
+            let name = std::path::Path::new(exe).file_name().map(|n| n.to_string_lossy().to_lowercase());
+            name.is_some_and(|n| MULTI_WINDOW_APPS.contains(&n.as_str()))
+        })
+    })
+}
+
 impl Session<'_> {
     fn ms(&self) -> u64 {
         self.start.elapsed().as_millis() as u64
@@ -325,7 +345,9 @@ impl Session<'_> {
     fn run(&mut self) {
         loop {
             self.start_ready();
-            if self.entries.iter().all(|e| e.state == State::Done) {
+            let now = Instant::now();
+            self.extras.retain(|&(_, until)| until > now);
+            if self.entries.iter().all(|e| e.state == State::Done) && self.extras.is_empty() {
                 return;
             }
             let wait = self.next_deadline().map_or(u32::MAX, |d| {
@@ -357,7 +379,11 @@ impl Session<'_> {
             _ => vec![],
         });
         let detecting = self.entries.iter().any(|e| e.state == State::Detecting);
-        entries.chain(self.sweeps.iter().copied().filter(|_| detecting)).chain(self.console_retry).min()
+        entries
+            .chain(self.sweeps.iter().copied().filter(|_| detecting))
+            .chain(self.console_retry)
+            .chain(self.extras.iter().map(|&(_, until)| until))
+            .min()
     }
 
     /// Starts every blocked entry whose launch cannot be confused with a running one.
@@ -476,7 +502,7 @@ impl Session<'_> {
         let detecting: Vec<usize> =
             (0..self.entries.len()).filter(|&i| self.entries[i].state == State::Detecting).collect();
         if detecting.is_empty() {
-            return;
+            return self.place_extra(window);
         }
         let is_new = |e: &Entry| !e.before.contains(&window);
         let pid = native::window_pid(window);
@@ -502,6 +528,29 @@ impl Session<'_> {
                 return self.pick(i, window, Found::Foreground);
             }
             self.entries[i].fg_existing.get_or_insert(window);
+            return;
+        }
+        self.place_extra(window);
+    }
+
+    /// A further new window of a multi-window app that already got its first one: same place.
+    fn place_extra(&mut self, window: isize) {
+        if self.extras.is_empty() || self.claimed.contains(&window) {
+            return;
+        }
+        let identity = self.identity(window);
+        let now = Instant::now();
+        let hit = self.extras.iter().find(|&&(i, until)| {
+            let e = &self.entries[i];
+            until > now
+                && !e.before.contains(&window)
+                && e.window != Some(window)
+                && e.req.identity.as_ref().is_some_and(|id| id.matches(&identity))
+        });
+        let Some(target) = hit.and_then(|&(i, _)| self.entries[i].target) else { return };
+        self.claimed.insert(window);
+        if let Err(e) = native::place(window, target.frame, target.maximized) {
+            eprintln!("extra window not placed: {e}");
         }
     }
 
@@ -630,6 +679,9 @@ impl Session<'_> {
         if e.target.is_none() {
             return self.finish(i, Outcome::Launched, None);
         }
+        if self.entries[i].req.launch && is_multi_window(&self.entries[i].req.identity) {
+            self.extras.push((i, Instant::now() + EXTRAS));
+        }
         self.emit(i, Stage::Placing);
         self.watch_location(native::window_pid(window), true);
         self.entries[i].state = State::Watching { until: Instant::now() + WATCH };
@@ -735,5 +787,19 @@ impl Session<'_> {
         e.report.failure = failure;
         e.report.done_ms = ms;
         self.emit(i, Stage::Done);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chrome_and_vs_code_restore_extra_windows() {
+        let id = |exe: &str| Some(AppIdentity { exes: vec![exe.into()], aumids: Vec::new() });
+        assert!(is_multi_window(&id(r"c:\program files\google\chrome\application\chrome.exe")));
+        assert!(is_multi_window(&id(r"C:\Users\a\AppData\Local\Programs\Microsoft VS Code\Code.exe")));
+        assert!(!is_multi_window(&id(r"c:\windows\notepad.exe")));
+        assert!(!is_multi_window(&None));
     }
 }
