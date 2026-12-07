@@ -1,16 +1,16 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import AppIcon from './components/AppIcon.svelte';
-  import DockIcon from './components/DockIcon.svelte';
+  import Glyph from './components/Glyph.svelte';
   import { bootData } from './lib/boot';
   import {
     activateItem,
     collapsed,
     dockMode,
-    expand,
     initialView,
     launchSet,
     mediaCommand,
+    onDockGeometry,
     onDockMode,
     onDockState,
     openMain,
@@ -23,12 +23,11 @@
   } from './lib/dock';
   import { t } from './lib/i18n.svelte';
 
-  const geo = bootData().dock!;
+  /** Shape constants; the body height follows the real taskbar and can change at run time. */
+  let geo = $state(bootData().dock!);
   const base = 'http://zuno-icon.localhost/';
-  /** Running apps shown in the peek pill. */
-  const PEEK_ICONS = 4;
   /** v6 L2: tooltip 8 px under the body, 10 px right of the mark. */
-  const TOOLTIP_TOP = geo.height + 8;
+  const tooltipTop = $derived(geo.height + 8);
   const TOOLTIP_INSET = 10;
   const TOOLTIP_DELAY_MS = 400;
 
@@ -38,30 +37,21 @@
   let settled = $state(false);
   let tooltip = $state(false);
   let rowWidth = $state(0);
-  let pillWidth = $state(0);
   /** Old width kept clickable while a narrower section animates in. */
   let unionWidth = $state(0);
 
   let rowEl: HTMLDivElement;
-  let pillEl: HTMLDivElement;
   let tooltipEl = $state<HTMLDivElement>();
 
   const section = $derived(view.sections[view.active] ?? view.sections[0]);
-  const runningApps = $derived(section?.items.filter((i) => i.running) ?? []);
   const fullSpec = $derived<NotchSpec>({
     width: rowWidth + 2 * geo.shoulder,
     height: geo.height,
     shoulder: geo.shoulder,
     corner: geo.corner,
   });
-  const peekSpec = $derived<NotchSpec>({
-    width: pillWidth + 2 * geo.shoulder,
-    height: geo.peekHeight,
-    shoulder: geo.shoulder,
-    corner: geo.corner,
-  });
-  /** What the surface is shaped like now; CSS transitions morph between these. */
-  const surface = $derived(mode === 'expanded' ? fullSpec : mode === 'peek' ? peekSpec : geo.notch);
+  /** What the surface is shaped like now; CSS transitions morph between the notch and the dock. */
+  const surface = $derived(mode === 'expanded' ? fullSpec : geo.notch);
 
   /** Centred left edge of a shape `width` wide (widths are even, so it lands on a whole pixel). */
   function leftOf(width: number): number {
@@ -97,26 +87,14 @@
     });
   });
 
-  $effect(() => {
-    if (!pillWidth) return;
-    reportShape({
-      mode: 'peek',
-      left: leftOf(peekSpec.width),
-      spec: peekSpec,
-      shadow: mode === 'peek' && settled ? 'peek' : null,
-      extra: null,
-    });
-  });
-
   function measure(): void {
     rowWidth = even(rowEl.getBoundingClientRect().width);
-    pillWidth = even(pillEl.getBoundingClientRect().width);
   }
 
   // ---- Reveal / collapse ----------------------------------------------------------------------
-  // The surface morphs between the notch, the peek and the expanded shape with CSS transitions on
-  // its size, so a reveal grows out of the notch, peek → expanded morphs, a collapse shrinks back
-  // and an interruption reverses from wherever the shape is.
+  // The surface morphs between the notch and the expanded shape with CSS transitions on its size,
+  // so a reveal grows straight out of the notch, a collapse shrinks back into it and an
+  // interruption reverses from wherever the shape is. There is no intermediate stage.
 
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
   let tooltipTimer: ReturnType<typeof setTimeout> | undefined;
@@ -200,8 +178,8 @@
     tooltip = false;
   }
 
-  /** Row padding before the mark (v6 L2). */
-  const ROW_PADDING = 12;
+  /** Row padding before the mark. */
+  const ROW_PADDING = 10;
   const tooltipLeft = $derived(leftOf(fullSpec.width) + geo.shoulder + ROW_PADDING + TOOLTIP_INSET);
 
   onMount(() => {
@@ -216,7 +194,6 @@
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(rowEl);
-    observer.observe(pillEl);
     const root = document.documentElement;
     const enter = () => reportPointer(true);
     const leave = () => {
@@ -225,7 +202,11 @@
     };
     root.addEventListener('mouseenter', enter);
     root.addEventListener('mouseleave', leave);
-    const unlisten = [onDockState((next) => (view = next)), onDockMode((change) => changeMode(change.mode))];
+    const unlisten = [
+      onDockState((next) => (view = next)),
+      onDockMode((change) => changeMode(change.mode)),
+      onDockGeometry((next) => (geo = next)),
+    ];
     // A mode set before this page listened (e.g. auto-hide off at start-up).
     dockMode().then((m) => m && changeMode(m));
     return () => {
@@ -238,7 +219,7 @@
 </script>
 
 <div class="dock" class:still={!view.animations} class:leaving={mode === 'hidden'}>
-  <!-- One surface for every state: notch → peek → expanded. -->
+  <!-- One surface for every state: notch → expanded. -->
   <div
     class="surface"
     class:on={mode !== 'hidden'}
@@ -246,35 +227,13 @@
     style:--dock-h="{surface.height}px"
     style:--dock-s="{surface.shoulder}px"
     style:--dock-c="{surface.corner}px"
-    onclick={() => mode === 'peek' && expand()}
+    style:--dock-full-h="{geo.height}px"
     role="presentation"
   ></div>
 
-  <!-- Peek (R2): active section and its running apps. -->
-  <div
-    class="content peek"
-    class:on={mode === 'peek'}
-    style:left="{leftOf(peekSpec.width) + geo.shoulder}px"
-    style:height="{peekSpec.height}px"
-    role="button"
-    tabindex="-1"
-    aria-label={t('dock.label')}
-    onclick={() => expand()}
-    onkeydown={() => {}}
-  >
-    <div class="pill" bind:this={pillEl}>
-      <span class="status" class:live={runningApps.length > 0}></span>
-      <span class="name">{section?.name ?? ''}</span>
-      <span class="count">{t('dock.peek.running', { count: runningApps.length })}</span>
-      {#each runningApps.slice(0, PEEK_ICONS) as app (app.id)}
-        <AppIcon kind={app.kind} icon={app.icon} size={14} />
-      {/each}
-    </div>
-  </div>
-
   <!-- Expanded (P10 + L2): left cluster, apps, widgets, actions. -->
   <div class="content full" class:on={mode === 'expanded'} style:left="{leftOf(fullSpec.width) + geo.shoulder}px">
-    <div class="row" bind:this={rowEl}>
+    <div class="row" style:height="{geo.height}px" bind:this={rowEl}>
       <div
         class="left"
         data-flip
@@ -284,7 +243,7 @@
         role="group"
       >
         <button class="mark hover" onclick={() => openMain()} aria-label={t('dock.mark')}>
-          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+          <svg width="12" height="12" viewBox="0 0 14 14" aria-hidden="true">
             <path d="M1 1L13 1L1 13L13 13" />
           </svg>
         </button>
@@ -310,13 +269,13 @@
               title={item.running ? t('dock.item.running', { name: item.name }) : item.name}
               onclick={() => activateItem(item.id)}
             >
-              <AppIcon kind={item.kind} icon={item.icon} size={26} />
+              <AppIcon kind={item.kind} icon={item.icon} size={24} />
               <span class="indicator" class:running={item.running} class:active={item.active}></span>
             </button>
           {:else}
             <!-- An empty section still shows the whole dock, with a way to fill it. -->
             <button class="add hover" onclick={() => openMain()}>
-              <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" /></svg>
+              <Glyph name="add" size={14} />
               {t('dock.addApps')}
             </button>
           {/each}
@@ -330,13 +289,13 @@
             <img
               src="{base}{media.icon}-32.png"
               srcset="{base}{media.icon}-32.png 1x, {base}{media.icon}-64.png 2x"
-              width="18"
-              height="18"
+              width="16"
+              height="16"
               alt=""
               draggable="false"
             />
           {:else}
-            <span class="media-glyph"><DockIcon name="music" size={18} /></span>
+            <span class="media-glyph"><Glyph name="music" size={16} /></span>
           {/if}
           <div class="track">
             <span class="title">{media.title}</span>
@@ -348,14 +307,14 @@
             onclick={() => mediaCommand('previous')}
             aria-label={t('dock.media.previous')}
           >
-            <DockIcon name="previous" size={12} />
+            <Glyph name="previous" size={12} />
           </button>
           <button
             class="control"
             onclick={() => mediaCommand('togglePlayPause')}
             aria-label={t(media.playing ? 'dock.media.pause' : 'dock.media.play')}
           >
-            <DockIcon name={media.playing ? 'pause' : 'playFilled'} size={14} />
+            <Glyph name={media.playing ? 'pause' : 'playFilled'} size={14} />
           </button>
           <button
             class="control"
@@ -363,14 +322,14 @@
             onclick={() => mediaCommand('next')}
             aria-label={t('dock.media.next')}
           >
-            <DockIcon name="next" size={12} />
+            <Glyph name="next" size={12} />
           </button>
         </div>
       {/if}
       <div class="divider" data-flip></div>
       <div class="actions" data-flip>
         <button class="action hover" onclick={() => openMain()} title={t('dock.action.openZuno')}>
-          <DockIcon name="open" size={16} />
+          <Glyph name="open" size={16} />
         </button>
         {#if section?.isSet}
           <button
@@ -380,7 +339,7 @@
               ? t('dock.action.launchSet.running', { name: section.name, open: section.open, total: section.items.length })
               : t('dock.action.launchSet', { name: section.name })}
           >
-            <DockIcon name="play" size={16} />
+            <Glyph name="play" size={16} on={section.open > 0} />
           </button>
         {/if}
       </div>
@@ -389,7 +348,7 @@
 </div>
 
 {#if tooltip && section}
-  <div class="tooltip" bind:this={tooltipEl} style:left="{tooltipLeft}px" style:top="{TOOLTIP_TOP}px" role="tooltip">
+  <div class="tooltip" bind:this={tooltipEl} style:left="{tooltipLeft}px" style:top="{tooltipTop}px" role="tooltip">
     <span class="name">{section.name}</span>
     <span class="position">
       {t('dock.section.position', { index: view.active + 1, count: view.sections.length })}
@@ -413,12 +372,15 @@
   }
 
   /* ---- Surface ----
-     Body with rounded bottom corners plus two concave shoulders drawn as radial gradients: both
-     are analytically anti-aliased (an SVG path only gets a few coverage levels), and the window
-     region (hit-testing only) sits 2 px outside, so no edge is ever cut. */
+     Body with rounded bottom corners plus two concave shoulders. The fill is a vertical gradient
+     from the screen edge (surface solid, so it meets the edge like the taskbar) to surface top;
+     the shoulders reuse the same gradient, sized to the body, and are cut by an anti-aliased
+     radial mask (an SVG path only gets a few coverage levels). The window region (hit-testing
+     only) sits 2 px outside, so no edge is ever cut. */
   .dock {
     --d: var(--zuno-motion-duration-normal);
     --e: var(--zuno-motion-easing-enter);
+    --fill: linear-gradient(var(--zuno-color-surface-solid), var(--zuno-color-surface-top));
   }
   /* Collapse: the shape shrinks back into the notch first and only fades in its last frames. */
   .dock.leaving {
@@ -431,7 +393,7 @@
     left: calc((100vw - var(--dock-w)) / 2 + var(--dock-s));
     width: calc(var(--dock-w) - 2 * var(--dock-s));
     height: var(--dock-h);
-    background: var(--zuno-color-surface-solid);
+    background: var(--fill) 0 0 / 100% var(--dock-full-h) no-repeat var(--zuno-color-surface-top);
     border-radius: 0 0 var(--dock-c) var(--dock-c);
     opacity: 0;
     transition:
@@ -458,22 +420,15 @@
     top: 0;
     width: calc(var(--dock-s) + 1px);
     height: var(--dock-s);
+    background: var(--fill) 0 0 / 100% var(--dock-full-h) no-repeat;
   }
   .surface::before {
     left: calc(-1 * var(--dock-s));
-    background: radial-gradient(
-      circle at 0 100%,
-      transparent calc(var(--dock-s) - 0.5px),
-      var(--zuno-color-surface-solid) calc(var(--dock-s) + 0.5px)
-    );
+    mask: radial-gradient(circle at 0 100%, transparent calc(var(--dock-s) - 0.5px), #000 calc(var(--dock-s) + 0.5px));
   }
   .surface::after {
     right: calc(-1 * var(--dock-s));
-    background: radial-gradient(
-      circle at 100% 100%,
-      transparent calc(var(--dock-s) - 0.5px),
-      var(--zuno-color-surface-solid) calc(var(--dock-s) + 0.5px)
-    );
+    mask: radial-gradient(circle at 100% 100%, transparent calc(var(--dock-s) - 0.5px), #000 calc(var(--dock-s) + 0.5px));
   }
 
   /* Content fades and settles in once the surface has grown, and leaves first on the way out. */
@@ -504,61 +459,33 @@
     transition: none;
   }
 
-  /* ---- Peek ---- */
-  .pill {
-    height: 34px;
-    width: max-content;
-    /* v6 R2 centres this content in a 180 px frame: 11.5 px each side. */
-    padding: 0 11.5px;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    white-space: nowrap;
-  }
-  .status {
-    width: 6px;
-    height: 6px;
-    border-radius: 3px;
-    background: var(--zuno-color-text-tertiary);
-  }
-  .status.live {
-    background: var(--zuno-color-success);
-  }
-  .pill .name {
-    font-weight: var(--zuno-font-weight-semibold);
-  }
-  .count {
-    color: var(--zuno-color-text-secondary);
-  }
-
-  /* ---- Expanded ---- */
+  /* ---- Expanded (taskbar height: 24 px app icons, like the taskbar) ---- */
   .row {
-    height: 64px;
     width: max-content;
-    padding: 0 12px;
+    padding: 0 10px;
     display: flex;
     align-items: center;
     gap: 4px;
   }
   .left {
-    height: 40px;
+    height: 36px;
     padding-right: 2px;
     display: flex;
     align-items: center;
     gap: 6px;
   }
   .mark {
-    width: 32px;
-    height: 32px;
-    border-radius: 8px;
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
     display: grid;
     place-items: center;
     background: linear-gradient(180deg, var(--zuno-color-mark-start), var(--zuno-color-mark-end));
+    box-shadow: var(--zuno-shadow-mark);
   }
   .mark path {
     fill: none;
-    stroke: var(--zuno-color-text-on-accent);
+    stroke: var(--zuno-color-mark-glyph);
     stroke-width: 2.4;
     stroke-linecap: round;
     stroke-linejoin: round;
@@ -576,11 +503,13 @@
     background: var(--zuno-color-section-dot);
     transition:
       height var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard),
-      background-color var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard);
+      background-color var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard),
+      box-shadow var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard);
   }
   .dot.active {
     height: 10px;
     background: var(--zuno-color-accent);
+    box-shadow: var(--zuno-shadow-indicator);
   }
   /* Bigger hit target than the 4 px dot, without changing the layout. */
   .dot::before {
@@ -590,24 +519,27 @@
   }
   .divider {
     width: 1px;
-    height: 26px;
+    height: 20px;
     background: var(--zuno-color-stroke-strong);
   }
   .apps {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 2px;
   }
   .slot {
-    width: 40px;
-    height: 46px;
+    width: 36px;
+    height: 40px;
     border-radius: var(--zuno-radius-control);
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 4px;
-    transition: transform var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+    gap: 3px;
+    padding-top: 3px;
+    transition:
+      transform var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
+      box-shadow var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard);
   }
   .slot:hover {
     transform: translateY(-1px);
@@ -619,13 +551,18 @@
     transform: scale(0.94);
   }
   .slot.active {
-    background: var(--zuno-color-card);
+    background: linear-gradient(var(--zuno-color-card-top), var(--zuno-color-card-bottom));
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-card-stroke),
+      var(--zuno-shadow-card);
   }
   .indicator {
     width: 6px;
     height: 3px;
     border-radius: 2px;
-    transition: width var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard);
+    transition:
+      width var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard),
+      box-shadow var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard);
   }
   .indicator.running {
     background: var(--zuno-color-text-tertiary);
@@ -633,9 +570,10 @@
   .indicator.active {
     width: 14px;
     background: var(--zuno-color-accent);
+    box-shadow: var(--zuno-shadow-indicator);
   }
   .add {
-    height: 32px;
+    height: 28px;
     padding: 0 10px;
     display: flex;
     align-items: center;
@@ -644,24 +582,27 @@
     font-size: 12px;
     color: var(--zuno-color-text-secondary);
     white-space: nowrap;
-    box-shadow: inset 0 0 0 1px var(--zuno-color-stroke-strong);
+    background: linear-gradient(var(--zuno-color-card-top), var(--zuno-color-card-bottom));
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-card-stroke),
+      var(--zuno-shadow-card);
     transition: transform var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
   }
-  .add path {
-    stroke: currentColor;
-    stroke-width: 1.4;
-    stroke-linecap: round;
+  .add :global(.glyph) {
+    color: var(--zuno-color-glyph);
   }
   .media {
     box-sizing: border-box;
-    height: 40px;
-    padding: 0 9px;
+    height: 34px;
+    padding: 0 9px 0 8px;
     display: flex;
     align-items: center;
-    gap: 8px;
-    background: var(--zuno-color-card);
-    border: 1px solid var(--zuno-color-stroke);
+    gap: 7px;
+    background: linear-gradient(var(--zuno-color-card-top), var(--zuno-color-card-bottom));
     border-radius: var(--zuno-radius-control);
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-card-stroke),
+      var(--zuno-shadow-card);
   }
   .media img,
   .media-glyph {
@@ -674,8 +615,8 @@
   .track {
     display: flex;
     flex-direction: column;
-    max-width: 128px;
-    line-height: 1.33;
+    max-width: 120px;
+    line-height: 13px;
     white-space: nowrap;
   }
   .track span {
@@ -691,7 +632,7 @@
     color: var(--zuno-color-text-secondary);
   }
   .control {
-    color: var(--zuno-color-text-primary);
+    color: var(--zuno-color-glyph);
     transition: opacity var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
   }
   .control::before {
@@ -708,15 +649,15 @@
   .actions {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 2px;
   }
   .action {
-    width: 32px;
-    height: 32px;
+    width: 30px;
+    height: 30px;
     border-radius: var(--zuno-radius-control);
     display: grid;
     place-items: center;
-    color: var(--zuno-color-text-primary);
+    color: var(--zuno-color-glyph);
     transition: transform var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
   }
   .mark {
@@ -740,26 +681,28 @@
     background: var(--zuno-color-subtle-pressed);
   }
   .mark.hover::after {
-    background: var(--zuno-color-text-on-accent);
+    background: var(--zuno-color-mark-glyph);
   }
   .mark.hover:hover::after {
-    opacity: 0.12;
+    opacity: 0.14;
   }
 
   .tooltip {
     position: absolute;
     box-sizing: border-box;
     height: 26px;
-    padding: 0 7px;
+    padding: 0 8px;
     display: flex;
     align-items: center;
     gap: 6px;
     font-size: 11px;
     white-space: nowrap;
-    background: var(--zuno-color-popup);
-    border: 1px solid var(--zuno-color-stroke);
+    background: linear-gradient(var(--zuno-color-surface-top), var(--zuno-color-popup));
     border-radius: var(--zuno-radius-control);
-    box-shadow: 0 2px 6px var(--zuno-color-shadow-tooltip);
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-window-stroke),
+      inset 0 1px 0 var(--zuno-color-highlight),
+      0 2px 6px var(--zuno-color-shadow-tooltip);
     animation: tooltip-in var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
   }
   .tooltip .name {
