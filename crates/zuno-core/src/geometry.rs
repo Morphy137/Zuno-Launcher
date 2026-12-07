@@ -412,6 +412,23 @@ pub fn hairline_bitmap(scale: f64, band_width: f64, color: [u8; 4]) -> Bitmap {
     Bitmap { left: 0, top: 0, width, height, pixels }
 }
 
+/// `bmp` at `opacity` (0–1). Every pixel that caught the mouse still does: Windows hit-tests a
+/// layered window on its final alpha, so the invisible edge band must stay at alpha >= 1 rather
+/// than fade through a constant window alpha.
+pub fn faded(bmp: &Bitmap, opacity: f64) -> Bitmap {
+    let mut pixels = bmp.pixels.clone();
+    for px in pixels.as_chunks_mut::<4>().0 {
+        let hit_testable = px[3] > 0;
+        for c in px.iter_mut() {
+            *c = (f64::from(*c) * opacity).round() as u8;
+        }
+        if hit_testable && px[3] == 0 {
+            px[3] = 1;
+        }
+    }
+    Bitmap { pixels, ..*bmp }
+}
+
 /// Invisible hidden state (H3): only the hit-testable edge band, nothing drawn.
 pub fn edge_band_bitmap(scale: f64, band_width: f64) -> Bitmap {
     let width = phys(band_width, scale);
@@ -424,6 +441,15 @@ pub fn edge_band_bitmap(scale: f64, band_width: f64) -> Bitmap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn faded_keeps_every_hit_testable_pixel() {
+        let bmp =
+            Bitmap { left: 0, top: 0, width: 3, height: 1, pixels: vec![0, 0, 0, 1, 100, 100, 100, 200, 0, 0, 0, 0] };
+        let out = faded(&bmp, 0.4);
+        assert_eq!(out.pixels, vec![0, 0, 0, 1, 40, 40, 40, 80, 0, 0, 0, 0]);
+        assert_eq!((out.width, out.height), (3, 1));
+    }
 
     #[test]
     fn hairline_is_a_centred_line_over_a_hot_band() {

@@ -11,16 +11,16 @@ use std::cell::{Cell, RefCell};
 use windows::Win32::{
     Foundation::{HWND, RECT},
     Graphics::{
-        Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
+        Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
         Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromWindow},
     },
     UI::{
         Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
         WindowsAndMessaging::{
             CHILDID_SELF, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE,
-            EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, GA_ROOT, GetAncestor, GetClassNameW,
-            GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, OBJID_WINDOW,
-            WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+            EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, GA_ROOT, GWL_STYLE, GetAncestor,
+            GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
+            IsWindowVisible, IsZoomed, OBJID_WINDOW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WS_THICKFRAME,
         },
     },
 };
@@ -186,8 +186,10 @@ unsafe fn track_foreground(window: HWND) {
     }
 }
 
-/// True when `window` covers the whole `monitor` it is on (DWM frame bounds); the desktop and the
-/// taskbar never count.
+/// True when `window` is a fullscreen app covering the whole `monitor` it is on (DWM frame
+/// bounds). Never the desktop or the taskbar, never a cloaked window (DWM keeps some shell
+/// windows, such as the monitor-sized "Windows Input Experience", visible but cloaked), and never
+/// a maximized resizable window, which covers the monitor when the taskbar auto-hides.
 pub fn covers_monitor(window: isize, monitor: Rect) -> bool {
     let window = hwnd(window);
     unsafe {
@@ -198,6 +200,16 @@ pub fn covers_monitor(window: isize, monitor: Rect) -> bool {
         let len = GetClassNameW(window, &mut class) as usize;
         let class = String::from_utf16_lossy(&class[..len]);
         if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+            return false;
+        }
+        let mut cloaked = 0u32;
+        let cloaked_read =
+            DwmGetWindowAttribute(window, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, size_of::<u32>() as u32);
+        if cloaked_read.is_ok() && cloaked != 0 {
+            return false;
+        }
+        let resizable = GetWindowLongPtrW(window, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0;
+        if IsZoomed(window).as_bool() && resizable {
             return false;
         }
         let on = MonitorFromWindow(window, MONITOR_DEFAULTTONULL);

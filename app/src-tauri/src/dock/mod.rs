@@ -58,7 +58,7 @@ const DWELL_MS: u32 = 60;
 const LEAVE_DELAY_MS: u32 = 400;
 /// Micro notch fades to 40 % after this long collapsed (R1).
 const IDLE_FADE_MS: u32 = 3000;
-const IDLE_ALPHA: u8 = 102;
+const IDLE_OPACITY: f64 = 0.4;
 /// Shadow fade-in once the shape settled: steps of ~16 ms.
 const SHADOW_FADE_STEP_MS: u32 = 16;
 const SHADOW_FADE_STEPS: u8 = 7;
@@ -148,6 +148,9 @@ struct Dock {
     shapes: RefCell<HashMap<Mode, ShapeReport>>,
     applied: Cell<Option<(ShapeReport, f64)>>,
     notch_key: Cell<(u64, u64, HiddenStyle)>,
+    /// The painted notch at full and at idle opacity.
+    notch_bitmaps: RefCell<Option<(Bitmap, Bitmap)>>,
+    notch_idle: Cell<bool>,
     shadow_cache: RefCell<HashMap<(ShadowKind, u64, u64), Bitmap>>,
     shadow_alpha: Cell<u8>,
     tracker: RefCell<Tracker>,
@@ -237,6 +240,8 @@ pub fn create(app: &AppHandle, title: &str) -> tauri::Result<()> {
         shapes: RefCell::new(HashMap::new()),
         applied: Cell::new(None),
         notch_key: Cell::new((0, 0, HiddenStyle::MicroNotch)),
+        notch_bitmaps: RefCell::new(None),
+        notch_idle: Cell::new(false),
         shadow_cache: RefCell::new(HashMap::new()),
         shadow_alpha: Cell::new(0),
         tracker: RefCell::new(Tracker::default()),
@@ -342,12 +347,24 @@ fn paint_notch() {
             ),
             HiddenStyle::Invisible => geometry::edge_band_bitmap(monitor.scale, width),
         };
-        let m = monitor.rect;
-        let x = m.left + (m.width() - bmp.width) / 2;
-        if let Err(e) = d.notch.window().update(x, m.top, &bmp, 255) {
-            eprintln!("dock notch paint failed: {e:?}");
-        }
+        let idle = geometry::faded(&bmp, IDLE_OPACITY);
+        *d.notch_bitmaps.borrow_mut() = Some((bmp, idle));
+        present_notch(d);
     });
+}
+
+/// Puts the full or the idle notch bitmap on screen. The idle fade is a repaint, not a window
+/// alpha: a window alpha would drop the invisible edge band to alpha 0 and make it click-through,
+/// so after a few idle seconds only the visible shape would still reveal the dock.
+fn present_notch(d: &Dock) {
+    let bitmaps = d.notch_bitmaps.borrow();
+    let Some((full, idle)) = bitmaps.as_ref() else { return };
+    let bmp = if d.notch_idle.get() { idle } else { full };
+    let m = d.monitor.get().rect;
+    let x = m.left + (m.width() - bmp.width) / 2;
+    if let Err(e) = d.notch.window().update(x, m.top, bmp, 255) {
+        eprintln!("dock notch paint failed: {e:?}");
+    }
 }
 
 fn show_notch() {
@@ -356,9 +373,23 @@ fn show_notch() {
             return;
         }
         d.parked_cursor.set(platform::cursor_pos());
-        d.notch.window().set_alpha(255);
+        if d.notch_idle.replace(false) {
+            present_notch(d);
+        }
         d.notch.window().show(None);
         d.notch.set_timer(TIMER_IDLE_FADE, IDLE_FADE_MS);
+    });
+}
+
+/// A topmost window activated later stacks above the notch and would swallow the hover: put the
+/// shown notch back on top whenever the foreground changes.
+fn raise_notch() {
+    with(|d| {
+        if d.mode.get() == Mode::Hidden && !d.leaving.get() && !d.suppressed.get() {
+            // The z-order change sends a synthetic move to a still cursor (see `parked_cursor`).
+            d.parked_cursor.set(platform::cursor_pos());
+            d.notch.window().raise();
+        }
     });
 }
 
@@ -640,7 +671,11 @@ fn on_notch_event(event: NotchEvent) {
                 collapse(true);
             }
         }
-        NotchEvent::Timer(TIMER_IDLE_FADE) => with(|d| d.notch.window().set_alpha(IDLE_ALPHA)).unwrap_or(()),
+        NotchEvent::Timer(TIMER_IDLE_FADE) => with(|d| {
+            d.notch_idle.set(true);
+            present_notch(d);
+        })
+        .unwrap_or(()),
         NotchEvent::Timer(TIMER_SHADOW_FADE) => step_shadow_fade(),
         NotchEvent::Timer(TIMER_EXIT) => finish_collapse(),
         NotchEvent::Timer(TIMER_RESCAN) => {
@@ -671,6 +706,7 @@ fn on_win_event(event: WinEvent) {
     match event {
         WinEvent::Foreground(hwnd) => {
             check_fullscreen(hwnd);
+            raise_notch();
             let ours = with(|d| hwnd == d.hwnd || surfaces::is_main(&d.app, hwnd)).unwrap_or(true);
             if !ours && with(|d| d.sticky.get() && d.mode.get() != Mode::Hidden).unwrap_or(false) && auto_hide() {
                 collapse(true);
