@@ -73,13 +73,13 @@
       var(--zuno-shadow-setting-card);
     transition:
       box-shadow var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard),
-      transform var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
   .card:hover {
-    transform: translateY(-1px);
+    transform: translateY(-3px);
   }
   .card:active {
-    transform: scale(0.985);
+    transform: scale(0.97);
   }
   .card.selected {
     box-shadow:

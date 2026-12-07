@@ -90,7 +90,8 @@
     border-radius: 6px;
     background: var(--zuno-color-toggle-off-knob);
     transition:
-      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter),
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring),
+      width var(--zuno-motion-duration-faster) var(--zuno-motion-easing-spring),
       background-color var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard);
   }
   .on .knob {
@@ -104,5 +105,13 @@
   .switch:hover .on .knob,
   :global(.hover-toggle:hover) .on .knob {
     transform: translateX(20px) scale(1.167);
+  }
+  .switch:active .knob,
+  :global(.hover-toggle:active) .knob {
+    width: 15px;
+  }
+  .switch:active .on .knob,
+  :global(.hover-toggle:active) .on .knob {
+    transform: translateX(17px);
   }
 </style>

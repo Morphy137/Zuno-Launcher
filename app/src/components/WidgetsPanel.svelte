@@ -69,10 +69,16 @@
     background: none;
     border: 0;
     border-radius: var(--zuno-radius-control);
-    transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+    transition:
+      background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
   .rail-btn:hover {
     background: var(--zuno-color-card);
+    transform: translateX(-2px);
+  }
+  .rail-btn:active {
+    transform: scale(0.93);
   }
   header {
     display: flex;
@@ -95,13 +101,19 @@
     background: none;
     border: 0;
     border-radius: var(--zuno-radius-control);
-    transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+    transition:
+      background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
   .icon.secondary {
     color: var(--zuno-color-text-secondary);
   }
   .icon:hover:not(:disabled) {
     background: var(--zuno-color-card);
+    transform: scale(1.1);
+  }
+  .icon:active:not(:disabled) {
+    transform: scale(0.92);
   }
   /* No widget catalog yet: the button keeps its designed look but does nothing. */
   .icon:disabled {

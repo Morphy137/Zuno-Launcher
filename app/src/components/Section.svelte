@@ -72,7 +72,7 @@
   .chevron {
     display: grid;
     color: var(--zuno-color-text-secondary);
-    transition: transform var(--zuno-motion-duration-normal) var(--zuno-motion-easing-standard);
+    transition: transform var(--zuno-motion-duration-normal) var(--zuno-motion-easing-spring);
   }
   .chevron.collapsed {
     transform: rotate(-90deg);
@@ -90,12 +90,15 @@
     grid-template-rows: 1fr;
     opacity: 1;
     transition:
-      grid-template-rows var(--zuno-motion-duration-normal) var(--zuno-motion-easing-standard),
-      opacity var(--zuno-motion-duration-normal) var(--zuno-motion-easing-standard);
+      grid-template-rows var(--zuno-motion-duration-normal) var(--zuno-motion-easing-bounce),
+      opacity var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard);
   }
   .collapse.collapsed {
     grid-template-rows: 0fr;
     opacity: 0;
+    transition:
+      grid-template-rows var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard),
+      opacity var(--zuno-motion-duration-faster) var(--zuno-motion-easing-exit);
   }
   .clip {
     min-height: 0;
@@ -106,5 +109,9 @@
     display: flex;
     flex-direction: column;
     padding-top: 12px;
+    transition: transform var(--zuno-motion-duration-normal) var(--zuno-motion-easing-bounce);
+  }
+  .collapse.collapsed .body {
+    transform: translateY(-6px);
   }
 </style>

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { setSection, type HubConfig, type SectionId } from '../lib/bridge';
   import { t } from '../lib/i18n.svelte';
+  import { pop } from '../lib/motion';
   import Glyph from './Glyph.svelte';
 
   let {
@@ -50,7 +51,16 @@
   }}
 />
 
-<div class="menu" role="menu" aria-label={t('editSections.title')} tabindex="-1" bind:this={menu} {onkeydown}>
+<div
+  class="menu"
+  role="menu"
+  aria-label={t('editSections.title')}
+  tabindex="-1"
+  bind:this={menu}
+  {onkeydown}
+  in:pop={{ size: 'fast', ease: 'bounce', start: 0.94 }}
+  out:pop={{ size: 'faster', ease: 'exit', start: 0.96 }}
+>
   <div class="heading">{t('editSections.title')}</div>
   {#each sections as { id, label } (id)}
     <button
@@ -100,13 +110,6 @@
       inset 0 1px 0 var(--zuno-color-highlight),
       0 8px 24px var(--zuno-color-shadow-menu);
     transform-origin: top right;
-    animation: menu-in var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
-  }
-  @keyframes menu-in {
-    from {
-      opacity: 0;
-      transform: translateY(-4px) scale(0.98);
-    }
   }
   .heading {
     padding: 6px 10px;
@@ -127,12 +130,18 @@
     background: none;
     border: 0;
     border-radius: var(--zuno-radius-control);
-    transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+    transition:
+      background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
   .row:hover:not(:disabled),
   .row:focus-visible {
     outline: 0;
     background: var(--zuno-color-subtle);
+    transform: translateX(2px);
+  }
+  .row:active:not(:disabled) {
+    transform: scale(0.97);
   }
   .row:disabled {
     opacity: 0.45;

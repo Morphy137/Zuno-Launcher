@@ -3,7 +3,7 @@
   import { setDockOption, setLanguage, setStartWithWindows, type LanguagePref } from '../lib/bridge';
   import { hub } from '../lib/hub.svelte';
   import { languagePref, t } from '../lib/i18n.svelte';
-  import { rise } from '../lib/motion';
+  import { rise, shift } from '../lib/motion';
   import Glyph from './Glyph.svelte';
   import Toggle from './Toggle.svelte';
 
@@ -67,54 +67,59 @@
   aria-label={t('quick.title')}
   tabindex="-1"
   onkeydowncapture={onkeydown}
-  transition:rise={{ size: 'fast', ease: 'enter' }}
+  in:rise={{ size: 'fast', ease: 'bounce' }}
+  out:rise={{ size: 'faster', ease: 'exit' }}
 >
-  {#if languageList}
-    <button class="row" onclick={() => showLanguages(false)}>
-      <Glyph name="chevronLeft" size={16} />
-      <span class="label">{t('quick.language')}</span>
-    </button>
-    <div class="rule"></div>
-    {#each languages as pref (pref)}
-      <button class="row" role="menuitemradio" aria-checked={languagePref() === pref} onclick={() => pick(pref)}>
-        <span class="check">{#if languagePref() === pref}<Glyph name="check" size={16} />{/if}</span>
-        <span class="label">{t(`settings.language.${pref}`)}</span>
-      </button>
-    {/each}
-  {:else}
-    <button
-      class="row hover-toggle"
-      role="switch"
-      aria-checked={settings.startWithWindows}
-      onclick={() => setStartWithWindows(!settings.startWithWindows).catch(() => {})}
-    >
-      <Glyph name="power" size={16} on={settings.startWithWindows} />
-      <span class="label">{t('quick.startup')}</span>
-      <Toggle checked={settings.startWithWindows} name={t('quick.startup')} interactive={false} />
-    </button>
-    <button
-      class="row hover-toggle"
-      role="switch"
-      aria-checked={settings.dock.autoHide}
-      onclick={() => setDockOption({ option: 'autoHide', value: !settings.dock.autoHide })}
-    >
-      <Glyph name="eyeOff" size={16} on={settings.dock.autoHide} />
-      <span class="label">{t('quick.autoHide')}</span>
-      <Toggle checked={settings.dock.autoHide} name={t('quick.autoHide')} interactive={false} />
-    </button>
-    <button class="row" aria-haspopup="menu" onclick={() => showLanguages(true)}>
-      <Glyph name="language" size={16} />
-      <span class="label">{t('quick.language')}</span>
-      <span class="value">{t(`settings.language.${languagePref()}`)}</span>
-      <span class="chevron"><Glyph name="chevronRight" size={12} /></span>
-    </button>
-    <div class="rule"></div>
-    <button class="row" onclick={onall}>
-      <Glyph name="settings" size={16} />
-      <span class="label">{t('quick.all')}</span>
-      <span class="chevron"><Glyph name="chevronRight" size={12} /></span>
-    </button>
-  {/if}
+  {#key languageList}
+    <div class="rows" in:shift={{ size: 'fast', ease: 'bounce', dx: languageList ? 14 : -14 }}>
+      {#if languageList}
+        <button class="row" onclick={() => showLanguages(false)}>
+          <Glyph name="chevronLeft" size={16} />
+          <span class="label">{t('quick.language')}</span>
+        </button>
+        <div class="rule"></div>
+        {#each languages as pref (pref)}
+          <button class="row" role="menuitemradio" aria-checked={languagePref() === pref} onclick={() => pick(pref)}>
+            <span class="check">{#if languagePref() === pref}<Glyph name="check" size={16} />{/if}</span>
+            <span class="label">{t(`settings.language.${pref}`)}</span>
+          </button>
+        {/each}
+      {:else}
+        <button
+          class="row hover-toggle"
+          role="switch"
+          aria-checked={settings.startWithWindows}
+          onclick={() => setStartWithWindows(!settings.startWithWindows).catch(() => {})}
+        >
+          <Glyph name="power" size={16} on={settings.startWithWindows} />
+          <span class="label">{t('quick.startup')}</span>
+          <Toggle checked={settings.startWithWindows} name={t('quick.startup')} interactive={false} />
+        </button>
+        <button
+          class="row hover-toggle"
+          role="switch"
+          aria-checked={settings.dock.autoHide}
+          onclick={() => setDockOption({ option: 'autoHide', value: !settings.dock.autoHide })}
+        >
+          <Glyph name="eyeOff" size={16} on={settings.dock.autoHide} />
+          <span class="label">{t('quick.autoHide')}</span>
+          <Toggle checked={settings.dock.autoHide} name={t('quick.autoHide')} interactive={false} />
+        </button>
+        <button class="row" aria-haspopup="menu" onclick={() => showLanguages(true)}>
+          <Glyph name="language" size={16} />
+          <span class="label">{t('quick.language')}</span>
+          <span class="value">{t(`settings.language.${languagePref()}`)}</span>
+          <span class="chevron"><Glyph name="chevronRight" size={12} /></span>
+        </button>
+        <div class="rule"></div>
+        <button class="row" onclick={onall}>
+          <Glyph name="settings" size={16} />
+          <span class="label">{t('quick.all')}</span>
+          <span class="chevron"><Glyph name="chevronRight" size={12} /></span>
+        </button>
+      {/if}
+    </div>
+  {/key}
 </div>
 
 <style>
@@ -138,6 +143,11 @@
     transform-origin: bottom right;
     outline: none;
   }
+  .rows {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
   .row {
     flex: none;
     height: 40px;
@@ -154,7 +164,9 @@
     border: 0;
     border-radius: var(--zuno-radius-control);
     outline: none;
-    transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+    transition:
+      background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
   .row > :global(.glyph) {
     color: var(--zuno-color-glyph);
@@ -162,9 +174,11 @@
   .row:hover,
   .row:focus-visible {
     background: var(--zuno-color-subtle);
+    transform: translateX(2px);
   }
   .row:active {
     background: var(--zuno-color-subtle-pressed);
+    transform: scale(0.98);
   }
   .row:focus-visible {
     box-shadow: inset 0 0 0 2px var(--zuno-color-accent);

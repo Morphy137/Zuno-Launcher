@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { pop } from '../lib/motion';
 
   export interface MenuEntry {
     label: string;
@@ -39,7 +40,17 @@
 
 <svelte:window onpointerdown={(e) => !menu.contains(e.target as Node) && onclose()} />
 
-<div class="menu" role="menu" tabindex="-1" bind:this={menu} style:left="{left}px" style:top="{top}px" {onkeydown}>
+<div
+  class="menu"
+  role="menu"
+  tabindex="-1"
+  bind:this={menu}
+  style:left="{left}px"
+  style:top="{top}px"
+  {onkeydown}
+  in:pop={{ size: 'fast', ease: 'bounce', start: 0.93 }}
+  out:pop={{ size: 'faster', ease: 'exit', start: 0.96 }}
+>
   {#each entries as entry, i (i)}
     {#if entry.separated}<hr />{/if}
     <button
@@ -82,11 +93,18 @@
     border: 0;
     border-radius: var(--zuno-radius-control);
     cursor: default;
+    transition:
+      background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
   button:hover,
   button:focus-visible {
     outline: none;
     background: var(--zuno-color-card-solid);
+    transform: translateX(2px);
+  }
+  button:active {
+    transform: scale(0.97);
   }
   .danger {
     color: var(--zuno-color-danger);

@@ -102,7 +102,8 @@
     style:top="{position.top}px"
     style:width="{position.width}px"
     onkeydown={onlistkey}
-    transition:pop={{ size: 'fast', ease: 'enter', start: 0.98 }}
+    in:pop={{ size: 'fast', ease: 'bounce', start: 0.94 }}
+    out:pop={{ size: 'faster', ease: 'exit', start: 0.96 }}
   >
     {#each options as option (option.value)}
       <button
@@ -188,12 +189,17 @@
     border: 0;
     border-radius: var(--zuno-radius-control);
     outline: none;
-    transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+    transition:
+      background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
   .option:hover,
   .option:focus-visible,
   .option[aria-selected='true'] {
     background: var(--zuno-color-subtle-hover);
+  }
+  .option:hover {
+    transform: translateX(2px);
   }
   .pill {
     position: absolute;
