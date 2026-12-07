@@ -8,6 +8,7 @@
     exportSettings,
     importSettings,
     openConfigFolder,
+    openProjectPage,
     refreshCatalog,
     resetSettings,
     setDockHotkey,
@@ -18,14 +19,18 @@
     setSection,
     setStartWithWindows,
     setTheme,
+    setUiScale,
+    unhideApp,
     type HiddenStyle,
     type LanguagePref,
+    type UiScale,
   } from '../lib/bridge';
   import type { GlyphName } from '../lib/icons';
   import { hub } from '../lib/hub.svelte';
   import { languagePref, languageTag, t } from '../lib/i18n.svelte';
   import { pop, shift, veil } from '../lib/motion';
   import { relativeTime } from '../lib/time';
+  import AppIcon from './AppIcon.svelte';
   import Dropdown from './Dropdown.svelte';
   import Glyph from './Glyph.svelte';
   import HotkeyCard from './HotkeyCard.svelte';
@@ -45,6 +50,7 @@
   ];
   const languages: LanguagePref[] = ['system', 'en', 'es'];
   const hiddenStyles: HiddenStyle[] = ['microNotch', 'hairline', 'invisible'];
+  const uiScales: UiScale[] = [50, 75, 100, 125, 150];
 
   const data = $derived(hub());
   const settings = $derived(data.settings);
@@ -215,6 +221,18 @@
               <ThemeCard {option} selected={settings.theme === option.id} onselect={() => setTheme(option.id)} />
             {/each}
           </div>
+          <div class="small-gap"></div>
+          <SettingCard icon="textSize" title={t('settings.uiScale')} description={t('settings.uiScale.desc')}>
+            <Dropdown
+              name={t('settings.uiScale')}
+              value={String(settings.uiScale)}
+              options={uiScales.map((percent) => ({
+                value: String(percent),
+                label: t(percent === 100 ? 'settings.uiScale.default' : 'settings.uiScale.option', { percent }),
+              }))}
+              onchange={(percent) => setUiScale(Number(percent) as UiScale)}
+            />
+          </SettingCard>
         {:else if page === 'dock' && sectionsOpen}
           {#each dock.sections as section (section.id)}
             <SettingCard icon="apps" title={section.name}>
@@ -299,7 +317,7 @@
             </button>
           </SettingCard>
           <SettingCard icon="app" title={t('settings.apps.count')} description={t('settings.apps.count.desc')}>
-            <span class="summary">{data.catalogReady ? data.apps.length : '…'}</span>
+            <span class="summary">{data.catalogReady ? data.apps.length + data.hidden.length : '…'}</span>
           </SettingCard>
           <SettingCard icon="dock" title={t('settings.apps.allApps')} description={t('settings.apps.allApps.desc')}>
             <Toggle
@@ -309,6 +327,24 @@
               onchange={(visible) => setSection('allApps', { visible })}
             />
           </SettingCard>
+          <div class="group" role="group" aria-label={t('settings.apps.hidden')}>
+            <SettingCard icon="eyeOff" title={t('settings.apps.hidden')} description={t('settings.apps.hidden.desc')}>
+              <span class="summary">{data.hidden.length}</span>
+            </SettingCard>
+            <ul class="hidden-list">
+              {#each data.hidden as app (app.id)}
+                <li class="hidden-row" out:shift={{ size: 'fast', ease: 'exit', dx: 12 }}>
+                  <AppIcon kind="app" icon={app.icon} size={20} />
+                  <span class="hidden-name">{app.name}</span>
+                  <button class="action" data-nav onclick={() => unhideApp(app.id)}>
+                    {t('settings.apps.hidden.unhide')}
+                  </button>
+                </li>
+              {:else}
+                <li class="hidden-row empty">{t('settings.apps.hidden.empty')}</li>
+              {/each}
+            </ul>
+          </div>
         {:else if page === 'backup'}
           <SettingCard icon="export" title={t('settings.backup.export')} description={t('settings.backup.export.desc')}>
             <button class="action" data-nav onclick={runExport}>{t('settings.backup.export.button')}</button>
@@ -332,6 +368,9 @@
             title={t('settings.about.app')}
             description={t('settings.about.app.desc', { version: settings.version })}
           />
+          <SettingCard icon="link" title={t('settings.about.project')} description={t('settings.about.project.desc')}>
+            <button class="action" data-nav onclick={() => openProjectPage()}>{t('settings.about.project.button')}</button>
+          </SettingCard>
           <SettingCard icon="folder" title={t('settings.about.folder')} description={t('settings.about.folder.desc')}>
             <button class="action" data-nav onclick={() => openConfigFolder()}>{t('settings.about.folder.button')}</button>
           </SettingCard>
@@ -555,6 +594,47 @@
   }
   .action.danger {
     color: var(--zuno-color-danger);
+  }
+  /* A setting card with its list attached below (Settings › Apps › Hidden apps). */
+  .group {
+    display: flex;
+    flex-direction: column;
+  }
+  .group > :global(:first-child) {
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+  .hidden-list {
+    margin: 0;
+    padding: 4px 0;
+    list-style: none;
+    background: var(--zuno-color-card-subtle);
+    border-radius: 0 0 var(--zuno-radius-control) var(--zuno-radius-control);
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-card-stroke),
+      var(--zuno-shadow-card);
+  }
+  .hidden-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+    padding: 4px 14px 4px 18px;
+    font-size: var(--zuno-font-size-caption);
+  }
+  .hidden-row + .hidden-row {
+    box-shadow: inset 0 1px 0 var(--zuno-color-stroke);
+  }
+  .hidden-row.empty {
+    color: var(--zuno-color-text-secondary);
+    font-size: var(--zuno-font-size-small);
+  }
+  .hidden-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .info {
     display: flex;

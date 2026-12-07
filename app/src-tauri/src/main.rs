@@ -15,6 +15,7 @@ mod state;
 mod surfaces;
 mod tray;
 mod webview;
+mod widgets;
 
 use tauri::{Manager, WindowEvent};
 
@@ -52,6 +53,15 @@ fn main() {
             sets::save_layout,
             sets::clear_layout,
             hub::pin_item,
+            hub::move_pinned,
+            hub::hide_app,
+            hub::unhide_app,
+            widgets::hub_media,
+            widgets::add_widget,
+            widgets::remove_widget,
+            widgets::move_widget,
+            widgets::save_subscription,
+            widgets::remove_subscription,
             hub::unpin_item,
             hub::create_set,
             hub::rename_set,
@@ -85,7 +95,9 @@ fn main() {
             settings::import_settings,
             settings::reset_settings,
             settings::open_config_folder,
+            settings::open_project_page,
             appearance::set_theme,
+            appearance::set_ui_scale,
         ])
         .on_window_event(|window, event| {
             // Closing the hub only hides Zuno; Quit lives in the tray.
@@ -102,7 +114,7 @@ fn main() {
             let handle = app.handle();
             let state = handle.state::<AppState>();
             let width = state.main_width();
-            surfaces::create_main(handle, &state.text("main.title"), &state.window_theme(), width)?;
+            surfaces::create_main(handle, &state.text("main.title"), &state.window_theme(), width, state.zoom())?;
             dock::create(handle, &state.text("dock.label"))?;
             app.manage(tray::create(handle, &state)?);
             hotkey::register_saved(handle);

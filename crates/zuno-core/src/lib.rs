@@ -18,4 +18,5 @@ pub mod placement;
 pub mod platform;
 pub mod recent;
 pub mod theme;
+pub mod widgets;
 pub mod window;

@@ -7,7 +7,9 @@ Approved scope for the first usable version. Decisions behind it live in `decisi
   active section with running indicators, one media widget (Windows media session / SMTC), actions.
   Auto-hide to the micro notch, reveal on edge hover, global hotkey.
 - **Main window**: v6 design V1 (Pinned, Recent, Running sets, collapsible sections, widgets panel)
-  and V2 (set opens on top, Win11 folder style).
+  and V2 (set opens on top, Win11 folder style). Pinned tiles reorder by drag; apps can be hidden.
+- **Widgets**: registry with an add-widget picker and per-card menu; Media (SMTC with artwork), Running sets
+  and Subscriptions (manual renewals) by default; icon rail when collapsed.
 - **App catalog**: installed Win32 and Store apps with icons; folders and scripts as items.
 - **Sets**: create, rename, edit items; **Launch set** opens every item and places each window at
   its saved position across monitors. Layout is captured from the current window positions
@@ -16,11 +18,12 @@ Approved scope for the first usable version. Decisions behind it live in `decisi
   (environment-variable paths, AUMIDs for Store apps).
 - **Settings**: hotkey, start with Windows, auto-hide behavior, export/import.
 - **Theme**: v9 built-ins (Frost default, Graphite, Midnight, Adaptive), read exclusively from theme tokens.
+- **Interface size**: 50–150 % for the window, settings, flyout and dock.
 - **i18n**: infrastructure plus `en` and `es` dictionaries.
 
 ## Out of scope (later)
 User-made themes, multiple docks, vertical/floating docks, "Edit dock" drag mode (presets only),
-other widgets (AI quotas, messages), visual layout editor, taskbar integration, plugins, final logo.
+other widgets (AI quotas, messages, weather), several widgets of one kind, visual layout editor, taskbar integration, plugins, final logo.
 
 ## Performance budget
 - Idle CPU (dock hidden): ~0 %, no timers or polling in the UI.
@@ -64,3 +67,10 @@ a short `FINDINGS.md`: what works, what does not, recommended approach, measured
 - Private working set, zuno + 7 WebView2 processes: 40.7 MB with the hub never shown, 47.9 MB right after
   the hub was shown and hidden, 19.6 MB a minute later.
 - Idle, dock collapsed and hub hidden: 0 ms CPU in zuno.exe and its WebView2 processes over 45 s.
+
+## Widgets and interface size check (release build, isolated instance, 1920×1080 @ 100 %)
+- Dock reveal from the hotkey to the first dock pixels on screen: 50–59 ms.
+- Private working set, zuno + 7 WebView2 processes: 44.3 MB with the hub never shown (a minute after start),
+  126.7 MB right after the hub was shown and hidden, 16.3 MB a minute later.
+- Idle, dock collapsed and hub hidden, with a media session playing: 0 ms CPU in zuno.exe and 32 ms in the
+  WebView2 processes over 45 s.

@@ -1,4 +1,13 @@
-import { hubState, onHub, onSetProgress, type HubState, type SetProgress } from './bridge';
+import {
+  hubMedia,
+  hubState,
+  onHub,
+  onMedia,
+  onSetProgress,
+  type HubState,
+  type MediaView,
+  type SetProgress,
+} from './bridge';
 
 const empty: HubState = {
   pinned: [],
@@ -6,6 +15,8 @@ const empty: HubState = {
   recent: [],
   apps: [],
   runningSets: [],
+  widgets: [],
+  hidden: [],
   hub: {
     pinned: { visible: true, collapsed: false },
     recent: { visible: true, collapsed: true },
@@ -25,6 +36,7 @@ const empty: HubState = {
     catalogScannedAt: 0,
     lastExport: null,
     version: '',
+    uiScale: 100,
   },
 };
 
@@ -33,6 +45,13 @@ let current = $state.raw<HubState>(empty);
 
 export function hub(): HubState {
   return current;
+}
+
+// Media widget: pushed by Rust on session changes while the hub is visible, and on every show.
+let media = $state.raw<MediaView | null>(null);
+
+export function currentMedia(): MediaView | null {
+  return media;
 }
 
 // Per set, the latest progress of each item of its last launch (or re-arrange).
@@ -50,8 +69,9 @@ export function clearLaunch(setId: string): void {
 
 /** Loads the first state and keeps it in sync with Rust's pushes. */
 export async function initHub(): Promise<void> {
-  current = await hubState();
+  [current, media] = await Promise.all([hubState(), hubMedia()]);
   await onHub((next) => (current = next));
+  await onMedia((next) => (media = next));
   await onSetProgress((p) => {
     if (!p.launch) return;
     // A new launch of the set starts over.

@@ -33,6 +33,9 @@ pub struct HubState {
     recent: Vec<RecentView>,
     apps: Vec<AppView>,
     running_sets: Vec<RunningSetView>,
+    widgets: Vec<crate::widgets::WidgetView>,
+    /// Apps hidden from All apps and search (Settings › Apps).
+    hidden: Vec<AppView>,
     hub: HubConfig,
     hotkey: String,
     dock_hotkey: String,
@@ -144,6 +147,17 @@ pub fn build(state: &AppState) -> HubState {
             layout_monitors: s.layout.values().map(|l| l.monitor.to_lowercase()).collect::<HashSet<_>>().len(),
         })
         .collect();
+    let app_view = |a: &zuno_core::catalog::CatalogApp| {
+        let usage = inner.recent.usage_of(&a.id);
+        AppView {
+            id: a.id.clone(),
+            name: a.name.clone(),
+            icon: a.icon.clone(),
+            pinned: inner.config.is_pinned(&a.id),
+            launch_count: usage.count,
+            last_used_at: usage.last_at,
+        }
+    };
     let pinned = inner
         .config
         .pinned
@@ -164,21 +178,25 @@ pub fn build(state: &AppState) -> HubState {
     HubState {
         pinned,
         recent: inner.recent.entries().iter().map(|r| RecentView { item: view(&r.item), at: r.at }).collect(),
-        apps: inner
-            .apps
+        apps: inner.apps.iter().filter(|a| !inner.config.is_hidden(&a.id)).map(app_view).collect(),
+        hidden: inner
+            .config
+            .hidden_apps
             .iter()
-            .map(|a| {
-                let usage = inner.recent.usage_of(&a.id);
-                AppView {
-                    id: a.id.clone(),
-                    name: a.name.clone(),
-                    icon: a.icon.clone(),
-                    pinned: inner.config.is_pinned(&a.id),
-                    launch_count: usage.count,
-                    last_used_at: usage.last_at,
-                }
+            .map(|id| match inner.apps.iter().find(|a| &a.id == id) {
+                Some(app) => app_view(app),
+                // Uninstalled since it was hidden: still listed so it can be unhidden.
+                None => AppView {
+                    id: id.clone(),
+                    name: id.rsplit(['\\', '!', ':']).next().unwrap_or(id).to_string(),
+                    icon: None,
+                    pinned: false,
+                    launch_count: 0,
+                    last_used_at: 0,
+                },
             })
             .collect(),
+        widgets: crate::widgets::build(&inner.config, &inner.apps, &running_sets),
         sets,
         running_sets,
         hub: inner.config.hub.clone(),
@@ -244,6 +262,25 @@ pub fn pin_item(app: AppHandle, state: State<'_, AppState>, id: String) -> Resul
 #[tauri::command]
 pub fn unpin_item(app: AppHandle, state: State<'_, AppState>, id: String) {
     state.edit_config(|c| c.unpin(&id));
+    emit(&app);
+}
+
+/// Drag or Move left/right in the Pinned grid: `key` is an item id or `set:<id>`.
+#[tauri::command]
+pub fn move_pinned(app: AppHandle, state: State<'_, AppState>, key: String, to: usize) {
+    state.edit_config(|c| c.move_pinned(&key, to));
+    emit(&app);
+}
+
+#[tauri::command]
+pub fn hide_app(app: AppHandle, state: State<'_, AppState>, id: String) {
+    state.edit_config(|c| c.hide_app(&id));
+    emit(&app);
+}
+
+#[tauri::command]
+pub fn unhide_app(app: AppHandle, state: State<'_, AppState>, id: String) {
+    state.edit_config(|c| c.unhide_app(&id));
     emit(&app);
 }
 

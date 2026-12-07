@@ -34,6 +34,14 @@ pub fn launch(item: &Item) -> Result<(), String> {
     }
 }
 
+/// Opens an `https://` page in the default browser.
+pub fn open_url(url: &str) -> Result<(), String> {
+    if !url.starts_with("https://") {
+        return Err(format!("not a web address: {url}"));
+    }
+    shell_open(url)
+}
+
 /// `path` is an AppsFolder parsing name; an executable path that is not in the shell list is
 /// opened directly.
 fn launch_classic(path: &str) -> Result<(), String> {

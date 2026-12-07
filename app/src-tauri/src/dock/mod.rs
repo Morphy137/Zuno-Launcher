@@ -133,8 +133,9 @@ struct Dock {
     notch: Notch,
     shadow: LayeredWindow,
     controller: RefCell<Option<ICoreWebView2Controller>>,
+    /// Primary monitor with `scale` = DPI scale × interface zoom: the size of one page pixel.
     monitor: Cell<Monitor>,
-    /// Body height in logical px: the real taskbar height (v9).
+    /// Body height in page px: the real taskbar height (v9).
     height: Cell<f64>,
     mode: Cell<Mode>,
     /// Exit animation running; the window is still shown.
@@ -159,6 +160,9 @@ struct Dock {
     dwelling: Cell<bool>,
     /// The hub is visible: window events refresh its Running sets.
     hub_watch: Cell<bool>,
+    /// Interface size: the page zoom factor. The dock body follows it (its height is the taskbar
+    /// height at 100 %), so every page length converts to pixels with `monitor.scale × zoom`.
+    zoom: Cell<f64>,
 }
 
 thread_local! {
@@ -214,6 +218,7 @@ pub fn create(app: &AppHandle, title: &str) -> tauri::Result<()> {
     let shadow = LayeredWindow::create(windows_core::w!("ZunoDockShadow"), true, None)
         .map_err(|e| tauri::Error::Anyhow(e.into()))?;
     let _ = APP.set(app.clone());
+    let zoom = app.state::<AppState>().zoom();
     let dock = Dock {
         app: app.clone(),
         window,
@@ -240,12 +245,14 @@ pub fn create(app: &AppHandle, title: &str) -> tauri::Result<()> {
         parked_cursor: Cell::new(None),
         dwelling: Cell::new(false),
         hub_watch: Cell::new(false),
+        zoom: Cell::new(zoom),
     };
     DOCK.with(|d| d.set(dock).ok());
     with(|d| {
-        let _ = d.window.with_webview(|wv| {
+        let _ = d.window.with_webview(move |wv| {
             webview::harden(&wv.controller());
             webview::set_low_memory(&wv.controller(), true);
+            webview::set_zoom(&wv.controller(), zoom);
             with(|d| *d.controller.borrow_mut() = Some(wv.controller()));
         });
     });
@@ -255,7 +262,11 @@ pub fn create(app: &AppHandle, title: &str) -> tauri::Result<()> {
         platform::show_no_activate(d.hwnd);
     });
     winevents::install(on_win_event);
-    media::start(|info| on_main(move || set_media(info)));
+    let media_app = app.clone();
+    media::start(move |info| {
+        crate::widgets::media_changed(&media_app, info.clone());
+        on_main(move || set_media(info));
+    });
     if auto_hide() {
         show_notch();
     } else {
@@ -276,9 +287,10 @@ fn edge_reveal() -> bool {
 /// notch for its DPI.
 fn layout() {
     with(|d| {
-        let monitor = platform::primary_monitor();
+        let screen = platform::primary_monitor();
+        let monitor = Monitor { scale: screen.scale * d.zoom.get(), ..screen };
         d.monitor.set(monitor);
-        let height = geometry::dock_height(platform::taskbar_thickness(), monitor.scale);
+        let height = geometry::dock_height(platform::taskbar_thickness(), screen.scale);
         if d.height.replace(height) != height {
             let _ = d.app.emit_to(LABEL, EVENT_GEOMETRY, geometry_payload());
         }
@@ -773,6 +785,13 @@ pub fn main_anchor(outer_width: i32) -> Option<(i32, i32)> {
     Some((m.left + (m.width() - outer_width) / 2, m.top + phys(height + MAIN_GAP, monitor.scale)))
 }
 
+/// Top edge (physical px) of a main window anchored under the dock at interface zoom `zoom`.
+pub fn main_anchor_top(zoom: f64) -> Option<i32> {
+    let (monitor, height, current) = with(|d| (d.monitor.get(), d.height.get(), d.zoom.get()))?;
+    let screen_scale = monitor.scale / current;
+    Some(monitor.rect.top + phys(height + MAIN_GAP, screen_scale * zoom))
+}
+
 /// The page loaded: a dock that is still collapsed can be suspended now.
 pub fn on_page_ready() {
     with(|d| d.page_ready.set(true));
@@ -968,6 +987,28 @@ pub fn apply_theme() {
             // Forget the shown shadow so the same shape repaints it in the new color.
             with(hide_shadow);
             apply_shape(report);
+        }
+    });
+}
+
+/// Interface size changed: zoom the page and re-lay out the window, notch, region and shadow at
+/// the new size. Callable from any thread.
+pub fn apply_zoom(zoom: f64) {
+    on_main(move || {
+        let changed = with(|d| {
+            let changed = d.zoom.replace(zoom) != zoom;
+            if changed && let Some(c) = d.controller.borrow().as_ref() {
+                webview::set_zoom(c, zoom);
+            }
+            changed
+        })
+        .unwrap_or(false);
+        if changed {
+            layout();
+            // The page re-reports its shape for the new viewport width.
+            with(|d| {
+                let _ = d.app.emit_to(LABEL, EVENT_GEOMETRY, geometry_payload());
+            });
         }
     });
 }

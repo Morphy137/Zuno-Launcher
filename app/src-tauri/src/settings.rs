@@ -7,7 +7,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, WebviewWindow};
 use zuno_core::{
     autostart,
-    config::{Config, ConfigError, ConfigStore, ExportRecord, HiddenStyle, PathEnv},
+    config::{Config, ConfigError, ConfigStore, ExportRecord, HiddenStyle, PathEnv, UI_SCALES},
     dialog::{self, SettingsFilter},
     theme::{self, ThemeChoice},
 };
@@ -32,6 +32,8 @@ pub struct SettingsView {
     catalog_scanned_at: u64,
     last_export: Option<ExportRecord>,
     version: &'static str,
+    /// Interface size in percent.
+    ui_scale: u32,
 }
 
 #[derive(Clone, Serialize)]
@@ -132,6 +134,7 @@ pub fn build(config: &Config, catalog_busy: bool, scanned_at: u64) -> SettingsVi
         catalog_scanned_at: scanned_at,
         last_export: config.backup.last_export.clone(),
         version: env!("CARGO_PKG_VERSION"),
+        ui_scale: if UI_SCALES.contains(&config.appearance.ui_scale) { config.appearance.ui_scale } else { 100 },
     }
 }
 
@@ -277,6 +280,7 @@ pub fn reset_settings(app: AppHandle, state: State<'_, AppState>) {
 /// Installs a whole new config and brings every live part in line with it.
 fn apply_config<R: Runtime>(app: &AppHandle<R>, config: Config) {
     let state = app.state::<AppState>();
+    let zoom = state.zoom();
     if let Err(e) = apply_autostart(config.general.start_with_windows) {
         eprintln!("start with Windows not applied: {e}");
     }
@@ -288,9 +292,24 @@ fn apply_config<R: Runtime>(app: &AppHandle<R>, config: Config) {
     }
     let _ = app.emit(EVENT_LOCALE, state.locale());
     surfaces::fit_main(app);
+    crate::appearance::apply_zoom(app, zoom);
     crate::appearance::system_mode_changed(app);
     dock::apply_settings();
     hub::emit(app);
+}
+
+/// The project's public repository (About).
+const PROJECT_URL: &str = "https://github.com/Morphy137/Zuno-Launcher";
+
+/// About › Project: opens the repository in the default browser.
+#[tauri::command]
+pub fn open_project_page() {
+    // ShellExecute can wait on the browser starting: keep the UI thread free.
+    std::thread::spawn(|| {
+        if let Err(e) = zuno_core::launch::open_url(PROJECT_URL) {
+            eprintln!("project page not opened: {e}");
+        }
+    });
 }
 
 /// About › Settings folder: opens `%APPDATA%\Zuno` in Explorer.

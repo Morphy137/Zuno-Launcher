@@ -75,6 +75,9 @@ fn migrate(mut value: serde_json::Value) -> Result<serde_json::Value, ConfigErro
     if found < 6 {
         migrate_v5_to_v6(&mut value);
     }
+    if found < 7 {
+        migrate_v6_to_v7(&mut value);
+    }
     // Future steps go here as `if found < N { ... }`, each rewriting `value` from N-1 to N.
     if let Some(obj) = value.as_object_mut() {
         obj.insert("version".into(), CURRENT_VERSION.into());
@@ -127,6 +130,17 @@ fn migrate_v5_to_v6(value: &mut serde_json::Value) {
     let Some(appearance) = value.get_mut("appearance").and_then(|a| a.as_object_mut()) else { return };
     if appearance.get("theme").and_then(|t| t.as_str()) == Some(crate::theme::LEGACY_THEME_ID) {
         appearance.insert("theme".into(), crate::theme::DEFAULT_THEME_ID.into());
+    }
+}
+
+/// v7 fills the widgets panel (until now a placeholder) with the default widgets and adds the
+/// interface size, written explicitly so a later change of defaults never moves existing setups.
+fn migrate_v6_to_v7(value: &mut serde_json::Value) {
+    let Some(root) = value.as_object_mut() else { return };
+    root.entry("widgets").or_insert_with(|| serde_json::to_value(crate::widgets::defaults()).unwrap_or_default());
+    let appearance = root.entry("appearance").or_insert_with(|| serde_json::json!({}));
+    if let Some(appearance) = appearance.as_object_mut() {
+        appearance.entry("uiScale").or_insert_with(|| 100.into());
     }
 }
 
@@ -348,6 +362,33 @@ mod tests {
         assert_eq!(cfg.appearance.theme, "frost");
         let other = r#"{ "version": 5, "appearance": { "theme": "midnight" } }"#;
         assert_eq!(parse(other).unwrap().appearance.theme, "midnight");
+    }
+
+    #[test]
+    fn migrates_v6_to_the_default_widgets_and_size() {
+        let v6 = r#"{ "version": 6, "appearance": { "theme": "graphite" }, "hub": { "widgets": { "visible": true, "collapsed": true } } }"#;
+        let cfg = parse(v6).unwrap();
+        assert_eq!(cfg.version, CURRENT_VERSION);
+        assert_eq!(cfg.appearance.theme, "graphite");
+        assert_eq!(cfg.appearance.ui_scale, 100);
+        assert_eq!(cfg.widgets, crate::widgets::defaults());
+        assert!(cfg.hidden_apps.is_empty());
+        assert!(cfg.hub.widgets.collapsed);
+        let json = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(json["widgets"][0], serde_json::json!({ "kind": "media" }));
+        assert_eq!(json["widgets"][2], serde_json::json!({ "kind": "subscriptions", "entries": [] }));
+        assert!(json.get("hiddenApps").is_none());
+        assert_eq!(parse(&serde_json::to_string(&cfg).unwrap()).unwrap(), cfg);
+    }
+
+    #[test]
+    fn v7_keeps_an_emptied_widgets_panel_and_falls_back_on_odd_sizes() {
+        let cfg = parse(r#"{ "version": 7, "widgets": [], "appearance": { "uiScale": 130 } }"#).unwrap();
+        assert!(cfg.widgets.is_empty());
+        assert_eq!(cfg.appearance.zoom(), 1.0);
+        let big = parse(r#"{ "version": 7, "appearance": { "uiScale": 150 } }"#).unwrap();
+        assert_eq!(big.appearance.zoom(), 1.5);
+        assert_eq!(big.widgets, crate::widgets::defaults());
     }
 
     #[test]

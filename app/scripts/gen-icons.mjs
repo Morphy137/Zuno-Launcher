@@ -47,7 +47,17 @@ const MAP = {
   pause: ['pause-bold', null],
   playFilled: ['play-bold', null],
   next: ['skip-next-bold', null],
-  music: ['music-note-bold-duotone', null],
+  music: ['music-note-bold-duotone', 'headphones-24'],
+  calendar: ['calendar-bold-duotone', 'calendar-24'],
+  layers: ['layers-bold-duotone', null],
+  trash: ['trash-bin-trash-bold-duotone', null],
+  eye: ['eye-bold-duotone', null],
+  link: ['link-round-angle-bold-duotone', 'link-24'],
+  arrowUp: ['arrow-up-linear', null],
+  arrowDown: ['arrow-down-linear', null],
+  widgetAdd: ['widget-add-bold-duotone', null],
+  textSize: ['magnifer-zoom-in-bold-duotone', null],
+  monitor: ['monitor-bold-duotone', null],
 };
 
 /** Bare custom glyphs (no enclosing circle or frame). */

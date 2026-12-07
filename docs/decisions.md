@@ -42,6 +42,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - A set is **running** while at least one item has an open window. The opt-in Running sets section shows
   one V3 strip per running set with "Re-arrange" (moves open windows back, launches nothing); it is kept
   current by window WinEvents only while the hub is visible. The dock's Launch action shows the count.
+- Chrome, Edge and VS Code may restore several session windows per launch: new windows of such an item
+  that appear within 8 s of its first one are placed at the item's saved position too (best effort, not
+  watched); other apps keep the one-window rule.
 - Multi-monitor with mixed DPI and 125 / 150 % scaling are not yet verified live (spikes ran on one
   1080p monitor at 100 %); they must be checked before M3 (dock) and M4 (sets) are closed.
 
@@ -114,8 +117,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   hidden, and returns on close or hide). Pages: General (language, start with Windows, theme read-only, both
   shortcuts as key chips with an edit button that records a new one), Dock (auto-hide, hidden style, edge
   reveal, fullscreen, Sections drill-in with a toggle per set), Apps (refresh catalog, installed count, All apps
-  section toggle), Backup (export, import, reset with an in-window confirmation) and About (version, settings
-  folder, icon credits). A project link waits for a public repository URL.
+  section toggle), Backup (export, import, reset with an in-window confirmation) and About (version, project
+  page `https://github.com/Morphy137/Zuno-Launcher` opened in the default browser, settings folder, icon credits).
 - Quick flyout rows toggle on a click anywhere on the row; "Language ›" swaps the rows for the language list
   inside the same flyout. Esc closes the innermost layer (dropdown, recording, dialog, Sections, settings).
 - Shortcut changes are validated by registering them: Zuno's other shortcut is a conflict, a shortcut Windows
@@ -130,10 +133,44 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   navigation, and in release builds no browser shortcuts (refresh, print, find, back) or DevTools. App
   menus still open on right-click.
 - Sets are always pinned as a folder tile (creating one pins it; deleting it removes the tile). Pinned apps,
-  folders and scripts and sets share one ordered grid. Reordering by drag is deferred.
+  folders and scripts and sets share one ordered grid. Tiles reorder by dragging (pointer events, 5 px
+  threshold; the dragged tile follows the pointer raised on its card while the others reflow with the spring
+  token) and the order is saved on drop; Move left / Move right in the tile menu is the keyboard alternative.
+- Apps can be hidden from All apps and search from their menu (catalog apps outside the Pinned grid);
+  Settings › Apps lists them in a Hidden apps card with Unhide. A pinned app stays pinned.
 - M4: "Edit layout" opens a compact layout panel inside the set overlay (each item's saved monitor and
   size, "Save current layout", "Clear position"); the visual layout editor stays post-MVP. "Launch set"
   places every window at its saved position and shows per-item progress on the tiles.
+
+## Widgets
+- The widgets panel (v6 V1, restyled with the v9 tokens) shows widget cards from a registry; the config keeps
+  which widgets show, their order and their settings (`widgets`, config v7). A kind appears at most once.
+  Default: **Media, Running sets, Subscriptions**. The panel's + opens a picker of the registry; each card has
+  a menu (Move up, Move down, Remove), also on right-click. Collapsed to the rail (V4), each widget is a round
+  live icon with its hint as a tooltip (artwork + playing dot, running dot + count, nearest renewal "3d").
+- Media: the Windows media session (SMTC) shared with the dock, event-driven (session, media properties,
+  playback; no timeline). The artwork is read once per media-properties change, kept in memory and served at
+  `zuno-icon/media-art/<generation>`. With no session the card stays as a compact "Nothing playing" row.
+  Changes reach the hub only while it is visible; a show pushes the current state.
+- Running sets: one row per running set ("Dev set running · 5 of 7 apps open · 2 monitors"), computed with the
+  Running sets detection; kept current by window WinEvents only while the hub is visible. A click opens the set.
+- Subscriptions: manual entries (name, optional catalog app for the icon, renewal date, monthly or yearly),
+  local only, sorted by the nearest renewal and shown as Today / Tomorrow / in N days. Renewals repeat from the
+  stored date with the day clamped to short months; editing without touching the date keeps that anchor. Days
+  are computed in Rust when the hub state is built, so they recompute on every show; nothing ticks while hidden.
+
+## Interface size
+- Settings › Personalization › Interface size: 50, 75, 100 (default), 125, 150 % (`appearance.uiScale`, config
+  v7). It is the WebView2 zoom factor of every page, on top of the Windows display scaling, so CSS pixels,
+  pointer coordinates and `devicePixelRatio` stay consistent; the main window (sizes, minimum size, open/close
+  motion), the settings view, the quick flyout and the dock all scale together. A change applies live: the main
+  window resizes with the motion tokens (kept under the dock when it was anchored there) while its content
+  settles in.
+- The dock follows the size: its body is the taskbar height × the interface size, so at 100 % it is exactly the
+  taskbar height (v9) and at other sizes its content keeps the v9 proportions instead of being squeezed or
+  clipped. The page reports its shape in page pixels; Rust converts with DPI scale × zoom for the region, the
+  shadow window, the notch / hot zone and the gap to the main window. Native `title` tooltips of the hub are
+  drawn by Windows and do not scale; the dock's own tooltips do.
 
 ## Releases
 - Pre-MVP test builds start at **0.0.1**; the MVP will be 0.1.0. `cargo tauri build` produces an
@@ -207,6 +244,9 @@ ecent.json` (state, never exported); sets and pinned items live in
   folded into a section); files from a newer Zuno are never overwritten.
 - Personal use first, intended to be open source; avoid design choices that block public release.
 - Config schema v6 retires the `fluent-light` theme: v5 files that chose it get `frost`.
+- Config schema v7 adds `widgets` (the panel's widgets in order, with their settings), `hiddenApps` and
+  `appearance.uiScale`; v6 files get the default widgets and 100 %. Unknown or duplicate widget entries are
+  skipped on load instead of making the file unreadable.
 - Config schema v5 adds `dock.hiddenStyle`, `dock.edgeReveal` and `backup.lastExport` (local bookkeeping, never
   exported); v4 files get micro notch and edge reveal on.
 - Export writes the config with portable paths (`%VAR%`, AUMIDs) and without `backup`; Recent is not included.
