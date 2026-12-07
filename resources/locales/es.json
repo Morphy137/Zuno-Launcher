@@ -50,6 +50,7 @@
   "menu.removeFromSet": "Quitar del conjunto",
   "set.new": "Conjunto nuevo",
   "set.rename": "Renombrar conjunto",
+  "set.renameNamed": "Renombrar {name}",
   "set.items": "{count} elementos",
   "set.items.one": "1 elemento",
   "set.empty": "Conjunto vacío",

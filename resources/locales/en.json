@@ -50,6 +50,7 @@
   "menu.removeFromSet": "Remove from set",
   "set.new": "New set",
   "set.rename": "Rename set",
+  "set.renameNamed": "Rename {name}",
   "set.items": "{count} items",
   "set.items.one": "1 item",
   "set.empty": "Empty set",

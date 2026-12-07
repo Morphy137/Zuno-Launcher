@@ -218,8 +218,10 @@
     {onkeydown}
   >
     <div class="title">
+      <!-- Display and edit share one box (same font, padding and border): no layout shift. -->
       {#if renaming}
         <input
+          class="name editing"
           bind:this={titleInput}
           bind:value={draft}
           aria-label={t('set.rename')}
@@ -231,10 +233,11 @@
           }}
         />
       {:else}
-        <button class="name" title={t('set.rename')} onclick={startRename}>
-          <h2>{set.name}</h2>
-          <Glyph name="edit" size={14} />
-        </button>
+        <h2>
+          <button class="name" title={t('set.rename')} aria-label={t('set.renameNamed', { name: set.name })} onclick={startRename}>
+            {set.name}
+          </button>
+        </h2>
       {/if}
       <p>{subtitle}</p>
     </div>
@@ -399,36 +402,51 @@
     flex-direction: column;
     align-items: center;
     gap: 2px;
-    max-width: 100%;
-  }
-  .name {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 0 6px;
-    font: inherit;
-    color: var(--zuno-color-text-primary);
-    background: none;
-    border: 0;
-    border-radius: var(--zuno-radius-control);
-  }
-  .name :global(svg) {
-    color: var(--zuno-color-text-tertiary);
-  }
-  .name:hover :global(svg),
-  .name:focus-visible :global(svg) {
-    color: var(--zuno-color-text-primary);
-  }
-  .name:focus-visible {
-    outline: 2px solid var(--zuno-color-accent);
+    width: 100%;
+    text-align: center;
   }
   h2 {
+    display: flex;
+    justify-content: center;
+    max-width: 100%;
     margin: 0;
+    font: inherit;
+  }
+  /* The title box: the button and the input below are pixel-identical in size and type. */
+  .name {
+    box-sizing: border-box;
+    display: block;
+    max-width: 100%;
+    height: 34px;
+    padding: 0 10px;
+    font: inherit;
     font-size: var(--zuno-font-size-subtitle);
     font-weight: var(--zuno-font-weight-semibold);
+    line-height: 32px;
+    text-align: center;
+    color: var(--zuno-color-text-primary);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    cursor: text;
+    background: none;
+    border: 1px solid transparent;
+    border-radius: var(--zuno-radius-control);
+    transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+  }
+  button.name:hover {
+    background: var(--zuno-color-subtle-hover);
+  }
+  button.name:focus-visible {
+    outline: 2px solid var(--zuno-color-accent);
+    outline-offset: -1px;
+  }
+  .name.editing {
+    width: 280px;
+    background: var(--zuno-color-card-solid);
+    border-color: var(--zuno-color-stroke-strong);
+    border-bottom-color: var(--zuno-color-accent);
+    outline: none;
   }
   .title p {
     margin: 0;
@@ -445,12 +463,6 @@
     border-bottom-color: var(--zuno-color-accent);
     border-radius: var(--zuno-radius-control);
     outline: none;
-  }
-  .title input {
-    width: 260px;
-    text-align: center;
-    font-size: var(--zuno-font-size-subtitle);
-    font-weight: var(--zuno-font-weight-semibold);
   }
   .grid {
     display: grid;
