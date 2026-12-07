@@ -75,8 +75,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   live page and an empty region while collapsed (low WebView2 memory target, no suspend): hiding and
   suspending it made every reveal wait for WebView2 to present fresh frames, so reveal motion ran unseen
   and the dock could look stuck on the pill (MVP feedback).
-- M3 dock window: as wide as the primary monitor and 124 px tall (`DOCK_WINDOW_HEIGHT`), transparent (per-pixel alpha), stripped to a bare `WS_POPUP` tool window (`prepare_dock_window`) and passing `bRedraw = false` to `SetWindowRgn` so Windows never paints a classic non-client caption frame behind the shoulders on clicks. The
-  page draws the shape anti-aliased (CSS body + radial-gradient shoulders — drawn directly with
+- M3 dock window: as wide as the primary monitor and 124 px tall (`DOCK_WINDOW_HEIGHT`), transparent (per-pixel alpha), stripped to a bare `WS_POPUP` tool window (`prepare_dock_window`) with uxtheme disabled (`SetWindowTheme("", "")`), DWM non-client rendering disabled (`DWMNCRP_DISABLED`), a Win32 subclass swallowing `WM_NCPAINT`/`WM_NCACTIVATE`/`WM_NCUAHDRAWCAPTION`/`WM_NCUAHDRAWFRAME`/`WM_ERASEBKGND`/`WM_NCCALCSIZE`, and `bRedraw = false` on `SetWindowRgn` so `uxtheme`/`DefWindowProcW` never paints the classic Aero Basic caption behind the concave shoulders. The page draws the shape anti-aliased (CSS body + radial-gradient shoulders — drawn directly with
   `background: radial-gradient(...)` instead of CSS `mask` so offscreen mask compositing never leaks
   a border) and reports it; `SetWindowRgn` only limits hit-testing, grown 2 px
   outside the drawn edge so it never cuts it. The soft shadow is a separate **click-through layered
