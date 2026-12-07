@@ -27,7 +27,8 @@ pub fn create_main<R: Runtime>(app: &AppHandle<R>, title: &str, material: Materi
     if material == Material::Mica {
         builder = builder.transparent(true).effects(EffectsBuilder::new().effect(Effect::Mica).build());
     }
-    let main = builder.build()?;
+    let main = webview::isolate(builder).build()?;
+    let _ = main.with_webview(|wv| webview::harden(&wv.controller()));
     platform::hide_accent_border(main.hwnd()?.0 as isize);
     Ok(())
 }

@@ -1,6 +1,7 @@
 import { mount, type Component } from 'svelte';
 import { bootstrap, onLocale, ready, type Bootstrap } from './bridge';
 import { setLocale } from './i18n.svelte';
+import { disableBrowserBehavior } from './nobrowser';
 import { applyTheme } from './theme';
 import './base.css';
 
@@ -17,6 +18,7 @@ export function bootData(): Bootstrap {
  * (data it needs for the first paint), then render, then report ready.
  */
 export async function boot(App: Component, prepare?: () => Promise<void>): Promise<void> {
+  disableBrowserBehavior();
   session = await bootstrap();
   applyTheme(session.theme);
   setLocale(session.locale);

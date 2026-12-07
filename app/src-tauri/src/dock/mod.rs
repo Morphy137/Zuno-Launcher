@@ -182,7 +182,7 @@ fn shadow_of(app: &AppHandle, kind: ShadowKind) -> Shadow {
 /// Creates the dock window (hidden), the notch and the shadow, and starts the event sources.
 pub fn create(app: &AppHandle, title: &str) -> tauri::Result<()> {
     let monitor = platform::primary_monitor();
-    let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("dock.html".into()))
+    let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("dock.html".into()))
         .title(title)
         .inner_size(monitor.rect.width() as f64 / monitor.scale, DOCK_WINDOW_HEIGHT)
         .transparent(true)
@@ -193,8 +193,8 @@ pub fn create(app: &AppHandle, title: &str) -> tauri::Result<()> {
         .skip_taskbar(true)
         .focused(false)
         .focusable(false)
-        .visible(false)
-        .build()?;
+        .visible(false);
+    let window = webview::isolate(builder).build()?;
     let hwnd = window.hwnd()?.0 as isize;
     platform::make_shell_tool_window(hwnd);
     platform::hide_accent_border(hwnd);
@@ -230,6 +230,7 @@ pub fn create(app: &AppHandle, title: &str) -> tauri::Result<()> {
     DOCK.with(|d| d.set(dock).ok());
     with(|d| {
         let _ = d.window.with_webview(|wv| {
+            webview::harden(&wv.controller());
             with(|d| *d.controller.borrow_mut() = Some(wv.controller()));
         });
     });
