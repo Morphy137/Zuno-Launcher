@@ -12,10 +12,28 @@ use serde::{Deserialize, Serialize};
 use super::model::CatalogApp;
 use crate::fsutil::write_atomic;
 
-/// Bump when the cache format changes: an older or newer file is discarded and rebuilt.
-pub const SCHEMA_VERSION: u32 = 1;
+/// Bump when the cache format or the icon extraction changes: an older or newer file is
+/// discarded and every icon is extracted again under new file names.
+pub const SCHEMA_VERSION: u32 = 2;
 
 pub const ICON_SIZES: [u32; 2] = [32, 64];
+
+/// Background an icon file is drawn for. Only packaged apps with a dark-glyph asset have a
+/// light file; the icon route falls back to the dark one otherwise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IconScheme {
+    Dark,
+    Light,
+}
+
+impl IconScheme {
+    const fn suffix(self) -> &'static str {
+        match self {
+            Self::Dark => "",
+            Self::Light => "-light",
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -56,8 +74,8 @@ impl CatalogCache {
         self.dir.join("icons")
     }
 
-    pub fn icon_path(&self, stem: &str, size: u32) -> PathBuf {
-        self.icons_dir().join(format!("{stem}-{size}.png"))
+    pub fn icon_path(&self, stem: &str, size: u32, scheme: IconScheme) -> PathBuf {
+        self.icons_dir().join(icon_file(stem, size, scheme))
     }
 
     /// Empty when there is no cache, it is unreadable, or its schema version differs.
@@ -84,7 +102,7 @@ impl CatalogCache {
     }
 
     pub fn icons_exist(&self, stem: &str) -> bool {
-        ICON_SIZES.iter().all(|&size| self.icon_path(stem, size).is_file())
+        ICON_SIZES.iter().all(|&size| self.icon_path(stem, size, IconScheme::Dark).is_file())
     }
 
     /// Deletes icon files no app references any more.
@@ -92,7 +110,11 @@ impl CatalogCache {
         let keep: HashSet<String> = apps
             .iter()
             .filter_map(|a| a.icon.as_deref())
-            .flat_map(|stem| ICON_SIZES.map(|size| format!("{stem}-{size}.png")))
+            .flat_map(|stem| {
+                ICON_SIZES.into_iter().flat_map(move |size| {
+                    [IconScheme::Dark, IconScheme::Light].map(|scheme| icon_file(stem, size, scheme))
+                })
+            })
             .collect();
         let Ok(entries) = fs::read_dir(self.icons_dir()) else { return };
         for entry in entries.flatten() {
@@ -103,10 +125,17 @@ impl CatalogCache {
     }
 }
 
+fn icon_file(stem: &str, size: u32, scheme: IconScheme) -> String {
+    format!("{stem}-{size}{}.png", scheme.suffix())
+}
+
 /// Icon file stem: id hash plus fingerprint hash, so a changed fingerprint yields a new file
 /// name and the webview never serves a stale cached icon.
 pub fn icon_stem(app: &CatalogApp) -> String {
-    format!("{:08x}-{:06x}", fnv1a(&app.id) as u32, fnv1a(&app.fingerprint) as u32 & 0xff_ffff)
+    // The schema version is hashed in so re-extracted icons never reuse a name the webview has
+    // cached as immutable.
+    let fingerprint = format!("{SCHEMA_VERSION}:{}", app.fingerprint);
+    format!("{:08x}-{:06x}", fnv1a(&app.id) as u32, fnv1a(&fingerprint) as u32 & 0xff_ffff)
 }
 
 fn fnv1a(text: &str) -> u64 {
@@ -209,11 +238,11 @@ mod tests {
         let tmp = TempDir::new("catalog-commit");
         let cache = CatalogCache::new(&tmp.0);
         fs::create_dir_all(cache.icons_dir()).unwrap();
-        fs::write(cache.icon_path("old", 32), b"png").unwrap();
+        fs::write(cache.icon_path("old", 32, IconScheme::Dark), b"png").unwrap();
         // A directory where catalog.json should go makes the write fail.
         fs::create_dir_all(cache.catalog_path()).unwrap();
         assert!(cache.commit(vec![app("a.exe", 1, Some("new"))]).is_err());
-        assert!(cache.icon_path("old", 32).exists());
+        assert!(cache.icon_path("old", 32, IconScheme::Dark).exists());
     }
 
     #[test]
@@ -223,12 +252,16 @@ mod tests {
         fs::create_dir_all(cache.icons_dir()).unwrap();
         for stem in ["keep", "drop"] {
             for size in ICON_SIZES {
-                fs::write(cache.icon_path(stem, size), b"png").unwrap();
+                for scheme in [IconScheme::Dark, IconScheme::Light] {
+                    fs::write(cache.icon_path(stem, size, scheme), b"png").unwrap();
+                }
             }
         }
         assert!(cache.icons_exist("keep"));
         cache.prune_icons(&[app("a.exe", 1, Some("keep"))]);
         assert!(cache.icons_exist("keep"));
+        assert!(cache.icon_path("keep", 64, IconScheme::Light).exists());
         assert!(!cache.icons_exist("drop"));
+        assert!(!cache.icon_path("drop", 64, IconScheme::Light).exists());
     }
 }

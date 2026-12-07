@@ -1,17 +1,17 @@
 <script lang="ts">
   import type { ItemKind } from '../lib/bridge';
+  import { appIconSources } from '../lib/icon-scheme.svelte';
   import Glyph from './Glyph.svelte';
 
   let { kind, icon, size = 32 }: { kind: ItemKind; icon: string | null; size?: number } = $props();
 
-  // Rust serves the cached PNGs; the 64 px file is used on high-DPI screens.
-  const base = 'http://zuno-icon.localhost/';
+  const sources = $derived(icon ? appIconSources(icon) : null);
 </script>
 
-{#if kind === 'app' && icon}
+{#if kind === 'app' && sources}
   <img
-    src="{base}{icon}-32.png"
-    srcset="{base}{icon}-32.png 1x, {base}{icon}-64.png 2x"
+    src={sources.src}
+    srcset={sources.srcset}
     width={size}
     height={size}
     alt=""

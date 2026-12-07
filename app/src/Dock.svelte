@@ -22,6 +22,7 @@
     type NotchSpec,
   } from './lib/dock';
   import { t } from './lib/i18n.svelte';
+  import { appIconSources } from './lib/icon-scheme.svelte';
 
   interface TooltipData {
     id: string;
@@ -33,7 +34,6 @@
 
   /** Shape constants; the body height follows the real taskbar and can change at run time. */
   let geo = $state(bootData().dock!);
-  const base = 'http://zuno-icon.localhost/';
   const tooltipTop = $derived(geo.height + 10);
   const TOOLTIP_DELAY_MS = 100;
   const TOOLTIP_MARGIN = 12;
@@ -430,8 +430,7 @@
           >
             {#if media.icon}
               <img
-                src="{base}{media.icon}-32.png"
-                srcset="{base}{media.icon}-32.png 1x, {base}{media.icon}-64.png 2x"
+                {...appIconSources(media.icon)}
                 width="16"
                 height="16"
                 alt=""
