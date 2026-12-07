@@ -68,16 +68,19 @@
   /** What the surface is shaped like now; CSS transitions morph between the notch and the dock. */
   const surface = $derived(mode === 'expanded' ? fullSpec : geo.notch);
 
+  /** Page viewport; the interface size (page zoom) changes it at run time. */
+  let viewport = $state({ width: window.innerWidth, dpr: window.devicePixelRatio });
+
   const tipLeft = $derived.by(() => {
     if (!tip) return 0;
-    const maxLeft = Math.max(TOOLTIP_MARGIN, window.innerWidth - tipWidth - TOOLTIP_MARGIN);
+    const maxLeft = Math.max(TOOLTIP_MARGIN, viewport.width - tipWidth - TOOLTIP_MARGIN);
     return Math.round(Math.min(maxLeft, Math.max(TOOLTIP_MARGIN, tip.anchorX - tipWidth / 2)));
   });
 
   /** Centred left edge of a shape `width` wide (widths are even, so it lands on a whole pixel). */
   function leftOf(width: number): number {
-    const dpr = window.devicePixelRatio;
-    return Math.round(((window.innerWidth - width) / 2) * dpr) / dpr;
+    const { width: page, dpr } = viewport;
+    return Math.round(((page - width) / 2) * dpr) / dpr;
   }
 
   /** Content widths are rounded up to even px so the centred shape sits on whole pixels. */
@@ -266,6 +269,9 @@
     const observer = new ResizeObserver(measure);
     observer.observe(rowEl);
     const root = document.documentElement;
+    // A new interface size zooms the page: re-centre and re-report the shape.
+    const onResize = () => (viewport = { width: window.innerWidth, dpr: window.devicePixelRatio });
+    window.addEventListener('resize', onResize);
     const enter = () => reportPointer(true);
     const leave = () => {
       resetHover();
@@ -282,6 +288,7 @@
     dockMode().then((m) => m && changeMode(m));
     return () => {
       observer.disconnect();
+      window.removeEventListener('resize', onResize);
       root.removeEventListener('mouseenter', enter);
       root.removeEventListener('mouseleave', leave);
       unlisten.forEach((p) => p.then((u) => u()));

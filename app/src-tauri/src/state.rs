@@ -14,6 +14,7 @@ use serde::Serialize;
 use zuno_core::{
     catalog::{CatalogApp, CatalogCache},
     config::{Config, ConfigError, ConfigStore, Item, LoadStatus},
+    dock::media::MediaInfo,
     i18n::{self, LanguagePref, Messages},
     platform,
     recent::RecentList,
@@ -33,6 +34,10 @@ pub struct AppState {
     runtime: Mutex<crate::sets::Runtime>,
     /// The main window shows the settings view (it is always 860 px wide).
     settings_open: AtomicBool,
+    /// The hub window is shown: widgets and Running sets push live updates only then.
+    hub_visible: AtomicBool,
+    /// Latest media session, for the hub's Media widget (the dock keeps its own copy).
+    media: Mutex<Option<MediaInfo>>,
 }
 
 pub struct Inner {
@@ -110,6 +115,8 @@ impl AppState {
             reconcile: Mutex::new(ReconcileFlags::default()),
             runtime: Mutex::new(crate::sets::Runtime::default()),
             settings_open: AtomicBool::new(false),
+            hub_visible: AtomicBool::new(false),
+            media: Mutex::new(None),
         }
     }
 
@@ -187,9 +194,41 @@ impl AppState {
         self.settings_open.swap(open, Ordering::Relaxed) != open
     }
 
-    /// Logical main-window width: the widgets state decides, except in the settings view.
+    /// Logical main-window width: the widgets state decides, except in the settings view; the
+    /// interface size scales it.
     pub fn main_width(&self) -> f64 {
-        if self.settings_open() { zuno_core::config::HubConfig::default().window_width() } else { self.lock().config.hub.window_width() }
+        let inner = self.lock();
+        let width = if self.settings_open() {
+            zuno_core::config::HubConfig::default().window_width()
+        } else {
+            inner.config.hub.window_width()
+        };
+        width * inner.config.appearance.zoom()
+    }
+
+    /// Page zoom factor of every Zuno surface (Settings › Personalization › Interface size).
+    pub fn zoom(&self) -> f64 {
+        self.lock().config.appearance.zoom()
+    }
+
+    pub fn hub_visible(&self) -> bool {
+        self.hub_visible.load(Ordering::Relaxed)
+    }
+
+    pub fn set_hub_visible(&self, visible: bool) {
+        self.hub_visible.store(visible, Ordering::Relaxed);
+    }
+
+    pub fn media(&self) -> Option<MediaInfo> {
+        self.media.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Returns true when the session changed.
+    pub fn set_media(&self, info: Option<MediaInfo>) -> bool {
+        let mut media = self.media.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = *media != info;
+        *media = info;
+        changed
     }
 
     /// An app catalog scan is running.

@@ -73,6 +73,33 @@ pub fn set_theme(app: AppHandle, state: tauri::State<'_, AppState>, id: String) 
     Ok(())
 }
 
+pub const EVENT_UI_SCALE: &str = "zuno://ui-scale";
+
+/// Settings › Personalization › Interface size: zooms every page and resizes the main window and
+/// the dock to match, live.
+#[tauri::command]
+pub fn set_ui_scale(app: AppHandle, state: tauri::State<'_, AppState>, percent: u32) -> Result<(), String> {
+    if !zuno_core::config::UI_SCALES.contains(&percent) {
+        return Err(format!("unsupported interface size {percent}"));
+    }
+    let from = state.zoom();
+    state.edit_config(|c| c.appearance.ui_scale = percent);
+    apply_zoom(&app, from);
+    hub::emit(&app);
+    Ok(())
+}
+
+/// Brings every surface to the configured interface size (after a change, an import or a reset).
+pub fn apply_zoom<R: Runtime>(app: &AppHandle<R>, from: f64) {
+    let to = app.state::<AppState>().zoom();
+    if (to - from).abs() < f64::EPSILON {
+        return;
+    }
+    let _ = app.emit(EVENT_UI_SCALE, to);
+    surfaces::rescale_main(app, from, to);
+    dock::apply_zoom(to);
+}
+
 /// The Windows light/dark mode changed; only Adaptive follows it. Callable from any thread.
 pub fn system_mode_changed<R: Runtime>(app: &AppHandle<R>) {
     reload(app);

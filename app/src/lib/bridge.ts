@@ -102,6 +102,42 @@ export interface RunningSetView {
   name: string;
   open: number;
   total: number;
+  /** Monitors its open windows are on. */
+  monitors: number;
+}
+
+export type WidgetKind = 'media' | 'runningSets' | 'subscriptions';
+export type Repeat = 'monthly' | 'yearly';
+
+export interface SubscriptionView {
+  id: string;
+  name: string;
+  /** Catalog app id whose icon it shows. */
+  app: string | null;
+  icon: string | null;
+  /** `YYYY-MM-DD` renewal date the repeats start from. */
+  date: string;
+  repeat: Repeat;
+  /** Next renewal (`YYYY-MM-DD`). */
+  next: string;
+  /** Days until the next renewal, as of the last time the hub was shown. */
+  days: number;
+}
+
+export type WidgetView =
+  | { kind: 'media' }
+  | { kind: 'runningSets'; sets: RunningSetView[] }
+  | { kind: 'subscriptions'; entries: SubscriptionView[] };
+
+/** Media widget state; `art` is the artwork generation (0: none). */
+export interface MediaView {
+  title: string;
+  artist: string;
+  icon: string | null;
+  art: number;
+  playing: boolean;
+  canPrevious: boolean;
+  canNext: boolean;
 }
 
 export interface AppView {
@@ -157,7 +193,11 @@ export interface SettingsView {
   catalogScannedAt: number;
   lastExport: { at: number; file: string } | null;
   version: string;
+  /** Interface size in percent. */
+  uiScale: UiScale;
 }
+
+export type UiScale = 50 | 75 | 100 | 125 | 150;
 
 export interface HubState {
   pinned: PinnedView[];
@@ -165,6 +205,9 @@ export interface HubState {
   recent: RecentView[];
   apps: AppView[];
   runningSets: RunningSetView[];
+  widgets: WidgetView[];
+  /** Apps hidden from All apps and search. */
+  hidden: AppView[];
   hub: HubConfig;
   hotkey: string;
   dockHotkey: string;
@@ -205,6 +248,34 @@ export const EVENT_SET_PROGRESS = 'zuno://set-progress';
 export const onSetProgress = (handler: (progress: SetProgress) => void): Promise<UnlistenFn> =>
   listen<SetProgress>(EVENT_SET_PROGRESS, (e) => handler(e.payload));
 export const pinItem = (id: string) => invoke<void>('pin_item', { id });
+/** Moves a Pinned tile (`key`: item id or `set:<id>`) to position `to`. */
+export const movePinned = (key: string, to: number) => invoke<void>('move_pinned', { key, to });
+export const hideApp = (id: string) => invoke<void>('hide_app', { id });
+export const unhideApp = (id: string) => invoke<void>('unhide_app', { id });
+
+// ---- Widgets --------------------------------------------------------------------------------
+
+export const EVENT_MEDIA = 'zuno://media';
+export const hubMedia = () => invoke<MediaView | null>('hub_media');
+export const onMedia = (handler: (media: MediaView | null) => void): Promise<UnlistenFn> =>
+  listen<MediaView | null>(EVENT_MEDIA, (e) => handler(e.payload));
+export const mediaCommand = (command: 'previous' | 'togglePlayPause' | 'next') =>
+  invoke<void>('dock_media', { command });
+export const addWidget = (kind: WidgetKind) => invoke<void>('add_widget', { kind });
+export const removeWidget = (kind: WidgetKind) => invoke<void>('remove_widget', { kind });
+export const moveWidget = (kind: WidgetKind, delta: -1 | 1) => invoke<void>('move_widget', { kind, delta });
+
+export interface SubscriptionInput {
+  /** Empty for a new entry. */
+  id: string;
+  name: string;
+  app: string | null;
+  date: string;
+  repeat: Repeat;
+}
+
+export const saveSubscription = (entry: SubscriptionInput) => invoke<string>('save_subscription', { entry });
+export const removeSubscription = (id: string) => invoke<void>('remove_subscription', { id });
 export const unpinItem = (id: string) => invoke<void>('unpin_item', { id });
 export const createSet = () => invoke<string>('create_set');
 export const renameSet = (setId: string, name: string) => invoke<void>('rename_set', { setId, name });
@@ -256,4 +327,11 @@ export const exportSettings = () => invoke<string | null>('export_settings');
 export const importSettings = () => invoke<string | null>('import_settings');
 export const resetSettings = () => invoke<void>('reset_settings');
 export const openConfigFolder = () => invoke<void>('open_config_folder');
+export const openProjectPage = () => invoke<void>('open_project_page');
+export const setUiScale = (percent: UiScale) => invoke<void>('set_ui_scale', { percent });
+
+/** The interface size changed (zoom factor): pages settle into the new size. */
+export const EVENT_UI_SCALE = 'zuno://ui-scale';
+export const onUiScale = (handler: (zoom: number) => void): Promise<UnlistenFn> =>
+  listen<number>(EVENT_UI_SCALE, (e) => handler(e.payload));
 export const refreshCatalog = () => invoke<void>('refresh_catalog');

@@ -41,6 +41,8 @@ pub struct RunningSetView {
     pub name: String,
     pub open: usize,
     pub total: usize,
+    /// Monitors the open windows are on.
+    pub monitors: usize,
 }
 
 #[derive(Clone, Serialize)]
@@ -158,15 +160,16 @@ fn log(name: &str, launch: bool, reports: &[Report]) {
     }
 }
 
-/// Running sets for the hub (only computed while the section is shown).
+/// Running sets for the hub (only computed while the section or the widget is shown).
 pub fn running(state: &AppState) -> Vec<RunningSetView> {
     let sets = {
         let inner = state.lock();
-        if !inner.config.hub.running_sets.visible {
+        if !inner.config.hub.running_sets.visible && !crate::widgets::wants_running_sets(&inner.config) {
             return Vec::new();
         }
         inner.config.sets.clone()
     };
+    let displays = native::displays();
     let windows = {
         let mut runtime = state.runtime();
         runtime.tracker.rescan();
@@ -175,12 +178,14 @@ pub fn running(state: &AppState) -> Vec<RunningSetView> {
     let views: Vec<RunningSetView> = sets
         .iter()
         .filter_map(|set| {
-            let open = open_items(state, set, &windows).iter().filter(|w| w.is_some()).count();
-            (open > 0).then(|| RunningSetView {
+            let open: Vec<isize> = open_items(state, set, &windows).into_iter().flatten().collect();
+            let monitors: HashSet<usize> = open.iter().filter_map(|&w| native::display_of(w, &displays)).collect();
+            (!open.is_empty()).then(|| RunningSetView {
                 set_id: set.id.clone(),
                 name: set.name.clone(),
-                open,
+                open: open.len(),
                 total: set.items.len(),
+                monitors: monitors.len().max(1),
             })
         })
         .collect();

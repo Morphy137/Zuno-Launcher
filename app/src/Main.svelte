@@ -1,16 +1,19 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import {
     addPath,
     addToSet,
     arrangeSet,
     createSet,
     deleteSet,
+    hideApp,
     hideMain,
     isMainMaximized,
     launchItem,
     minimizeMain,
+    movePinned,
     onMainClosing,
+    onUiScale,
     pinItem,
     reportPaint,
     setSection,
@@ -18,11 +21,14 @@
     toggleMaximizeMain,
     unpinItem,
     type ItemView,
+    type PinnedView,
     type SectionId,
+    type SubscriptionView,
   } from './lib/bridge';
   import { hub } from './lib/hub.svelte';
   import { t } from './lib/i18n.svelte';
-  import { duration, shift } from './lib/motion';
+  import { flip } from 'svelte/animate';
+  import { duration, easing, shift } from './lib/motion';
   import { arrowDirections, moveFocus } from './lib/nav';
   import { relativeTime } from './lib/time';
   import AppIcon from './components/AppIcon.svelte';
@@ -36,6 +42,7 @@
   import SettingsView, { type SettingsPage } from './components/SettingsView.svelte';
   import Tile from './components/Tile.svelte';
   import WidgetsPanel from './components/WidgetsPanel.svelte';
+  import SubscriptionDialog from './components/widgets/SubscriptionDialog.svelte';
 
   let search = $state<HTMLInputElement>();
   let query = $state('');
@@ -55,6 +62,10 @@
   let settingsOpen = $state(false);
   let settingsPage = $state<SettingsPage>('general');
   let maximized = $state(false);
+  /** The interface size just changed: the content settles into the new zoom. */
+  let rescaling = $state(false);
+  /** Subscription being edited (`null`: a new one); the dialog is closed while undefined. */
+  let editing = $state<SubscriptionView | null>();
 
   const data = $derived(hub());
   const config = $derived(data.hub);
@@ -65,6 +76,8 @@
   const pinnedIds = $derived(
     new Set(data.pinned.flatMap((p) => (p.type === 'item' ? [p.item.id] : []))),
   );
+  const hiddenIds = $derived(new Set(data.hidden.map((a) => a.id)));
+  const catalogIds = $derived(new Set(data.apps.map((a) => a.id)));
   const needle = $derived(query.trim().toLowerCase());
   const searching = $derived(needle !== '');
 
@@ -97,7 +110,7 @@
             name: p.name,
           });
         }
-      } else if (matches(p.item.name)) {
+      } else if (!hiddenIds.has(p.item.id) && matches(p.item.name)) {
         seen.add(p.item.id);
         ranked.push({
           result: p,
@@ -164,7 +177,17 @@
       : { x: rect.left + 8, y: rect.bottom - 8 };
   }
 
-  function itemMenu(item: ItemView, event: MouseEvent | KeyboardEvent, anchor: HTMLElement) {
+  /** Move left / right entries of a Pinned tile at `index` (the keyboard alternative to dragging). */
+  function moveEntries(key: string, index: number): MenuEntry[] {
+    const entries: MenuEntry[] = [];
+    if (index > 0) entries.push({ label: t('menu.moveLeft'), separated: true, run: () => movePinned(key, index - 1) });
+    if (index < data.pinned.length - 1)
+      entries.push({ label: t('menu.moveRight'), separated: index === 0, run: () => movePinned(key, index + 1) });
+    return entries;
+  }
+
+  /** `pinnedIndex`: the tile's place when the menu opens from the Pinned grid. */
+  function itemMenu(item: ItemView, event: MouseEvent | KeyboardEvent, anchor: HTMLElement, pinnedIndex?: number) {
     const pinned = pinnedIds.has(item.id);
     const entries: MenuEntry[] = [
       { label: t('menu.open'), run: () => open(item) },
@@ -172,6 +195,7 @@
         ? { label: t('menu.unpin'), run: () => unpinItem(item.id) }
         : { label: t('menu.pin'), run: () => pinItem(item.id) },
     ];
+    if (pinnedIndex !== undefined) entries.push(...moveEntries(item.id, pinnedIndex));
     data.sets.forEach((set, i) =>
       entries.push({ label: t('menu.addToSet', { name: set.name }), run: () => addToSet(set.id, item.id), separated: i === 0 }),
     );
@@ -180,17 +204,135 @@
       separated: data.sets.length === 0,
       run: async () => addToSet(await createSet(), item.id),
     });
+    // Catalog apps outside the Pinned grid can be hidden from All apps and search.
+    if (pinnedIndex === undefined && item.kind === 'app' && catalogIds.has(item.id))
+      entries.push({ label: t('menu.hide'), separated: true, run: () => hideApp(item.id) });
     menu = { ...anchorPoint(event, anchor), entries };
   }
 
-  function setMenu(setId: string, event: MouseEvent | KeyboardEvent, anchor: HTMLElement) {
+  function setMenu(setId: string, event: MouseEvent | KeyboardEvent, anchor: HTMLElement, pinnedIndex?: number) {
     menu = {
       ...anchorPoint(event, anchor),
       entries: [
         { label: t('menu.open'), run: () => (openSetId = setId) },
+        ...(pinnedIndex === undefined ? [] : moveEntries(`set:${setId}`, pinnedIndex)),
         { label: t('menu.deleteSet'), danger: true, separated: true, run: () => deleteSet(setId) },
       ],
     };
+  }
+
+  // ---- Drag to reorder the Pinned grid ---------------------------------------------------------
+
+  const DRAG_THRESHOLD = 5;
+  const keyOf = (p: PinnedView) => (p.type === 'set' ? `set:${p.setId}` : p.item.id);
+
+  let grid = $state<HTMLDivElement>();
+  /** Tile order while dragging, and until Rust pushes the saved order. */
+  let order = $state<string[] | null>(null);
+  let drag = $state<{
+    key: string;
+    pointerId: number;
+    from: number;
+    startX: number;
+    startY: number;
+    x: number;
+    y: number;
+    /** Pointer offset inside the tile when the drag started. */
+    grabX: number;
+    grabY: number;
+    active: boolean;
+  } | null>(null);
+  /** Swallows the click that ends a drag. */
+  let justDragged = false;
+
+  const pinnedShown = $derived.by(() => {
+    if (!order) return data.pinned;
+    const byKey = new Map(data.pinned.map((p) => [keyOf(p), p]));
+    const ordered = order.flatMap((k) => byKey.get(k) ?? []);
+    return ordered.length === data.pinned.length ? ordered : data.pinned;
+  });
+
+  // A pushed state replaces the provisional order (the saved one, or a change made elsewhere).
+  $effect(() => {
+    void data.pinned;
+    untrack(() => {
+      if (!drag?.active) order = null;
+    });
+  });
+
+  /** Grid metrics in CSS px: cell pitch and column count. */
+  function metrics() {
+    const rect = grid!.getBoundingClientRect();
+    const cell = grid!.firstElementChild as HTMLElement | null;
+    const width = cell?.offsetWidth ?? 126;
+    const height = cell?.offsetHeight ?? 84;
+    const gap = Number.parseFloat(getComputedStyle(grid!).columnGap) || 0;
+    const cols = Math.max(1, Math.floor((rect.width + gap) / (width + gap)));
+    return { rect, width, height, gap, cols };
+  }
+
+  const dragOffset = $derived.by(() => {
+    if (!drag?.active || !order || !grid) return null;
+    const m = metrics();
+    const index = order.indexOf(drag.key);
+    const slotX = (index % m.cols) * (m.width + m.gap);
+    const slotY = Math.floor(index / m.cols) * (m.height + m.gap);
+    return { x: drag.x - drag.grabX - m.rect.left - slotX, y: drag.y - drag.grabY - m.rect.top - slotY };
+  });
+
+  function startDrag(e: PointerEvent, key: string, index: number) {
+    if (e.button !== 0 || searching) return;
+    const cell = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    drag = {
+      key,
+      pointerId: e.pointerId,
+      from: index,
+      startX: e.clientX,
+      startY: e.clientY,
+      x: e.clientX,
+      y: e.clientY,
+      grabX: e.clientX - cell.left,
+      grabY: e.clientY - cell.top,
+      active: false,
+    };
+  }
+
+  function moveDrag(e: PointerEvent) {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    if (!drag.active) {
+      if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < DRAG_THRESHOLD) return;
+      drag.active = true;
+      order = data.pinned.map(keyOf);
+      menu = undefined;
+      grid?.setPointerCapture(e.pointerId);
+    }
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    const m = metrics();
+    // The slot under the dragged tile's centre.
+    const cx = e.clientX - drag.grabX + m.width / 2 - m.rect.left;
+    const cy = e.clientY - drag.grabY + m.height / 2 - m.rect.top;
+    const col = Math.min(m.cols - 1, Math.max(0, Math.floor(cx / (m.width + m.gap))));
+    const row = Math.max(0, Math.floor(cy / (m.height + m.gap)));
+    const target = Math.min(order!.length - 1, row * m.cols + col);
+    const current = order!.indexOf(drag.key);
+    if (target !== current) {
+      const next = order!.filter((k) => k !== drag!.key);
+      next.splice(target, 0, drag.key);
+      order = next;
+    }
+  }
+
+  function endDrag(e: PointerEvent) {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    const { key, from, active } = drag;
+    drag = null;
+    if (!active) return;
+    justDragged = true;
+    setTimeout(() => (justDragged = false), 0);
+    const to = order?.indexOf(key) ?? from;
+    if (to !== from) movePinned(key, to);
+    else order = null;
   }
 
   async function create(what: 'set' | 'folder' | 'script') {
@@ -250,6 +392,9 @@
     renameNewSet = false;
     menu = undefined;
     popover = undefined;
+    editing = undefined;
+    drag = null;
+    order = null;
     view = 'home';
     appsMounted = false;
   }
@@ -260,14 +405,14 @@
     if (e.key === 'Escape') {
       // Overlays (set, popovers, menu) own Esc while open; whichever listener runs first, the
       // event is either already defaultPrevented or an overlay is still registered here.
-      if (e.defaultPrevented || openSetId || menu || popover) return;
+      if (e.defaultPrevented || openSetId || menu || popover || editing !== undefined) return;
       e.preventDefault();
       if (searching) query = '';
       else if (view === 'apps') closeAllApps();
       else hideMain();
       return;
     }
-    if (openSetId || menu || popover) return;
+    if (openSetId || menu || popover || editing !== undefined) return;
     const target = e.target as HTMLElement;
     const typing = target instanceof HTMLInputElement || target instanceof HTMLSelectElement;
     const direction = arrowDirections[e.key];
@@ -308,19 +453,24 @@
       entering = false;
       closing = true;
     });
+    const unlistenScale = onUiScale(() => {
+      rescaling = false;
+      requestAnimationFrame(() => (rescaling = true));
+    });
     window.addEventListener('resize', syncMaximized);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.removeEventListener('resize', syncMaximized);
       document.removeEventListener('visibilitychange', onVisibility);
       unlistenClosing.then((u) => u());
+      unlistenScale.then((u) => u());
     };
   });
 </script>
 
 <svelte:window {onkeydown} />
 
-<div class="window" class:entering class:closing class:maximized>
+<div class="window" class:entering class:closing class:maximized class:rescaling>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <header class="titlebar" data-tauri-drag-region ondblclick={toggleMaximize}>
     <div class="title-brand" aria-hidden="true">
@@ -369,7 +519,7 @@
     </div>
   </header>
 
-  <div class="workspace">
+  <div class="workspace" onanimationend={(e) => e.target === e.currentTarget && (rescaling = false)}>
   <div class="hub" class:away={settingsOpen} inert={settingsOpen} onanimationend={(e) => e.target === e.currentTarget && (entering = false)}>
   <div class="left" data-tauri-drag-region>
     <div class="bar" data-tauri-drag-region>
@@ -463,18 +613,42 @@
                 {#if data.pinned.length === 0}
                   <p class="empty">{t('pinned.empty')}</p>
                 {:else}
-                  <div class="grid">
-                    {#each data.pinned as pin (pin.type === 'set' ? `set:${pin.setId}` : pin.item.id)}
-                      {#if pin.type === 'set'}
-                        <SetTile
-                          name={pin.name}
-                          preview={pin.preview}
-                          onopen={() => (openSetId = pin.setId)}
-                          oncontext={(e, a) => setMenu(pin.setId, e, a)}
-                        />
-                      {:else}
-                        <Tile item={pin.item} onopen={() => open(pin.item)} oncontext={(e, a) => itemMenu(pin.item, e, a)} />
-                      {/if}
+                  <div
+                    class="grid"
+                    role="list"
+                    class:sorting={drag?.active}
+                    bind:this={grid}
+                    onpointermove={moveDrag}
+                    onpointerup={endDrag}
+                    onpointercancel={endDrag}
+                    onclickcapture={(e) => justDragged && e.stopPropagation()}
+                  >
+                    {#each pinnedShown as pin, index (keyOf(pin))}
+                      {@const key = keyOf(pin)}
+                      {@const dragging = drag?.active && drag.key === key}
+                      <div
+                        class="cell"
+                        role="listitem"
+                        class:dragging
+                        style:transform={dragging && dragOffset ? `translate(${dragOffset.x}px, ${dragOffset.y}px)` : null}
+                        animate:flip={{ duration: dragging ? 0 : duration('normal'), easing: easing('spring') }}
+                        onpointerdown={(e) => startDrag(e, key, index)}
+                      >
+                        {#if pin.type === 'set'}
+                          <SetTile
+                            name={pin.name}
+                            preview={pin.preview}
+                            onopen={() => (openSetId = pin.setId)}
+                            oncontext={(e, a) => setMenu(pin.setId, e, a, index)}
+                          />
+                        {:else}
+                          <Tile
+                            item={pin.item}
+                            onopen={() => open(pin.item)}
+                            oncontext={(e, a) => itemMenu(pin.item, e, a, index)}
+                          />
+                        {/if}
+                      </div>
                     {/each}
                   </div>
                 {/if}
@@ -572,7 +746,13 @@
 
   {#if widgets.visible}
     <div class="vrule"></div>
-    <WidgetsPanel collapsed={widgets.collapsed} />
+    <WidgetsPanel
+      collapsed={widgets.collapsed}
+      widgets={data.widgets}
+      onmenu={(x, y, entries) => (menu = { x, y, entries })}
+      onopenset={(setId) => (openSetId = setId)}
+      onedit={(entry) => (editing = entry)}
+    />
   {/if}
   </div>
 
@@ -584,6 +764,10 @@
     >
       <SettingsView bind:page={settingsPage} onclose={closeSettings} />
     </div>
+  {/if}
+
+  {#if editing !== undefined}
+    <SubscriptionDialog entry={editing} apps={data.apps} onclose={() => (editing = undefined)} />
   {/if}
 
   {#if openSet}
@@ -700,6 +884,16 @@
     from {
       opacity: 0.75;
       transform: translateY(-4px);
+    }
+  }
+  /* Interface size change: the zoomed content settles in while the window resizes around it. */
+  .window.rescaling .workspace {
+    animation: rescale-in var(--zuno-motion-duration-slow) var(--zuno-motion-easing-enter);
+  }
+  @keyframes rescale-in {
+    from {
+      opacity: 0.4;
+      filter: blur(3px);
     }
   }
   .window.closing .hub {
@@ -967,6 +1161,30 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, 126px);
     gap: 4px;
+  }
+  .cell {
+    position: relative;
+    display: flex;
+    touch-action: none;
+    transition: transform var(--zuno-motion-duration-normal) var(--zuno-motion-easing-spring);
+  }
+  /* The dragged tile follows the pointer raised on its card; the others reflow with a spring. */
+  .cell.dragging {
+    z-index: 5;
+    transition: none;
+  }
+  .cell.dragging > :global(.tile) {
+    transform: scale(1.06);
+    filter: drop-shadow(0 8px 14px var(--zuno-color-shadow-popup));
+  }
+  .cell.dragging > :global(.tile)::before {
+    opacity: 1;
+  }
+  .grid.sorting :global(.tile) {
+    cursor: grabbing;
+  }
+  .grid.sorting .cell:not(.dragging) > :global(.tile:hover) {
+    transform: none;
   }
   .empty {
     margin: 0 4px;

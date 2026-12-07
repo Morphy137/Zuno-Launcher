@@ -87,6 +87,18 @@ pub fn reconcile_if_stale<R: Runtime>(app: &AppHandle<R>) {
 /// `zuno-icon://<file>.png` (served as `http://zuno-icon.localhost/<file>` on Windows).
 pub fn serve_icon<R: Runtime>(app: &AppHandle<R>, path: &str) -> Response<Vec<u8>> {
     let name = path.trim_start_matches('/');
+    // `media-art/<generation>`: the current media artwork, kept in memory (never cached: the
+    // generation numbers start over with every run).
+    if name.starts_with("media-art/") {
+        return match zuno_core::dock::media::artwork() {
+            Some(art) => Response::builder()
+                .header(header::CONTENT_TYPE, art.mime)
+                .header(header::CACHE_CONTROL, "no-store")
+                .body(art.bytes),
+            None => Response::builder().status(StatusCode::NOT_FOUND).body(Vec::new()),
+        }
+        .expect("static response parts are valid");
+    }
     let valid = name.ends_with(".png") && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
     let bytes = valid.then(|| std::fs::read(app.state::<AppState>().cache.icons_dir().join(name)).ok()).flatten();
     match bytes {

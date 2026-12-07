@@ -99,3 +99,11 @@ pub fn set_low_memory(controller: &ICoreWebView2Controller, low: bool) {
         eprintln!("webview memory target failed: {e:?}");
     }
 }
+
+/// Page zoom (Settings › Interface size): CSS pixels grow by `factor` on top of the display
+/// scaling, so layout, pointer coordinates and `devicePixelRatio` stay consistent.
+pub fn set_zoom(controller: &ICoreWebView2Controller, factor: f64) {
+    if let Err(e) = unsafe { controller.SetZoomFactor(factor) } {
+        eprintln!("webview zoom failed: {e:?}");
+    }
+}
