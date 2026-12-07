@@ -751,11 +751,17 @@ pub fn toggle_from_hotkey() {
     });
 }
 
-/// Collapses without animation (the main window hides with it).
+/// Collapses when the main window hides, unless the pointer is still resting on the dock
+/// (e.g. clicking the Z button to toggle the main window).
 pub fn collapse_now() {
-    if auto_hide() {
-        collapse(false);
+    if !auto_hide() {
+        return;
     }
+    if pointer_over_dock() {
+        with(|d| d.sticky.set(false));
+        return;
+    }
+    collapse(true);
 }
 
 /// Where the main window opens: under the dock, centred on the dock's monitor (top-left corner of

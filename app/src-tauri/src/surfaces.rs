@@ -107,6 +107,7 @@ fn show_now<R: Runtime>(app: &AppHandle<R>) {
         let was_shown = main.is_visible().unwrap_or(false) && !HIDING.swap(false, Ordering::SeqCst);
         if !was_shown && let Some(hwnd) = raw(&main) {
             open_motion(app, &main, hwnd);
+            zuno_core::window::desktop::activate(hwnd);
         }
         let _ = main.unminimize();
         let _ = main.set_focus();
@@ -150,12 +151,16 @@ fn open_motion<R: Runtime>(app: &AppHandle<R>, main: &WebviewWindow<R>, hwnd: is
     );
 }
 
-/// Hotkey behavior: hide when the main window is up, otherwise bring Zuno up.
+/// Hotkey / Z-button behavior: hide when the main window is up and focused in front,
+/// otherwise open or bring Zuno to the front.
 pub fn toggle_main<R: Runtime>(app: &AppHandle<R>) {
     let app = app.clone();
     let _ = app.clone().run_on_main_thread(move || {
-        let visible = app.get_webview_window(MAIN).and_then(|w| w.is_visible().ok()).unwrap_or(false);
-        if visible && !HIDING.load(Ordering::SeqCst) {
+        let main = app.get_webview_window(MAIN);
+        let visible = main.as_ref().and_then(|w| w.is_visible().ok()).unwrap_or(false);
+        let minimized = main.as_ref().and_then(|w| w.is_minimized().ok()).unwrap_or(false);
+        let in_front = main.as_ref().and_then(raw).is_some_and(|h| zuno_core::dock::winevents::foreground() == h);
+        if visible && !minimized && in_front && !HIDING.load(Ordering::SeqCst) {
             hide_now(&app);
         } else {
             show_now(&app);
