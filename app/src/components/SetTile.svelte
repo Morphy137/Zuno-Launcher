@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ItemView } from '../lib/bridge';
+  import { pressBounce } from '../lib/motion';
   import AppIcon from './AppIcon.svelte';
 
   let {
@@ -17,6 +18,8 @@
     width?: number;
     height?: number;
   } = $props();
+
+  let folderEl = $state<HTMLElement>();
 </script>
 
 <button
@@ -25,7 +28,10 @@
   style:width="{width}px"
   style:height="{height}px"
   title={name}
-  onclick={onopen}
+  onclick={() => {
+    pressBounce(folderEl);
+    onopen();
+  }}
   oncontextmenu={(e) => {
     e.preventDefault();
     oncontext(e, e.currentTarget);
@@ -37,7 +43,7 @@
     }
   }}
 >
-  <span class="folder" aria-hidden="true">
+  <span class="folder" aria-hidden="true" bind:this={folderEl}>
     {#each preview as item (item.id)}
       <AppIcon kind={item.kind} icon={item.icon} size={13} />
     {/each}
@@ -63,9 +69,7 @@
     border: 0;
     border-radius: var(--zuno-radius-control);
     cursor: default;
-    transition:
-      background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
-      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
+    transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
   }
   /* Hover and keyboard focus raise the tile onto a card (gradient, stroke, top light, lift
      shadow); the card fades in through a pseudo-element because gradients do not transition. */
@@ -86,14 +90,7 @@
   .tile:focus-visible::before {
     opacity: 1;
   }
-  /* Spring lift on hover, crisp squish on press. */
-  .tile:hover {
-    transform: translateY(-3px);
-  }
-  .tile:active {
-    transform: scale(0.94);
-    transition-duration: var(--zuno-motion-duration-faster);
-  }
+  /* Hover expands the folder smoothly (no overshoot); a click plays one press (`pressBounce`). */
   .tile:focus-visible {
     outline: 2px solid var(--zuno-color-accent);
     outline-offset: -1px;
@@ -116,23 +113,20 @@
     transition:
       background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
       box-shadow var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard),
-      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
-  }
-  .folder :global(img),
-  .folder :global(.glyph) {
-    transition: transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
+      scale var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
   }
   .tile:hover .folder,
   .tile:focus-visible .folder {
     background: var(--zuno-color-card-solid);
-    transform: scale(1.08) translateY(-1px);
+    scale: 1.1;
     box-shadow:
       inset 0 0 0 1px var(--zuno-color-stroke),
       var(--zuno-shadow-folder);
   }
-  .tile:hover .folder :global(img),
-  .tile:hover .folder :global(.glyph) {
-    transform: scale(1.06);
+  @media (prefers-reduced-motion: reduce) {
+    .folder {
+      transition: none;
+    }
   }
   .label {
     max-width: 100%;

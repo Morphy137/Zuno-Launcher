@@ -65,3 +65,22 @@ export function shift(
     css: (t) => `opacity: ${clamp01(t)}; transform: translate(${(1 - t) * dx}px, ${(1 - t) * dy}px);`,
   };
 }
+
+/**
+ * Click feedback: one soft press-and-settle of `el` (down to 92 %, back to rest, no overshoot).
+ * It animates `transform`, so it composes with a hover `scale`; a new click restarts it.
+ */
+export function pressBounce(el: Element | null | undefined): void {
+  const ms = duration('normal');
+  if (!el || !ms) return;
+  for (const a of el.getAnimations()) if (a.id === 'press') a.cancel();
+  const press = el.animate(
+    [
+      { transform: 'none', easing: token('--zuno-motion-easing-standard') },
+      { transform: 'scale(0.92)', offset: 0.35, easing: token('--zuno-motion-easing-enter') },
+      { transform: 'none' },
+    ],
+    { duration: ms },
+  );
+  press.id = 'press';
+}

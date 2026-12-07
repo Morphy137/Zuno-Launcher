@@ -24,6 +24,7 @@
   import { t } from './lib/i18n.svelte';
   import { appIconSources } from './lib/icon-scheme.svelte';
   import { PointerGate } from './lib/pointer-gate.svelte';
+  import { pressBounce } from './lib/motion';
 
   interface TooltipData {
     id: string;
@@ -49,7 +50,6 @@
 
   /** Active hover / focus state (zero cost when pointer is away). */
   let hoveredId = $state<string | null>(null);
-  let hoppingId = $state<string | null>(null);
 
   /** Unified custom dock tooltip state. */
   let tip = $state<TooltipData | null>(null);
@@ -140,7 +140,6 @@
 
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
   let tooltipTimer: ReturnType<typeof setTimeout> | undefined;
-  let hopTimer: ReturnType<typeof setTimeout> | undefined;
   let running: Animation[] = [];
 
   function resetHover(): void {
@@ -252,13 +251,9 @@
     };
   }
 
-  function clickItem(id: string): void {
+  function clickItem(id: string, slot: HTMLElement): void {
     hideTooltip();
-    clearTimeout(hopTimer);
-    hoppingId = id;
-    hopTimer = setTimeout(() => {
-      if (hoppingId === id) hoppingId = null;
-    }, 430);
+    if (view.animations) pressBounce(slot.querySelector('.slot-icon'));
     activateItem(id);
   }
 
@@ -374,10 +369,9 @@
               class="slot"
               class:active={item.active}
               class:hovered={hoveredId === slotId}
-              class:hopping={hoppingId === item.id}
               style:--stagger="{Math.min(i * 22, 130)}ms"
               aria-label={item.running ? t('dock.item.running', { name: item.name }) : item.name}
-              onclick={() => clickItem(item.id)}
+              onclick={(e) => clickItem(item.id, e.currentTarget)}
               onpointerenter={(e) =>
                 showTip(e.currentTarget, {
                   id: slotId,
@@ -774,7 +768,7 @@
     gap: 6px;
   }
 
-  /* ---- App Slots: Simple In-Place Hover Magnification, Glow & Hop ---- */
+  /* ---- App slots: smooth hover expand and glow; a click plays one press (`pressBounce`) ---- */
   .slot {
     width: 38px;
     height: 40px;
@@ -800,7 +794,7 @@
     pointer-events: none;
     transition:
       opacity var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
-      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
   }
   .slot:hover::before,
   .slot:focus-visible::before {
@@ -816,35 +810,16 @@
     place-items: center;
     transform-origin: center center;
     transition:
-      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring),
+      scale var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter),
       filter var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
   }
   .slot:hover .slot-icon,
   .slot:focus-visible .slot-icon,
   .slot.hovered .slot-icon {
-    transform: scale(1.26) translateY(1px);
+    scale: 1.12;
     filter: drop-shadow(0 2px 4px var(--zuno-color-shadow-tooltip)) brightness(1.04) saturate(1.06);
   }
-  .slot:active .slot-icon {
-    transform: scale(0.92);
-  }
-  .slot.hopping .slot-icon {
-    animation: dock-hop 420ms var(--zuno-motion-easing-spring);
-  }
-  @keyframes dock-hop {
-    0% {
-      transform: scale(1);
-    }
-    25% {
-      transform: scale(1.12, 0.88);
-    }
-    60% {
-      transform: translateY(3px) scale(1.26);
-    }
-    100% {
-      transform: scale(1);
-    }
-  }
+
   .indicator {
     position: relative;
     width: 6px;
@@ -872,18 +847,14 @@
     place-items: center;
     border-radius: var(--zuno-radius-control);
     color: var(--zuno-color-glyph);
-    transition: transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
   .add :global(.glyph) {
     position: relative;
     color: var(--zuno-color-glyph);
-    transition: transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
-  }
-  .add:hover {
-    transform: translateY(1px);
+    transition: scale var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
   }
   .add:hover :global(.glyph) {
-    transform: scale(1.22);
+    scale: 1.12;
   }
   .add:hover::before {
     opacity: 0.32;
@@ -960,7 +931,7 @@
     opacity: 0.35;
   }
 
-  /* ---- Actions (borderless icon buttons with glow & spring scale) ---- */
+  /* ---- Actions (borderless icon buttons with glow and a smooth hover expand) ---- */
   .actions {
     display: flex;
     align-items: center;
@@ -973,17 +944,14 @@
     display: grid;
     place-items: center;
     color: var(--zuno-color-glyph);
-    transition: transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
+    transition: transform var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
   }
   .action :global(.glyph) {
     position: relative;
-    transition: transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
-  }
-  .action:hover {
-    transform: translateY(1px);
+    transition: scale var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
   }
   .action:hover :global(.glyph) {
-    transform: scale(1.2);
+    scale: 1.12;
   }
   .action:hover::before {
     opacity: 0.32;
@@ -1059,12 +1027,13 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .tooltip,
-    .slot.hopping .slot-icon,
     .content.on :is(.mark, .slot, .add, .media, .action) {
       animation: none;
     }
     .tooltip,
-    .slot-icon {
+    .slot-icon,
+    .add :global(.glyph),
+    .action :global(.glyph) {
       transition: none;
     }
   }

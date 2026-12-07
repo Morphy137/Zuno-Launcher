@@ -6,6 +6,7 @@
 <script lang="ts">
   import type { ItemView } from '../lib/bridge';
   import { t } from '../lib/i18n.svelte';
+  import { pressBounce } from '../lib/motion';
   import AppIcon from './AppIcon.svelte';
   import Glyph from './Glyph.svelte';
 
@@ -27,6 +28,8 @@
     status?: TileStatus;
   } = $props();
 
+  let iconEl = $state<HTMLElement>();
+
   const title = $derived(
     [item.name, item.missing ? t('item.missing') : '', status?.label ?? ''].filter(Boolean).join(' — '),
   );
@@ -39,7 +42,10 @@
   style:width="{width}px"
   style:height="{height}px"
   {title}
-  onclick={onopen}
+  onclick={() => {
+    pressBounce(iconEl);
+    onopen();
+  }}
   oncontextmenu={(e) => {
     e.preventDefault();
     oncontext(e, e.currentTarget);
@@ -51,7 +57,7 @@
     }
   }}
 >
-  <span class="icon">
+  <span class="icon" bind:this={iconEl}>
     <AppIcon kind={item.kind} icon={item.icon} size={iconSize} />
     {#if status}
       <span class="badge {status.kind}" aria-label={status.label}>
@@ -83,9 +89,7 @@
     border: 0;
     border-radius: var(--zuno-radius-control);
     cursor: default;
-    transition:
-      background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
-      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
+    transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
   }
   /* Hover and keyboard focus raise the tile onto a card (gradient, stroke, top light, lift
      shadow); the card fades in through a pseudo-element because gradients do not transition. */
@@ -106,17 +110,10 @@
   .tile:focus-visible::before {
     opacity: 1;
   }
-  /* Spring lift on hover, crisp squish on press. */
-  .tile:hover {
-    transform: translateY(-3px);
-  }
+  /* Hover expands the icon smoothly (no overshoot); a click plays one press (`pressBounce`). */
   .tile:hover .icon {
-    transform: scale(1.12) translateY(-1px);
+    scale: 1.1;
     filter: drop-shadow(0 2px 3px var(--zuno-color-shadow-tooltip));
-  }
-  .tile:active {
-    transform: scale(0.94);
-    transition-duration: var(--zuno-motion-duration-faster);
   }
   .tile:focus-visible {
     outline: 2px solid var(--zuno-color-accent);
@@ -140,8 +137,13 @@
     position: relative;
     display: flex;
     transition:
-      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring),
+      scale var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter),
       filter var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .icon {
+      transition: none;
+    }
   }
   .badge {
     position: absolute;
