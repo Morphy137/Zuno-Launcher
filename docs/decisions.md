@@ -13,11 +13,12 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 
 ## App structure
 - Zuno starts by showing the **dock**. On first run it also opens the **main window**.
-- Afterwards the main window opens from the dock's Zuno button (or a hotkey), anchored above the dock; clicking `Z` hides an open non-minimized main window and opens or restores a hidden or minimized one.
+- Afterwards the main window opens from the dock's Open Zuno button (or a hotkey), anchored under the dock until the user has a placement, then where they left it; the button hides an open non-minimized main window and opens or restores a hidden or minimized one.
 - The main window works like the Windows Start menu "Pinned" grid: apps and **sets shown as
   folders** (2×2 mini-icon tiles). Opening a set expands it in place with its actions.
-- Base structure: **W10 (apps + widgets)**, made dynamic: every section (Pinned, Recent, Running
-  sets, Widgets, All apps) can collapse or be hidden; the widgets panel can collapse to an icon rail.
+- Base structure: **W10 (apps + widgets)**, made dynamic: the Pinned grid and the widgets panel always show
+  (the panel expanded or folded into an icon rail, never hidden: widgets are part of the app); Recent and the
+  All apps list are optional sections.
 - Opening a set shows it **on top of the window**, like a Windows 11 Start folder (inline rename: clicking the centered title edits it in a box of the same size, no pencil,
   Launch set, Edit layout). Supersedes the in-place expansion above.
 
@@ -39,9 +40,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   entry that shares the WT process) → new window with the item's identity → after 1 s, an existing window
   brought to the front; timeout 15 s; each placed window is watched for 2.5 s. Results: placed, clamped
   (the app kept its own size), opened without position, failed.
-- A set is **running** while at least one item has an open window. The opt-in Running sets section shows
-  one V3 strip per running set with "Re-arrange" (moves open windows back, launches nothing); it is kept
-  current by window WinEvents only while the hub is visible. The dock's Launch action shows the count.
+- A set is **running** while at least one item has an open window. The Running sets widget shows it; the hub
+  section with "Re-arrange" strips was removed (owner feedback round 3) and the dock has no Launch action.
 - Chrome, Edge and VS Code may restore several session windows per launch: new windows of such an item
   that appear within 8 s of its first one are placed at the item's saved position too (best effort, not
   watched); other apps keep the one-window rule.
@@ -63,13 +63,14 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   invisible hot zone. Reveal (v9): hidden → expanded, with no intermediate peek stage.
 - v9 height: the dock body is as tall as the Windows 11 taskbar (48 px at 100 %). The real taskbar
   thickness is read with `SHAppBarMessage(ABM_GETTASKBARPOS)` and converted to logical px (40–72 px
-  accepted, else 48), so it matches at 125 / 150 % too. Content is scaled to it: 28 px mark, 36 × 40
-  app slots with 24 px icons (like the taskbar), 34 px media card, 30 px actions.
-- Dock content structure: **P10 modular slots** (section, apps, widgets, actions; other layouts are
-  presets of it). Left cluster: **L2** — Zuno mark (28 px at the v9 height) + vertical section
-  dots; the section name shows in a tooltip, scroll or click a dot to switch.
-- Brand mark: Z1–Z4 rejected for now; a proper app logo comes later. Until then the dock uses a
-  placeholder mark slot (32 px).
+  accepted, else 48), so it matches at 125 / 150 % too. Content is scaled to it: 32 px Open Zuno button, 36 × 40
+  app slots with 24 px icons (like the taskbar), 34 px media card.
+- Dock content structure: **P10 modular slots** (section, apps, media). Left cluster: **L2** — the Open Zuno
+  button (borderless `apps` glyph, 20 px in a 32 px slot, same glow as the app slots) + vertical section dots;
+  the section name shows in a tooltip, scroll or click a dot to switch. There are no right-hand actions: the
+  Open Zuno and Launch set buttons were removed (owner feedback round 3), so the row ends with the apps or the
+  media card and both ends keep the same inset.
+- Brand mark: Z1–Z4 rejected for now; a proper app logo comes later. The dock no longer shows the Z placeholder.
 - Dock material is a **solid theme surface** (v9: a vertical gradient from surface solid at the screen
   edge to surface top, shoulders included), not Mica: DWM backdrops ignore `SetWindowRgn` and
   would fill the whole window rectangle (S2). Mica is used only on rectangular windows.
@@ -104,17 +105,32 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - v6 window design (V1–V4) approved as is.
 
 - Main window: undecorated, resizable and maximizable Mica window (`860 × 474` default with widgets expanded, min `580 × 400`, shown in the taskbar while visible) with a 34 px frameless titlebar hosting Minimize, Maximize/Restore and Close (hides) controls. Esc closes the innermost layer first (menu, picker, set, search) and hides Zuno when nothing is left. Typing anywhere focuses the search; arrows move focus spatially across tiles and rows; search results and the set picker rank most-used (`recent.json` launch counts) and most-recent apps first.
-- Default layout is exactly the V1 frame: search, Pinned (with an "All apps ›" link), Recent (collapsed), an
-  "Edit sections" footer and the widgets panel. Running sets and the All apps list are optional sections that
-  only appear when enabled from the "Show sections" menu (the ⋯ button or the footer); "All apps ›" opens the
-  A–Z list as its own view with a back button, like the Windows 11 Start menu.
-- The window width follows the widgets state: panel 860, icon rail 660, hidden 580 (440 px workspace plus the 34 px titlebar; the design's shorter V3/V4 frames omit the footer, which Zuno keeps because it hosts Settings). A width change keeps the left edge where the user left the window (clamped to the work area) and animates when not maximized; the left column fills remaining width (`flex: 1`) with header controls consistently placed across every state, while the fixed-width widgets panel (`280` / `80` px) keeps a matching 34 px header and directional toggle chevron (`<` collapses left, `>` expands right). The window opens anchored under the dock. Drag works from the 34 px titlebar and empty header, widgets panel and settings areas. Recent shows as rows with a relative time; the "· N items" hint only appears while a section is collapsed.
+- Default layout (owner feedback round 3): the search row (search, "All apps ›", ⋯), the Pinned grid with no
+  header (it always holds the sets and pinned items), a footer with the Recent toggle on the left and the
+  settings gear on the right, and the widgets panel. Recent opens upward as a drawer above the footer (about four
+  rows, the rest scrolls), so the grid keeps the space. The ⋯ menu holds New set, Pin a folder, Pin a script
+  and two checks, Recent and All apps (A–Z); the "Edit sections" footer button, the "Show sections" heading and
+  the disabled "Reorder sections" row are gone. "All apps ›" opens the A–Z list as its own view with a back
+  button, like the Windows 11 Start menu.
+- The window size is the user's (owner feedback round 3). Defaults: 860 with the panel, 660 with the rail
+  (440 px workspace plus the 34 px titlebar). Expanding or folding the panel only adds or removes the panel's
+  width difference (200 px × interface size) from the current width: one native motion of the right edge, the
+  left edge fixed (it only moves, in the same motion, when the work area has no room). Before the window moves,
+  the page holds the left column at its width and lays out the final panel or rail inside a slot that fills the
+  rest, so nothing reflows and the panel is revealed or covered by the moving edge; Rust signals the end
+  (`zuno://main-resized`) and the column is released. A maximized window keeps its size and the page reflows.
+  The fixed-width widgets panel (`280` / `80` px) keeps a 34 px header and its directional chevron (`<` folds,
+  `>` expands) as the only toggle. The size and position (restore bounds and maximized state, physical px with
+  the DPI scale) are saved on hide and quit in `mainWindow` (local, never exported or replaced by import/reset)
+  and restored at start inside the nearest work area; the first open anchors under the dock.
+- Pinned tiles glide (FLIP) only when the tile list changes (drag, move, pin, unpin), never after a width
+  change: animating a reflow from the old layout made tiles fly across the grid and snap back. Drag works from the 34 px titlebar and empty header, widgets panel and settings areas. Recent shows as rows with a relative time; the "· N items" hint only appears while a section is collapsed.
 - Settings (v8): **SA + SC**. Settings is a view inside the main window (SA: back arrow, nav list General /
   Dock / Apps / Backup / About, Windows 11 setting cards), so it adds no window or WebView2 renderer. The gear
   opens a quick flyout (SC: Start with Windows, Auto-hide dock, Language, "All settings" → SA). The standalone
   settings window (SB) was rejected.
-- M5 settings: the view is always 860 px wide (the window widens while it is open when widgets are folded or
-  hidden, and returns on close or hide). Pages: General (language, start with Windows, theme read-only, both
+- M5 settings: the view fills the window at its current size (opening or closing it never resizes the window;
+  the window minimum, 580 × 400, is the view's minimum). Pages: General (language, start with Windows, theme read-only, both
   shortcuts as key chips with an edit button that records a new one), Dock (auto-hide, hidden style, edge
   reveal, fullscreen, Sections drill-in with a toggle per set), Apps (refresh catalog, installed count, All apps
   section toggle), Backup (export, import, reset with an in-window confirmation) and About (version, project
@@ -253,6 +269,8 @@ ecent.json` (state, never exported); sets and pinned items live in
 - Config schema v7 adds `widgets` (the panel's widgets in order, with their settings), `hiddenApps` and
   `appearance.uiScale`; v6 files get the default widgets and 100 %. Unknown or duplicate widget entries are
   skipped on load instead of making the file unreadable.
+- Config schema v8 drops `hub.runningSets` and `hub.pinned` and reduces `hub.widgets` to `{ collapsed }`; v7
+  files with the panel hidden get the rail. It adds `mainWindow`, the local window placement.
 - Config schema v5 adds `dock.hiddenStyle`, `dock.edgeReveal` and `backup.lastExport` (local bookkeeping, never
   exported); v4 files get micro notch and edge reveal on.
 - Export writes the config with portable paths (`%VAR%`, AUMIDs) and without `backup`; Recent is not included.
