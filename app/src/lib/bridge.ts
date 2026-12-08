@@ -307,7 +307,8 @@ export const mediaCommand = (command: 'previous' | 'togglePlayPause' | 'next') =
   invoke<void>('dock_media', { command });
 export const addWidget = (kind: WidgetKind) => invoke<void>('add_widget', { kind });
 export const removeWidget = (kind: WidgetKind) => invoke<void>('remove_widget', { kind });
-export const moveWidget = (kind: WidgetKind, delta: -1 | 1) => invoke<void>('move_widget', { kind, delta });
+/** Moves a widget to `to`, its index once moved. */
+export const moveWidget = (kind: WidgetKind, to: number) => invoke<void>('move_widget', { kind, to });
 
 export interface SubscriptionInput {
   /** Empty for a new entry. */

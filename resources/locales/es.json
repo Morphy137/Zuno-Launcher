@@ -289,8 +289,6 @@
   "quick.back": "Atrás",
   "widgets.none": "Aún no hay widgets. Añade uno con +.",
   "widgets.menu": "Opciones de {name}",
-  "widgets.moveUp": "Subir",
-  "widgets.moveDown": "Bajar",
   "widgets.remove": "Quitar widget",
   "widgets.kind.media": "Multimedia",
   "widgets.kind.media.desc": "Lo que suena, con controles",

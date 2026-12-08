@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { flip } from 'svelte/animate';
   import {
     addWidget,
@@ -12,6 +13,7 @@
   import { t } from '../lib/i18n.svelte';
   import type { GlyphName } from '../lib/icons';
   import { duration, easing, pop, rise, shift } from '../lib/motion';
+  import { VerticalSort } from '../lib/sortable.svelte';
   import type { MenuEntry } from './ContextMenu.svelte';
   import Glyph from './Glyph.svelte';
   import MediaWidget from './widgets/MediaWidget.svelte';
@@ -52,18 +54,51 @@
   const added = $derived(new Set(widgets.map((w) => w.kind)));
   const label = (kind: WidgetKind) => t(`widgets.kind.${kind}`);
 
-  function cardMenu(kind: WidgetKind, index: number, event: MouseEvent | KeyboardEvent, anchor: HTMLElement) {
+  function cardMenu(kind: WidgetKind, event: MouseEvent | KeyboardEvent, anchor: HTMLElement) {
+    if (sort.active) return;
     const rect = anchor.getBoundingClientRect();
     const point =
       event instanceof MouseEvent && event.type === 'contextmenu'
         ? { x: event.clientX, y: event.clientY }
         : { x: rect.left, y: rect.bottom + 4 };
-    const entries: MenuEntry[] = [];
-    if (index > 0) entries.push({ label: t('widgets.moveUp'), run: () => moveWidget(kind, -1) });
-    if (index < widgets.length - 1) entries.push({ label: t('widgets.moveDown'), run: () => moveWidget(kind, 1) });
-    entries.push({ label: t('widgets.remove'), danger: true, separated: entries.length > 0, run: () => removeWidget(kind) });
+    const entries: MenuEntry[] = [{ label: t('widgets.remove'), danger: true, run: () => removeWidget(kind) }];
     onmenu(point.x, point.y, entries);
   }
+
+  // ---- Drag to reorder (the panel's cards and the rail's icons) ---------------------------------
+
+  const sort = new VerticalSort(
+    () => widgets.map((w) => w.kind),
+    (kind, to) => moveWidget(kind as WidgetKind, to),
+  );
+  const shown = $derived(sort.shown(widgets, (w) => w.kind));
+  let list = $state<HTMLElement>();
+
+  // A pushed state replaces the provisional order (the saved one, or a change made elsewhere).
+  $effect(() => {
+    void widgets;
+    untrack(() => sort.settle());
+  });
+
+  /** Alt+Up / Alt+Down move the focused widget: the keyboard alternative to dragging. */
+  function moveByKey(e: KeyboardEvent) {
+    if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    const kind = (e.target as HTMLElement).closest<HTMLElement>('[data-sort-key]')?.dataset.sortKey as WidgetKind;
+    if (!kind) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const index = widgets.findIndex((w) => w.kind === kind);
+    const to = index + (e.key === 'ArrowUp' ? -1 : 1);
+    if (index >= 0 && to >= 0 && to < widgets.length) moveWidget(kind, to);
+  }
+
+  const sortHandlers = {
+    onpointermove: (e: PointerEvent) => list && sort.move(e, list),
+    onpointerup: (e: PointerEvent) => sort.end(e),
+    onpointercancel: (e: PointerEvent) => sort.end(e),
+    onclickcapture: (e: MouseEvent) => sort.swallowClick(e),
+    onkeydown: moveByKey,
+  };
 
   function add(kind: WidgetKind) {
     picker = false;
@@ -88,7 +123,14 @@
     }
   }
 
-  const flipParams = () => ({ duration: duration('normal'), easing: easing('spring') });
+  const flipParams = (kind: WidgetKind) => ({
+    duration: sort.isDragging(kind) ? 0 : duration('normal'),
+    easing: easing('spring'),
+  });
+  const lift = (kind: WidgetKind) => {
+    const y = sort.offset(kind, list);
+    return y === null ? null : `translateY(${y}px)`;
+  };
 </script>
 
 <svelte:window
@@ -138,14 +180,29 @@
   </header>
 
   {#if collapsed}
-    <div class="rail">
-      {#each widgets as widget (widget.kind)}
+    <div
+      class="rail"
+      role="list"
+      aria-label={t('widgets.title')}
+      class:sorting={sort.active}
+      bind:this={list}
+      {...sortHandlers}
+    >
+      {#each shown as widget (widget.kind)}
+        <div
+          class="rail-slot"
+          role="listitem"
+          class:dragging={sort.isDragging(widget.kind)}
+          data-sort-key={widget.kind}
+          animate:flip={flipParams(widget.kind)}
+          onpointerdown={(e) => list && sort.start(e, widget.kind, list)}
+        >
         <button
           class="rail-icon"
           data-nav
-          title={`${label(widget.kind)}\n${railHint(widget)}`}
+          title={sort.active ? null : `${label(widget.kind)}\n${railHint(widget)}`}
           aria-label={`${label(widget.kind)}: ${railHint(widget)}`}
-          animate:flip={flipParams()}
+          style:transform={lift(widget.kind)}
           onclick={() => ontoggle(false)}
         >
           {#if widget.kind === 'media'}
@@ -163,13 +220,31 @@
             {#if widget.entries[0]}<span class="badge">{renewalHint(widget.entries[0].days)}</span>{/if}
           {/if}
         </button>
+        </div>
       {/each}
     </div>
   {:else}
-    <div class="body" in:shift={{ size: 'fast', ease: 'enter', dx: 10 }}>
-      {#each widgets as widget, index (widget.kind)}
-        <div class="slot" animate:flip={flipParams()} in:pop={{ size: 'normal', ease: 'bounce', start: 0.94 }}>
-          <WidgetCard label={label(widget.kind)} onmenu={(e, a) => cardMenu(widget.kind, index, e, a)}>
+    <div
+      class="body"
+      role="list"
+      aria-label={t('widgets.title')}
+      class:sorting={sort.active}
+      bind:this={list}
+      in:shift={{ size: 'fast', ease: 'enter', dx: 10 }}
+      {...sortHandlers}
+    >
+      {#each shown as widget (widget.kind)}
+        <div
+          class="slot"
+          role="listitem"
+          class:dragging={sort.isDragging(widget.kind)}
+          data-sort-key={widget.kind}
+          animate:flip={flipParams(widget.kind)}
+          in:pop={{ size: 'normal', ease: 'bounce', start: 0.94 }}
+          onpointerdown={(e) => list && sort.start(e, widget.kind, list)}
+        >
+          <div class="lift" style:transform={lift(widget.kind)}>
+          <WidgetCard label={label(widget.kind)} onmenu={(e, a) => cardMenu(widget.kind, e, a)}>
             {#if widget.kind === 'media'}
               <MediaWidget {media} />
             {:else if widget.kind === 'runningSets'}
@@ -178,6 +253,7 @@
               <SubscriptionsWidget entries={widget.entries} {onedit} />
             {/if}
           </WidgetCard>
+          </div>
         </div>
       {:else}
         <button class="placeholder" data-nav onclick={() => (picker = true)}>
@@ -312,8 +388,72 @@
     flex-direction: column;
     gap: 10px;
   }
-  .slot {
+  .body,
+  .rail {
+    position: relative;
+  }
+  .slot,
+  .rail-slot {
+    position: relative;
     flex: none;
+    touch-action: none;
+  }
+  /* Drag to reorder: the dragged card follows the pointer raised; its slot stays in the list as the
+     drop indicator while the others reflow with the spring token. */
+  .slot.dragging,
+  .rail-slot.dragging {
+    z-index: 5;
+  }
+  .slot.dragging::before,
+  .rail-slot.dragging::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 8px;
+    background: var(--zuno-color-accent-glow);
+    box-shadow: inset 0 0 0 1.5px var(--zuno-color-accent);
+    opacity: 0.7;
+    animation: drop-in var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
+  }
+  .rail-slot.dragging::before {
+    border-radius: 50%;
+  }
+  @keyframes drop-in {
+    from {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+  }
+  /* Card tints are see-through; the lifted card covers what it passes over. */
+  .slot.dragging > .lift > :global(.card) {
+    background:
+      linear-gradient(var(--zuno-color-card-top), var(--zuno-color-card-bottom)),
+      var(--zuno-color-card-solid);
+  }
+  .slot.dragging > .lift {
+    position: relative;
+    scale: 1.03;
+    filter: drop-shadow(0 10px 16px var(--zuno-color-shadow-popup));
+    transition: scale var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
+  }
+  .rail-slot.dragging > .rail-icon {
+    background:
+      linear-gradient(var(--zuno-color-card-top), var(--zuno-color-card-bottom)),
+      var(--zuno-color-card-solid);
+    scale: 1.12;
+    filter: drop-shadow(0 6px 10px var(--zuno-color-shadow-popup));
+    transition: scale var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
+  }
+  .sorting,
+  .sorting :global(*) {
+    cursor: grabbing;
+  }
+  .sorting .slot:not(.dragging) :global(*),
+  .sorting .rail-slot:not(.dragging) > .rail-icon {
+    pointer-events: none;
+  }
+  .rail-slot {
+    display: grid;
   }
   .placeholder {
     display: flex;
@@ -361,10 +501,10 @@
     animation: rail-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-bounce) backwards;
     transition: transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
   }
-  .rail-icon:nth-child(2) {
+  .rail-slot:nth-child(2) > .rail-icon {
     animation-delay: 30ms;
   }
-  .rail-icon:nth-child(n + 3) {
+  .rail-slot:nth-child(n + 3) > .rail-icon {
     animation-delay: 60ms;
   }
   @keyframes rail-in {

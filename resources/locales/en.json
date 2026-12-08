@@ -289,8 +289,6 @@
   "quick.back": "Back",
   "widgets.none": "No widgets yet. Add one with +.",
   "widgets.menu": "{name} options",
-  "widgets.moveUp": "Move up",
-  "widgets.moveDown": "Move down",
   "widgets.remove": "Remove widget",
   "widgets.kind.media": "Media",
   "widgets.kind.media.desc": "What's playing, with controls",

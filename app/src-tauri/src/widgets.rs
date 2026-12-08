@@ -139,8 +139,8 @@ pub fn remove_widget(app: AppHandle, state: State<'_, AppState>, kind: WidgetKin
 }
 
 #[tauri::command]
-pub fn move_widget(app: AppHandle, state: State<'_, AppState>, kind: WidgetKind, delta: i32) {
-    state.edit_config(|c| c.move_widget(kind, delta));
+pub fn move_widget(app: AppHandle, state: State<'_, AppState>, kind: WidgetKind, to: usize) {
+    state.edit_config(|c| c.move_widget(kind, to));
     hub::emit(&app);
 }
 
