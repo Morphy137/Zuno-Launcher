@@ -1,0 +1,2 @@
+# Applied with git apply against the LF sources from crates.io: keep it byte-exact.
+*.patch -text

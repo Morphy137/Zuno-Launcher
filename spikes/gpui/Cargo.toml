@@ -1,0 +1,30 @@
+[package]
+name = "spike-gpui"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Standalone throwaway spike: never part of the app workspace.
+[workspace]
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = 3
+strip = true
+
+[dependencies]
+# crates.io snapshot of zed@344bcda (the one gpui-component 0.13 builds on); upstream `gpui` 0.2.2 is frozen.
+gpui = { package = "gpui-pre", version = "=0.3.16" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16" }
+anyhow = "1"
+async-channel = "2"
+raw-window-handle = "0.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_Performance", "Win32_System_SystemInformation"] }
+
+# Idle-CPU fix: makes the Windows vsync loop sleep without frame demand. `vendor/` is created
+# by `scripts/vendor-patched.ps1` (copy from the cargo registry + `patches/*.patch`).
+[patch.crates-io]
+gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
