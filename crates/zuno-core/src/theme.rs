@@ -139,24 +139,14 @@ impl Theme {
         self.scheme == "dark"
     }
 
-    /// `(--zuno-<group>-<kebab-key>, value)` pairs, e.g. `--zuno-color-text-primary`.
+    /// The palette's `--zuno-*` CSS custom properties with the default personalization; the
+    /// pages receive the same list from [`ResolvedTheme`](crate::tokens::ResolvedTheme).
     pub fn css_variables(&self) -> Vec<(String, String)> {
-        [
-            ("font", &self.font),
-            ("radius", &self.radius),
-            ("color", &self.color),
-            ("shadow", &self.shadow),
-            ("motion", &self.motion),
-        ]
-        .into_iter()
-        .flat_map(|(group, tokens)| {
-            tokens.iter().map(move |(k, v)| (format!("--zuno-{group}-{}", kebab(k)), v.clone()))
-        })
-        .collect()
+        crate::tokens::ResolvedTheme::of_palette(self).css_variables()
     }
 }
 
-fn kebab(camel: &str) -> String {
+pub(crate) fn kebab(camel: &str) -> String {
     let mut out = String::with_capacity(camel.len() + 4);
     for c in camel.chars() {
         if c.is_ascii_uppercase() {
@@ -198,7 +188,9 @@ mod tests {
     fn every_palette_has_the_same_valid_tokens() {
         let all = palettes();
         for t in &all {
-            assert!(t.color.values().all(|v| is_hex_color(v)), "{}", t.id);
+            // `wellGlow` is an opacity, not a color.
+            assert!(t.color.iter().filter(|(k, _)| *k != "wellGlow").all(|(_, v)| is_hex_color(v)), "{}", t.id);
+            assert!(t.color["wellGlow"].parse::<f32>().is_ok_and(|o| (0.0..=1.0).contains(&o)), "{}", t.id);
             assert_eq!(t.color.keys().collect::<Vec<_>>(), all[0].color.keys().collect::<Vec<_>>(), "{}", t.id);
             assert_eq!(t.shadow.keys().collect::<Vec<_>>(), all[0].shadow.keys().collect::<Vec<_>>(), "{}", t.id);
             assert_eq!(t.motion.keys().collect::<Vec<_>>(), all[0].motion.keys().collect::<Vec<_>>(), "{}", t.id);

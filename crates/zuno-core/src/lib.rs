@@ -19,6 +19,7 @@ pub mod placement;
 pub mod platform;
 pub mod recent;
 pub mod theme;
+pub mod tokens;
 pub mod user_themes;
 pub mod widgets;
 pub mod window;

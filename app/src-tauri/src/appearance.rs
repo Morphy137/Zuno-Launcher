@@ -14,6 +14,7 @@ use zuno_core::{
     dialog::{self, SettingsFilter},
     geometry, personalize, platform,
     theme::{self, Material, Theme, ThemeChoice},
+    tokens::ResolvedTheme,
     user_themes::{ThemeFileError, ThemeStore, UserTheme, is_user_id},
 };
 
@@ -44,18 +45,19 @@ pub struct ThemePayload {
 impl ThemePayload {
     /// `dock` picks the dock's theme and material (the dock never uses a DWM backdrop).
     pub fn of(themes: &Themes, dock: bool) -> Self {
-        let theme = if dock { &themes.dock } else { &themes.window };
+        let theme =
+            ResolvedTheme::new(if dock { &themes.dock } else { &themes.window }, &themes.prefs, themes.animations);
         Self {
             id: theme.id.clone(),
-            scheme: theme.scheme.clone(),
-            material: if dock { theme.material.dock } else { theme.material.window },
-            icon_mode: theme.icon_mode.clone(),
+            scheme: theme.scheme.as_str().to_string(),
+            material: theme.material(dock),
+            icon_mode: theme.icon_mode.as_str().to_string(),
             variables: theme.css_variables(),
-            motion: themes.animations,
-            icons: themes.prefs.icons,
-            tile_size: themes.prefs.tile_size,
-            labels: themes.prefs.labels,
-            density: themes.prefs.density,
+            motion: theme.motion.enabled,
+            icons: theme.icons,
+            tile_size: theme.layout.tile_size,
+            labels: theme.layout.labels,
+            density: theme.layout.density,
         }
     }
 }
