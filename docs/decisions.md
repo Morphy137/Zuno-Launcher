@@ -80,6 +80,19 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Dock material is a **solid theme surface** (v9: one vertical gradient from surface solid at the screen
   edge to surface top over the full dock height, shoulders included), not Mica: DWM backdrops ignore `SetWindowRgn` and
   would fill the whole window rectangle (S2). Mica is used only on rectangular windows.
+- Dock depth (v11, **D2 · Glass slab, recessed wells**; D1 layered slab and D3 floating layers rejected): the
+  slab keeps the v9 gradient plus a 1 px inner rim light (`highlight`) along the whole outline and a soft sheen
+  on its lower half (`sheen`: `#FFFFFF2E` Frost, `#C7D2FE14` Midnight); one soft outer shadow (0 12 32) painted
+  by the shadow window. App icons float up (`drop-shadow` 0 1 1 contact + 0 4 6 soft). Dock widgets are
+  **recessed wells** carved into the slab (`well`: `#E0E5EC` Frost, `#0A0F1F` Midnight; inset 0 2 4 shadow at
+  the top, 1 px `highlight` lip at the bottom, 8 px radius, 34 px tall). Separators are engraved (1 px rim +
+  1 px highlight). The media well shows a blurred glow of the artwork (artwork as background, blur 18,
+  45 % Frost / 60 % Midnight, clipped to the well), computed once per track change. Rim and sheen are an extra
+  `shape()` clip layer (inset box-shadow does not follow the clip-path corners). No `backdrop-filter`, no idle
+  animation.
+- Dock widgets (v11): besides the media card, two compact wells: **next subscription renewal** (app icon inside
+  a progress ring of the elapsed cycle, name + "in N days") and **running set** (2×2 set folder, name, live
+  dot + "N of M open"). They reuse the Subscriptions and Running sets data of the hub widgets.
 - The collapsed dock is a **native layered micro-notch window** (no webview) that doubles as the
   hover hot zone. No global mouse hook, no polling (S2). The dock webview window stays shown with a
   live page and an empty region while collapsed (low WebView2 memory target, no suspend): hiding and
