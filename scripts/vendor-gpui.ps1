@@ -32,12 +32,12 @@ Copy-Item $src.FullName $out -Recurse
 Remove-Item (Join-Path $out '.cargo-ok'), (Join-Path $out '.cargo_vcs_info.json') -ErrorAction SilentlyContinue
 
 foreach ($patch in Get-ChildItem (Join-Path $root 'patches\gpui-pre-windows-*.patch') | Sort-Object Name) {
-    git -C $out apply --unsafe-paths --directory=. -p1 $patch.FullName
+    git -c core.autocrlf=false -C $out apply --unsafe-paths --directory=. -p1 $patch.FullName
     if ($LASTEXITCODE -ne 0) { throw "$($patch.Name) does not apply to $name" }
 }
 
 if ($Check) {
-    git diff --no-index --stat (Join-Path $root 'vendor\gpui-pre-windows') $out
+    git -c core.autocrlf=false -c core.safecrlf=false diff --no-index --stat (Join-Path $root 'vendor\gpui-pre-windows') $out
     $differs = $LASTEXITCODE -ne 0
     Remove-Item $out -Recurse -Force
     if ($differs) { throw 'vendor/gpui-pre-windows differs from crates.io source + patches: run scripts/vendor-gpui.ps1' }
