@@ -15,6 +15,7 @@
     onMainOpening,
     onMainResized,
     onMainReveal,
+    onMainSettled,
     onUiScale,
     pinItem,
     reportPaint,
@@ -90,6 +91,9 @@
   let heldLeft = $state<number>();
   let leftEl: HTMLDivElement;
   let releaseTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Full resting height held during the curtain unfold/fold so the layout never reflows. */
+  let heldHeight = $state<number>();
+  let heightTimer: ReturnType<typeof setTimeout> | undefined;
   const pinnedIds = $derived(
     new Set(data.pinned.flatMap((p) => (p.type === 'item' ? [p.item.id] : []))),
   );
@@ -426,11 +430,26 @@
     maximized = await toggleMaximizeMain();
   }
 
+  function holdHeight(height: number | null | undefined, releaseAfterMs?: number) {
+    if (!height || height <= 0) return;
+    heldHeight = height;
+    clearTimeout(heightTimer);
+    if (releaseAfterMs !== undefined) {
+      heightTimer = setTimeout(releaseHeight, releaseAfterMs);
+    }
+  }
+
+  function releaseHeight() {
+    clearTimeout(heightTimer);
+    heldHeight = undefined;
+  }
+
   /**
    * Runs the content's open motion when Rust reveals the window. The class is only dropped once
    * every animation (the staggered tiles included) has ended, so nothing snaps into place.
    */
-  async function playEnter() {
+  async function playEnter(height?: number | null) {
+    holdHeight(height, duration('normal') + 400);
     const seq = ++enterSeq;
     closing = false;
     if (duration('normal') <= 0) {
@@ -469,6 +488,7 @@
   }
 
   function resetView() {
+    releaseHeight();
     enterSeq++;
     entering = false;
     closing = false;
@@ -530,7 +550,8 @@
           reportPaint(kind);
         }),
       );
-    const prepareOpen = () => {
+    const prepareOpen = (height?: number | null) => {
+      holdHeight(height, duration('normal') + 600);
       closing = false;
       syncMaximized();
       search?.focus();
@@ -543,7 +564,9 @@
     };
     const unlistenOpening = onMainOpening(prepareOpen);
     const unlistenReveal = onMainReveal(playEnter);
-    const unlistenClosing = onMainClosing(() => {
+    const unlistenSettled = onMainSettled(releaseHeight);
+    const unlistenClosing = onMainClosing((height) => {
+      holdHeight(height ?? windowEl.getBoundingClientRect().height);
       enterSeq++;
       entering = false;
       closing = true;
@@ -561,6 +584,7 @@
       document.removeEventListener('visibilitychange', onVisibility);
       unlistenOpening.then((u) => u());
       unlistenReveal.then((u) => u());
+      unlistenSettled.then((u) => u());
       unlistenClosing.then((u) => u());
       unlistenResized.then((u) => u());
       unlistenScale.then((u) => u());
@@ -581,6 +605,7 @@
   style:--tile-gap="{tiles.gap}px"
   bind:this={windowEl}
 >
+  <div class="stage" style:height={heldHeight === undefined ? null : `${heldHeight}px`}>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <header class="titlebar" data-tauri-drag-region ondblclick={toggleMaximize}>
     <div class="title-brand" aria-hidden="true">
@@ -876,6 +901,7 @@
     />
   {/if}
   </div>
+  </div>
 </div>
 
 {#if menu}
@@ -945,6 +971,13 @@
   .window.maximized {
     border-radius: 0;
   }
+  .stage {
+    flex: none;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
   .workspace {
     position: relative;
     flex: 1;
@@ -971,34 +1004,37 @@
   .window.blocked {
     pointer-events: none;
   }
-  /* Open / close (Windows 11 Start-like): Rust fades the whole window (Mica included) and slides
-     it a few pixels from the dock; inside it the content expands from 92 % around the top centre
-     and fades in, and shrinks back on close. The window frame and its fill stay flush with the
-     native window. The content always ends at `transform: none`, so text is crisp at rest. */
-  .window {
-    --open-duration: calc((var(--zuno-motion-duration-fast) + var(--zuno-motion-duration-normal)) / 2);
+  /* Open / close (curtain unfold / fold): Rust grows the window vertically from a thin top
+     strip to its resting height (keeping DWM shadow and Mica live) while the stage holds its full
+     height so nothing reflows; inside, the titlebar and workspace glide down into place. */
+  .window.entering .titlebar {
+    animation: title-in var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter) backwards;
   }
-  .titlebar,
-  .workspace {
-    transform-origin: 50% 0;
+  .window.entering .workspace {
+    animation: curtain-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter) backwards;
   }
-  /* Both scale around the top centre of the window, above the workspace by the titlebar. */
-  .workspace {
-    transform-origin: 50% -34px;
-  }
-  .window.entering :is(.titlebar, .workspace) {
-    animation: window-in var(--open-duration) var(--zuno-motion-easing-enter) backwards;
-  }
-  @keyframes window-in {
+  @keyframes title-in {
     from {
-      opacity: 0;
-      transform: scale(0.92);
+      opacity: 0.45;
+      transform: translateY(-6px);
     }
   }
-  /* Close: the native fade alone carries the opacity, so the shrink stays visible to the end. */
-  .window.closing :is(.titlebar, .workspace) {
-    transform: scale(0.92);
-    transition: transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-exit);
+  @keyframes curtain-in {
+    from {
+      opacity: 0.25;
+      transform: translateY(-16px);
+    }
+  }
+  .window.closing .titlebar {
+    opacity: 0.6;
+    transition: opacity var(--zuno-motion-duration-fast) var(--zuno-motion-easing-exit);
+  }
+  .window.closing .workspace {
+    opacity: 0.35;
+    transform: translateY(-12px);
+    transition:
+      opacity var(--zuno-motion-duration-fast) var(--zuno-motion-easing-exit),
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-exit);
   }
   /* Interface size change: the zoomed content settles in while the window resizes around it. */
   .window.rescaling .workspace {

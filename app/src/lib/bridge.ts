@@ -348,10 +348,16 @@ export const EVENT_MAIN_REVEAL = 'zuno://main-reveal';
 export const EVENT_MAIN_CLOSING = 'zuno://main-closing';
 /** The window finished a widgets width change. */
 export const EVENT_MAIN_RESIZED = 'zuno://main-resized';
+/** The open curtain unfold finished (or needed no native resize): the page releases its stage height. */
+export const EVENT_MAIN_SETTLED = 'zuno://main-settled';
 export const onMainResized = (handler: () => void): Promise<UnlistenFn> => listen<void>(EVENT_MAIN_RESIZED, () => handler());
-export const onMainOpening = (handler: () => void): Promise<UnlistenFn> => listen<void>(EVENT_MAIN_OPENING, () => handler());
-export const onMainReveal = (handler: () => void): Promise<UnlistenFn> => listen<void>(EVENT_MAIN_REVEAL, () => handler());
-export const onMainClosing = (handler: () => void): Promise<UnlistenFn> => listen<void>(EVENT_MAIN_CLOSING, () => handler());
+export const onMainOpening = (handler: (height: number | null) => void): Promise<UnlistenFn> =>
+  listen<number | null>(EVENT_MAIN_OPENING, (e) => handler(e.payload));
+export const onMainReveal = (handler: (height: number | null) => void): Promise<UnlistenFn> =>
+  listen<number | null>(EVENT_MAIN_REVEAL, (e) => handler(e.payload));
+export const onMainClosing = (handler: (height: number | null) => void): Promise<UnlistenFn> =>
+  listen<number | null>(EVENT_MAIN_CLOSING, (e) => handler(e.payload));
+export const onMainSettled = (handler: () => void): Promise<UnlistenFn> => listen<void>(EVENT_MAIN_SETTLED, () => handler());
 
 /** Performance instrumentation: first paint after load (`cold`) and after each show (`warm`). */
 export const reportPaint = (kind: 'cold' | 'warm') => invoke<void>('report_paint', { kind });
