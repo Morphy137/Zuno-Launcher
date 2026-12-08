@@ -196,6 +196,8 @@ export type HubConfig = Record<SectionId, SectionPrefs> & {
 };
 
 export type HiddenStyle = 'microNotch' | 'hairline' | 'invisible';
+/** Dock hover label (v12): T1 drip, T3 capsule, T4 inline. */
+export type TooltipStyle = 'drip' | 'capsule' | 'inline';
 
 export type ThemeId = 'frost' | 'graphite' | 'midnight' | 'adaptive';
 
@@ -232,6 +234,8 @@ export interface SettingsView {
     hiddenStyle: HiddenStyle;
     edgeReveal: boolean;
     hideOnFullscreen: boolean;
+    tooltipStyle: TooltipStyle;
+    richCard: boolean;
     sections: SectionChoice[];
   };
   catalogBusy: boolean;
@@ -370,7 +374,9 @@ export type DockOption =
   | { option: 'autoHide'; value: boolean }
   | { option: 'hiddenStyle'; value: HiddenStyle }
   | { option: 'edgeReveal'; value: boolean }
-  | { option: 'hideOnFullscreen'; value: boolean };
+  | { option: 'hideOnFullscreen'; value: boolean }
+  | { option: 'tooltipStyle'; value: TooltipStyle }
+  | { option: 'richCard'; value: boolean };
 
 /** Hotkey commands reject with one of these codes. */
 export type HotkeyError = 'conflict' | 'unavailable';

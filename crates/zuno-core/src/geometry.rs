@@ -36,6 +36,9 @@ pub const MICRO: NotchSpec = NotchSpec { width: 56.0, height: 8.0, shoulder: 4.0
 
 /// Height of the dock window: the body plus room for custom tooltips, shadows and hover motion.
 pub const DOCK_WINDOW_HEIGHT: f64 = 124.0;
+/// Dock window height while the rich hover card (v12 T5) is on: the card hangs about 200 px under
+/// the body (up to 72 px tall) with its shadow.
+pub const DOCK_WINDOW_HEIGHT_RICH: f64 = 340.0;
 
 /// Invisible but hit-testable band along the screen edge of the micro notch window.
 pub const EDGE_BAND: f64 = 2.0;

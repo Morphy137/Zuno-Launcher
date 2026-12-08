@@ -4,7 +4,7 @@
 use serde::Serialize;
 use zuno_core::{
     catalog::lookup::Lookup,
-    config::{Config, Item, Pinned, Target},
+    config::{Config, Item, Pinned, Target, TooltipStyle},
     dock::media::MediaInfo,
     widgets::{self, Widget},
     window::identity::{AppIdentity, app_for_source},
@@ -27,6 +27,10 @@ pub struct DockView {
     /// A running set (only when the hub shows the Running sets widget).
     pub running_set: Option<RunningSetView>,
     pub animations: bool,
+    /// How hovered controls show their label.
+    pub tooltip: TooltipStyle,
+    /// Resting on an app opens the rich card.
+    pub rich_card: bool,
 }
 
 #[derive(Clone, Serialize, PartialEq)]
@@ -202,7 +206,8 @@ pub fn build(
             .map(|item| SetGlyph { kind: kind_of(item), icon: lookup.find(item).and_then(|a| a.icon.clone()) })
             .collect(),
     });
-    DockView { sections, active, media, renewal, running_set, animations }
+    let (tooltip, rich_card) = (inner.config.dock.tooltip_style, inner.config.dock.rich_card);
+    DockView { sections, active, media, renewal, running_set, animations, tooltip, rich_card }
 }
 
 fn kind_of(item: &Item) -> &'static str {

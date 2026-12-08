@@ -496,6 +496,18 @@ mod tests {
     }
 
     #[test]
+    fn dock_tooltip_defaults_to_drip_without_rich_card() {
+        let cfg: Config = serde_json::from_str(r#"{ "dock": { "autoHide": true } }"#).unwrap();
+        assert_eq!(cfg.dock.tooltip_style, TooltipStyle::Drip);
+        assert!(!cfg.dock.rich_card);
+        let mut cfg = Config::default();
+        cfg.dock.tooltip_style = TooltipStyle::Inline;
+        let json = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(json["dock"]["tooltipStyle"], "inline");
+        assert_eq!(json["dock"]["richCard"], false);
+    }
+
+    #[test]
     fn export_drops_local_bookkeeping() {
         let mut cfg = sample();
         cfg.backup.last_export = Some(ExportRecord { at: 1, file: "zuno-settings.json".into() });

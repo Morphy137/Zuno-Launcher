@@ -5,19 +5,26 @@
   import { bootData } from './lib/boot';
   import {
     activateItem,
+    closeWindows,
     collapsed,
     dockMode,
+    focusWindow,
     initialView,
+    itemWindows,
     mediaCommand,
+    newWindow,
     onDockGeometry,
     onDockMode,
     onDockState,
     openMain,
     reportPointer,
     reportShape,
+    showPreviews,
     switchSection,
+    type DockItem,
     type DockMode,
     type DockView,
+    type DockWindow,
     type NotchSpec,
   } from './lib/dock';
   import { t } from './lib/i18n.svelte';
@@ -25,12 +32,23 @@
   import { PointerGate } from './lib/pointer-gate.svelte';
   import { artUrl } from './components/widgets/media';
   import { renewalLabel } from './components/widgets/subscriptions';
-  import { pressBounce } from './lib/motion';
+  import { pop, pressBounce } from './lib/motion';
 
   interface TooltipData {
     id: string;
     label: string;
     sub?: string;
+    anchorX: number;
+    /** An app slot: its label is the name only, and it may open the rich card. */
+    item?: boolean;
+  }
+
+  /** Rich hover card (v12 T5) of one app. */
+  interface CardData {
+    item: DockItem;
+    /** The set the app belongs to (the active section, when it is a set). */
+    set: string | null;
+    windows: DockWindow[];
     anchorX: number;
   }
 
@@ -39,8 +57,27 @@
   const tooltipTop = $derived(geo.height + 10);
   const TOOLTIP_DELAY_MS = 100;
   const TOOLTIP_MARGIN = 12;
+  /** Concave fillet where the drip label meets the dock body (v12 T1). */
+  const DRIP_FILLET = 10;
+  /** Resting this long on an app opens the rich card. */
+  const CARD_DELAY_MS = 900;
+  /** Time to travel between a slot and the card (and to cross gaps between inline slots). */
+  const LEAVE_GRACE_MS = 250;
+  const CARD_PREVIEWS = 3;
+  const CARD_GAP = 8;
 
-  let view = $state<DockView>(initialView() ?? { sections: [], active: 0, media: null, renewal: null, runningSet: null, animations: true });
+  let view = $state<DockView>(
+    initialView() ?? {
+      sections: [],
+      active: 0,
+      media: null,
+      renewal: null,
+      runningSet: null,
+      animations: true,
+      tooltip: 'drip',
+      richCard: false,
+    },
+  );
   let mode = $state<DockMode>('hidden');
   /** Shape is at rest: the native shadow may show under it. */
   let settled = $state(false);
@@ -63,6 +100,27 @@
   const gate = new PointerGate();
   let tooltipEl = $state<HTMLDivElement>();
 
+  let card = $state<CardData | null>(null);
+  let cardEl = $state<HTMLDivElement>();
+  let cardWidth = $state(296);
+  let cardHeight = $state(180);
+  let cardTimer: ReturnType<typeof setTimeout> | undefined;
+  let graceTimer: ReturnType<typeof setTimeout> | undefined;
+  let previewTimer: ReturnType<typeof setTimeout> | undefined;
+  let previewsShown = false;
+
+  const tipStyle = $derived(view.tooltip ?? 'drip');
+  /** T4: app names live inside the dock under their icon. */
+  const inline = $derived(tipStyle === 'inline');
+  /** The tooltip drawn under the dock (inline app labels are drawn in their slot). */
+  const floating = $derived(tipVisible && !!tip && !card && !(inline && tip.item));
+  const floatingKind = $derived(tipStyle === 'drip' ? 'drip' : 'capsule');
+  /** Index of the app whose inline label shows; its neighbours make room. */
+  const inlineIndex = $derived.by(() => {
+    if (!inline || !tipVisible || !tip?.item || card) return -1;
+    return (section?.items ?? []).findIndex((i) => `item:${i.id}` === tip!.id);
+  });
+
   const section = $derived(view.sections[view.active] ?? view.sections[0]);
   /** Page viewport; the interface size (page zoom) changes it at run time. */
   let viewport = $state({ width: window.innerWidth, dpr: window.devicePixelRatio });
@@ -84,9 +142,32 @@
 
   const tipLeft = $derived.by(() => {
     if (!tip) return 0;
+    if (floatingKind === 'drip') {
+      // The drip hangs from the straight bottom edge of the body, never from its corners.
+      const left = leftOf(fullSpec.width) + fullSpec.shoulder + fullSpec.corner;
+      const right = leftOf(fullSpec.width) + fullSpec.width - fullSpec.shoulder - fullSpec.corner;
+      const ideal = tip.anchorX - tipWidth / 2;
+      if (right - left < tipWidth) return Math.round(ideal);
+      return Math.round(Math.min(right - tipWidth, Math.max(left, ideal)));
+    }
     const maxLeft = Math.max(TOOLTIP_MARGIN, viewport.width - tipWidth - TOOLTIP_MARGIN);
     return Math.round(Math.min(maxLeft, Math.max(TOOLTIP_MARGIN, tip.anchorX - tipWidth / 2)));
   });
+  /** The drip continues the body (overlapping its 1 px rim); the capsule floats under it. */
+  const tipTop = $derived(floatingKind === 'drip' ? geo.height - 1 : tooltipTop);
+
+  const cardLeft = $derived.by(() => {
+    if (!card) return 0;
+    const maxLeft = Math.max(TOOLTIP_MARGIN, viewport.width - cardWidth - TOOLTIP_MARGIN);
+    return Math.round(Math.min(maxLeft, Math.max(TOOLTIP_MARGIN, card.anchorX - cardWidth / 2)));
+  });
+  const cardTop = $derived(geo.height + CARD_GAP);
+
+  /** How far an app slot slides aside for the inline label of the slot `rel` places away. */
+  function push(rel: number): number {
+    const step = Math.abs(rel) === 1 ? 10 : Math.abs(rel) === 2 ? 4 : 0;
+    return Math.sign(rel) * step;
+  }
 
   /** Centred left edge of a shape `width` wide (widths are even, so it lands on a whole pixel). */
   function leftOf(width: number): number {
@@ -110,10 +191,13 @@
     const width = Math.max(fullSpec.width, unionWidth);
     const active = mode === 'expanded';
     let extra = null;
-    if (active && tipVisible && tip) {
+    if (active && card) {
+      // From the body down, so the pointer can travel from the slot into the card.
+      extra = { x: cardLeft - 24, y: geo.height - 2, width: cardWidth + 48, height: CARD_GAP + cardHeight + 30 };
+    } else if (active && floating && tip) {
       const h = tooltipEl?.getBoundingClientRect().height || 28;
       // Generous room for tooltip shadow and smooth horizontal glide between adjacent controls.
-      extra = { x: tipLeft - 24, y: tooltipTop - 6, width: tipWidth + 48, height: h + 16 };
+      extra = { x: tipLeft - 24, y: tipTop - 6, width: tipWidth + 48, height: tipTop - geo.height + h + 22 };
     }
     reportShape({
       mode: 'expanded',
@@ -124,9 +208,20 @@
     });
   });
 
+  $effect(() => {
+    if (!card || !cardEl) return;
+    void card.windows.length;
+    tick().then(() => {
+      if (!cardEl) return;
+      cardWidth = Math.ceil(cardEl.offsetWidth);
+      cardHeight = Math.ceil(cardEl.offsetHeight);
+    });
+  });
+
   function syncTooltipWidth(): void {
     if (!tooltipEl) return;
-    const measured = Math.ceil(tooltipEl.getBoundingClientRect().width);
+    // Layout width: the enter animation scales the tooltip.
+    const measured = Math.ceil(tooltipEl.offsetWidth);
     if (measured > 0 && measured !== tipWidth) {
       tipWidth = measured;
     }
@@ -156,6 +251,11 @@
   let running: Animation[] = [];
 
   function resetHover(): void {
+    if (card && mode === 'expanded') {
+      // The pointer may be on its way into the card.
+      startGrace();
+      return;
+    }
     hoveredId = null;
     hideTooltip();
   }
@@ -167,6 +267,7 @@
     clearTimeout(settleTimer);
     if (next === 'hidden') {
       gate.close();
+      closeCard();
       resetHover();
       // Rust shows the native notch again once the shape is back in it: the content leaves first
       // (faster), then the body retracts (fast).
@@ -182,14 +283,23 @@
 
   // ---- Custom tooltips ------------------------------------------------------------------------
 
-  function showTip(el: HTMLElement | null | undefined, data: Omit<TooltipData, 'anchorX'>): void {
+  function showTip(el: HTMLElement | null | undefined, data: Omit<TooltipData, 'anchorX'>, item?: DockItem): void {
     if (mode !== 'expanded' || gate.blocked || !el) return;
+    clearTimeout(graceTimer);
     hoveredId = data.id;
     const r = el.getBoundingClientRect();
     const anchorX = r.left + r.width / 2;
     const wasVisible = tipVisible;
     tip = { ...data, anchorX };
     clearTimeout(tooltipTimer);
+    clearTimeout(cardTimer);
+    if (view.richCard && item) {
+      // An open card follows the pointer to the next app at once; otherwise it waits for a rest.
+      if (card) openCard(item, anchorX);
+      else cardTimer = setTimeout(() => openCard(item, anchorX), CARD_DELAY_MS);
+    } else if (card) {
+      closeCard();
+    }
     if (wasVisible) {
       tipVisible = true;
       return;
@@ -203,14 +313,76 @@
 
   function clearTip(id?: string): void {
     if (id && hoveredId !== id) return;
+    clearTimeout(cardTimer);
+    // Inline labels and the card wait a moment: the pointer may only be crossing a gap.
+    if (card || (inline && id?.startsWith('item:'))) {
+      startGrace();
+      return;
+    }
     hoveredId = null;
     hideTooltip();
   }
 
   function hideTooltip(): void {
     clearTimeout(tooltipTimer);
+    clearTimeout(cardTimer);
+    clearTimeout(graceTimer);
     tipVisible = false;
     tip = null;
+    closeCard();
+  }
+
+  function startGrace(): void {
+    clearTimeout(graceTimer);
+    graceTimer = setTimeout(() => {
+      hoveredId = null;
+      hideTooltip();
+    }, LEAVE_GRACE_MS);
+  }
+
+  // ---- Rich hover card (v12 T5) ---------------------------------------------------------------
+
+  async function openCard(item: DockItem, anchorX: number): Promise<void> {
+    if (mode !== 'expanded') return;
+    const windows = item.running ? await itemWindows(item.id).catch(() => []) : [];
+    if (mode !== 'expanded' || hoveredId !== `item:${item.id}`) return;
+    const swapping = card !== null;
+    hidePreviews();
+    card = { item, set: section?.isSet ? section.name : null, windows, anchorX };
+    // Previews appear once the card has grown (DWM draws them at once, unanimated).
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(placePreviews, (swapping ? ms('faster') : ms('normal')) + 20);
+  }
+
+  function placePreviews(): void {
+    if (!card || !cardEl) return;
+    const slots = Array.from(cardEl.querySelectorAll<HTMLElement>('[data-hwnd]')).map((el) => {
+      const r = el.getBoundingClientRect();
+      return { hwnd: Number(el.dataset.hwnd), rect: { x: r.left, y: r.top, width: r.width, height: r.height } };
+    });
+    if (!slots.length) return;
+    previewsShown = true;
+    showPreviews(slots);
+  }
+
+  function hidePreviews(): void {
+    clearTimeout(previewTimer);
+    if (previewsShown) {
+      previewsShown = false;
+      showPreviews([]);
+    }
+  }
+
+  function closeCard(): void {
+    clearTimeout(cardTimer);
+    hidePreviews();
+    card = null;
+  }
+
+  function cardAction(run: () => Promise<void>): void {
+    hoveredId = null;
+    hideTooltip();
+    run().catch(() => {});
   }
 
   // ---- Sections & interactions ----------------------------------------------------------------
@@ -225,6 +397,7 @@
     const target = view.sections[index];
     if (!target || index === view.active) return;
     lastSwitch = performance.now();
+    closeCard();
     for (const a of running) a.cancel();
     running = [];
     const flipped = Array.from(rowEl.querySelectorAll<HTMLElement>('[data-flip]'));
@@ -378,33 +551,30 @@
       </div>
       <div class="divider" data-flip></div>
       {#key section?.id}
-        <div class="apps" in:appsIn role="group">
+        <div class="apps" class:inline in:appsIn role="group">
           {#each section?.items ?? [] as item, i (item.id)}
             {@const slotId = `item:${item.id}`}
+            {@const rel = inlineIndex < 0 ? 0 : i - inlineIndex}
             <button
               class="slot"
               class:active={item.active}
               class:hovered={hoveredId === slotId}
+              class:labelled={inlineIndex >= 0 && rel === 0}
+              class:near={inlineIndex >= 0 && Math.abs(rel) === 1}
               style:--stagger="{Math.min(i * 22, 130)}ms"
+              style:--push="{inlineIndex < 0 ? 0 : push(rel)}px"
               aria-label={item.running ? t('dock.item.running', { name: item.name }) : item.name}
               onclick={(e) => clickItem(item.id, e.currentTarget)}
-              onpointerenter={(e) =>
-                showTip(e.currentTarget, {
-                  id: slotId,
-                  label: item.name,
-                })}
+              onpointerenter={(e) => showTip(e.currentTarget, { id: slotId, label: item.name, item: true }, item)}
               onpointerleave={() => clearTip(slotId)}
-              onfocus={(e) =>
-                showTip(e.currentTarget, {
-                  id: slotId,
-                  label: item.name,
-                })}
+              onfocus={(e) => showTip(e.currentTarget, { id: slotId, label: item.name, item: true }, item)}
               onblur={() => clearTip(slotId)}
             >
               <span class="slot-icon">
                 <AppIcon kind={item.kind} icon={item.icon} size={24} />
               </span>
               <span class="indicator" class:running={item.running} class:active={item.active}></span>
+              {#if inline}<span class="inline-label" aria-hidden="true">{item.name}</span>{/if}
             </button>
           {:else}
             <!-- Icon-only bare plus button when the section is empty (no border or circle). -->
@@ -569,10 +739,73 @@
   </div>
 </div>
 
-{#if tipVisible && tip}
-  <div class="tooltip" bind:this={tooltipEl} style:left="{tipLeft}px" style:top="{tooltipTop}px" role="tooltip">
-    <span class="name">{tip.label}</span>
-    {#if tip.sub}<span class="position">{tip.sub}</span>{/if}
+{#if floating && tip}
+  <!-- T1 drip (the body flows down into a tab) or T3 capsule; apps show their name only. -->
+  <div
+    class="tooltip {floatingKind}"
+    bind:this={tooltipEl}
+    style:left="{tipLeft}px"
+    style:top="{tipTop}px"
+    style:--fillet="{DRIP_FILLET}px"
+    role="tooltip"
+    out:pop={{ size: 'faster', ease: 'exit', start: 0.96 }}
+  >
+    <span class="tip-body">
+      <span class="name">{tip.label}</span>
+      {#if tip.sub && !tip.item}<span class="position">{tip.sub}</span>{/if}
+    </span>
+  </div>
+{/if}
+
+{#if card}
+  {@const item = card.item}
+  {@const count = card.windows.length}
+  <div
+    class="card"
+    bind:this={cardEl}
+    style:left="{cardLeft}px"
+    style:top="{cardTop}px"
+    role="dialog"
+    aria-label={item.name}
+    tabindex="-1"
+    onpointerenter={() => clearTimeout(graceTimer)}
+    onpointerleave={startGrace}
+    out:pop={{ size: 'faster', ease: 'exit', start: 0.96 }}
+  >
+    <div class="card-head">
+      <AppIcon kind={item.kind} icon={item.icon} size={24} />
+      <span class="text">
+        <span class="card-name">{item.name}</span>
+        <span class="artist">
+          {#if count}<span class="live"></span>{/if}{count
+            ? t(count === 1 ? 'dock.card.windows.one' : 'dock.card.windows.other', { count })
+            : t('dock.card.notRunning')}{card.set ? ` · ${card.set}` : ''}
+        </span>
+      </span>
+    </div>
+    {#if count}
+      <div class="previews">
+        {#each card.windows.slice(0, CARD_PREVIEWS) as w (w.hwnd)}
+          <button class="preview" onclick={() => cardAction(() => focusWindow(w.hwnd))} aria-label={w.title}>
+            <span class="thumb" data-hwnd={w.hwnd}></span>
+            <span class="caption">{w.title}</span>
+          </button>
+        {/each}
+      </div>
+      {#if count > CARD_PREVIEWS}
+        <span class="more">{t('dock.card.more', { count: count - CARD_PREVIEWS })}</span>
+      {/if}
+    {/if}
+    <div class="card-actions">
+      <button class="action hover" onclick={() => cardAction(() => newWindow(item.id))}>
+        <Glyph name="plus" size={14} />{t(count ? 'dock.card.newWindow' : 'dock.card.open')}
+      </button>
+      {#if count}
+        <button class="action hover" onclick={() => cardAction(() => closeWindows(item.id))}>
+          <Glyph name="close" size={14} />{t('dock.card.closeAll')}
+        </button>
+      {/if}
+    </div>
   </div>
 {/if}
 
@@ -1120,29 +1353,23 @@
     background: var(--zuno-color-subtle-pressed);
   }
 
-  /* ---- Dock labels: floating text under the hovered control, no box ---- */
-  /* The label sits over whatever is under the dock (wallpaper, windows), so a tight halo in the
-     theme's own surface color keeps it readable on light and dark backgrounds alike. */
+  /* ---- Dock labels (v12): drip (T1), capsule (T3), inline (T4) and the rich card (T5) ---- */
   .tooltip {
     position: absolute;
     box-sizing: border-box;
-    height: 28px;
-    padding: 0 10px;
+    height: 30px;
+    white-space: nowrap;
+    pointer-events: none;
+    font-size: 12px;
+    color: var(--zuno-color-text-primary);
+    transform-origin: 50% 0;
+    transition: left var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
+  }
+  .tip-body {
+    height: 100%;
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 12px;
-    white-space: nowrap;
-    pointer-events: none;
-    color: var(--zuno-color-text-primary);
-    text-shadow:
-      0 0 1px var(--zuno-color-surface-solid),
-      0 0 1px var(--zuno-color-surface-solid),
-      0 0 2px var(--zuno-color-surface-solid),
-      0 0 3px var(--zuno-color-surface-solid),
-      0 0 7px var(--zuno-color-surface-solid);
-    transition: left var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
-    animation: tooltip-in var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
   }
   .tooltip .name {
     font-weight: var(--zuno-font-weight-semibold);
@@ -1150,13 +1377,238 @@
   .tooltip .position {
     color: var(--zuno-color-text-secondary);
   }
-  @keyframes tooltip-in {
+  /* T1: the slab itself flows down from the control. Same paint as the body's lower edge (surface
+     top plus the full sheen), same 1 px rim; concave fillets like the dock shoulders. The shadow
+     sits on a wrapper (a clip path would cut it) and starts below the joint. */
+  .drip {
+    filter: drop-shadow(0 8px 8px var(--zuno-color-shadow));
+    animation: drip-in var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
+  }
+  .drip .tip-body {
+    --round: 13px;
+    position: relative;
+    padding: 0 calc(var(--fillet) + 12px);
+    background:
+      linear-gradient(var(--zuno-color-sheen), var(--zuno-color-sheen)),
+      var(--zuno-color-surface-top);
+    clip-path: shape(
+      from 0 0,
+      hline to 100%,
+      arc to calc(100% - var(--fillet)) var(--fillet) of var(--fillet),
+      vline to calc(100% - var(--round)),
+      arc to calc(100% - var(--fillet) - var(--round)) 100% of var(--round) cw,
+      hline to calc(var(--fillet) + var(--round)),
+      arc to var(--fillet) calc(100% - var(--round)) of var(--round) cw,
+      vline to var(--fillet),
+      arc to 0 0 of var(--fillet),
+      close
+    );
+  }
+  .drip .tip-body::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--zuno-color-highlight);
+    clip-path: shape(
+      evenodd from 0 0,
+      hline to 100%,
+      arc to calc(100% - var(--fillet)) var(--fillet) of var(--fillet),
+      vline to calc(100% - var(--round)),
+      arc to calc(100% - var(--fillet) - var(--round)) 100% of var(--round) cw,
+      hline to calc(var(--fillet) + var(--round)),
+      arc to var(--fillet) calc(100% - var(--round)) of var(--round) cw,
+      vline to var(--fillet),
+      arc to 0 0 of var(--fillet),
+      close,
+      move to 0 -1px,
+      hline to 100%,
+      arc to calc(100% - var(--fillet) - 1px) var(--fillet) of calc(var(--fillet) + 1px),
+      vline to calc(100% - var(--round)),
+      arc to calc(100% - var(--fillet) - var(--round)) calc(100% - 1px) of calc(var(--round) - 1px) cw,
+      hline to calc(var(--fillet) + var(--round)),
+      arc to calc(var(--fillet) + 1px) calc(100% - var(--round)) of calc(var(--round) - 1px) cw,
+      vline to var(--fillet),
+      arc to 0 -1px of calc(var(--fillet) + 1px),
+      close
+    );
+  }
+  @keyframes drip-in {
     from {
       opacity: 0;
-      transform: translateY(-4px);
+      transform: scaleY(0.4);
     }
   }
+  /* T3: a small glass capsule in the dock's material. */
+  .capsule .tip-body {
+    padding: 0 14px;
+    border-radius: 15px;
+    background:
+      linear-gradient(to bottom, transparent 40%, var(--zuno-color-sheen)),
+      linear-gradient(to bottom, var(--zuno-color-surface-top), var(--zuno-color-surface-solid));
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-card-stroke),
+      inset 0 1px 0 var(--zuno-color-highlight),
+      0 6px 16px var(--zuno-color-shadow);
+  }
+  .capsule {
+    animation: capsule-in var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
+  }
+  @keyframes capsule-in {
+    from {
+      opacity: 0;
+      transform: scale(0.6);
+    }
+  }
+
+  /* T4: the name inside the dock, under the icon; the neighbours slide aside to make room. */
+  .slot {
+    translate: var(--push, 0px) 0;
+  }
+  .apps.inline .slot {
+    transition:
+      background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
+      translate var(--zuno-motion-duration-faster) var(--zuno-motion-easing-enter);
+  }
+  .apps.inline .slot .slot-icon,
+  .apps.inline .slot:hover .slot-icon {
+    scale: 1;
+    transition:
+      scale var(--zuno-motion-duration-faster) var(--zuno-motion-easing-enter),
+      translate var(--zuno-motion-duration-faster) var(--zuno-motion-easing-enter),
+      opacity var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard),
+      filter var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+  }
+  .apps.inline .slot.labelled .slot-icon {
+    translate: 0 -4px;
+  }
+  .apps.inline .slot.near .slot-icon {
+    scale: 0.88;
+    opacity: 0.75;
+  }
+  .apps.inline .slot.labelled .indicator,
+  .apps.inline .slot.near .indicator {
+    opacity: 0;
+  }
+  .inline-label {
+    position: absolute;
+    left: 50%;
+    bottom: 1px;
+    max-width: 64px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 10px;
+    line-height: 12px;
+    font-weight: var(--zuno-font-weight-semibold);
+    color: var(--zuno-color-text-primary);
+    pointer-events: none;
+    opacity: 0;
+    translate: -50% 3px;
+    transition:
+      opacity var(--zuno-motion-duration-faster) var(--zuno-motion-easing-exit),
+      translate var(--zuno-motion-duration-faster) var(--zuno-motion-easing-exit);
+  }
+  .slot.labelled .inline-label {
+    opacity: 1;
+    translate: -50% 0;
+    transition:
+      opacity var(--zuno-motion-duration-faster) var(--zuno-motion-easing-enter),
+      translate var(--zuno-motion-duration-faster) var(--zuno-motion-easing-enter);
+  }
+
+  /* T5: rich card after a rest on an app; window previews are live DWM thumbnails drawn over the
+     placeholders. */
+  .card {
+    position: absolute;
+    box-sizing: border-box;
+    min-width: 232px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    border-radius: 12px;
+    color: var(--zuno-color-text-primary);
+    background:
+      linear-gradient(to bottom, transparent 60%, var(--zuno-color-sheen)),
+      linear-gradient(to bottom, var(--zuno-color-surface-top), var(--zuno-color-surface-solid));
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-card-stroke),
+      inset 0 1px 0 var(--zuno-color-highlight),
+      0 12px 28px var(--zuno-color-shadow);
+    transform-origin: 50% 0;
+    transition: left var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
+    animation: card-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter);
+  }
+  @keyframes card-in {
+    from {
+      opacity: 0;
+      transform: scale(0.94);
+    }
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .card-head .text {
+    max-width: 300px;
+  }
+  .card-name {
+    font-size: 13px;
+    font-weight: var(--zuno-font-weight-semibold);
+  }
+  .previews {
+    display: flex;
+    gap: 12px;
+  }
+  .preview {
+    width: 128px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    border-radius: 6px;
+  }
+  .thumb {
+    height: 72px;
+    border-radius: 6px;
+    background: var(--zuno-color-well);
+    box-shadow: inset 0 0 0 1px var(--zuno-color-card-stroke);
+    transition: box-shadow var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+  }
+  .preview:hover .thumb,
+  .preview:focus-visible .thumb {
+    box-shadow: inset 0 0 0 2px var(--zuno-color-accent);
+  }
+  .caption {
+    font-size: 10px;
+    line-height: 13px;
+    color: var(--zuno-color-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .more {
+    font-size: 10px;
+    color: var(--zuno-color-text-secondary);
+  }
+  .card-actions {
+    display: flex;
+    gap: 6px;
+    padding-top: 10px;
+    border-top: 1px solid var(--zuno-color-card-stroke);
+  }
+  .action {
+    height: 26px;
+    padding: 0 9px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    border-radius: var(--zuno-radius-control);
+    background: var(--zuno-color-subtle-hover);
+  }
   :global(:root[data-motion='off']) .tooltip,
+  :global(:root[data-motion='off']) .card,
   :global(:root[data-motion='off']) .content.on :is(.open, .slot, .add, .well) {
     animation: none;
   }
