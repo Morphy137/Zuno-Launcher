@@ -1,0 +1,4 @@
+# The GPUI patch applies to the LF sources from crates.io, and vendor/ must stay byte-identical to
+# that source plus the patch (scripts/vendor-gpui.ps1 -Check): never convert line endings.
+*.patch -text
+vendor/** -text
