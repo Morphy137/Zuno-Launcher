@@ -5,12 +5,19 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import {
+    deleteTheme,
+    duplicateTheme,
     exportSettings,
+    exportTheme,
     importSettings,
+    importTheme,
     openConfigFolder,
     openProjectPage,
     refreshCatalog,
+    resetPersonalization,
     resetSettings,
+    saveTheme,
+    setAppearance,
     setDockHotkey,
     setDockOption,
     setDockSections,
@@ -21,8 +28,15 @@
     setTheme,
     setUiScale,
     unhideApp,
+    type Corners,
+    type Density,
     type HiddenStyle,
+    type IconStyle,
     type LanguagePref,
+    type MaterialPref,
+    type MotionPref,
+    type ThemeOption,
+    type TileSize,
     type UiScale,
   } from '../lib/bridge';
   import type { GlyphName } from '../lib/icons';
@@ -31,6 +45,7 @@
   import { pop, shift, veil } from '../lib/motion';
   import { relativeTime } from '../lib/time';
   import AppIcon from './AppIcon.svelte';
+  import ContextMenu, { type MenuEntry } from './ContextMenu.svelte';
   import Dropdown from './Dropdown.svelte';
   import Glyph from './Glyph.svelte';
   import HotkeyCard from './HotkeyCard.svelte';
@@ -51,6 +66,12 @@
   const languages: LanguagePref[] = ['system', 'en', 'es'];
   const hiddenStyles: HiddenStyle[] = ['microNotch', 'hairline', 'invisible'];
   const uiScales: UiScale[] = [50, 75, 100, 125, 150];
+  const materials: MaterialPref[] = ['theme', 'mica', 'micaAlt', 'acrylic', 'solid'];
+  const cornerStyles: Corners[] = ['sharp', 'default', 'rounded'];
+  const tileSizes: TileSize[] = ['small', 'medium', 'large'];
+  const densities: Density[] = ['compact', 'comfortable'];
+  const iconStyles: IconStyle[] = ['highlight', 'color', 'mono'];
+  const motions: MotionPref[] = ['system', 'full', 'reduced', 'off'];
 
   const data = $derived(hub());
   const settings = $derived(data.settings);
@@ -64,6 +85,106 @@
   let backupNotice = $state<{ text: string; error: boolean }>();
   let root = $state<HTMLElement>();
   let content = $state<HTMLElement>();
+
+  // ---- Personalization ----
+  const appearance = $derived(settings.appearance);
+  const themeName = (option?: ThemeOption) => (option ? (option.name ?? t(`theme.${option.id}`)) : '');
+  const currentTheme = $derived(settings.themes.find((o) => o.id === settings.theme));
+  /** The accent on screen: the chosen one, or the theme's own. */
+  const accent = $derived((appearance.accent ?? settings.themeAccent).toUpperCase());
+  const customAccent = $derived(
+    appearance.accent !== null && !settings.accentPresets.includes(appearance.accent.toUpperCase()),
+  );
+  /** The hex field while it is being edited. */
+  let hexDraft = $state<string>();
+  /** The transparency slider while it is dragged (it is saved on release). */
+  let transparencyDraft = $state<number>();
+  const transparency = $derived(transparencyDraft ?? appearance.transparency ?? 50);
+  let themeNotice = $state<{ text: string; error: boolean }>();
+  let themeDialog = $state<{ kind: 'save' } | { kind: 'delete'; option: ThemeOption }>();
+  let newThemeName = $state('');
+  let themeMenu = $state<{ x: number; y: number; entries: MenuEntry[] }>();
+  const dialogOpen = $derived(confirmReset || themeDialog !== undefined);
+
+  function pickAccent(value: string | null) {
+    hexDraft = undefined;
+    setAppearance({ accent: value });
+  }
+
+  function commitHex() {
+    const raw = (hexDraft ?? '').trim();
+    hexDraft = undefined;
+    const value = (raw.startsWith('#') ? raw : `#${raw}`).toUpperCase();
+    if (/^#[0-9A-F]{6}$/.test(value) && value !== accent) setAppearance({ accent: value });
+  }
+
+  function commitTransparency() {
+    if (transparencyDraft !== undefined) setAppearance({ transparency: transparencyDraft });
+    transparencyDraft = undefined;
+  }
+
+  function openThemeMenu(option: ThemeOption, event: MouseEvent | KeyboardEvent, anchor: HTMLElement) {
+    const rect = anchor.getBoundingClientRect();
+    const at =
+      event instanceof MouseEvent && event.type === 'contextmenu'
+        ? { x: event.clientX, y: event.clientY }
+        : { x: rect.left, y: rect.bottom + 4 };
+    themeMenu = {
+      ...at,
+      entries: [
+        { label: t('settings.theme.duplicate'), run: () => runTheme(() => duplicateTheme(option.id)) },
+        { label: t('settings.theme.export'), run: () => runExportTheme(option) },
+        { label: t('settings.theme.delete'), danger: true, separated: true, run: () => (themeDialog = { kind: 'delete', option }) },
+      ],
+    };
+  }
+
+  async function runTheme(action: () => Promise<unknown>, done?: string) {
+    try {
+      await action();
+      themeNotice = done ? { text: done, error: false } : undefined;
+    } catch {
+      themeNotice = { text: t('settings.theme.notice.failed'), error: true };
+    }
+  }
+
+  async function runExportTheme(option: ThemeOption) {
+    try {
+      const file = await exportTheme(option.id);
+      if (file) themeNotice = { text: t('settings.theme.notice.exported', { file }), error: false };
+    } catch {
+      themeNotice = { text: t('settings.theme.notice.failed'), error: true };
+    }
+  }
+
+  async function runImportTheme() {
+    try {
+      const name = await importTheme();
+      if (name) themeNotice = { text: t('settings.theme.notice.imported', { name }), error: false };
+    } catch (err) {
+      themeNotice = {
+        text: t(err === 'newer' ? 'settings.theme.notice.newer' : 'settings.theme.notice.invalid'),
+        error: true,
+      };
+    }
+  }
+
+  function openSaveTheme() {
+    newThemeName = '';
+    themeDialog = { kind: 'save' };
+  }
+
+  function runSaveTheme() {
+    const name = newThemeName.trim();
+    if (!name) return;
+    themeDialog = undefined;
+    runTheme(() => saveTheme(name), t('settings.theme.notice.saved', { name }));
+  }
+
+  function runDeleteTheme(option: ThemeOption) {
+    themeDialog = undefined;
+    runTheme(() => deleteTheme(option.id));
+  }
 
   const enabledSections = $derived(dock.sections.filter((s) => s.enabled));
   const sectionsSummary = $derived(
@@ -83,6 +204,7 @@
     page = next;
     sectionsOpen = false;
     backupNotice = undefined;
+    themeNotice = undefined;
     startupFailed = false;
     content?.scrollTo(0, 0);
   }
@@ -133,6 +255,7 @@
     if (e.key !== 'Escape' || e.defaultPrevented) return;
     e.preventDefault();
     if (confirmReset) confirmReset = false;
+    else if (themeDialog) themeDialog = undefined;
     else if (sectionsOpen) sectionsOpen = false;
     else onclose();
   }
@@ -142,9 +265,196 @@
   onMount(() => root?.focus({ preventScroll: true }));
 </script>
 
+
+{#snippet personalization()}
+  <SettingCard icon="palette" title={t('settings.theme')} description={t('settings.theme.desc')}>
+    <span class="summary">{themeName(currentTheme)}</span>
+  </SettingCard>
+  <div class="themes" role="radiogroup" aria-label={t('settings.theme')}>
+    {#each settings.themes as option (option.id)}
+      <ThemeCard
+        {option}
+        selected={settings.theme === option.id}
+        onselect={() => setTheme(option.id)}
+        onmenu={option.name ? (e, anchor) => openThemeMenu(option, e, anchor) : undefined}
+      />
+    {/each}
+  </div>
+
+  <h2 class="group-title">{t('settings.personalization.themes')}</h2>
+  <SettingCard icon="save" title={t('settings.theme.save')} description={t('settings.theme.save.desc')}>
+    <button class="action" data-nav onclick={openSaveTheme}>{t('settings.theme.save.button')}</button>
+  </SettingCard>
+  <SettingCard icon="import" title={t('settings.theme.import')} description={t('settings.theme.import.desc')}>
+    <button class="action" data-nav onclick={runImportTheme}>{t('settings.theme.import.button')}</button>
+  </SettingCard>
+  {#if themeNotice}
+    <div class="small-gap"></div>
+    <div class="info" class:error={themeNotice.error} role="status">
+      <Glyph name="info" size={16} />
+      <span>{themeNotice.text}</span>
+    </div>
+  {/if}
+
+  <h2 class="group-title">{t('settings.personalization.colors')}</h2>
+  <div class="group">
+    <SettingCard icon="pipette" title={t('settings.accent')} description={t('settings.accent.desc')}>
+      <span class="swatch current" style:--swatch={accent} aria-hidden="true"></span>
+    </SettingCard>
+    <div class="attached swatches" role="radiogroup" aria-label={t('settings.accent')}>
+      <button
+        class="swatch theme"
+        role="radio"
+        aria-checked={appearance.accent === null}
+        data-nav
+        style:--swatch={settings.themeAccent}
+        title={t('settings.accent.theme')}
+        aria-label={t('settings.accent.theme')}
+        onclick={() => pickAccent(null)}
+      ></button>
+      <span class="swatch-sep" aria-hidden="true"></span>
+      {#each settings.accentPresets as preset (preset)}
+        <button
+          class="swatch"
+          role="radio"
+          aria-checked={appearance.accent?.toUpperCase() === preset}
+          data-nav
+          style:--swatch={preset}
+          title={preset}
+          aria-label={t('settings.accent.preset', { color: preset })}
+          onclick={() => pickAccent(preset)}
+        ></button>
+      {/each}
+      <span class="swatch-sep" aria-hidden="true"></span>
+      <label class="swatch custom" class:checked={customAccent} title={t('settings.accent.custom')}>
+        <input
+          type="color"
+          aria-label={t('settings.accent.custom')}
+          value={accent.toLowerCase()}
+          onchange={(e) => pickAccent(e.currentTarget.value.toUpperCase())}
+        />
+        <Glyph name="plus" size={14} />
+      </label>
+      <input
+        class="hex"
+        spellcheck="false"
+        maxlength="7"
+        aria-label={t('settings.accent.hex')}
+        title={t('settings.accent.hex')}
+        value={hexDraft ?? accent}
+        oninput={(e) => (hexDraft = e.currentTarget.value)}
+        onkeydown={(e) => e.key === 'Enter' && commitHex()}
+        onblur={commitHex}
+      />
+    </div>
+  </div>
+
+  <h2 class="group-title">{t('settings.personalization.material')}</h2>
+  <SettingCard icon="layers" title={t('settings.material')} description={t('settings.material.desc')}>
+    <Dropdown
+      name={t('settings.material')}
+      value={appearance.material}
+      options={materials.map((m) => ({ value: m, label: t(`settings.material.${m}`) }))}
+      onchange={(material) => setAppearance({ material })}
+    />
+  </SettingCard>
+  <SettingCard icon="eye" title={t('settings.transparency')} description={t('settings.transparency.desc')}>
+    <span class="summary">
+      {appearance.transparency === null && transparencyDraft === undefined
+        ? t('settings.transparency.default')
+        : t('settings.transparency.value', { percent: transparency })}
+    </span>
+    <input
+      class="slider"
+      type="range"
+      min="0"
+      max="100"
+      step="5"
+      value={transparency}
+      style:--fill="{transparency}%"
+      aria-label={t('settings.transparency')}
+      oninput={(e) => (transparencyDraft = Number(e.currentTarget.value))}
+      onchange={commitTransparency}
+    />
+  </SettingCard>
+
+  <h2 class="group-title">{t('settings.personalization.shape')}</h2>
+  <SettingCard icon="corners" title={t('settings.corners')} description={t('settings.corners.desc')}>
+    <Dropdown
+      name={t('settings.corners')}
+      value={appearance.corners}
+      options={cornerStyles.map((c) => ({ value: c, label: t(`settings.corners.${c}`) }))}
+      onchange={(corners) => setAppearance({ corners })}
+    />
+  </SettingCard>
+
+  <h2 class="group-title">{t('settings.personalization.layout')}</h2>
+  <SettingCard icon="tiles" title={t('settings.tileSize')} description={t('settings.tileSize.desc')}>
+    <Dropdown
+      name={t('settings.tileSize')}
+      value={appearance.tileSize}
+      options={tileSizes.map((size) => ({ value: size, label: t(`settings.tileSize.${size}`) }))}
+      onchange={(tileSize) => setAppearance({ tileSize })}
+    />
+  </SettingCard>
+  <SettingCard icon="text" title={t('settings.labels')} description={t('settings.labels.desc')}>
+    <Toggle label name={t('settings.labels')} checked={appearance.labels} onchange={(labels) => setAppearance({ labels })} />
+  </SettingCard>
+  <SettingCard icon="density" title={t('settings.density')} description={t('settings.density.desc')}>
+    <Dropdown
+      name={t('settings.density')}
+      value={appearance.density}
+      options={densities.map((d) => ({ value: d, label: t(`settings.density.${d}`) }))}
+      onchange={(density) => setAppearance({ density })}
+    />
+  </SettingCard>
+  <SettingCard icon="textSize" title={t('settings.uiScale')} description={t('settings.uiScale.desc')}>
+    <Dropdown
+      name={t('settings.uiScale')}
+      value={String(settings.uiScale)}
+      options={uiScales.map((percent) => ({
+        value: String(percent),
+        label: t(percent === 100 ? 'settings.uiScale.default' : 'settings.uiScale.option', { percent }),
+      }))}
+      onchange={(percent) => setUiScale(Number(percent) as UiScale)}
+    />
+  </SettingCard>
+
+  <h2 class="group-title">{t('settings.personalization.icons')}</h2>
+  <SettingCard icon="sparkle" title={t('settings.icons')} description={t('settings.icons.desc')}>
+    <Dropdown
+      name={t('settings.icons')}
+      value={appearance.icons}
+      options={iconStyles.map((i) => ({ value: i, label: t(`settings.icons.${i}`) }))}
+      onchange={(icons) => setAppearance({ icons })}
+    />
+  </SettingCard>
+
+  <h2 class="group-title">{t('settings.personalization.motion')}</h2>
+  <SettingCard icon="motion" title={t('settings.motion')} description={t('settings.motion.desc')}>
+    <Dropdown
+      name={t('settings.motion')}
+      value={appearance.motion}
+      options={motions.map((m) => ({ value: m, label: t(`settings.motion.${m}`) }))}
+      onchange={(motion) => setAppearance({ motion })}
+    />
+  </SettingCard>
+
+  <div class="section-gap"></div>
+  <SettingCard
+    icon="reset"
+    title={t('settings.personalization.reset')}
+    description={t('settings.personalization.reset.desc')}
+  >
+    <button class="action danger" data-nav onclick={() => resetPersonalization()}>
+      {t('settings.personalization.reset.button')}
+    </button>
+  </SettingCard>
+{/snippet}
+
 <svelte:window {onkeydown} />
 
-<div class="settings" inert={confirmReset} tabindex="-1" bind:this={root}>
+<div class="settings" inert={dialogOpen} tabindex="-1" bind:this={root}>
   <nav aria-label={t('settings.title')} data-tauri-drag-region>
     <button class="head" data-nav title={t('settings.back')} aria-label={t('settings.back')} onclick={onclose}>
       <Glyph name="back" size={16} />
@@ -213,26 +523,7 @@
             save={setDockHotkey}
           />
         {:else if page === 'personalization'}
-          <SettingCard icon="palette" title={t('settings.theme')} description={t('settings.theme.desc')}>
-            <span class="summary">{t(`theme.${settings.theme}`)}</span>
-          </SettingCard>
-          <div class="themes" role="radiogroup" aria-label={t('settings.theme')}>
-            {#each settings.themes as option (option.id)}
-              <ThemeCard {option} selected={settings.theme === option.id} onselect={() => setTheme(option.id)} />
-            {/each}
-          </div>
-          <div class="small-gap"></div>
-          <SettingCard icon="textSize" title={t('settings.uiScale')} description={t('settings.uiScale.desc')}>
-            <Dropdown
-              name={t('settings.uiScale')}
-              value={String(settings.uiScale)}
-              options={uiScales.map((percent) => ({
-                value: String(percent),
-                label: t(percent === 100 ? 'settings.uiScale.default' : 'settings.uiScale.option', { percent }),
-              }))}
-              onchange={(percent) => setUiScale(Number(percent) as UiScale)}
-            />
-          </SettingCard>
+          {@render personalization()}
         {:else if page === 'dock' && sectionsOpen}
           {#each dock.sections as section (section.id)}
             <SettingCard icon="apps" title={section.name}>
@@ -401,6 +692,70 @@
         <button class="action wide" autofocus onclick={() => (confirmReset = false)}>{t('settings.reset.cancel')}</button>
         <button class="action wide destructive" onclick={runReset}>{t('settings.reset.confirm')}</button>
       </div>
+    </div>
+  </div>
+{/if}
+
+{#if themeMenu}
+  <ContextMenu x={themeMenu.x} y={themeMenu.y} entries={themeMenu.entries} onclose={() => (themeMenu = undefined)} />
+{/if}
+
+{#if themeDialog}
+  <div class="scrim" transition:veil={{ size: 'fast', ease: 'standard' }}>
+    <div
+      class="dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="theme-dialog-title"
+      in:pop={{ size: 'fast', ease: 'bounce', start: 0.92 }}
+      out:pop={{ size: 'faster', ease: 'exit', start: 0.95 }}
+    >
+      {#if themeDialog.kind === 'save'}
+        <form
+          onsubmit={(e) => {
+            e.preventDefault();
+            runSaveTheme();
+          }}
+        >
+          <div class="dialog-body">
+            <h2 id="theme-dialog-title">{t('settings.theme.saveDialog.title')}</h2>
+            <p>{t('settings.theme.saveDialog.body')}</p>
+            <!-- svelte-ignore a11y_autofocus -->
+            <input
+              class="field"
+              autofocus
+              maxlength="40"
+              spellcheck="false"
+              aria-label={t('settings.theme.saveDialog.label')}
+              placeholder={t('settings.theme.saveDialog.placeholder')}
+              bind:value={newThemeName}
+            />
+          </div>
+          <div class="dialog-actions">
+            <button type="button" class="action wide" onclick={() => (themeDialog = undefined)}>
+              {t('settings.theme.saveDialog.cancel')}
+            </button>
+            <button type="submit" class="action wide primary" disabled={!newThemeName.trim()}>
+              {t('settings.theme.saveDialog.save')}
+            </button>
+          </div>
+        </form>
+      {:else}
+        {@const option = themeDialog.option}
+        <div class="dialog-body">
+          <h2 id="theme-dialog-title">{t('settings.theme.deleteDialog.title', { name: themeName(option) })}</h2>
+          <p>{t('settings.theme.deleteDialog.body')}</p>
+        </div>
+        <div class="dialog-actions">
+          <!-- svelte-ignore a11y_autofocus -->
+          <button class="action wide" autofocus onclick={() => (themeDialog = undefined)}>
+            {t('settings.reset.cancel')}
+          </button>
+          <button class="action wide destructive" onclick={() => runDeleteTheme(option)}>
+            {t('settings.theme.deleteDialog.confirm')}
+          </button>
+        </div>
+      {/if}
     </div>
   </div>
 {/if}
@@ -714,6 +1069,180 @@
     color: var(--zuno-color-text-on-accent);
     background: var(--zuno-color-danger);
     box-shadow: none;
+  }
+  .action.primary {
+    color: var(--zuno-color-text-on-accent);
+    background: linear-gradient(var(--zuno-color-accent-top), var(--zuno-color-accent-bottom));
+    box-shadow: none;
+  }
+  .action.primary:hover:not(:disabled) {
+    background: linear-gradient(var(--zuno-color-accent-top), var(--zuno-color-accent-bottom));
+    opacity: 0.92;
+  }
+  .action.primary:disabled {
+    opacity: 0.5;
+    color: var(--zuno-color-text-on-accent);
+  }
+  .field {
+    width: 100%;
+    height: 32px;
+    box-sizing: border-box;
+    margin-top: 14px;
+    padding: 0 10px;
+    font: inherit;
+    font-size: var(--zuno-font-size-control);
+    color: var(--zuno-color-text-primary);
+    background: var(--zuno-color-card-solid);
+    border: 0;
+    border-radius: var(--zuno-radius-control);
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-stroke-strong),
+      var(--zuno-shadow-field);
+    outline: none;
+  }
+  .field:focus {
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-stroke-strong),
+      inset 0 -2px 0 var(--zuno-color-accent);
+  }
+  /* Personalization: group headings, accent swatches, transparency slider. */
+  .group-title {
+    margin: 14px 0 4px;
+    padding: 0 2px;
+    font-size: var(--zuno-font-size-control);
+    font-weight: var(--zuno-font-weight-semibold);
+  }
+  .section-gap {
+    flex: none;
+    height: 14px;
+  }
+  .attached {
+    background: var(--zuno-color-card-subtle);
+    border-radius: 0 0 var(--zuno-radius-control) var(--zuno-radius-control);
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-card-stroke),
+      var(--zuno-shadow-card);
+  }
+  .swatches {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 14px 12px 48px;
+  }
+  .swatch {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    box-sizing: border-box;
+    padding: 0;
+    background: var(--swatch);
+    border: 0;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1px var(--zuno-color-stroke-strong);
+    transition:
+      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter),
+      box-shadow var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard);
+  }
+  button.swatch:hover,
+  .swatch.custom:hover {
+    transform: scale(1.1);
+  }
+  .swatch[aria-checked='true'],
+  .swatch.custom.checked {
+    box-shadow:
+      0 0 0 2px var(--zuno-color-card-solid),
+      0 0 0 4px var(--zuno-color-text-primary);
+  }
+  .swatch.current {
+    width: 20px;
+    height: 20px;
+  }
+  /* "Theme default": the theme's accent with a diagonal mark. */
+  .swatch.theme {
+    background: linear-gradient(135deg, var(--swatch) 0 46%, var(--zuno-color-card-solid) 46% 54%, var(--swatch) 54%);
+  }
+  .swatch.custom {
+    position: relative;
+    display: grid;
+    place-items: center;
+    color: var(--zuno-color-glyph);
+    background: conic-gradient(#e5583e, #d98a0b, #2e9e5b, #0e9f9a, #2f6beb, #7b5cf0, #d9367a, #e5583e);
+  }
+  .swatch.custom :global(.glyph) {
+    padding: 2px;
+    color: #fff;
+    filter: drop-shadow(0 0 1px #0008);
+  }
+  .swatch.custom input {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: default;
+  }
+  .swatch-sep {
+    width: 1px;
+    height: 18px;
+    background: var(--zuno-color-stroke-strong);
+  }
+  .hex {
+    width: 84px;
+    height: 28px;
+    box-sizing: border-box;
+    margin-left: auto;
+    padding: 0 8px;
+    font: inherit;
+    font-family: Consolas, var(--zuno-font-family);
+    font-size: var(--zuno-font-size-caption);
+    color: var(--zuno-color-text-primary);
+    background: var(--zuno-color-card-solid);
+    border: 0;
+    border-radius: var(--zuno-radius-control);
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-stroke-strong),
+      var(--zuno-shadow-field);
+    outline: none;
+  }
+  .hex:focus {
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-stroke-strong),
+      inset 0 -2px 0 var(--zuno-color-accent);
+  }
+  .slider {
+    flex: none;
+    width: 140px;
+    height: 20px;
+    margin: 0;
+    appearance: none;
+    background: transparent;
+  }
+  .slider::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 2px;
+    background: linear-gradient(to right, var(--zuno-color-accent) var(--fill), var(--zuno-color-track) var(--fill));
+  }
+  .slider::-webkit-slider-thumb {
+    appearance: none;
+    width: 18px;
+    height: 18px;
+    margin-top: -7px;
+    border-radius: 50%;
+    background: var(--zuno-color-card-solid);
+    box-shadow:
+      inset 0 0 0 5px var(--zuno-color-accent),
+      0 1px 3px var(--zuno-color-shadow);
+    transition: box-shadow var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+  }
+  .slider:hover::-webkit-slider-thumb {
+    box-shadow:
+      inset 0 0 0 4px var(--zuno-color-accent),
+      0 1px 3px var(--zuno-color-shadow);
+  }
+  .swatch:focus-visible,
+  .swatch.custom:focus-within,
+  .slider:focus-visible {
+    outline: 2px solid var(--zuno-color-accent);
+    outline-offset: 2px;
   }
   .action.destructive:hover {
     background: var(--zuno-color-danger);

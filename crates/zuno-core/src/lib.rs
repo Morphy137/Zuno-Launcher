@@ -13,10 +13,12 @@ pub mod geometry;
 pub mod i18n;
 #[cfg(windows)]
 pub mod launch;
+pub mod personalize;
 pub mod placement;
 #[cfg(windows)]
 pub mod platform;
 pub mod recent;
 pub mod theme;
+pub mod user_themes;
 pub mod widgets;
 pub mod window;

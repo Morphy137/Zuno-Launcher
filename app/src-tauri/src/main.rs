@@ -97,6 +97,13 @@ fn main() {
             settings::open_config_folder,
             settings::open_project_page,
             appearance::set_theme,
+            appearance::set_appearance,
+            appearance::reset_personalization,
+            appearance::save_theme,
+            appearance::duplicate_theme,
+            appearance::delete_theme,
+            appearance::export_theme,
+            appearance::import_theme,
             appearance::set_ui_scale,
         ])
         .on_window_event(|window, event| {

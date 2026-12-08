@@ -41,6 +41,7 @@
   import QuickSettings from './components/QuickSettings.svelte';
   import SettingsView, { type SettingsPage } from './components/SettingsView.svelte';
   import Tile from './components/Tile.svelte';
+  import { tileMetrics } from './lib/layout.svelte';
   import WidgetsPanel from './components/WidgetsPanel.svelte';
   import SubscriptionDialog from './components/widgets/SubscriptionDialog.svelte';
 
@@ -79,6 +80,7 @@
   // Right-hand area of the window that overlays leave clear: divider plus panel or rail.
   const widgetsWidth = $derived(widgetsCollapsed ? 80 : 280);
   /** Left column width held while the window changes width, so nothing in it reflows. */
+  const tiles = $derived(tileMetrics());
   let heldLeft = $state<number>();
   let leftEl: HTMLDivElement;
   let releaseTimer: ReturnType<typeof setTimeout> | undefined;
@@ -523,7 +525,17 @@
 
 <svelte:window {onkeydown} onpointermove={gate.move} />
 
-<div class="window" class:entering class:closing class:maximized class:rescaling class:blocked={gate.blocked} bind:this={windowEl}>
+<div
+  class="window"
+  class:entering
+  class:closing
+  class:maximized
+  class:rescaling
+  class:blocked={gate.blocked}
+  style:--tile-w="{tiles.width}px"
+  style:--tile-gap="{tiles.gap}px"
+  bind:this={windowEl}
+>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <header class="titlebar" data-tauri-drag-region ondblclick={toggleMaximize}>
     <div class="title-brand" aria-hidden="true">
@@ -1203,8 +1215,8 @@
   }
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, 126px);
-    gap: 4px;
+    grid-template-columns: repeat(auto-fill, var(--tile-w));
+    gap: var(--tile-gap);
   }
   .cell {
     position: relative;
@@ -1269,6 +1281,13 @@
   }
   .rows.tight {
     gap: 2px;
+  }
+  /* Personalization › Layout › Density: compact rows (Recent, All apps, search). */
+  :global(:root[data-density='compact']) .rows.tight {
+    gap: 0;
+  }
+  :global(:root[data-density='compact']) .row {
+    height: 30px;
   }
   .rows li {
     content-visibility: auto;

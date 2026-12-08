@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Features
+- **Personalization**: accent color (theme default, 8 presets or any color), window material (Mica, Mica
+  Alt, Acrylic, Solid) and panel transparency, corner style (the dock follows), hub tile size, app names and
+  density, icon style and motion (follow Windows, full, reduced, off), all applied live.
+- **Custom themes**: save the current look as a theme, duplicate, delete, import and export themes as JSON.
+- Reset personalization in one click.
+
 ### Fixes
 - The main window could freeze ("Not responding") when the widgets panel was folded or expanded while
   the app catalog refreshed in the background (a lock-order deadlock between the UI thread and the

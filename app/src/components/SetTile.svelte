@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ItemView } from '../lib/bridge';
+  import { showLabels, tileMetrics } from '../lib/layout.svelte';
   import { pressBounce } from '../lib/motion';
   import AppIcon from './AppIcon.svelte';
 
@@ -8,8 +9,8 @@
     preview,
     onopen,
     oncontext,
-    width = 126,
-    height = 84,
+    width,
+    height,
   }: {
     name: string;
     preview: ItemView[];
@@ -20,13 +21,17 @@
   } = $props();
 
   let folderEl = $state<HTMLElement>();
+  const metrics = $derived(tileMetrics());
+  const labelled = $derived(width !== undefined || showLabels());
 </script>
 
 <button
   class="tile"
   data-nav
-  style:width="{width}px"
-  style:height="{height}px"
+  style:width="{width ?? metrics.width}px"
+  style:height="{height ?? metrics.height}px"
+  style:--folder="{width === undefined ? metrics.folder : 42}px"
+  style:--folder-pad="{width === undefined ? metrics.folderPad : 6}px"
   title={name}
   onclick={() => {
     pressBounce(folderEl);
@@ -45,10 +50,10 @@
 >
   <span class="folder" aria-hidden="true" bind:this={folderEl}>
     {#each preview as item (item.id)}
-      <AppIcon kind={item.kind} icon={item.icon} size={13} />
+      <AppIcon kind={item.kind} icon={item.icon} size={width === undefined ? metrics.mini : 13} />
     {/each}
   </span>
-  <span class="label">{name}</span>
+  {#if labelled}<span class="label">{name}</span>{/if}
 </button>
 
 <style>
@@ -98,9 +103,9 @@
   /* 2x2 mini icons, as in the Windows 11 Start folder tile; the stroke is inset so it takes no room. */
   .folder {
     box-sizing: border-box;
-    width: 42px;
-    height: 42px;
-    padding: 6px;
+    width: var(--folder);
+    height: var(--folder);
+    padding: var(--folder-pad);
     display: flex;
     flex-wrap: wrap;
     align-content: flex-start;
@@ -123,10 +128,8 @@
       inset 0 0 0 1px var(--zuno-color-stroke),
       var(--zuno-shadow-folder);
   }
-  @media (prefers-reduced-motion: reduce) {
-    .folder {
-      transition: none;
-    }
+  :global(:root[data-motion='off']) .folder {
+    transition: none;
   }
   .label {
     max-width: 100%;

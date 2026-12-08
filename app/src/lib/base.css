@@ -29,14 +29,13 @@ body {
   background: var(--zuno-color-text-tertiary);
 }
 
-/* Honors the Windows "Animation effects" setting, which WebView2 reports as reduced motion. */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-delay: 0s !important;
-    transition-duration: 0.01ms !important;
-    transition-delay: 0s !important;
-  }
+/* Motion off (Personalization › Motion, or the Windows "Animation effects" setting when it follows
+   Windows): Rust resolves both into `data-motion`, so "Full" can also override Windows. */
+:root[data-motion='off'] *,
+:root[data-motion='off'] *::before,
+:root[data-motion='off'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-delay: 0s !important;
+  transition-duration: 0.01ms !important;
+  transition-delay: 0s !important;
 }

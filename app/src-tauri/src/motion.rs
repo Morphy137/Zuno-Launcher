@@ -11,10 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use tauri::{AppHandle, Manager, Runtime};
-use zuno_core::platform;
-
 use crate::state::AppState;
+use tauri::{AppHandle, Manager, Runtime};
 
 /// Frame interval of a native animation.
 const FRAME: Duration = Duration::from_millis(8);
@@ -52,9 +50,10 @@ impl Bezier {
     }
 }
 
-/// Duration token (`"faster"`, `"fast"`, `"normal"`, `"slow"`); 0 when Windows animations are off.
+/// Duration token (`"faster"`, `"fast"`, `"normal"`, `"slow"`); 0 when motion is off (the
+/// Personalization option, or Windows' "Animation effects" when it follows them).
 pub fn duration<R: Runtime>(app: &AppHandle<R>, size: &str) -> Duration {
-    if !platform::animations_enabled() {
+    if !app.state::<AppState>().animations() {
         return Duration::ZERO;
     }
     let key = format!("duration{}{}", size[..1].to_uppercase(), &size[1..]);

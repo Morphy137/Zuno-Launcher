@@ -1,10 +1,27 @@
 <script lang="ts">
   import type { ThemeOption } from '../lib/bridge';
   import { t } from '../lib/i18n.svelte';
+  import Glyph from './Glyph.svelte';
 
   // Settings › Personalization: a selectable card with a miniature Zuno window drawn in the
-  // theme's own colors. Adaptive shows its light and dark palettes side by side.
-  let { option, selected, onselect }: { option: ThemeOption; selected: boolean; onselect: () => void } = $props();
+  // theme's own colors. Adaptive shows its light and dark palettes side by side. User themes have
+  // a menu (duplicate, export, delete).
+  let {
+    option,
+    selected,
+    onselect,
+    onmenu,
+  }: {
+    option: ThemeOption;
+    selected: boolean;
+    onselect: () => void;
+    onmenu?: (event: MouseEvent | KeyboardEvent, anchor: HTMLElement) => void;
+  } = $props();
+
+  const name = $derived(option.name ?? t(`theme.${option.id}`));
+  const desc = $derived(
+    option.name ? t('theme.user.desc', { base: t(`theme.${option.base ?? 'frost'}`) }) : t(`theme.${option.id}.desc`),
+  );
 
   const style = (vars: [string, string][]) => vars.map(([k, v]) => `${k}: ${v}`).join('; ');
   const palettes = $derived(option.dark ? [option.light, option.dark] : [option.light]);
@@ -31,30 +48,75 @@
   </span>
 {/snippet}
 
-<button
-  class="card"
-  class:selected
-  role="radio"
-  aria-checked={selected}
-  data-nav
-  onclick={onselect}
-  title={t(`theme.${option.id}.desc`)}
->
-  <span class="preview" class:split={palettes.length > 1}>
-    {#each palettes as vars, i (i)}
-      {@render mini(vars)}
-    {/each}
-  </span>
-  <span class="label">
-    <span class="radio" aria-hidden="true"></span>
-    <span class="text">
-      <span class="name">{t(`theme.${option.id}`)}</span>
-      <span class="desc">{t(`theme.${option.id}.desc`)}</span>
+<div class="wrap">
+  <button
+    class="card"
+    class:selected
+    role="radio"
+    aria-checked={selected}
+    data-nav
+    onclick={onselect}
+    oncontextmenu={(e) => {
+      if (!onmenu) return;
+      e.preventDefault();
+      onmenu(e, e.currentTarget);
+    }}
+    title={desc}
+  >
+    <span class="preview" class:split={palettes.length > 1}>
+      {#each palettes as vars, i (i)}
+        {@render mini(vars)}
+      {/each}
     </span>
-  </span>
-</button>
+    <span class="label">
+      <span class="radio" aria-hidden="true"></span>
+      <span class="text">
+        <span class="name">{name}</span>
+        <span class="desc">{desc}</span>
+      </span>
+    </span>
+  </button>
+  {#if onmenu}
+    <button
+      class="more"
+      data-nav
+      aria-haspopup="menu"
+      title={t('settings.theme.menu')}
+      aria-label={t('settings.theme.menu')}
+      onclick={(e) => onmenu(e, e.currentTarget)}
+    >
+      <Glyph name="more" size={16} />
+    </button>
+  {/if}
+</div>
 
 <style>
+  .wrap {
+    position: relative;
+    display: grid;
+  }
+  .more {
+    position: absolute;
+    right: 8px;
+    bottom: 9px;
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    color: var(--zuno-color-glyph-muted);
+    background: none;
+    border: 0;
+    border-radius: var(--zuno-radius-control);
+    transition: background-color var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
+  }
+  .more:hover {
+    background: var(--zuno-color-subtle-hover);
+  }
+  .more:focus-visible {
+    outline: 2px solid var(--zuno-color-accent);
+    outline-offset: 1px;
+  }
   .card {
     position: relative;
     box-sizing: border-box;
@@ -228,6 +290,7 @@
   }
   .text {
     min-width: 0;
+    padding-right: 28px;
     display: flex;
     flex-direction: column;
     gap: 1px;

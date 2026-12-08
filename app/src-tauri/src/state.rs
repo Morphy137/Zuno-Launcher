@@ -13,12 +13,13 @@ use std::{
 use serde::Serialize;
 use zuno_core::{
     catalog::{CatalogApp, CatalogCache},
-    config::{Config, ConfigError, ConfigStore, Item, LoadStatus},
+    config::{Appearance, Config, ConfigError, ConfigStore, Item, LoadStatus},
     dock::media::MediaInfo,
     i18n::{self, LanguagePref, Messages},
-    platform,
+    personalize, platform,
     recent::RecentList,
     theme::{Theme, ThemeChoice},
+    user_themes::{ThemeStore, UserTheme},
 };
 
 pub struct AppState {
@@ -27,6 +28,9 @@ pub struct AppState {
     first_run: bool,
     system_languages: Vec<String>,
     themes: RwLock<Themes>,
+    /// User-made themes, read from [`Self::theme_store`] at start and after every change.
+    user_themes: RwLock<Vec<UserTheme>>,
+    pub theme_store: ThemeStore,
     pub cache: CatalogCache,
     recent_path: PathBuf,
     inner: Mutex<Inner>,
@@ -46,19 +50,30 @@ pub struct Inner {
     last_reconcile: Instant,
 }
 
-/// The resolved theme of each surface. Adaptive resolves windows from the Windows app mode and
-/// the dock from the system (taskbar) mode, so the dock always grows out of the taskbar.
-#[derive(Clone)]
+/// The resolved theme of each surface, personalized. Adaptive resolves windows from the Windows
+/// app mode and the dock from the system (taskbar) mode, so the dock always grows out of the
+/// taskbar.
+#[derive(Clone, PartialEq)]
 pub struct Themes {
     pub window: Theme,
     pub dock: Theme,
+    /// The personalization options the pages apply besides tokens (layout, icons).
+    pub prefs: Appearance,
+    /// Anything animates (the motion option, or Windows' "Animation effects").
+    pub animations: bool,
 }
 
 impl Themes {
-    fn resolve(choice: ThemeChoice) -> Self {
+    fn resolve(prefs: &Appearance, users: &[UserTheme]) -> Self {
+        let choice = ThemeChoice::parse(&prefs.theme, users);
+        let animations = personalize::animations_on(prefs.motion, platform::animations_enabled());
+        let palette =
+            |dark: bool| personalize::apply(&choice.resolve(dark, users), prefs, platform::animations_enabled());
         Self {
-            window: choice.resolve(platform::uses_dark_mode(true)),
-            dock: choice.resolve(platform::uses_dark_mode(false)),
+            window: palette(platform::uses_dark_mode(true)),
+            dock: palette(platform::uses_dark_mode(false)),
+            prefs: prefs.clone(),
+            animations,
         }
     }
 }
@@ -95,8 +110,12 @@ impl AppState {
         let recent_path = cache.dir().join("recent.json");
         // The cached catalog is read synchronously (a few ms) so the first paint already has apps.
         let apps = cache.load().apps;
+        let theme_store = ThemeStore::new(store.dir().join("themes"));
+        let user_themes = theme_store.list();
         Self {
-            themes: RwLock::new(Themes::resolve(ThemeChoice::parse(&config.appearance.theme))),
+            themes: RwLock::new(Themes::resolve(&config.appearance, &user_themes)),
+            user_themes: RwLock::new(user_themes),
+            theme_store,
             can_save: loaded.status.allows_save(),
             first_run: loaded.status == LoadStatus::Missing,
             store,
@@ -130,11 +149,26 @@ impl AppState {
         self.themes().dock
     }
 
-    /// Re-resolves the configured theme (after a change in Settings or of the Windows mode).
-    /// Returns the old and the new themes.
+    /// Anything animates: the motion option, or Windows' "Animation effects" when it follows them.
+    pub fn animations(&self) -> bool {
+        self.themes.read().unwrap_or_else(|e| e.into_inner()).animations
+    }
+
+    pub fn user_themes(&self) -> Vec<UserTheme> {
+        self.user_themes.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Reads the themes folder again (after a theme was saved, imported or deleted).
+    pub fn reload_user_themes(&self) {
+        let list = self.theme_store.list();
+        *self.user_themes.write().unwrap_or_else(|e| e.into_inner()) = list;
+    }
+
+    /// Re-resolves the configured theme and personalization (after a change in Settings, of the
+    /// Windows mode or of the Windows animation setting).
     pub fn reload_theme(&self) -> (Themes, Themes) {
-        let choice = ThemeChoice::parse(&self.lock().config.appearance.theme);
-        let next = Themes::resolve(choice);
+        let prefs = self.lock().config.appearance.clone();
+        let next = Themes::resolve(&prefs, &self.user_themes());
         let mut themes = self.themes.write().unwrap_or_else(|e| e.into_inner());
         let previous = std::mem::replace(&mut *themes, next.clone());
         (previous, next)

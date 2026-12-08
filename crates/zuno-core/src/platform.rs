@@ -11,7 +11,8 @@ use windows::{
         Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME},
         Graphics::Dwm::{
             DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_COLOR_NONE, DWMWA_NCRENDERING_POLICY,
-            DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
+            DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND,
+            DwmSetWindowAttribute,
         },
         Graphics::Gdi::{
             CombineRgn, CreateRectRgn, DeleteObject, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST,
@@ -242,6 +243,19 @@ pub fn hide_accent_border(raw: isize) {
         for attribute in [DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR] {
             let _ = DwmSetWindowAttribute(hwnd(raw), attribute, (&raw const none).cast(), size_of::<u32>() as u32);
         }
+    }
+}
+
+/// Windows 11 rounded window corners (`round`), or square ones.
+pub fn set_rounded_corners(raw: isize, round: bool) {
+    let preference = if round { DWMWCP_ROUND } else { DWMWCP_DONOTROUND };
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd(raw),
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&raw const preference).cast(),
+            size_of_val(&preference) as u32,
+        );
     }
 }
 

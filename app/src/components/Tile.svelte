@@ -6,6 +6,7 @@
 <script lang="ts">
   import type { ItemView } from '../lib/bridge';
   import { t } from '../lib/i18n.svelte';
+  import { showLabels, tileMetrics } from '../lib/layout.svelte';
   import { pressBounce } from '../lib/motion';
   import AppIcon from './AppIcon.svelte';
   import Glyph from './Glyph.svelte';
@@ -14,9 +15,9 @@
     item,
     onopen,
     oncontext,
-    width = 126,
-    height = 84,
-    iconSize = 32,
+    width,
+    height,
+    iconSize,
     status,
   }: {
     item: ItemView;
@@ -29,6 +30,10 @@
   } = $props();
 
   let iconEl = $state<HTMLElement>();
+  // Hub grid tiles follow Personalization › Layout; callers that pass a size keep it and the label.
+  const sized = $derived(width !== undefined);
+  const metrics = $derived(tileMetrics());
+  const labelled = $derived(sized || showLabels());
 
   const title = $derived(
     [item.name, item.missing ? t('item.missing') : '', status?.label ?? ''].filter(Boolean).join(' — '),
@@ -39,8 +44,8 @@
   class="tile"
   class:missing={item.missing}
   data-nav
-  style:width="{width}px"
-  style:height="{height}px"
+  style:width="{width ?? metrics.width}px"
+  style:height="{height ?? metrics.height}px"
   {title}
   onclick={() => {
     pressBounce(iconEl);
@@ -58,7 +63,7 @@
   }}
 >
   <span class="icon" bind:this={iconEl}>
-    <AppIcon kind={item.kind} icon={item.icon} size={iconSize} />
+    <AppIcon kind={item.kind} icon={item.icon} size={iconSize ?? metrics.icon} />
     {#if status}
       <span class="badge {status.kind}" aria-label={status.label}>
         {#if status.kind === 'done'}<Glyph name="check" size={10} />{:else if status.kind === 'failed'}<Glyph
@@ -68,7 +73,7 @@
       </span>
     {/if}
   </span>
-  <span class="label">{item.name}</span>
+  {#if labelled}<span class="label">{item.name}</span>{/if}
 </button>
 
 <style>
@@ -140,10 +145,8 @@
       scale var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter),
       filter var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard);
   }
-  @media (prefers-reduced-motion: reduce) {
-    .icon {
-      transition: none;
-    }
+  :global(:root[data-motion='off']) .icon {
+    transition: none;
   }
   .badge {
     position: absolute;

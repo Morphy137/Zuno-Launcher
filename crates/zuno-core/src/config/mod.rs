@@ -50,7 +50,9 @@ impl From<serde_json::Error> for ConfigError {
 /// Parses config JSON of any supported version into the current schema.
 pub fn parse(json: &str) -> Result<Config, ConfigError> {
     let value = migrate(serde_json::from_str(json)?)?;
-    Ok(serde_json::from_value(value)?)
+    let mut config: Config = serde_json::from_value(value)?;
+    config.appearance.sanitize();
+    Ok(config)
 }
 
 /// Upgrades raw config JSON step by step to [`CURRENT_VERSION`]. A file without a version is
@@ -81,6 +83,8 @@ fn migrate(mut value: serde_json::Value) -> Result<serde_json::Value, ConfigErro
     if found < 8 {
         migrate_v7_to_v8(&mut value);
     }
+    // v9 adds the personalization options to `appearance`; their defaults are the v8 look, so a v8
+    // file needs no rewrite.
     // Future steps go here as `if found < N { ... }`, each rewriting `value` from N-1 to N.
     if let Some(obj) = value.as_object_mut() {
         obj.insert("version".into(), CURRENT_VERSION.into());
@@ -385,6 +389,44 @@ mod tests {
         );
         assert!(!parse(&v7(r#"{ "visible": true, "collapsed": false }"#)).unwrap().hub.widgets.collapsed);
         assert!(parse(&v7(r#"{ "visible": true, "collapsed": true }"#)).unwrap().hub.widgets.collapsed);
+    }
+
+    #[test]
+    fn migrates_v8_appearance_to_the_default_personalization() {
+        let cfg = parse(r#"{ "version": 8, "appearance": { "theme": "graphite", "uiScale": 125 } }"#).unwrap();
+        assert_eq!(cfg.version, CURRENT_VERSION);
+        assert_eq!(cfg.appearance, Appearance { theme: "graphite".into(), ui_scale: 125, ..Appearance::default() });
+        assert!(cfg.appearance.labels && cfg.appearance.accent.is_none());
+    }
+
+    #[test]
+    fn unusable_personalization_values_fall_back_to_the_defaults() {
+        let cfg = parse(
+            r##"{ "version": 9, "appearance": { "theme": "frost", "accent": "#12345", "material": "glass",
+                "transparency": 250, "corners": "rounded", "tileSize": 3, "labels": "no", "density": "compact",
+                "icons": "mono", "motion": "off" } }"##,
+        )
+        .unwrap();
+        let a = &cfg.appearance;
+        assert_eq!((a.accent.clone(), a.material, a.transparency), (None, MaterialPref::Theme, Some(100)));
+        assert_eq!((a.corners, a.tile_size, a.labels), (Corners::Rounded, TileSize::Medium, true));
+        assert_eq!((a.density, a.icons, a.motion), (Density::Compact, IconStyle::Mono, MotionPref::Off));
+        let mut reset = a.clone();
+        reset.reset_personalization();
+        assert_eq!(reset, Appearance { theme: "frost".into(), ..Appearance::default() });
+    }
+
+    #[test]
+    fn appearance_patches_change_only_known_options() {
+        let patch = |json: &str| serde_json::from_str::<AppearancePatch>(json).unwrap();
+        let base = Appearance { theme: "midnight".into(), accent: Some("#112233".into()), ..Appearance::default() };
+        let next = patch(r#"{ "accent": null, "corners": "sharp", "labels": false }"#).apply(&base).unwrap();
+        assert_eq!(
+            next,
+            Appearance { theme: "midnight".into(), corners: Corners::Sharp, labels: false, ..Appearance::default() }
+        );
+        assert!(patch(r#"{ "theme": "frost" }"#).apply(&base).is_err());
+        assert!(patch(r#"{ "accent": "blue" }"#).apply(&base).is_err());
     }
 
     #[test]

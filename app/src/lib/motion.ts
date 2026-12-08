@@ -4,7 +4,8 @@ import type { TransitionConfig } from 'svelte/transition';
 type DurationToken = 'faster' | 'fast' | 'normal' | 'slow';
 type EasingToken = 'enter' | 'exit' | 'standard' | 'spring' | 'bounce';
 
-const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Motion is off: Personalization › Motion, or Windows' "Animation effects" when it follows them. */
+const reduced = () => document.documentElement.dataset.motion === 'off';
 const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
 export const duration = (size: DurationToken): number =>
