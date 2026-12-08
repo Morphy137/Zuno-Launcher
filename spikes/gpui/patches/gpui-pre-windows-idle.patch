@@ -1,0 +1,71 @@
+diff -ru --strip-trailing-cr a/src/platform.rs b/src/platform.rs
+--- a/src/platform.rs	2026-12-08 20:00:53.602209700 -0300
++++ b/src/platform.rs	2026-12-08 20:01:03.792264800 -0300
+@@ -474,6 +474,7 @@
+             .spawn(move || {
+                 let vsync_provider = VSyncProvider::new();
+                 loop {
++                    crate::vsync::wait_for_frame_demand();
+                     let signal_source = vsync_provider.wait_for_vsync();
+                     let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
+                     if stop.load(Ordering::Acquire) {
+diff -ru --strip-trailing-cr a/src/vsync.rs b/src/vsync.rs
+--- a/src/vsync.rs	2026-12-08 20:00:53.599205300 -0300
++++ b/src/vsync.rs	2026-12-08 20:01:03.791262000 -0300
+@@ -20,6 +20,29 @@
+     frequency as u64
+ });
+ 
++/// Frame demand shared by every window: the vsync thread sleeps while it is false, so an
++/// idle app gets no vsync wake-ups and no per-window `RedrawWindow` (Zuno spike patch).
++static FRAME_DEMAND: (std::sync::Mutex<bool>, std::sync::Condvar) =
++    (std::sync::Mutex::new(true), std::sync::Condvar::new());
++
++/// Called by a window's frame waker when GPUI has frame demand (dirty view, next-frame
++/// callbacks, animations).
++pub(crate) fn wake_frames() {
++    let (lock, cvar) = &FRAME_DEMAND;
++    *lock.lock().unwrap() = true;
++    cvar.notify_one();
++}
++
++/// Blocks until some window has frame demand, then consumes it.
++pub(crate) fn wait_for_frame_demand() {
++    let (lock, cvar) = &FRAME_DEMAND;
++    let mut demand = lock.lock().unwrap();
++    while !*demand {
++        demand = cvar.wait(demand).unwrap();
++    }
++    *demand = false;
++}
++
+ const VSYNC_INTERVAL_THRESHOLD: Duration = Duration::from_millis(1);
+ const DEFAULT_VSYNC_INTERVAL: Duration = Duration::from_micros(16_666); // ~60Hz
+ 
+diff -ru --strip-trailing-cr a/src/window.rs b/src/window.rs
+--- a/src/window.rs	2026-12-08 20:00:53.600207600 -0300
++++ b/src/window.rs	2026-12-08 20:04:54.443315600 -0300
+@@ -1081,6 +1081,23 @@
+         self.state.renderer.borrow().sprite_atlas()
+     }
+ 
++    fn schedule_frame(&self) {
++        if is_window_presentable(self.inner.hwnd) {
++            crate::vsync::wake_frames();
++        }
++    }
++
++    // A hidden, minimized or cloaked window cannot present, so its demand would keep the
++    // vsync loop spinning; showing it sends WM_PAINT, which draws it anyway.
++    fn frame_waker(&self) -> Option<std::rc::Rc<dyn Fn()>> {
++        let hwnd = self.inner.hwnd;
++        Some(std::rc::Rc::new(move || {
++            if is_window_presentable(hwnd) {
++                crate::vsync::wake_frames();
++            }
++        }))
++    }
++
+     fn get_raw_handle(&self) -> HWND {
+         self.inner.hwnd
+     }
