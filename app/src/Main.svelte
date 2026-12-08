@@ -47,6 +47,8 @@
 
   let search = $state<HTMLInputElement>();
   let query = $state('');
+  /** The search field has focus: it lights up and its glyph takes the accent. */
+  let searchFocused = $state(false);
   let openSetId = $state<string>();
   let renameNewSet = $state(false);
   let menu = $state<{ x: number; y: number; entries: MenuEntry[] }>();
@@ -588,11 +590,13 @@
   <div class="hub" class:away={settingsOpen} inert={settingsOpen} onanimationend={(e) => e.target === e.currentTarget && (entering = false)}>
   <div class="left" data-tauri-drag-region bind:this={leftEl} style:flex={heldLeft === undefined ? null : `0 0 ${heldLeft}px`}>
     <div class="bar" data-tauri-drag-region>
-      <label class="search">
-        <Glyph name="search" size={16} />
+      <label class="search" class:focused={searchFocused}>
+        <Glyph name="search" size={16} on={searchFocused} />
         <input
           bind:this={search}
           bind:value={query}
+          onfocus={() => (searchFocused = true)}
+          onblur={() => (searchFocused = false)}
           data-nav
           type="text"
           placeholder={t('search.placeholder')}
@@ -1120,7 +1124,22 @@
     border-radius: var(--zuno-radius-control);
     box-shadow:
       inset 0 0 0 1px var(--zuno-color-stroke-strong),
-      var(--zuno-shadow-field);
+      inset 0 0 0 0 var(--zuno-color-accent),
+      var(--zuno-shadow-field),
+      0 0 0 0 var(--zuno-color-accent-glow);
+    transition:
+      background-color var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard),
+      box-shadow var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
+  }
+  /* Focused like a Windows 11 text box: a brighter field, an accent edge with a heavier bottom
+     line and a soft accent glow around it. */
+  .search.focused {
+    background: var(--zuno-color-field-focus);
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-accent),
+      inset 0 -2px 0 0 var(--zuno-color-accent),
+      var(--zuno-shadow-field),
+      0 0 0 3px var(--zuno-color-accent-glow);
   }
   .search input {
     flex: 1;
