@@ -11,7 +11,7 @@ use zuno_core::{
     },
 };
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Tracker {
     /// App windows in z-order, topmost first.
     order: Vec<isize>,

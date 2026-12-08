@@ -8,7 +8,10 @@
 //! The size and position are the user's: the window only grows or shrinks by the widgets panel's
 //! width difference, and its placement is saved on hide and restored on the next start.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::{
+    cell::Cell,
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+};
 
 use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use zuno_core::{
@@ -41,6 +44,11 @@ static RESIZE: AtomicU64 = AtomicU64::new(0);
 static HIDING: AtomicBool = AtomicBool::new(false);
 /// The saved placement was maximized: the first show maximizes again.
 static RESTORE_MAXIMIZED: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    /// Where the running width motion of the main window ends (UI thread); none at rest.
+    static RESIZE_TARGET: Cell<Option<Rect>> = const { Cell::new(None) };
+}
 
 pub fn create_main<R: Runtime>(app: &AppHandle<R>, title: &str, theme: &Theme) -> tauri::Result<()> {
     let state = app.state::<AppState>();
@@ -152,6 +160,8 @@ pub fn rescale_main<R: Runtime>(app: &AppHandle<R>, from: f64, to: f64) {
         let target = Rect { left, top, right: left + outer_w, bottom: top + outer_h };
         let visible = main.is_visible().unwrap_or(false) && !HIDING.load(Ordering::SeqCst);
         let duration = if visible { motion::duration(&app, "normal") } else { Default::default() };
+        // This motion replaces a running width motion, which then never ends.
+        RESIZE_TARGET.set(None);
         motion::run(
             &app,
             &RESIZE,
@@ -201,10 +211,18 @@ pub fn resize_main_by<R: Runtime>(app: &AppHandle<R>, delta: f64) {
         if main.is_maximized().unwrap_or(false) {
             return done();
         }
+        // A toggle during the previous motion adds to where that motion was heading, not to the
+        // half-way width, so quick toggles never drift the size.
+        let base = RESIZE_TARGET.get().unwrap_or(from);
         let work = platform::work_area(hwnd);
-        let width = (from.width() + phys(delta, scale)).min(work.width());
-        let left = from.left.min(work.right - width).max(work.left);
+        let width = (base.width() + phys(delta, scale)).min(work.width());
+        let left = base.left.min(work.right - width).max(work.left);
         let to = Rect { left, top: from.top, right: left + width, bottom: from.bottom };
+        RESIZE_TARGET.set(Some(to));
+        let done = move || {
+            RESIZE_TARGET.set(None);
+            done();
+        };
         let visible = main.is_visible().unwrap_or(false) && !HIDING.load(Ordering::SeqCst);
         let duration = if visible { motion::duration(&app, "fast") } else { Default::default() };
         motion::run(

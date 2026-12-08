@@ -10,7 +10,8 @@ use windows::{
         System::{
             Com::{CoTaskMemFree, StructuredStorage::PropVariantToStringAlloc},
             Threading::{
-                OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+                GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+                QueryFullProcessImageNameW,
             },
         },
         UI::{
@@ -18,7 +19,7 @@ use windows::{
             WindowsAndMessaging::{
                 EnumChildWindows, EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW,
                 GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, SW_MINIMIZE, SW_RESTORE,
-                SetForegroundWindow, ShowWindow, SwitchToThisWindow, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+                SetForegroundWindow, ShowWindowAsync, SwitchToThisWindow, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
                 WS_EX_TOOLWINDOW,
             },
         },
@@ -60,7 +61,9 @@ fn is_app_window(window: HWND) -> bool {
 pub fn app_windows() -> Vec<isize> {
     unsafe extern "system" fn collect(window: HWND, out: LPARAM) -> BOOL {
         let out = unsafe { &mut *(out.0 as *mut Vec<isize>) };
-        if is_app_window(window) {
+        // Zuno's own windows are never a launched app; querying them from a worker thread would
+        // also wait on the UI thread.
+        if pid_of(window) != unsafe { GetCurrentProcessId() } && is_app_window(window) {
             out.push(window.0 as isize);
         }
         BOOL(1)
@@ -161,12 +164,13 @@ pub fn is_window(window: isize) -> bool {
 }
 
 /// Brings `window` to the front, restoring it when minimized. The dock click is the last input
-/// event, which allows our process to set the foreground window.
+/// event, which allows our process to set the foreground window. Show calls are posted: a
+/// synchronous one waits for the app's thread, so a hung app would freeze Zuno's UI thread.
 pub fn activate(window: isize) {
     let window = hwnd(window);
     unsafe {
         if IsIconic(window).as_bool() {
-            let _ = ShowWindow(window, SW_RESTORE);
+            let _ = ShowWindowAsync(window, SW_RESTORE);
         }
         if !SetForegroundWindow(window).as_bool() {
             SwitchToThisWindow(window, true);
@@ -176,6 +180,70 @@ pub fn activate(window: isize) {
 
 pub fn minimize(window: isize) {
     unsafe {
-        let _ = ShowWindow(hwnd(window), SW_MINIMIZE);
+        let _ = ShowWindowAsync(hwnd(window), SW_MINIMIZE);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{sync::mpsc, thread, time::Duration};
+
+    use windows::{
+        Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, SW_SHOWNOACTIVATE, ShowWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
+        },
+        core::w,
+    };
+
+    use super::*;
+    use crate::placement::native;
+
+    /// A visible top-level window of this process, owned by a thread that pumps no messages
+    /// until `release` fires (like the UI thread while it waits for a lock).
+    fn busy_window() -> (isize, mpsc::Sender<()>, thread::JoinHandle<()>) {
+        let (made, window) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let owner = thread::spawn(move || unsafe {
+            let window = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!("Zuno busy window"),
+                WS_OVERLAPPEDWINDOW,
+                -32000,
+                -32000,
+                200,
+                100,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("test window");
+            let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+            made.send(window.0 as isize).unwrap();
+            let _ = released.recv();
+            let _ = DestroyWindow(window);
+        });
+        (window.recv().unwrap(), release, owner)
+    }
+
+    #[test]
+    fn reading_a_title_never_waits_for_the_window_thread() {
+        let (window, release, owner) = busy_window();
+        let (done, title) = mpsc::channel();
+        thread::spawn(move || done.send(native::title(window)).unwrap());
+        let read = title.recv_timeout(Duration::from_secs(2));
+        release.send(()).unwrap();
+        owner.join().unwrap();
+        assert_eq!(read.as_deref(), Ok("Zuno busy window"), "title() blocked on a busy window thread");
+    }
+
+    #[test]
+    fn own_windows_are_not_app_windows() {
+        let (window, release, owner) = busy_window();
+        let listed = app_windows().contains(&window);
+        release.send(()).unwrap();
+        owner.join().unwrap();
+        assert!(!listed);
     }
 }

@@ -10,6 +10,12 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - Hidden windows suspend their webview (`TrySuspend`) and request low memory target level.
   - No JS polling or idle animations; Rust pushes events, the UI only reacts.
   - Heavy work (app indexing, icons, window placement) stays in Rust.
+  - The UI thread never waits on a worker: no lock is held across a call that can wait for another
+    thread (window titles are read with `InternalGetWindowText`, which sends no message; Zuno's own windows
+    are skipped when enumerating app windows; other apps' windows are shown with `ShowWindowAsync`), and
+    commands that rebuild the hub state are async. A worker holding the running-sets lock while
+    `GetWindowTextW` waited on the UI thread, which was waiting for that lock, froze the window ("Not
+    responding", fixed after owner feedback round 3).
 
 ## App structure
 - Zuno starts by showing the **dock**. On first run it also opens the **main window**.

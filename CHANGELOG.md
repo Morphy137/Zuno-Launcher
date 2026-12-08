@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+- The main window could freeze ("Not responding") when the widgets panel was folded or expanded while
+  the app catalog refreshed in the background (a lock-order deadlock between the UI thread and the
+  catalog refresh).
+- Folding and expanding the widgets panel quickly no longer drifts the window width.
+
 ## 0.1.0 — MVP
 
 First usable version of Zuno Launcher for Windows 11.
