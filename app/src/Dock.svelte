@@ -234,8 +234,8 @@
   });
 
 
-  /** Hiding retracts the label upward into the dock: the drip folds back into the body, the
-   * capsule lifts and fades. */
+  /** Hiding retracts the label upward: the drip slides back under the body (its frame clips it at
+   * the body's lower edge, no fade), the capsule lifts and fades. */
   function tipOut(_node: Element) {
     const drip = floatingKind === 'drip';
     return {
@@ -243,7 +243,7 @@
       easing: easing('exit'),
       css: (t: number) =>
         drip
-          ? `opacity: ${t}; transform: scaleY(${0.3 + 0.7 * t})`
+          ? `transform: translateY(${-(1 - t) * 100}%)`
           : `opacity: ${t}; transform: translateY(${(1 - t) * -6}px) scale(${0.9 + 0.1 * t})`,
     };
   }
@@ -783,23 +783,24 @@
 </div>
 
 {#if floating && shownTip}
-  <!-- T1 drip (the body flows down into a tab) or T3 capsule; apps show their name only. -->
-  <div
-    class="tooltip {floatingKind}"
-    bind:this={tooltipEl}
-    style:left="{tipLeft}px"
-    style:top="{tipTop}px"
-    style:--fillet="{DRIP_FILLET}px"
-    role="tooltip"
-    out:tipOut
-    onoutroend={() => (shownTip = null)}
-  >
-    <span class="tip-body" style:width="{tipWidth}px">
-      <span class="tip-text">
-        <span class="name">{shownTip.label}</span>
-        {#if shownTip.sub && !shownTip.item}<span class="position">{shownTip.sub}</span>{/if}
+  <!-- T1 drip (slides out from under the body, clipped at its lower edge) or T3 capsule; apps
+       show their name only. -->
+  <div class="tip-frame {floatingKind}-frame" style:left="{tipLeft}px" style:top="{tipTop}px">
+    <div
+      class="tooltip {floatingKind}"
+      bind:this={tooltipEl}
+      style:--fillet="{DRIP_FILLET}px"
+      role="tooltip"
+      out:tipOut
+      onoutroend={() => (shownTip = null)}
+    >
+      <span class="tip-body" style:width="{tipWidth}px">
+        <span class="tip-text">
+          <span class="name">{shownTip.label}</span>
+          {#if shownTip.sub && !shownTip.item}<span class="position">{shownTip.sub}</span>{/if}
+        </span>
       </span>
-    </span>
+    </div>
   </div>
 {/if}
 
@@ -1400,16 +1401,23 @@
   }
 
   /* ---- Dock labels (v12): drip (T1), capsule (T3), inline (T4) and the rich card (T5) ---- */
-  .tooltip {
+  .tip-frame {
     position: absolute;
+    pointer-events: none;
+    transition: left var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
+  }
+  /* The drip lives under the body: anything above the joint is cut, so it slides out from beneath
+     the dock and back under it (room is left for its shadow on the other sides). */
+  .drip-frame {
+    clip-path: inset(0 -40px -40px -40px);
+  }
+  .tooltip {
     box-sizing: border-box;
     height: 30px;
     white-space: nowrap;
-    pointer-events: none;
     font-size: 12px;
     color: var(--zuno-color-text-primary);
     transform-origin: 50% 0;
-    transition: left var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
   }
   .tip-body {
     box-sizing: border-box;
@@ -1434,8 +1442,8 @@
   }
   /* T1: the slab itself flows down from the control: the colour of the body's lower edge (surface
      top, where its gradient ends), the same 1 px rim, concave fillets like the dock shoulders. The
-     shadow sits on a wrapper (a clip path would cut it) and starts below the joint. Hiding folds it
-     back up into the body (`tipOut`). */
+     shadow sits on a wrapper (a clip path would cut it) and starts below the joint. It slides out
+     from under the body and back under it on hide (`drip-in`, `tipOut`). */
   .drip {
     /* Offset by more than its blur: no shadow reaches above the joint, so the body keeps its own
        colour right up to the drip. */
@@ -1495,8 +1503,7 @@
   }
   @keyframes drip-in {
     from {
-      opacity: 0;
-      transform: scaleY(0.4);
+      transform: translateY(-100%);
     }
   }
   /* T3: a small glass capsule in the dock's material. */
@@ -1672,7 +1679,7 @@
   :global(:root[data-motion='off']) .content.on :is(.open, .slot, .add, .well) {
     animation: none;
   }
-  :global(:root[data-motion='off']) .tooltip,
+  :global(:root[data-motion='off']) .tip-frame,
   :global(:root[data-motion='off']) .tip-body,
   :global(:root[data-motion='off']) .slot-icon,
   :global(:root[data-motion='off']) .add :global(.glyph),
