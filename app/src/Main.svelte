@@ -16,6 +16,7 @@
     onUiScale,
     pinItem,
     reportPaint,
+    mainPainted,
     setSection,
     setWidgetsCollapsed,
     toggleMaximizeMain,
@@ -490,7 +491,12 @@
     syncMaximized();
     // First paint after load (cold) and after every show (warm), for the performance budget.
     const reportAfterPaint = (kind: 'cold' | 'warm') =>
-      requestAnimationFrame(() => requestAnimationFrame(() => reportPaint(kind)));
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          mainPainted();
+          reportPaint(kind);
+        }),
+      );
     reportAfterPaint('cold');
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') resetView();
@@ -926,14 +932,16 @@
   .window.blocked {
     pointer-events: none;
   }
-  /* Rust drops and fades the whole window (Mica included); inner content animates flush inside. */
+  /* Rust slides and fades the whole window (Mica included); the content settles in flush inside
+     it with a slight scale from the top, like a Windows 11 flyout. */
   .window.entering .hub {
+    transform-origin: 50% 0;
     animation: hub-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter);
   }
   @keyframes hub-in {
     from {
-      opacity: 0.75;
-      transform: translateY(-4px);
+      opacity: 0.6;
+      transform: translateY(-4px) scale(0.985);
     }
   }
   /* Interface size change: the zoomed content settles in while the window resizes around it. */
@@ -955,7 +963,7 @@
   }
   /* Tiles and rows pop in one after another as the window opens (≤ 150 ms of stagger). */
   .window.entering :global(:is(.grid, .rows) > *) {
-    animation: item-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-bounce) backwards;
+    animation: item-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter) backwards;
   }
   .window.entering :global(:is(.grid, .rows) > :nth-child(2)) {
     animation-delay: 22ms;
@@ -978,7 +986,7 @@
   @keyframes item-in {
     from {
       opacity: 0;
-      transform: translateY(10px) scale(0.94);
+      transform: translateY(8px) scale(0.96);
     }
   }
   /* Hub content and the settings view are stacked; only opacity and transform animate. */

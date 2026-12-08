@@ -2,15 +2,22 @@
 //! under the dock; the dock itself lives in [`crate::dock`].
 //!
 //! Open, close and width changes are native motion (see [`crate::motion`]): the whole window
-//! (Mica backdrop included) fades and rises through the layered alpha, which CSS alone cannot do,
-//! while the page scales its content in step.
+//! (Mica backdrop included) fades and slides through the layered alpha, which CSS alone cannot do,
+//! while the page eases its content in step. The window is shown cloaked (showing it resets its
+//! layered style, which presented one frame at full opacity, often a stale one), the page paints a
+//! fresh frame, and only then is it uncloaked at alpha 0 and faded in.
 //!
 //! The size and position are the user's: the window only grows or shrinks by the widgets panel's
 //! width difference, and its placement is saved on hide and restored on the next start.
 
 use std::{
     cell::Cell,
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    thread,
+    time::Duration,
 };
 
 use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
@@ -32,9 +39,11 @@ pub const EVENT_MAIN_RESIZED: &str = "zuno://main-resized";
 const MAIN_HEIGHT: f64 = 474.0;
 const MAIN_MIN_WIDTH: f64 = 580.0;
 const MAIN_MIN_HEIGHT: f64 = 400.0;
-/// The window drops smoothly down from the dock while opening and tucks back up while closing.
-const OPEN_DROP: f64 = 12.0;
-const CLOSE_TUCK: f64 = 10.0;
+/// The window slides down from the dock while opening and tucks back up while closing.
+const OPEN_DROP: f64 = 10.0;
+const CLOSE_TUCK: f64 = 8.0;
+/// Longest wait for the page's first frame after a show before the fade starts anyway.
+const PAINT_WAIT: Duration = Duration::from_millis(150);
 
 /// Show / hide motion; a new one cancels the running one.
 static VISIBILITY: AtomicU64 = AtomicU64::new(0);
@@ -44,6 +53,16 @@ static RESIZE: AtomicU64 = AtomicU64::new(0);
 static HIDING: AtomicBool = AtomicBool::new(false);
 /// The saved placement was maximized: the first show maximizes again.
 static RESTORE_MAXIMIZED: AtomicBool = AtomicBool::new(false);
+/// The open motion of a shown window, waiting for the page's first frame ([`main_painted`]).
+#[allow(clippy::type_complexity)]
+static PENDING_OPEN: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
+/// Where the window rests once the running open or close motion ends. A motion that interrupts it
+/// starts from there, not from the half-moved rect, which made the window creep up.
+static RESTING: Mutex<Option<Rect>> = Mutex::new(None);
+
+fn resting() -> std::sync::MutexGuard<'static, Option<Rect>> {
+    RESTING.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 thread_local! {
     /// Where the running width motion of the main window ends (UI thread); none at rest.
@@ -269,61 +288,82 @@ fn show_now<R: Runtime>(app: &AppHandle<R>) {
     catalog::reconcile_if_stale(app);
 }
 
-/// Anchors the window under the dock and opens it: whole-window fade plus a bounce drop from the dock.
+/// Anchors the window under the dock and opens it: a fade plus a short slide down from the dock
+/// (decelerating, no overshoot), started once the page has painted a fresh frame.
 fn open_motion<R: Runtime>(app: &AppHandle<R>, main: &WebviewWindow<R>, hwnd: isize) {
-    let duration = motion::duration(app, "normal");
+    let duration = motion::duration(app, "fast");
+    let ease = motion::easing(app, "enter");
+    platform::set_cloaked(hwnd, true);
     if RESTORE_MAXIMIZED.swap(false, Ordering::SeqCst) {
-        platform::set_window_alpha(hwnd, Some(0));
         let _ = main.maximize();
     }
+    let fade = move |p: f64| platform::set_window_alpha(hwnd, Some((p.clamp(0.0, 1.0) * 255.0).round() as u8));
     if main.is_maximized().unwrap_or(false) {
-        if !duration.is_zero() {
-            platform::set_window_alpha(hwnd, Some(0));
-        }
         resume(main);
         let _ = main.show();
-        motion::run(
-            app,
-            &VISIBILITY,
-            duration,
-            motion::easing(app, "bounce"),
-            move |p| {
-                let alpha = (p.clamp(0.0, 1.0) * 255.0).round() as u8;
-                platform::set_window_alpha(hwnd, Some(alpha));
-            },
-            move || platform::set_window_alpha(hwnd, None),
-        );
+        let app = app.clone();
+        when_painted(move || {
+            reveal(hwnd);
+            motion::run(&app, &VISIBILITY, duration, ease, fade, move || platform::set_window_alpha(hwnd, None));
+        });
         return;
     }
-    let (Some(rect), Ok(scale)) = (platform::window_rect(hwnd), main.scale_factor()) else { return };
+    let rect = resting().take().or_else(|| platform::window_rect(hwnd));
+    let (Some(rect), Ok(scale)) = (rect, main.scale_factor()) else { return };
     // Under the dock until the user has a placement; then where they left it.
     let placed = app.state::<AppState>().lock().config.main_window.is_some();
     let at = match dock::main_anchor(rect.width()).filter(|_| !placed) {
         Some((left, top)) => Rect { left, top, right: left + rect.width(), bottom: top + rect.height() },
         None => inside(rect, platform::work_area(hwnd)),
     };
-    let drop = phys(OPEN_DROP * app.state::<AppState>().zoom(), scale);
-    if !duration.is_zero() {
-        platform::set_window_alpha(hwnd, Some(0));
-        platform::move_window(hwnd, Rect { top: at.top - drop, bottom: at.bottom - drop, ..at });
-    } else {
-        platform::move_window(hwnd, at);
-    }
+    let drop = if duration.is_zero() { 0 } else { phys(OPEN_DROP * app.state::<AppState>().zoom(), scale) };
+    *resting() = Some(at);
+    platform::move_window(hwnd, Rect { top: at.top - drop, bottom: at.bottom - drop, ..at });
     resume(main);
     let _ = main.show();
-    motion::run(
-        app,
-        &VISIBILITY,
-        duration,
-        motion::easing(app, "bounce"),
-        move |p| {
-            let dy = motion::lerp(-drop, 0, p);
-            platform::move_window(hwnd, Rect { top: at.top + dy, bottom: at.bottom + dy, ..at });
-            let alpha = (p.clamp(0.0, 1.0) * 255.0).round() as u8;
-            platform::set_window_alpha(hwnd, Some(alpha));
-        },
-        move || platform::set_window_alpha(hwnd, None),
-    );
+    let app = app.clone();
+    when_painted(move || {
+        reveal(hwnd);
+        motion::run(
+            &app,
+            &VISIBILITY,
+            duration,
+            ease,
+            move |p| {
+                let dy = motion::lerp(-drop, 0, p);
+                platform::move_window(hwnd, Rect { top: at.top + dy, bottom: at.bottom + dy, ..at });
+                fade(p);
+            },
+            move || {
+                resting().take();
+                platform::set_window_alpha(hwnd, None);
+            },
+        );
+    });
+}
+
+/// Uncloaks the shown window at alpha 0, ready to fade in.
+fn reveal(hwnd: isize) {
+    platform::set_window_alpha(hwnd, Some(0));
+    platform::set_cloaked(hwnd, false);
+}
+
+/// Runs `open` once the page reports a fresh frame, or after [`PAINT_WAIT`] at the latest.
+fn when_painted(open: impl FnOnce() + Send + 'static) {
+    *PENDING_OPEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(open));
+    thread::spawn(|| {
+        thread::sleep(PAINT_WAIT);
+        main_painted();
+    });
+}
+
+/// The shown page painted its first fresh frame: the pending open motion starts.
+#[tauri::command]
+pub fn main_painted() {
+    let open = PENDING_OPEN.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(open) = open {
+        open();
+    }
 }
 
 /// Hotkey / Z-button behavior: hide when the main window is up and not minimized, otherwise open
@@ -382,9 +422,15 @@ fn hide_now<R: Runtime>(app: &AppHandle<R>) {
     if HIDING.swap(true, Ordering::SeqCst) {
         return;
     }
+    // A show that has not started fading yet must not fade in after this.
+    PENDING_OPEN.lock().unwrap_or_else(|e| e.into_inner()).take();
     let _ = app.emit_to(MAIN, EVENT_MAIN_CLOSING, ());
     let maximized = main.is_maximized().unwrap_or(false);
-    let (Some(at), Ok(scale)) = (platform::window_rect(hwnd), main.scale_factor()) else { return };
+    let at = resting().take().or_else(|| platform::window_rect(hwnd));
+    let (Some(at), Ok(scale)) = (at, main.scale_factor()) else { return };
+    if !maximized {
+        *resting() = Some(at);
+    }
     let tuck = phys(CLOSE_TUCK * app.state::<AppState>().zoom(), scale);
     let done_app = app.clone();
     motion::run(
@@ -406,8 +452,11 @@ fn hide_now<R: Runtime>(app: &AppHandle<R>) {
             }
             if !maximized {
                 platform::move_window(hwnd, at);
+                resting().take();
             }
             platform::set_window_alpha(hwnd, None);
+            // A window hidden before its first fresh frame is still cloaked.
+            platform::set_cloaked(hwnd, false);
             finish_hide(&done_app);
         },
     );

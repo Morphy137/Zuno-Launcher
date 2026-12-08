@@ -351,6 +351,8 @@ export const onMainClosing = (handler: () => void): Promise<UnlistenFn> => liste
 
 /** Performance instrumentation: first paint after load (`cold`) and after each show (`warm`). */
 export const reportPaint = (kind: 'cold' | 'warm') => invoke<void>('report_paint', { kind });
+/** The shown page painted a fresh frame: Rust starts the window's open motion. */
+export const mainPainted = () => invoke<void>('main_painted');
 
 // ---- Settings -------------------------------------------------------------------------------
 
