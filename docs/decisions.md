@@ -152,10 +152,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   normal 280, slow 380 ms; enter `cubic-bezier(0.22, 0.9, 0.32, 1)`, exit `cubic-bezier(0.55, 0, 0.8, 0.4)`, spring `cubic-bezier(0.34, 1.56, 0.64, 1)`, bounce `cubic-bezier(0.22, 1.22, 0.36, 1)`.
   The main window opens like a Windows 11 flyout (owner feedback round 4): it is shown **cloaked** (DWM
   composes nothing of it; tao's show resets the layered style, which used to present one opaque and often stale
-  frame), the page holds its content armed at `92 %` around the top center and opacity 0 until it paints a fresh frame (`main_painted`, 150 ms at the latest), then it is
-  uncloaked at alpha 0 and fades in with a 10 px slide down from the dock over `(fast + normal) / 2` (enter easing, no overshoot)
-  while its root surface stays 100% flush with the DWM Mica frame (no root scale/translate); inside, `.titlebar` and `.workspace`
-  expand synchronously from `92 %` around the top center and tiles/rows rise in with stagger completing inside the open duration (`.entering` stays until all finite animations finish, preventing any post-open snap). It closes with a fast fade (`fast`) and an 8 px
+  frame), the page paints a fresh frame (`main_painted`, 150 ms at the latest), then Rust
+  uncloaks it at alpha 0, emits `zuno://main-reveal`, and fades it in with a 10 px slide down from the dock over `(fast + normal) / 2` (enter easing, no overshoot)
+  while its root surface stays 100% flush with the DWM Mica frame (no root scale/translate); on reveal, `.titlebar` and `.workspace`
+  expand synchronously from `92 %` around the top center without any static `opacity: 0` state that could leave the window blank if Chromium throttles `rAF` while cloaked, and tiles/rows rise in with stagger completing inside the open duration (`.entering` stays until all finite animations finish, preventing any post-open snap). It closes with a fast fade (`fast`) and an 8 px
   upward tuck back toward the dock while `.titlebar` and `.workspace` shrink back to `92 %` (`fast`, `exit` easing). A motion that interrupts another starts from the resting rect, so quick
   toggles never creep the window. Tiles raise onto a card and expand the icon to 1.1 on hover (no lift, no overshoot) and play the same single press as the dock on click; the window ignores the pointer while it opens or closes, until the pointer moves; sections, set overlay, All apps, settings,
   dialogs, menus, and the quick flyout scale their motion by action impact using the same tokens. Menus, dropdowns,
