@@ -77,6 +77,8 @@
   });
   /** What the surface is shaped like now; CSS transitions morph between the notch and the dock. */
   const surface = $derived(mode === 'expanded' ? fullSpec : geo.notch);
+  /** Left edge of the content row: inside the left shoulder of the expanded shape. */
+  const contentLeft = $derived(leftOf(fullSpec.width) + fullSpec.shoulder);
 
   const tipLeft = $derived.by(() => {
     if (!tip) return 0;
@@ -160,8 +162,9 @@
     if (next === 'hidden') {
       gate.close();
       resetHover();
-      // Rust shows the native notch again once the shape is back in it.
-      settleTimer = setTimeout(() => mode === 'hidden' && collapsed(), ms('normal') + 20);
+      // Rust shows the native notch again once the shape is back in it: the content leaves first
+      // (faster), then the body retracts (fast).
+      settleTimer = setTimeout(() => mode === 'hidden' && collapsed(), ms('faster') + ms('fast') + 20);
       return;
     }
     tick().then(measure);
@@ -304,21 +307,25 @@
 
 <svelte:window onpointermove={gate.move} />
 
-<div class="dock" class:still={!view.animations} class:leaving={mode === 'hidden'} class:blocked={gate.blocked} bind:this={dockEl}>
+<!-- The shape's size lives on the root so the surface and the content's clip morph together. -->
+<div
+  class="dock"
+  class:still={!view.animations}
+  class:leaving={mode === 'hidden'}
+  class:blocked={gate.blocked}
+  style:--dock-w="{surface.width}px"
+  style:--dock-h="{surface.height}px"
+  style:--dock-s="{surface.shoulder}px"
+  style:--dock-c="{surface.corner}px"
+  style:--dock-full-h="{geo.height}px"
+  style:--content-left="{contentLeft}px"
+  bind:this={dockEl}
+>
   <!-- One surface for every state: notch → expanded. -->
-  <div
-    class="surface"
-    class:on={mode !== 'hidden'}
-    style:--dock-w="{surface.width}px"
-    style:--dock-h="{surface.height}px"
-    style:--dock-s="{surface.shoulder}px"
-    style:--dock-c="{surface.corner}px"
-    style:--dock-full-h="{geo.height}px"
-    role="presentation"
-  ></div>
+  <div class="surface" class:on={mode !== 'hidden'} role="presentation"></div>
 
   <!-- Expanded (P10 + L2): Open Zuno and section dots, apps, media. -->
-  <div class="content full" class:on={mode === 'expanded'} style:left="{leftOf(fullSpec.width) + geo.shoulder}px">
+  <div class="content full" class:on={mode === 'expanded'} style:left="{contentLeft}px">
     <div class="row" style:height="{geo.height}px" bind:this={rowEl} onpointerleave={resetHover} role="group" aria-label={t('dock.label')}>
       <div class="left" data-flip onwheel={onWheel} role="group">
         <button
@@ -520,12 +527,22 @@
   .dock {
     --d: var(--zuno-motion-duration-normal);
     --e: var(--zuno-motion-easing-bounce);
-    --content-delay: 90ms;
+    /* When the shape starts to morph: at once on reveal, after the content has left on collapse. */
+    --shape-delay: 0ms;
+    /* Scales with the Motion setting (0 when it is off). */
+    --content-delay: calc(var(--zuno-motion-duration-normal) * 0.4);
+    transition:
+      --dock-w var(--d) var(--e) var(--shape-delay),
+      --dock-h var(--d) var(--e) var(--shape-delay),
+      --dock-s var(--d) var(--e) var(--shape-delay),
+      --dock-c var(--d) var(--e) var(--shape-delay);
   }
-  /* Collapse: the shape shrinks back into the notch cleanly without bounce overshoot. */
+  /* Collapse in two beats: the content fades and settles inside the dock, then the body retracts
+     into the notch (accelerating, no overshoot). */
   .dock.leaving {
     --d: var(--zuno-motion-duration-fast);
-    --e: var(--zuno-motion-easing-standard);
+    --e: var(--zuno-motion-easing-exit);
+    --shape-delay: var(--zuno-motion-duration-faster);
   }
   /* One shape, one fill: shoulders, body and corners are a single clip path over one gradient
      (solid at the screen edge, surface top at the full height), so there is no seam and no
@@ -552,29 +569,29 @@
       close
     );
     opacity: 0;
-    transition:
-      --dock-w var(--d) var(--e),
-      --dock-h var(--d) var(--e),
-      --dock-s var(--d) var(--e),
-      --dock-c var(--d) var(--e),
-      opacity calc(var(--zuno-motion-duration-faster) / 2) linear calc(var(--d) - var(--zuno-motion-duration-faster) / 2);
+    transition: opacity calc(var(--zuno-motion-duration-faster) / 2) linear
+      calc(var(--shape-delay) + var(--d) - var(--zuno-motion-duration-faster) / 2);
   }
   .surface.on {
     opacity: 1;
-    transition:
-      --dock-w var(--d) var(--e),
-      --dock-h var(--d) var(--e),
-      --dock-s var(--d) var(--e),
-      --dock-c var(--d) var(--e),
-      opacity 0s;
+    transition: opacity 0s;
   }
-  /* Content fades and pops in once the surface has grown, and leaves first on the way out. */
+  /* Content fades and pops in while the surface grows, and leaves first on the way out. It is
+     clipped to the shape's body as it is at every frame (between the shoulders, above the bottom
+     corners), so no icon is ever drawn outside the dock. */
   .content {
     position: absolute;
     top: 0;
     opacity: 0;
-    transform: translateY(-6px);
+    transform: scale(0.96);
+    transform-origin: 50% 0;
     pointer-events: none;
+    clip-path: inset(
+      0 max(0px, calc(var(--content-left) + 100% - (100vw + var(--dock-w)) / 2 + var(--dock-s)))
+        max(0px, calc(100% - var(--dock-h)))
+        max(0px, calc((100vw - var(--dock-w)) / 2 + var(--dock-s) - var(--content-left))) round 0 0 var(--dock-c)
+        var(--dock-c)
+    );
     transition:
       opacity var(--zuno-motion-duration-faster) var(--zuno-motion-easing-exit),
       transform var(--zuno-motion-duration-faster) var(--zuno-motion-easing-exit);
@@ -600,6 +617,7 @@
       transform: translateY(-6px) scale(0.84);
     }
   }
+  .still,
   .still .surface,
   .still .content,
   .still .content.on {

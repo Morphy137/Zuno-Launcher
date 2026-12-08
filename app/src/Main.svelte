@@ -12,6 +12,7 @@
     minimizeMain,
     movePinned,
     onMainClosing,
+    onMainOpening,
     onMainResized,
     onUiScale,
     pinItem,
@@ -60,7 +61,14 @@
   // The All apps list is only in the DOM while it is shown or sliding away.
   let appsMounted = $state(false);
   let unmountTimer: ReturnType<typeof setTimeout> | undefined;
-  let entering = $state(false);
+  /**
+   * Open motion of the content: `armed` holds its first frame (scaled down, transparent) while the
+   * window is shown but not revealed yet, `entering` runs it from the native reveal until every
+   * animation in the window has ended.
+   */
+  let opening = $state<'armed' | 'entering'>();
+  let openSeq = 0;
+  let openPending = false;
   let windowEl: HTMLDivElement;
   /** No hover or clicks while the window opens or closes. */
   const gate = new PointerGate();
@@ -423,6 +431,21 @@
     maximized = await toggleMaximizeMain();
   }
 
+  /**
+   * Runs the content's open motion. The classes are only dropped once every animation (the staggered
+   * tiles included) has ended, so nothing snaps into place after the window has opened.
+   */
+  async function enter(seq: number) {
+    opening = 'entering';
+    gate.settle(windowEl);
+    await tick();
+    const running = windowEl.getAnimations({ subtree: true }).filter(
+      (a) => Number.isFinite(Number(a.effect?.getComputedTiming().endTime)),
+    );
+    await Promise.allSettled(running.map((a) => a.finished));
+    if (seq === openSeq && opening === 'entering') opening = undefined;
+  }
+
   function syncMaximized() {
     isMainMaximized().then((m) => (maximized = m));
   }
@@ -439,6 +462,9 @@
   }
 
   function resetView() {
+    openSeq++;
+    openPending = false;
+    opening = undefined;
     closing = false;
     settingsOpen = false;
     query = '';
@@ -490,27 +516,42 @@
     search?.focus();
     syncMaximized();
     // First paint after load (cold) and after every show (warm), for the performance budget.
-    const reportAfterPaint = (kind: 'cold' | 'warm') =>
+    // The window is revealed (uncloaked, fading in) once `mainPainted` returns.
+    const reportAfterPaint = (kind: 'cold' | 'warm', seq = openSeq) =>
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {
-          mainPainted();
+          if (seq !== openSeq) return;
+          mainPainted().then(() => {
+            if (seq !== openSeq) return;
+            openPending = false;
+            if (opening === 'armed') enter(seq);
+          });
           reportPaint(kind);
         }),
       );
+    const beginOpen = () => {
+      if (openPending) return;
+      openPending = true;
+      const seq = ++openSeq;
+      closing = false;
+      // With motion off the window appears at once, so there is no first frame to hold.
+      opening = duration('normal') > 0 ? 'armed' : undefined;
+      if (opening) gate.close();
+      else gate.settle(windowEl);
+      syncMaximized();
+      search?.focus();
+      reportAfterPaint('warm', seq);
+    };
     reportAfterPaint('cold');
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') resetView();
-      else {
-        closing = false;
-        entering = true;
-        gate.settle(windowEl);
-        syncMaximized();
-        search?.focus();
-        reportAfterPaint('warm');
-      }
+      else beginOpen();
     };
+    const unlistenOpening = onMainOpening(beginOpen);
     const unlistenClosing = onMainClosing(() => {
-      entering = false;
+      openSeq++;
+      openPending = false;
+      opening = undefined;
       closing = true;
       gate.close();
     });
@@ -524,6 +565,7 @@
     return () => {
       window.removeEventListener('resize', syncMaximized);
       document.removeEventListener('visibilitychange', onVisibility);
+      unlistenOpening.then((u) => u());
       unlistenClosing.then((u) => u());
       unlistenResized.then((u) => u());
       unlistenScale.then((u) => u());
@@ -535,7 +577,8 @@
 
 <div
   class="window"
-  class:entering
+  class:armed={opening === 'armed'}
+  class:entering={opening === 'entering'}
   class:closing
   class:maximized
   class:rescaling
@@ -593,7 +636,7 @@
   </header>
 
   <div class="workspace" onanimationend={(e) => e.target === e.currentTarget && (rescaling = false)}>
-  <div class="hub" class:away={settingsOpen} inert={settingsOpen} onanimationend={(e) => e.target === e.currentTarget && (entering = false)}>
+  <div class="hub" class:away={settingsOpen} inert={settingsOpen}>
   <div class="left" data-tauri-drag-region bind:this={leftEl} style:flex={heldLeft === undefined ? null : `0 0 ${heldLeft}px`}>
     <div class="bar" data-tauri-drag-region>
       <label class="search" class:focused={searchFocused}>
@@ -934,17 +977,38 @@
   .window.blocked {
     pointer-events: none;
   }
-  /* Rust slides and fades the whole window (Mica included); the content settles in flush inside
-     it with a slight scale from the top, like a Windows 11 flyout. */
-  .window.entering .hub {
-    transform-origin: 50% 0;
-    animation: hub-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter);
+  /* Open / close (Windows 11 Start-like): Rust fades the whole window (Mica included) and slides
+     it a few pixels from the dock; inside it the content expands from 92 % around the top centre
+     and fades in, and shrinks back on close. The window frame and its fill stay flush with the
+     native window. The content always ends at `transform: none`, so text is crisp at rest. */
+  .window {
+    --open-duration: calc((var(--zuno-motion-duration-fast) + var(--zuno-motion-duration-normal)) / 2);
   }
-  @keyframes hub-in {
+  .titlebar,
+  .workspace {
+    transform-origin: 50% 0;
+  }
+  /* Both scale around the top centre of the window, above the workspace by the titlebar. */
+  .workspace {
+    transform-origin: 50% -34px;
+  }
+  .window.armed :is(.titlebar, .workspace) {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  .window.entering :is(.titlebar, .workspace) {
+    animation: window-in var(--open-duration) var(--zuno-motion-easing-enter) backwards;
+  }
+  @keyframes window-in {
     from {
-      opacity: 0.6;
-      transform: translateY(-4px) scale(0.985);
+      opacity: 0;
+      transform: scale(0.92);
     }
+  }
+  /* Close: the native fade alone carries the opacity, so the shrink stays visible to the end. */
+  .window.closing :is(.titlebar, .workspace) {
+    transform: scale(0.92);
+    transition: transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-exit);
   }
   /* Interface size change: the zoomed content settles in while the window resizes around it. */
   .window.rescaling .workspace {
@@ -956,39 +1020,29 @@
       filter: blur(3px);
     }
   }
-  .window.closing .hub {
-    opacity: 0.7;
-    transform: translateY(-4px);
-    transition:
-      opacity var(--zuno-motion-duration-fast) var(--zuno-motion-easing-exit),
-      transform var(--zuno-motion-duration-fast) var(--zuno-motion-easing-exit);
+  /* Tiles and rows follow one after another, within the window's own open time. */
+  .window {
+    --stagger: calc(var(--zuno-motion-duration-faster) / 12);
   }
-  /* Tiles and rows pop in one after another as the window opens (≤ 150 ms of stagger). */
   .window.entering :global(:is(.grid, .rows) > *) {
-    animation: item-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter) backwards;
+    animation: item-in var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter) backwards;
   }
   .window.entering :global(:is(.grid, .rows) > :nth-child(2)) {
-    animation-delay: 22ms;
+    animation-delay: var(--stagger);
   }
   .window.entering :global(:is(.grid, .rows) > :nth-child(3)) {
-    animation-delay: 44ms;
+    animation-delay: calc(var(--stagger) * 2);
   }
   .window.entering :global(:is(.grid, .rows) > :nth-child(4)) {
-    animation-delay: 66ms;
+    animation-delay: calc(var(--stagger) * 3);
   }
-  .window.entering :global(:is(.grid, .rows) > :nth-child(5)) {
-    animation-delay: 88ms;
-  }
-  .window.entering :global(:is(.grid, .rows) > :nth-child(6)) {
-    animation-delay: 110ms;
-  }
-  .window.entering :global(:is(.grid, .rows) > :nth-child(n + 7)) {
-    animation-delay: 132ms;
+  .window.entering :global(:is(.grid, .rows) > :nth-child(n + 5)) {
+    animation-delay: calc(var(--stagger) * 4);
   }
   @keyframes item-in {
     from {
       opacity: 0;
-      transform: translateY(8px) scale(0.96);
+      transform: translateY(6px) scale(0.96);
     }
   }
   /* Hub content and the settings view are stacked; only opacity and transform animate. */

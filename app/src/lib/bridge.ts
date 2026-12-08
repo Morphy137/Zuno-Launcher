@@ -343,10 +343,12 @@ export const minimizeMain = () => invoke<void>('minimize_main');
 export const toggleMaximizeMain = () => invoke<boolean>('toggle_maximize_main');
 export const isMainMaximized = () => invoke<boolean>('is_main_maximized');
 export const setWidgetsCollapsed = (collapsed: boolean) => invoke<void>('set_widgets_collapsed', { collapsed });
+export const EVENT_MAIN_OPENING = 'zuno://main-opening';
 export const EVENT_MAIN_CLOSING = 'zuno://main-closing';
 /** The window finished a widgets width change. */
 export const EVENT_MAIN_RESIZED = 'zuno://main-resized';
 export const onMainResized = (handler: () => void): Promise<UnlistenFn> => listen<void>(EVENT_MAIN_RESIZED, () => handler());
+export const onMainOpening = (handler: () => void): Promise<UnlistenFn> => listen<void>(EVENT_MAIN_OPENING, () => handler());
 export const onMainClosing = (handler: () => void): Promise<UnlistenFn> => listen<void>(EVENT_MAIN_CLOSING, () => handler());
 
 /** Performance instrumentation: first paint after load (`cold`) and after each show (`warm`). */
