@@ -58,6 +58,10 @@ impl ConfigStore {
         self.dir.join(FILE_NAME)
     }
 
+    pub fn dir(&self) -> &std::path::Path {
+        &self.dir
+    }
+
     /// Never fails: falls back to defaults and reports why in [`Loaded::status`].
     pub fn load(&self) -> Loaded {
         let path = self.path();

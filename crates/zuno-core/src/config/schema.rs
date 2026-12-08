@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// Bump when a change needs a migration step in [`super::migrate`].
-pub const CURRENT_VERSION: u32 = 8;
+pub const CURRENT_VERSION: u32 = 9;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -135,24 +135,176 @@ pub struct ExportRecord {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Appearance {
+    /// A built-in theme id, `adaptive`, or a user theme id (`user-…`).
     pub theme: String,
     /// Interface size in percent (one of [`UI_SCALES`]), on top of the Windows display scaling.
     pub ui_scale: u32,
+    /// Accent color `#RRGGBB`; `None` keeps the theme's accent (v9).
+    #[serde(deserialize_with = "lenient")]
+    pub accent: Option<String>,
+    /// Window backdrop; `Theme` keeps the theme's own (v9).
+    #[serde(deserialize_with = "lenient")]
+    pub material: MaterialPref,
+    /// Panels and cards: 0 (opaque) to 100 (most see-through); `None` keeps the theme's (v9).
+    #[serde(deserialize_with = "lenient")]
+    pub transparency: Option<u8>,
+    #[serde(deserialize_with = "lenient")]
+    pub corners: Corners,
+    #[serde(deserialize_with = "lenient")]
+    pub tile_size: TileSize,
+    /// App names under the hub tiles.
+    #[serde(deserialize_with = "lenient_true")]
+    pub labels: bool,
+    #[serde(deserialize_with = "lenient")]
+    pub density: Density,
+    #[serde(deserialize_with = "lenient")]
+    pub icons: IconStyle,
+    #[serde(deserialize_with = "lenient")]
+    pub motion: MotionPref,
+}
+
+/// An unusable value (unknown option, wrong type) falls back to the default instead of making the
+/// whole file unreadable.
+fn lenient<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+fn lenient_true<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    Ok(serde_json::Value::deserialize(deserializer)?.as_bool().unwrap_or(true))
 }
 
 /// Interface sizes offered in Settings › Personalization.
 pub const UI_SCALES: [u32; 5] = [50, 75, 100, 125, 150];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MaterialPref {
+    #[default]
+    Theme,
+    Mica,
+    MicaAlt,
+    Acrylic,
+    Solid,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Corners {
+    Sharp,
+    #[default]
+    Default,
+    Rounded,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TileSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Density {
+    Compact,
+    #[default]
+    Comfortable,
+}
+
+/// UI glyphs: Solar Duotone that lights up in Fluent Color (default), always Fluent Color, or
+/// monochrome (a lit glyph only takes the accent).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IconStyle {
+    #[default]
+    Highlight,
+    Color,
+    Mono,
+}
+
+/// `System` follows the Windows "Animation effects" setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MotionPref {
+    #[default]
+    System,
+    Full,
+    Reduced,
+    Off,
+}
 
 impl Appearance {
     /// Page zoom factor of every Zuno surface; an unknown stored value means 100 %.
     pub fn zoom(&self) -> f64 {
         if UI_SCALES.contains(&self.ui_scale) { f64::from(self.ui_scale) / 100.0 } else { 1.0 }
     }
+
+    /// Back to the default look, keeping the theme and the interface size.
+    pub fn reset_personalization(&mut self) {
+        *self = Self { theme: std::mem::take(&mut self.theme), ui_scale: self.ui_scale, ..Self::default() };
+    }
+
+    /// Drops values a hand-edited or imported file could carry but Zuno cannot use.
+    pub fn sanitize(&mut self) {
+        if self.accent.as_deref().is_some_and(|a| crate::personalize::parse_rgb(a).is_none()) {
+            self.accent = None;
+        }
+        self.transparency = self.transparency.map(|t| t.min(100));
+    }
+}
+
+/// Personalization options that changed in Settings, by their config key (`accent: null` goes back
+/// to the theme's accent). The theme and the interface size have their own commands.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(transparent)]
+pub struct AppearancePatch(serde_json::Map<String, serde_json::Value>);
+
+impl AppearancePatch {
+    const KEYS: [&'static str; 9] =
+        ["accent", "material", "transparency", "corners", "tileSize", "labels", "density", "icons", "motion"];
+
+    /// `appearance` with the patch applied; unknown keys and unusable accents are refused.
+    pub fn apply(&self, appearance: &Appearance) -> Result<Appearance, String> {
+        if let Some(key) = self.0.keys().find(|k| !Self::KEYS.contains(&k.as_str())) {
+            return Err(format!("unknown option {key}"));
+        }
+        if let Some(accent) = self.0.get("accent").and_then(|a| a.as_str())
+            && crate::personalize::parse_rgb(accent).is_none()
+        {
+            return Err(format!("invalid accent {accent}"));
+        }
+        let mut value = serde_json::to_value(appearance).map_err(|e| e.to_string())?;
+        if let Some(obj) = value.as_object_mut() {
+            obj.extend(self.0.clone());
+        }
+        let mut next: Appearance = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        next.sanitize();
+        Ok(next)
+    }
 }
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { theme: crate::theme::DEFAULT_THEME_ID.into(), ui_scale: 100 }
+        Self {
+            theme: crate::theme::DEFAULT_THEME_ID.into(),
+            ui_scale: 100,
+            accent: None,
+            material: MaterialPref::Theme,
+            transparency: None,
+            corners: Corners::Default,
+            tile_size: TileSize::Medium,
+            labels: true,
+            density: Density::Comfortable,
+            icons: IconStyle::Highlight,
+            motion: MotionPref::System,
+        }
     }
 }
 

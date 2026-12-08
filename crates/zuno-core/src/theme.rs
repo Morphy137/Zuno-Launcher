@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::user_themes::UserTheme;
+
 pub const DEFAULT_THEME_ID: &str = "frost";
 /// Follows the Windows mode: Frost when light, Graphite when dark.
 pub const ADAPTIVE_ID: &str = "adaptive";
@@ -28,6 +30,8 @@ pub enum Material {
     Mica,
     /// DWM Mica Alt (tabbed) backdrop: a stronger desktop tint than Mica.
     MicaAlt,
+    /// DWM Acrylic (transient window) backdrop: a blurred view of what is behind the window.
+    Acrylic,
     /// Opaque theme surface drawn by the page.
     Solid,
 }
@@ -60,41 +64,58 @@ pub struct Theme {
 }
 
 /// The theme a user picked, before it is resolved against the Windows mode.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ThemeChoice {
     Fixed(&'static str),
     Adaptive,
+    /// A user-made theme (see [`crate::user_themes`]).
+    User(String),
 }
 
 impl ThemeChoice {
-    /// The configured id; unknown and retired ids fall back to the default theme.
-    pub fn parse(id: &str) -> Self {
+    /// The configured id; unknown, deleted and retired ids fall back to the default theme.
+    pub fn parse(id: &str, users: &[UserTheme]) -> Self {
         match id {
             ADAPTIVE_ID => Self::Adaptive,
+            _ if users.iter().any(|u| u.id == id) => Self::User(id.to_string()),
             _ => {
                 Self::Fixed(CHOICES.iter().copied().find(|c| *c == id && *c != ADAPTIVE_ID).unwrap_or(DEFAULT_THEME_ID))
             }
         }
     }
 
-    pub fn id(self) -> &'static str {
+    pub fn id(&self) -> &str {
         match self {
             Self::Fixed(id) => id,
             Self::Adaptive => ADAPTIVE_ID,
+            Self::User(id) => id,
         }
     }
 
     /// The palette to use when Windows is in dark (`true`) or light mode.
-    pub fn resolve(self, dark: bool) -> Theme {
+    pub fn resolve(&self, dark: bool, users: &[UserTheme]) -> Theme {
         match self {
             Self::Fixed(id) => Theme::resolve(id),
             Self::Adaptive => Theme::resolve(if dark { "graphite" } else { DEFAULT_THEME_ID }),
+            Self::User(id) => {
+                users.iter().find(|u| &u.id == id).map_or_else(|| Theme::resolve(DEFAULT_THEME_ID), |u| u.theme())
+            }
+        }
+    }
+
+    /// The built-in palette this choice is drawn from (for a user theme, its base).
+    pub fn base(&self, dark: bool, users: &[UserTheme]) -> String {
+        match self {
+            Self::User(id) => {
+                users.iter().find(|u| &u.id == id).map_or(DEFAULT_THEME_ID.to_string(), |u| u.base.clone())
+            }
+            other => other.resolve(dark, users).id,
         }
     }
 
     /// Adaptive is the only choice that changes with the Windows mode.
-    pub fn follows_system(self) -> bool {
-        self == Self::Adaptive
+    pub fn follows_system(&self) -> bool {
+        *self == Self::Adaptive
     }
 }
 
@@ -201,16 +222,32 @@ mod tests {
     #[test]
     fn unknown_and_retired_themes_fall_back_to_frost() {
         assert_eq!(Theme::resolve("nope").id, DEFAULT_THEME_ID);
-        assert_eq!(ThemeChoice::parse(LEGACY_THEME_ID), ThemeChoice::Fixed(DEFAULT_THEME_ID));
-        assert_eq!(ThemeChoice::parse("midnight").resolve(false).id, "midnight");
+        assert_eq!(ThemeChoice::parse(LEGACY_THEME_ID, &[]), ThemeChoice::Fixed(DEFAULT_THEME_ID));
+        assert_eq!(ThemeChoice::parse("midnight", &[]).resolve(false, &[]).id, "midnight");
+        assert_eq!(ThemeChoice::parse("user-gone", &[]), ThemeChoice::Fixed(DEFAULT_THEME_ID));
     }
 
     #[test]
     fn adaptive_follows_the_windows_mode() {
-        let adaptive = ThemeChoice::parse(ADAPTIVE_ID);
+        let adaptive = ThemeChoice::parse(ADAPTIVE_ID, &[]);
         assert!(adaptive.follows_system());
-        assert_eq!(adaptive.resolve(false).id, "frost");
-        assert_eq!(adaptive.resolve(true).id, "graphite");
-        assert!(!ThemeChoice::parse("graphite").follows_system());
+        assert_eq!(adaptive.resolve(false, &[]).id, "frost");
+        assert_eq!(adaptive.resolve(true, &[]).id, "graphite");
+        assert!(!ThemeChoice::parse("graphite", &[]).follows_system());
+    }
+
+    #[test]
+    fn user_themes_resolve_over_their_base() {
+        let mut current = Theme::resolve("graphite");
+        current.color.insert("accent".into(), "#E5583E".into());
+        let user = UserTheme::capture("user-ember", "Ember", "graphite", &current);
+        let choice = ThemeChoice::parse("user-ember", std::slice::from_ref(&user));
+        assert_eq!(choice, ThemeChoice::User("user-ember".into()));
+        let theme = choice.resolve(false, std::slice::from_ref(&user));
+        assert_eq!(
+            (theme.id.as_str(), theme.color["accent"].as_str(), theme.scheme.as_str()),
+            ("user-ember", "#E5583E", "dark")
+        );
+        assert_eq!(choice.base(false, &[user]), "graphite");
     }
 }
