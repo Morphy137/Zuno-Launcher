@@ -1,7 +1,7 @@
 //! Localization shared by the Rust side (tray) and the UI, which receives the resolved messages.
 //! Dictionaries live in `resources/locales` as flat `key → text` JSON; English is the fallback.
 
-use std::{collections::BTreeMap, sync::OnceLock};
+use std::{borrow::Cow, collections::BTreeMap, fmt::Display, sync::OnceLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -83,6 +83,70 @@ impl Messages {
     pub fn get<'a>(&'a self, key: &'a str) -> &'a str {
         self.entries.get(key).map_or(key, String::as_str)
     }
+
+    /// Same lookup as [`get`](Self::get), under the name the UI call sites use (`t(key)` in
+    /// `app/src/lib/i18n.svelte.ts`).
+    pub fn t<'a>(&'a self, key: &'a str) -> &'a str {
+        self.get(key)
+    }
+
+    /// [`t`](Self::t) with `{name}` placeholders replaced by `params`. Like the TypeScript
+    /// version, a placeholder without a matching parameter stays as written and the key itself is
+    /// the text when missing, so gaps are visible.
+    pub fn t_with<'a>(&'a self, key: &'a str, params: &[(&str, &dyn Display)]) -> Cow<'a, str> {
+        interpolate(self.get(key), params)
+    }
+
+    /// Text for a count: `<key>.one` when `count` is 1 and it exists, else `<key>.other`, else
+    /// `<key>`, always with `{count}` filled in plus `params`. This is the rule the Svelte
+    /// call sites apply by hand (`count === 1 ? t('x.one') : t('x', { count })`).
+    pub fn plural(&self, key: &str, count: u64, params: &[(&str, &dyn Display)]) -> String {
+        let one = format!("{key}.one");
+        let other = format!("{key}.other");
+        let has = |k: &str| self.entries.contains_key(k);
+        let chosen = if count == 1 && has(&one) {
+            one.as_str()
+        } else if has(&other) {
+            other.as_str()
+        } else {
+            key
+        };
+        let mut all: Vec<(&str, &dyn Display)> = vec![("count", &count)];
+        all.extend_from_slice(params);
+        interpolate(self.get(chosen), &all).into_owned()
+    }
+}
+
+/// Replaces `{word}` (ASCII letters, digits, `_`) with the parameter of that name.
+fn interpolate<'a>(text: &'a str, params: &[(&str, &dyn Display)]) -> Cow<'a, str> {
+    if params.is_empty() || !text.contains('{') {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('{') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let end = after.find('}');
+        let name = end
+            .map(|e| &after[..e])
+            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
+        match (name, end) {
+            (Some(name), Some(end)) => {
+                match params.iter().find(|(k, _)| *k == name) {
+                    Some((_, value)) => out.push_str(&value.to_string()),
+                    None => out.push_str(&rest[start..start + end + 2]),
+                }
+                rest = &after[end + 1..];
+            }
+            _ => {
+                out.push('{');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    Cow::Owned(out)
 }
 
 fn merge(fallback: &Dictionary, overlay: &Dictionary) -> Dictionary {
@@ -125,5 +189,51 @@ mod tests {
         assert_eq!(partial.get("a"), "Á");
         assert_eq!(partial.get("b"), "B");
         assert_eq!(partial.get("missing.key"), "missing.key");
+    }
+
+    #[test]
+    fn interpolates_like_the_typescript_helper() {
+        let m = Messages::new(Language::En);
+        let owned = |k: &str, p: &[(&str, &dyn Display)]| m.t_with(k, p).into_owned();
+        assert_eq!(owned("search.empty", &[("query", &"xyz")]), "No results for “xyz”");
+        assert_eq!(owned("dock.section.position", &[("index", &2), ("count", &5)]), "2 of 5 · scroll to switch");
+        // A missing parameter keeps its placeholder; extra parameters are ignored.
+        assert_eq!(owned("dock.section.position", &[("index", &2)]), "2 of {count} · scroll to switch");
+        assert_eq!(owned("tray.quit", &[("unused", &1)]), m.t("tray.quit"));
+        assert_eq!(owned("no.such.key", &[("a", &1)]), "no.such.key");
+        assert_eq!(interpolate("{a} {b}{a}", &[("a", &"x")]), "x {b}x");
+        for odd in ["{", "}", "{}", "{ a}", "a{b", "{{a}}"] {
+            assert_eq!(interpolate(odd, &[("a", &"x")]), odd.replace("{a}", "x"), "{odd}");
+        }
+    }
+
+    #[test]
+    fn plural_picks_one_other_or_the_base_key() {
+        let en = Messages::new(Language::En);
+        let es = Messages::new(Language::Es);
+        assert_eq!(en.plural("dock.card.windows", 1, &[]), "1 window");
+        assert_eq!(en.plural("dock.card.windows", 3, &[]), "3 windows");
+        assert_eq!(es.plural("dock.card.windows", 3, &[]), "3 ventanas");
+        // `set.items` has `.one` and a base text instead of `.other`.
+        assert_eq!(en.plural("set.items", 1, &[]), "1 item");
+        assert_eq!(en.plural("set.items", 0, &[]), "0 items");
+        assert_eq!(es.plural("set.items", 7, &[]), "7 elementos");
+        assert_eq!(en.plural("set.layout.saved", 2, &[]), "layout saved for 2 monitors");
+        // A key with neither form is shown as is.
+        assert_eq!(en.plural("no.such.key", 2, &[]), "no.such.key");
+    }
+
+    fn placeholders(text: &str) -> Vec<&str> {
+        let mut names: Vec<&str> = text.split('{').skip(1).filter_map(|p| p.split_once('}').map(|(n, _)| n)).collect();
+        names.sort_unstable();
+        names
+    }
+
+    #[test]
+    fn translations_use_the_same_placeholders_as_english() {
+        let (en, es) = (dictionary(Language::En), dictionary(Language::Es));
+        for (key, text) in en {
+            assert_eq!(placeholders(text), placeholders(&es[key]), "{key}");
+        }
     }
 }
