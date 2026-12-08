@@ -1,0 +1,5 @@
+[toolchain]
+# gpui-pre 0.3.16 (crates/zuno-shell) uses std::mem::DropGuard, stable since Rust 1.100. Zed tracks
+# the newest stable, so upgrade this together with the GPUI pin.
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]

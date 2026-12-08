@@ -17,6 +17,29 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     `GetWindowTextW` waited on the UI thread, which was waiting for that lock, froze the window ("Not
     responding", fixed after owner feedback round 3).
 
+## UI framework
+- **GPUI replaces Tauri 2 + Svelte + WebView2** (owner approval after the Phase 0 spike, `spikes/gpui/FINDINGS.md`).
+  Supersedes the Platform UI-stack entry above and its WebView2 mitigations once phase 8 lands. Why: every
+  measured number beats the Tauri build (cold start 190–300 ms vs 456–489, hotkey → dock pixels 24–26 ms vs
+  35–59, 26.5 MB vs 40–44 MB private working set, no 50–127 MB spikes, a desktop widget costs ~1 MB instead of
+  a WebView, 120 Hz motion), and desktop widgets become cheap enough to ship.
+- **Pin**: `gpui-pre` / `gpui-pre-platform` `=0.3.16` (zed@344bcda, the snapshot `gpui-component` 0.13 builds on;
+  upstream `gpui` 0.2.2 is frozen). Rust **1.100** via the root `rust-toolchain.toml` (Zed tracks the newest
+  stable). Pre-1.0 API: upgrade one snapshot at a time, together with `gpui-component` and the patch.
+- **Carried patch**: GPUI's Windows backend redraws every window on every vsync. `patches/gpui-pre-windows-idle.patch`
+  implements `PlatformWindow::frame_waker` so the vsync thread sleeps without frame demand (idle CPU 0 ms
+  instead of 0.8–2.7 s per 45 s). The patched crate is committed in `vendor/gpui-pre-windows` and wired with
+  `[patch.crates-io]`; `scripts/vendor-gpui.ps1` rebuilds it from the crates.io source + patches and `-Check`
+  verifies the committed copy. Offer `frame_waker` upstream; re-check the patch on every GPUI upgrade.
+- **Strangler migration** (`docs/migration-gpui.md`): `crates/zuno-shell` owns GPUI and all Win32 glue behind a
+  Zuno API (window kinds, regions, hotkeys, tray, single instance) so GPUI churn stays in one crate;
+  `zuno-core` stays UI-agnostic and is shared. The Tauri app keeps building and shipping until phase 8 removes it.
+- The collapsed dock's micro notch stays the native layered window of `zuno-core` (shared with the Tauri dock)
+  instead of becoming a GPUI window: it already costs nothing idle, hit-tests on its own alpha (the invisible
+  edge band), hosts the dock's one-shot timers and needs no GPUI frame to appear.
+- GPUI declares no DPI awareness (Zed relies on its manifest): `zuno_shell::init_process()` sets per-monitor v2
+  awareness before any window; phase 8's installer embeds it in the manifest too.
+
 ## App structure
 - Zuno starts by showing the **dock**. On first run it also opens the **main window**.
 - Afterwards the main window opens from the dock's Open Zuno button (or a hotkey), anchored under the dock until the user has a placement, then where they left it; the button hides an open non-minimized main window and opens or restores a hidden or minimized one.
