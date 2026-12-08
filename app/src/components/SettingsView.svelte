@@ -42,7 +42,7 @@
   import type { GlyphName } from '../lib/icons';
   import { hub } from '../lib/hub.svelte';
   import { languagePref, languageTag, t } from '../lib/i18n.svelte';
-  import { pop, shift, veil } from '../lib/motion';
+  import { dim, pop, shift } from '../lib/motion';
   import { relativeTime } from '../lib/time';
   import AppIcon from './AppIcon.svelte';
   import ContextMenu, { type MenuEntry } from './ContextMenu.svelte';
@@ -680,15 +680,15 @@
 </div>
 
 {#if confirmReset}
-  <div class="scrim" transition:veil={{ size: 'fast', ease: 'standard' }}>
+  <div class="scrim" transition:dim={{ size: 'fast', ease: 'standard', blur: 3 }}>
     <div
       class="dialog"
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="reset-title"
       aria-describedby="reset-body"
-      in:pop={{ size: 'fast', ease: 'bounce', start: 0.92 }}
-      out:pop={{ size: 'faster', ease: 'exit', start: 0.95 }}
+      in:pop={{ size: 'fast', ease: 'enter', start: 0.94 }}
+      out:pop={{ size: 'faster', ease: 'exit', start: 0.96 }}
     >
       <div class="dialog-body">
         <h2 id="reset-title">{t('settings.reset.title')}</h2>
@@ -708,14 +708,14 @@
 {/if}
 
 {#if themeDialog}
-  <div class="scrim" transition:veil={{ size: 'fast', ease: 'standard' }}>
+  <div class="scrim" transition:dim={{ size: 'fast', ease: 'standard', blur: 3 }}>
     <div
       class="dialog"
       role="dialog"
       aria-modal="true"
       aria-labelledby="theme-dialog-title"
-      in:pop={{ size: 'fast', ease: 'bounce', start: 0.92 }}
-      out:pop={{ size: 'faster', ease: 'exit', start: 0.95 }}
+      in:pop={{ size: 'fast', ease: 'enter', start: 0.94 }}
+      out:pop={{ size: 'faster', ease: 'exit', start: 0.96 }}
     >
       {#if themeDialog.kind === 'save'}
         <form
@@ -1036,6 +1036,7 @@
     display: grid;
     place-items: center;
     background: var(--zuno-color-scrim);
+    backdrop-filter: blur(3px);
     border-radius: var(--zuno-radius-window);
   }
   .dialog {

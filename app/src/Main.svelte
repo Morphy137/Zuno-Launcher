@@ -639,6 +639,7 @@
                 {#each results as result (result.type === 'set' ? `set:${result.setId}` : result.item.id)}
                   {#if result.type === 'set'}
                     <SetTile
+                      setId={result.setId}
                       name={result.name}
                       preview={result.preview}
                       onopen={() => (openSetId = result.setId)}
@@ -678,6 +679,7 @@
                   >
                     {#if pin.type === 'set'}
                       <SetTile
+                        setId={pin.setId}
                         name={pin.name}
                         preview={pin.preview}
                         onopen={() => (openSetId = pin.setId)}

@@ -8,7 +8,7 @@
     type SubscriptionView,
   } from '../../lib/bridge';
   import { t } from '../../lib/i18n.svelte';
-  import { pop, veil } from '../../lib/motion';
+  import { dim, pop } from '../../lib/motion';
   import AppIcon from '../AppIcon.svelte';
   import Glyph from '../Glyph.svelte';
 
@@ -82,14 +82,14 @@
 />
 
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-<div class="scrim" transition:veil={{ size: 'fast', ease: 'standard' }} onclick={(e) => e.target === e.currentTarget && onclose()}>
+<div class="scrim" transition:dim={{ size: 'fast', ease: 'standard', blur: 3 }} onclick={(e) => e.target === e.currentTarget && onclose()}>
   <div
     class="dialog"
     role="dialog"
     aria-modal="true"
     aria-labelledby="sub-title"
-    in:pop={{ size: 'normal', ease: 'bounce', start: 0.92 }}
-    out:pop={{ size: 'faster', ease: 'exit', start: 0.95 }}
+    in:pop={{ size: 'fast', ease: 'enter', start: 0.94 }}
+    out:pop={{ size: 'faster', ease: 'exit', start: 0.96 }}
   >
     <form
       onsubmit={(e) => {
@@ -187,6 +187,7 @@
     display: grid;
     place-items: center;
     background: var(--zuno-color-scrim);
+    backdrop-filter: blur(3px);
     border-radius: var(--zuno-radius-window);
   }
   .dialog {

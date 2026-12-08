@@ -12,7 +12,7 @@
   import { currentMedia } from '../lib/hub.svelte';
   import { t } from '../lib/i18n.svelte';
   import type { GlyphName } from '../lib/icons';
-  import { duration, easing, pop, rise, shift } from '../lib/motion';
+  import { duration, easing, flyout, pop, shift } from '../lib/motion';
   import { VerticalSort } from '../lib/sortable.svelte';
   import type { MenuEntry } from './ContextMenu.svelte';
   import Glyph from './Glyph.svelte';
@@ -269,8 +269,8 @@
       class="picker"
       role="dialog"
       aria-label={t('widgets.add')}
-      in:rise={{ size: 'fast', ease: 'bounce' }}
-      out:rise={{ size: 'faster', ease: 'exit' }}
+      in:flyout={{ size: 'fast', ease: 'enter', from: 'top' }}
+      out:flyout={{ size: 'faster', ease: 'exit', from: 'top' }}
     >
       <div class="picker-title">{t('widgets.add')}</div>
       {#each registry as entry (entry.kind)}
