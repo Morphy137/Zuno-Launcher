@@ -43,7 +43,8 @@
   let mode = $state<DockMode>('hidden');
   /** Shape is at rest: the native shadow may show under it. */
   let settled = $state(false);
-  let rowWidth = $state(0);
+  /** Measured content row width, CSS px. */
+  let rowMeasured = $state(0);
   /** Old width kept clickable while a narrower section animates in. */
   let unionWidth = $state(0);
 
@@ -62,17 +63,21 @@
   let tooltipEl = $state<HTMLDivElement>();
 
   const section = $derived(view.sections[view.active] ?? view.sections[0]);
+  /** Page viewport; the interface size (page zoom) changes it at run time. */
+  let viewport = $state({ width: window.innerWidth, dpr: window.devicePixelRatio });
+  /** The row width rounded up to an even number of device pixels, so the centred shape sits on
+   * whole pixels at any interface size (a zoom change keeps the CSS width but changes the ratio). */
+  const rowWidth = $derived((Math.ceil((rowMeasured * viewport.dpr) / 2) * 2) / viewport.dpr);
+  // Shoulders and corners land on device pixels: the clip path antialiases at the exact geometry,
+  // so a fractional edge would draw a half-covered column along the dock's straight sides.
   const fullSpec = $derived<NotchSpec>({
-    width: rowWidth + 2 * geo.shoulder,
+    width: rowWidth + 2 * snap(geo.shoulder, viewport.dpr),
     height: geo.height,
-    shoulder: geo.shoulder,
-    corner: geo.corner,
+    shoulder: snap(geo.shoulder, viewport.dpr),
+    corner: snap(geo.corner, viewport.dpr),
   });
   /** What the surface is shaped like now; CSS transitions morph between the notch and the dock. */
   const surface = $derived(mode === 'expanded' ? fullSpec : geo.notch);
-
-  /** Page viewport; the interface size (page zoom) changes it at run time. */
-  let viewport = $state({ width: window.innerWidth, dpr: window.devicePixelRatio });
 
   const tipLeft = $derived.by(() => {
     if (!tip) return 0;
@@ -86,8 +91,10 @@
     return Math.round(((page - width) / 2) * dpr) / dpr;
   }
 
-  /** Content widths are rounded up to even px so the centred shape sits on whole pixels. */
-  const even = (w: number) => Math.ceil(w / 2) * 2;
+  /** `v` CSS px rounded to whole device pixels. */
+  function snap(v: number, dpr: number): number {
+    return Math.round(v * dpr) / dpr;
+  }
 
   const motion = (name: string) =>
     getComputedStyle(document.documentElement).getPropertyValue(`--zuno-motion-${name}`).trim();
@@ -132,7 +139,7 @@
   });
 
   function measure(): void {
-    rowWidth = even(rowEl.getBoundingClientRect().width);
+    rowMeasured = rowEl.getBoundingClientRect().width;
   }
 
   // ---- Reveal / collapse ----------------------------------------------------------------------
@@ -519,12 +526,6 @@
   .dock {
     --d: var(--zuno-motion-duration-normal);
     --e: var(--zuno-motion-easing-bounce);
-    --fill: linear-gradient(
-      to bottom,
-      var(--zuno-color-surface-solid) 0%,
-      var(--zuno-color-surface-solid) var(--dock-s),
-      var(--zuno-color-surface-top) 100%
-    );
     --content-delay: 90ms;
   }
   /* Collapse: the shape shrinks back into the notch cleanly without bounce overshoot. */
@@ -532,14 +533,30 @@
     --d: var(--zuno-motion-duration-fast);
     --e: var(--zuno-motion-easing-standard);
   }
+  /* One shape, one fill: shoulders, body and corners are a single clip path over one gradient
+     (solid at the screen edge, surface top at the full height), so there is no seam and no
+     colour step where the shoulders meet the body. The gradient keeps the full dock height while
+     the shape grows, so colours never shift during the reveal. */
   .surface {
     position: absolute;
     top: 0;
-    left: calc((100vw - var(--dock-w)) / 2 + var(--dock-s));
-    width: calc(var(--dock-w) - 2 * var(--dock-s));
+    left: calc((100vw - var(--dock-w)) / 2);
+    width: var(--dock-w);
     height: var(--dock-h);
-    background: var(--fill) 0 0 / 100% var(--dock-full-h) no-repeat var(--zuno-color-surface-top);
-    border-radius: 0 0 var(--dock-c) var(--dock-c);
+    background: linear-gradient(to bottom, var(--zuno-color-surface-solid), var(--zuno-color-surface-top)) 0 0 /
+      100% var(--dock-full-h) no-repeat var(--zuno-color-surface-top);
+    clip-path: shape(
+      from 0 0,
+      hline to 100%,
+      arc to calc(100% - var(--dock-s)) var(--dock-s) of var(--dock-s),
+      vline to calc(100% - var(--dock-c)),
+      arc to calc(100% - var(--dock-s) - var(--dock-c)) 100% of var(--dock-c) cw,
+      hline to calc(var(--dock-s) + var(--dock-c)),
+      arc to var(--dock-s) calc(100% - var(--dock-c)) of var(--dock-c) cw,
+      vline to var(--dock-s),
+      arc to 0 0 of var(--dock-s),
+      close
+    );
     opacity: 0;
     transition:
       --dock-w var(--d) var(--e),
@@ -557,32 +574,6 @@
       --dock-c var(--d) var(--e),
       opacity 0s;
   }
-  /* Shoulders overlap the body by 1 px so no seam shows; drawn with pure radial-gradient (no CSS mask). */
-  .surface::before,
-  .surface::after {
-    content: '';
-    position: absolute;
-    top: 0;
-    width: calc(var(--dock-s) + 1px);
-    height: var(--dock-s);
-  }
-  .surface::before {
-    left: calc(-1 * var(--dock-s));
-    background: radial-gradient(
-      circle at 0 100%,
-      transparent calc(var(--dock-s) - 0.5px),
-      var(--zuno-color-surface-solid) calc(var(--dock-s) + 0.5px)
-    );
-  }
-  .surface::after {
-    right: calc(-1 * var(--dock-s));
-    background: radial-gradient(
-      circle at 100% 100%,
-      transparent calc(var(--dock-s) - 0.5px),
-      var(--zuno-color-surface-solid) calc(var(--dock-s) + 0.5px)
-    );
-  }
-
   /* Content fades and pops in once the surface has grown, and leaves first on the way out. */
   .content {
     position: absolute;
