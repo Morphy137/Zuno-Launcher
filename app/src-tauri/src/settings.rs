@@ -10,7 +10,7 @@ use zuno_core::{
     config::{Appearance, Config, ConfigError, ConfigStore, ExportRecord, HiddenStyle, PathEnv, UI_SCALES},
     dialog::{self, SettingsFilter},
     personalize,
-    theme::{self, ThemeChoice},
+    theme::{self, Material, ThemeChoice},
     user_themes::UserTheme,
 };
 
@@ -34,6 +34,8 @@ pub struct SettingsView {
     accent_presets: [&'static str; 8],
     /// The selected theme's own accent (the "Theme default" swatch).
     theme_accent: String,
+    /// The hub window's material once the options apply (transparency has no effect on solid).
+    window_material: Material,
     dock: DockSettingsView,
     catalog_busy: bool,
     /// Unix seconds of the last app scan.
@@ -133,13 +135,15 @@ pub fn build(config: &Config, catalog_busy: bool, scanned_at: u64, users: &[User
     let dock = &config.dock;
     let choice = ThemeChoice::parse(&config.appearance.theme, users);
     let dark = zuno_core::platform::uses_dark_mode(true);
+    let resolved = choice.resolve(dark, users);
     SettingsView {
         start_with_windows: autostart::is_enabled(),
         theme: choice.id().to_string(),
         themes: theme_options(users),
         appearance: config.appearance.clone(),
         accent_presets: personalize::ACCENT_PRESETS,
-        theme_accent: choice.resolve(dark, users).color.get("accent").cloned().unwrap_or_default(),
+        theme_accent: resolved.color.get("accent").cloned().unwrap_or_default(),
+        window_material: personalize::apply(&resolved, &config.appearance, true).material.window,
         dock: DockSettingsView {
             auto_hide: dock.auto_hide,
             hidden_style: dock.hidden_style,

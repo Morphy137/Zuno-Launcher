@@ -100,6 +100,8 @@
   /** The transparency slider while it is dragged (it is saved on release). */
   let transparencyDraft = $state<number>();
   const transparency = $derived(transparencyDraft ?? appearance.transparency ?? 50);
+  /** Nothing is behind a solid window, so transparency has no effect there. */
+  const solidWindow = $derived(settings.windowMaterial === 'solid');
   let themeNotice = $state<{ text: string; error: boolean }>();
   let themeDialog = $state<{ kind: 'save' } | { kind: 'delete'; option: ThemeOption }>();
   let newThemeName = $state('');
@@ -358,7 +360,11 @@
       onchange={(material) => setAppearance({ material })}
     />
   </SettingCard>
-  <SettingCard icon="eye" title={t('settings.transparency')} description={t('settings.transparency.desc')}>
+  <SettingCard
+    icon="eye"
+    title={t('settings.transparency')}
+    description={t(solidWindow ? 'settings.transparency.solid' : 'settings.transparency.desc')}
+  >
     <span class="summary">
       {appearance.transparency === null && transparencyDraft === undefined
         ? t('settings.transparency.default')
@@ -371,6 +377,7 @@
       max="100"
       step="5"
       value={transparency}
+      disabled={solidWindow}
       style:--fill="{transparency}%"
       aria-label={t('settings.transparency')}
       oninput={(e) => (transparencyDraft = Number(e.currentTarget.value))}
@@ -1233,10 +1240,13 @@
       0 1px 3px var(--zuno-color-shadow);
     transition: box-shadow var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
   }
-  .slider:hover::-webkit-slider-thumb {
+  .slider:hover:not(:disabled)::-webkit-slider-thumb {
     box-shadow:
       inset 0 0 0 4px var(--zuno-color-accent),
       0 1px 3px var(--zuno-color-shadow);
+  }
+  .slider:disabled {
+    opacity: 0.45;
   }
   .swatch:focus-visible,
   .swatch.custom:focus-within,

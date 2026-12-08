@@ -26,6 +26,8 @@
     "accentGlow": "#8B7CFF24",
     "accentGlyph": "#A99CFF",
     "accentTop": "#A99CFF",
+    "backdrop": "#10162AF2",
+    "backdropTop": "#18203A",
     "card": "#B4C0FF0F",
     "cardBottom": "#B4C0FF0A",
     "cardSolid": "#1B2440",

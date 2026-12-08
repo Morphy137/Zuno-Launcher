@@ -226,6 +226,7 @@ export interface SettingsView {
   accentPresets: string[];
   /** The selected theme's own accent. */
   themeAccent: string;
+  windowMaterial: Material;
   dock: {
     autoHide: boolean;
     hiddenStyle: HiddenStyle;

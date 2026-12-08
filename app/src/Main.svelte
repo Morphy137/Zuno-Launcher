@@ -890,7 +890,7 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    background: linear-gradient(var(--zuno-color-surface-top), var(--zuno-color-surface));
+    background: linear-gradient(var(--zuno-color-backdrop-top), var(--zuno-color-backdrop));
     border-radius: var(--zuno-radius-window);
   }
   .window.maximized {

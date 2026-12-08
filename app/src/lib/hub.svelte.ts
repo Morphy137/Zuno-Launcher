@@ -43,6 +43,7 @@ const empty: HubState = {
     },
     accentPresets: [],
     themeAccent: '',
+    windowMaterial: 'mica',
     dock: { autoHide: true, hiddenStyle: 'microNotch', edgeReveal: true, hideOnFullscreen: true, sections: [] },
     catalogBusy: false,
     catalogScannedAt: 0,

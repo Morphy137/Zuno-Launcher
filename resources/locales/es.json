@@ -152,6 +152,7 @@
   "settings.transparency.desc": "Cuánto se ve el fondo a través de paneles y tarjetas",
   "settings.transparency.value": "{percent} %",
   "settings.transparency.default": "Predeterminada del tema",
+  "settings.transparency.solid": "Sin efecto con un fondo sólido: elige Mica, Mica Alt o Acrílico",
   "settings.personalization.shape": "Forma",
   "settings.corners": "Esquinas",
   "settings.corners.desc": "Ventana, tarjetas y los hombros y esquinas del dock",
