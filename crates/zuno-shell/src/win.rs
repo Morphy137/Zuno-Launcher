@@ -1,0 +1,230 @@
+//! Raw Win32 operations on GPUI windows. Everything GPUI's Windows backend does not offer (tool
+//! windows, activation, z-order, desktop ownership, regions, DWM frame) lives here, so a GPUI
+//! update that changes one of these quirks is fixed in one place.
+
+use std::{cell::RefCell, collections::HashMap};
+
+use gpui::Window;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use windows::{
+    Win32::{
+        Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Graphics::{
+            Dwm::{
+                DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY, DWMWA_TRANSITIONS_FORCEDISABLED,
+                DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
+            },
+            Gdi::ClientToScreen,
+        },
+        UI::{
+            HiDpi::GetDpiForWindow,
+            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+            WindowsAndMessaging::*,
+        },
+    },
+    core::{BOOL, w},
+};
+
+use crate::{dpi, region::Region};
+
+pub(crate) fn hwnd_of(window: &Window) -> HWND {
+    match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
+        Ok(RawWindowHandle::Win32(handle)) => HWND(handle.hwnd.get() as *mut _),
+        _ => unreachable!("zuno-shell only runs on Windows"),
+    }
+}
+
+pub(crate) fn hwnd(raw: isize) -> HWND {
+    HWND(raw as *mut _)
+}
+
+/// Per-window behavior the subclass enforces. Lives on the UI thread, keyed by HWND.
+#[derive(Default)]
+pub(crate) struct Behavior {
+    /// Answer `WM_MOUSEACTIVATE` with `MA_NOACTIVATE` (GPUI answers `MA_ACTIVATE`).
+    pub no_activate: bool,
+    /// Keep the window at the bottom of the z-order (desktop widgets).
+    pub bottom: bool,
+    /// Last region, re-applied at the new DPI when the window changes monitors or scale.
+    pub region: Option<Region>,
+}
+
+thread_local! {
+    static BEHAVIORS: RefCell<HashMap<isize, Behavior>> = RefCell::new(HashMap::new());
+}
+
+const SUBCLASS_ID: usize = 0x5A55;
+
+/// Installs the shell subclass once and lets `f` change the window's behavior.
+pub(crate) fn with_behavior<R>(hwnd: HWND, f: impl FnOnce(&mut Behavior) -> R) -> R {
+    let (result, install) = BEHAVIORS.with(|map| {
+        let mut map = map.borrow_mut();
+        let install = !map.contains_key(&(hwnd.0 as isize));
+        (f(map.entry(hwnd.0 as isize).or_default()), install)
+    });
+    if install {
+        unsafe {
+            let _ = SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, 0);
+        }
+    }
+    result
+}
+
+unsafe extern "system" fn subclass_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    id: usize,
+    _data: usize,
+) -> LRESULT {
+    let key = hwnd.0 as isize;
+    let flags = BEHAVIORS.with(|map| map.borrow().get(&key).map(|b| (b.no_activate, b.bottom)));
+    let (no_activate, bottom) = flags.unwrap_or_default();
+    match msg {
+        WM_MOUSEACTIVATE if no_activate => return LRESULT(MA_NOACTIVATE as isize),
+        WM_WINDOWPOSCHANGING if bottom => {
+            let pos = unsafe { &mut *(lparam.0 as *mut WINDOWPOS) };
+            pos.hwndInsertAfter = HWND_BOTTOM;
+            pos.flags &= !SWP_NOZORDER;
+        }
+        WM_DPICHANGED => {
+            // GPUI moves and resizes the window first; the region follows at the new scale.
+            let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+            let region = BEHAVIORS.with(|map| map.borrow().get(&key).and_then(|b| b.region.clone()));
+            if let Some(region) = region {
+                apply_region(hwnd, &region);
+            }
+            return result;
+        }
+        WM_NCDESTROY => {
+            BEHAVIORS.with(|map| map.borrow_mut().remove(&key));
+            unsafe {
+                let _ = RemoveWindowSubclass(hwnd, Some(subclass_proc), id);
+            }
+        }
+        _ => {}
+    }
+    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
+
+fn update_ex_style(hwnd: HWND, add: WINDOW_EX_STYLE, remove: WINDOW_EX_STYLE) {
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ((ex & !remove.0) | add.0) as isize);
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+        let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, flags);
+    }
+}
+
+/// Tool window (no taskbar button, no Alt+Tab) that never takes activation, not even on click.
+pub(crate) fn make_tool_no_activate(hwnd: HWND) {
+    update_ex_style(hwnd, WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WS_EX_APPWINDOW);
+    with_behavior(hwnd, |b| b.no_activate = true);
+}
+
+/// Paint-only overlay: layered + transparent, so every click falls through it. With DWM's frame
+/// off, a layered window still presents GPUI's DirectComposition content.
+pub(crate) fn make_click_through(hwnd: HWND) {
+    update_ex_style(hwnd, WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, WS_EX_APPWINDOW);
+    unsafe {
+        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+    }
+}
+
+/// No DWM frame shadow, border, rounded corners or show/hide transitions: without it a
+/// transparent popup gets a milky band and rounded clipping over the desktop.
+pub(crate) fn disable_dwm_frame(hwnd: HWND) {
+    unsafe {
+        let policy = DWMNCRP_DISABLED;
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_NCRENDERING_POLICY, (&raw const policy).cast(), 4);
+        let corner = DWMWCP_DONOTROUND;
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const corner).cast(), 4);
+        let no_transitions = BOOL(1);
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, (&raw const no_transitions).cast(), 4);
+    }
+}
+
+/// Desktop widget: owned by the shell's desktop window so "Show desktop" (Win+D) leaves it on
+/// screen, and kept at the bottom of the z-order.
+pub(crate) fn pin_to_desktop(hwnd: HWND) {
+    with_behavior(hwnd, |b| b.bottom = true);
+    unsafe {
+        if let Ok(progman) = FindWindowW(w!("Progman"), None) {
+            SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, progman.0 as isize);
+        }
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        let _ = SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
+        let _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, flags);
+    }
+}
+
+pub(crate) fn set_topmost(hwnd: HWND) {
+    unsafe {
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+pub(crate) fn scale(hwnd: HWND) -> f32 {
+    dpi::scale_of(unsafe { GetDpiForWindow(hwnd) })
+}
+
+/// Physical offset of the client origin inside the window rectangle (GPUI keeps an invisible
+/// resize border even on frameless windows).
+pub(crate) fn client_offset(hwnd: HWND) -> (i32, i32) {
+    let (window, client) = rects(hwnd);
+    (client.x - window.left, client.y - window.top)
+}
+
+fn rects(hwnd: HWND) -> (RECT, POINT) {
+    let mut window = RECT::default();
+    let mut client = POINT::default();
+    unsafe {
+        let _ = GetWindowRect(hwnd, &mut window);
+        let _ = ClientToScreen(hwnd, &mut client);
+    }
+    (window, client)
+}
+
+/// Moves the window so its client origin lands on `(x, y)` physical screen px. GPUI places a
+/// `PopUp`'s client area 4 px above the requested origin (its border offset assumes a top
+/// frame the window does not have).
+pub(crate) fn align_client(hwnd: HWND, x: i32, y: i32) {
+    let (window, client) = rects(hwnd);
+    let (dx, dy) = (x - client.x, y - client.y);
+    if dx != 0 || dy != 0 {
+        unsafe {
+            let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+            let _ = SetWindowPos(hwnd, None, window.left + dx, window.top + dy, 0, 0, flags);
+        }
+    }
+}
+
+pub(crate) fn apply_region(hwnd: HWND, region: &Region) {
+    crate::region::apply(hwnd, &region.to_physical(scale(hwnd), client_offset(hwnd)));
+}
+
+/// Shows without activation, keeping the window's z-band (topmost or bottom).
+pub(crate) fn show_no_activate(hwnd: HWND, after: HWND) {
+    unsafe {
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+        let _ = SetWindowPos(hwnd, Some(after), 0, 0, 0, 0, flags);
+    }
+}
+
+pub(crate) fn show_activate(hwnd: HWND) {
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+pub(crate) fn hide(hwnd: HWND) {
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_HIDE);
+    }
+}
+
+pub(crate) fn is_visible(hwnd: HWND) -> bool {
+    unsafe { IsWindowVisible(hwnd).as_bool() }
+}

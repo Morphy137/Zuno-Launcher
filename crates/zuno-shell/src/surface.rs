@@ -1,0 +1,253 @@
+//! Zuno's window kinds on top of GPUI. A [`Surface`] is a GPUI window plus the Win32 setup its
+//! kind needs; views only see this API, never raw handles or GPUI window options.
+//!
+//! The collapsed dock's micro notch is not a surface: it stays the native layered window of
+//! `zuno_core::dock::notch` (shared with the Tauri dock), which costs no GPUI frame, hit-tests on
+//! its own alpha and hosts the dock's timers. See `docs/migration-gpui.md`.
+
+use std::{cell::Cell, rc::Rc, time::Duration};
+
+use gpui::{
+    App, AppContext as _, Bounds, Context, DisplayId, Pixels, Render, SharedString, Size, Task, TitlebarOptions,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
+};
+use windows::Win32::{
+    Foundation::HWND,
+    UI::WindowsAndMessaging::{HWND_BOTTOM, HWND_TOPMOST},
+};
+
+use crate::{dpi, region::Region, win};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SurfaceKind {
+    /// Top-edge dock: transparent, topmost, never activates, hidden from the taskbar and Alt+Tab.
+    /// Starts with an empty region (no input) until its view sets one.
+    Dock,
+    /// The dock's soft outer shadow: a paint-only, click-through window under the dock (a window
+    /// region clips DirectComposition content, so the shadow cannot live in the dock window).
+    DockShadow,
+    /// The main window: Mica backdrop, custom titlebar (GPUI `window_control_area`s become native
+    /// caption / button hit-test areas, so Snap layouts work), activates normally.
+    Hub,
+    /// A widget on the desktop: bottom of the z-order, survives "Show desktop", never activates,
+    /// dragged by native caption hit-testing (`WindowControlArea::Drag` in its view).
+    Widget,
+}
+
+impl SurfaceKind {
+    /// Kinds that never take activation.
+    pub fn is_passive(self) -> bool {
+        !matches!(self, Self::Hub)
+    }
+}
+
+/// What to open. Bounds are logical px in GPUI's global display coordinates.
+#[derive(Clone, Debug)]
+pub struct SurfaceOptions {
+    pub kind: SurfaceKind,
+    pub bounds: Bounds<Pixels>,
+    pub display: Option<DisplayId>,
+    /// Shown at once. A hub opened hidden renders nothing until [`Surface::show`].
+    pub show: bool,
+    /// Window title (taskbar, Alt+Tab, accessibility); hub only.
+    pub title: Option<SharedString>,
+    pub min_size: Option<Size<Pixels>>,
+}
+
+impl SurfaceOptions {
+    pub fn new(kind: SurfaceKind, bounds: Bounds<Pixels>) -> Self {
+        Self { kind, bounds, display: None, show: true, title: None, min_size: None }
+    }
+
+    pub fn on_display(mut self, display: DisplayId) -> Self {
+        self.display = Some(display);
+        self
+    }
+
+    pub fn hidden(mut self) -> Self {
+        self.show = false;
+        self
+    }
+
+    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    pub fn min_size(mut self, size: Size<Pixels>) -> Self {
+        self.min_size = Some(size);
+        self
+    }
+
+    /// The GPUI options for this surface.
+    pub fn window_options(&self) -> WindowOptions {
+        let base = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(self.bounds)),
+            show: self.show,
+            display_id: self.display,
+            window_min_size: self.min_size,
+            ..Default::default()
+        };
+        match self.kind {
+            SurfaceKind::Hub => WindowOptions {
+                titlebar: Some(TitlebarOptions {
+                    title: self.title.clone(),
+                    appears_transparent: true,
+                    traffic_light_position: None,
+                }),
+                focus: self.show,
+                window_background: WindowBackgroundAppearance::MicaBackdrop,
+                ..base
+            },
+            SurfaceKind::Dock | SurfaceKind::DockShadow | SurfaceKind::Widget => WindowOptions {
+                titlebar: None,
+                focus: false,
+                kind: WindowKind::PopUp,
+                is_movable: self.kind == SurfaceKind::Widget,
+                is_resizable: false,
+                is_minimizable: false,
+                window_background: WindowBackgroundAppearance::Transparent,
+                // GPUI caps inactive windows at ~30 fps; these are never active, so their
+                // animations would always run at 30 fps.
+                inactive_frame_interval: None::<Duration>,
+                ..base
+            },
+        }
+    }
+}
+
+/// Handle to an open surface's native side. Cheap to clone; only valid on the UI thread.
+#[derive(Clone, Debug)]
+pub struct Surface {
+    hwnd: isize,
+    kind: SurfaceKind,
+    shown_once: Rc<Cell<bool>>,
+}
+
+impl Surface {
+    /// Opens a surface; `build` creates its root view.
+    pub fn open<V: Render + 'static>(
+        cx: &mut App,
+        options: SurfaceOptions,
+        build: impl FnOnce(Surface, &mut Window, &mut Context<V>) -> V + 'static,
+    ) -> Task<anyhow::Result<WindowHandle<V>>> {
+        let window_options = options.window_options();
+        cx.open_window(window_options, move |window, cx| {
+            let surface = Surface::attach(window, &options);
+            cx.new(|cx| build(surface, window, cx))
+        })
+    }
+
+    fn attach(window: &mut Window, options: &SurfaceOptions) -> Self {
+        let hwnd = win::hwnd_of(window);
+        let kind = options.kind;
+        if kind != SurfaceKind::Hub {
+            win::disable_dwm_frame(hwnd);
+            let scale = window.scale_factor();
+            let origin = options.bounds.origin;
+            win::align_client(hwnd, dpi::to_physical(origin.x.into(), scale), dpi::to_physical(origin.y.into(), scale));
+        }
+        match kind {
+            SurfaceKind::Dock => {
+                win::make_tool_no_activate(hwnd);
+                win::set_topmost(hwnd);
+            }
+            SurfaceKind::DockShadow => {
+                win::make_click_through(hwnd);
+                win::set_topmost(hwnd);
+            }
+            SurfaceKind::Widget => {
+                win::make_tool_no_activate(hwnd);
+                win::pin_to_desktop(hwnd);
+            }
+            SurfaceKind::Hub => {}
+        }
+        let surface = Self { hwnd: hwnd.0 as isize, kind, shown_once: Rc::new(Cell::new(options.show)) };
+        if kind == SurfaceKind::Dock {
+            surface.set_region(Region::default());
+        }
+        surface
+    }
+
+    fn hwnd(&self) -> HWND {
+        win::hwnd(self.hwnd)
+    }
+
+    /// Raw `HWND` value, for `zuno-core` helpers that take one (e.g. fullscreen checks).
+    pub fn raw_handle(&self) -> isize {
+        self.hwnd
+    }
+
+    pub fn kind(&self) -> SurfaceKind {
+        self.kind
+    }
+
+    /// Current scale factor of the surface's monitor.
+    pub fn scale(&self) -> f32 {
+        win::scale(self.hwnd())
+    }
+
+    /// Shows the surface: the hub activates (its first show goes through GPUI so the window
+    /// gets its requested size instead of `CW_USEDEFAULT`); every other kind shows in its
+    /// z-band without taking focus.
+    pub fn show(&self, window: &mut Window) {
+        match self.kind {
+            SurfaceKind::Hub if !self.shown_once.replace(true) => window.activate_window(),
+            SurfaceKind::Hub => win::show_activate(self.hwnd()),
+            SurfaceKind::Widget => win::show_no_activate(self.hwnd(), HWND_BOTTOM),
+            SurfaceKind::Dock | SurfaceKind::DockShadow => win::show_no_activate(self.hwnd(), HWND_TOPMOST),
+        }
+        window.refresh();
+    }
+
+    pub fn hide(&self) {
+        win::hide(self.hwnd());
+    }
+
+    pub fn is_visible(&self) -> bool {
+        win::is_visible(self.hwnd())
+    }
+
+    /// Limits hit-testing (and painting) to `region`, in logical client px. Clicks outside reach
+    /// the window below. Re-applied automatically when the window's DPI changes.
+    pub fn set_region(&self, region: Region) {
+        let hwnd = self.hwnd();
+        win::apply_region(hwnd, &region);
+        win::with_behavior(hwnd, |b| b.region = Some(region));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{point, px, size};
+
+    use super::*;
+
+    fn options(kind: SurfaceKind) -> WindowOptions {
+        SurfaceOptions::new(kind, Bounds::new(point(px(0.), px(0.)), size(px(100.), px(50.)))).window_options()
+    }
+
+    #[test]
+    fn passive_kinds_are_transparent_popups_at_full_frame_rate() {
+        for kind in [SurfaceKind::Dock, SurfaceKind::DockShadow, SurfaceKind::Widget] {
+            let o = options(kind);
+            assert!(kind.is_passive());
+            assert_eq!(o.kind, WindowKind::PopUp, "{kind:?}");
+            assert!(!o.focus && o.titlebar.is_none() && !o.is_resizable);
+            assert_eq!(o.inactive_frame_interval, None);
+            assert_eq!(o.window_background, WindowBackgroundAppearance::Transparent);
+        }
+        assert!(options(SurfaceKind::Widget).is_movable);
+        assert!(!options(SurfaceKind::Dock).is_movable);
+    }
+
+    #[test]
+    fn hub_is_a_mica_window_with_a_custom_titlebar() {
+        let o = options(SurfaceKind::Hub);
+        assert_eq!(o.kind, WindowKind::Normal);
+        assert_eq!(o.window_background, WindowBackgroundAppearance::MicaBackdrop);
+        assert!(o.titlebar.as_ref().is_some_and(|t| t.appears_transparent));
+        let hidden = SurfaceOptions::new(SurfaceKind::Hub, Bounds::default()).hidden().window_options();
+        assert!(!hidden.show && !hidden.focus);
+    }
+}
