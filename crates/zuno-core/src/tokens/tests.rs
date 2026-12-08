@@ -322,3 +322,9 @@ fn every_theme_and_option_resolves_to_sane_values() {
         }
     }
 }
+
+#[test]
+fn app_icons_follow_the_scheme() {
+    assert_eq!(Scheme::Light.app_icon_file("ab12", 32), "ab12-32-light.png");
+    assert_eq!(Scheme::Dark.app_icon_file("ab12", 64), "ab12-64.png");
+}

@@ -11,6 +11,7 @@ pub mod dock;
 mod fsutil;
 pub mod geometry;
 pub mod i18n;
+pub mod icons;
 #[cfg(windows)]
 pub mod launch;
 pub mod personalize;

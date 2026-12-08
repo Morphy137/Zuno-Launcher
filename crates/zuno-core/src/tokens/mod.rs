@@ -46,6 +46,13 @@ impl Scheme {
     pub fn is_dark(self) -> bool {
         self == Self::Dark
     }
+
+    /// File name of a cached app icon (`<stem>-<size>[-light].png`): packaged apps ship a
+    /// dark-glyph icon for light backgrounds (`appIconSources` in `icon-scheme.svelte.ts`).
+    pub fn app_icon_file(self, stem: &str, size: u32) -> String {
+        let suffix = if self.is_dark() { "" } else { "-light" };
+        format!("{stem}-{size}{suffix}.png")
+    }
 }
 
 /// How a theme draws app icons that come in light and dark variants.
