@@ -32,7 +32,7 @@
   import { PointerGate } from './lib/pointer-gate.svelte';
   import { artUrl } from './components/widgets/media';
   import { renewalLabel } from './components/widgets/subscriptions';
-  import { pop, pressBounce } from './lib/motion';
+  import { duration, easing, pop, pressBounce } from './lib/motion';
 
   interface TooltipData {
     id: string;
@@ -143,7 +143,17 @@
   /** Left edge of the content row: inside the left shoulder of the expanded shape. */
   const contentLeft = $derived(leftOf(fullSpec.width) + fullSpec.shoulder);
 
+  /** The label as last shown: it keeps its text while it retracts after the pointer left. */
+  let shownTip = $state<TooltipData | null>(null);
+  $effect(() => {
+    if (floating && tip) shownTip = tip;
+    else if (!view.animations) shownTip = null;
+  });
+  const floatingTip = $derived(tip ?? shownTip);
+
   const tipLeft = $derived.by(() => {
+    // A retracting label stays where it was.
+    const tip = floatingTip;
     if (!tip) return 0;
     if (floatingKind === 'drip') {
       // The drip hangs from the straight bottom edge of the body, never from its corners.
@@ -197,7 +207,9 @@
     if (active && card) {
       // From the body down, so the pointer can travel from the slot into the card.
       extra = { x: cardLeft - 24, y: geo.height - 2, width: cardWidth + 48, height: CARD_GAP + cardHeight + 30 };
-    } else if (active && floating && tip) {
+    } else if (active && floatingTip && (floating || shownTip)) {
+      // Kept until the exit animation ends (`shownTip` clears then): the window region clips
+      // drawing, so dropping it first would cut the retracting label away at once.
       const h = tooltipEl?.getBoundingClientRect().height || 28;
       // Generous room for tooltip shadow and smooth horizontal glide between adjacent controls.
       extra = { x: tipLeft - 24, y: tipTop - 6, width: tipWidth + 48, height: tipTop - geo.height + h + 22 };
@@ -220,6 +232,21 @@
       cardHeight = Math.ceil(cardEl.offsetHeight);
     });
   });
+
+
+  /** Hiding retracts the label upward into the dock: the drip folds back into the body, the
+   * capsule lifts and fades. */
+  function tipOut(_node: Element) {
+    const drip = floatingKind === 'drip';
+    return {
+      duration: duration('fast'),
+      easing: easing('exit'),
+      css: (t: number) =>
+        drip
+          ? `opacity: ${t}; transform: scaleY(${0.3 + 0.7 * t})`
+          : `opacity: ${t}; transform: translateY(${(1 - t) * -6}px) scale(${0.9 + 0.1 * t})`,
+    };
+  }
 
   /** Side padding of the floating label: the drip also holds its two fillets. */
   const tipPadding = $derived(floatingKind === 'drip' ? DRIP_FILLET + 12 : 14);
@@ -755,7 +782,7 @@
   </div>
 </div>
 
-{#if floating && tip}
+{#if floating && shownTip}
   <!-- T1 drip (the body flows down into a tab) or T3 capsule; apps show their name only. -->
   <div
     class="tooltip {floatingKind}"
@@ -764,12 +791,13 @@
     style:top="{tipTop}px"
     style:--fillet="{DRIP_FILLET}px"
     role="tooltip"
-    out:pop={{ size: 'faster', ease: 'exit', start: 0.96 }}
+    out:tipOut
+    onoutroend={() => (shownTip = null)}
   >
     <span class="tip-body" style:width="{tipWidth}px">
       <span class="tip-text">
-        <span class="name">{tip.label}</span>
-        {#if tip.sub && !tip.item}<span class="position">{tip.sub}</span>{/if}
+        <span class="name">{shownTip.label}</span>
+        {#if shownTip.sub && !shownTip.item}<span class="position">{shownTip.sub}</span>{/if}
       </span>
     </span>
   </div>
@@ -1406,15 +1434,24 @@
   }
   /* T1: the slab itself flows down from the control: the colour of the body's lower edge (surface
      top, where its gradient ends), the same 1 px rim, concave fillets like the dock shoulders. The
-     shadow sits on a wrapper (a clip path would cut it) and starts below the joint. */
+     shadow sits on a wrapper (a clip path would cut it) and starts below the joint. Hiding folds it
+     back up into the body (`tipOut`). */
   .drip {
-    filter: drop-shadow(0 10px 12px var(--zuno-color-shadow));
+    /* Offset by more than its blur: no shadow reaches above the joint, so the body keeps its own
+       colour right up to the drip. */
+    filter: drop-shadow(0 12px 9px var(--zuno-color-shadow));
     animation: drip-in var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
   }
   .drip .tip-body {
     --round: 13px;
     position: relative;
-    background: var(--zuno-color-surface-top);
+    /* The body's lower edge under a hovered icon is a touch darker (the icon's lift shadow and
+       glow fall on it), so the drip picks that tone up at the joint and settles on surface top. */
+    background: linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--zuno-color-surface-top) 70%, var(--zuno-color-surface-solid)),
+      var(--zuno-color-surface-top) 10px
+    );
     clip-path: shape(
       from 0 0,
       hline to 100%,
