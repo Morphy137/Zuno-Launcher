@@ -196,7 +196,7 @@ fn shadow_of(app: &AppHandle, kind: ShadowKind) -> Shadow {
     // Offsets and blur kept subtle for depth; colors come from the theme.
     match kind {
         ShadowKind::Dock => {
-            Shadow { offset_y: 4.0, blur: 14.0, color: theme_color(app, "shadowDock", [0, 0, 0, 0x2B]) }
+            Shadow { offset_y: 12.0, blur: 32.0, color: theme_color(app, "shadowDock", [0, 0, 0, 0x2B]) }
         }
     }
 }

@@ -23,6 +23,8 @@
   import { t } from './lib/i18n.svelte';
   import { appIconSources } from './lib/icon-scheme.svelte';
   import { PointerGate } from './lib/pointer-gate.svelte';
+  import { artUrl } from './components/widgets/media';
+  import { renewalLabel } from './components/widgets/subscriptions';
   import { pressBounce } from './lib/motion';
 
   interface TooltipData {
@@ -38,7 +40,7 @@
   const TOOLTIP_DELAY_MS = 100;
   const TOOLTIP_MARGIN = 12;
 
-  let view = $state<DockView>(initialView() ?? { sections: [], active: 0, media: null, animations: true });
+  let view = $state<DockView>(initialView() ?? { sections: [], active: 0, media: null, renewal: null, runningSet: null, animations: true });
   let mode = $state<DockMode>('hidden');
   /** Shape is at rest: the native shadow may show under it. */
   let settled = $state(false);
@@ -140,7 +142,11 @@
   });
 
   function measure(): void {
-    rowMeasured = rowEl.getBoundingClientRect().width;
+    // Untransformed border-box width (content + padding), not getBoundingClientRect: the content
+    // is still scaled (0.96) while it pops in, which made the dock too narrow and cut its right end.
+    const style = getComputedStyle(rowEl);
+    rowMeasured =
+      (parseFloat(style.width) || 0) + (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
   }
 
   // ---- Reveal / collapse ----------------------------------------------------------------------
@@ -421,10 +427,65 @@
           {/each}
         </div>
       {/key}
+      {#if view.renewal || view.runningSet || view.media}
+        <div class="divider" data-flip></div>
+      {/if}
+      {#if view.renewal}
+        {@const renewal = view.renewal}
+        <div
+          class="well renewal"
+          data-flip
+          style:--stagger="60ms"
+          role="presentation"
+          onpointerenter={(e) =>
+            showTip(e.currentTarget, { id: 'renewal', label: renewal.name, sub: renewalLabel(renewal.days) })}
+          onpointerleave={() => clearTip('renewal')}
+        >
+          <span class="ring">
+            <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
+              <circle class="track-ring" cx="13" cy="13" r="11" pathLength="100" />
+              <circle class="progress" cx="13" cy="13" r="11" pathLength="100" stroke-dasharray="{renewal.progress * 100} 100" />
+            </svg>
+            {#if renewal.icon}
+              <AppIcon kind="app" icon={renewal.icon} size={14} />
+            {:else}
+              <span class="initial" aria-hidden="true">{renewal.name.slice(0, 1).toUpperCase()}</span>
+            {/if}
+          </span>
+          <span class="text">
+            <span class="title">{renewal.name}</span>
+            <span class="artist" class:soon={renewal.days <= 3}>{renewalLabel(renewal.days)}</span>
+          </span>
+        </div>
+      {/if}
+      {#if view.runningSet}
+        {@const running = view.runningSet}
+        {@const detail = t('widgets.running.detail', { open: running.open, total: running.total })}
+        <div
+          class="well running"
+          data-flip
+          style:--stagger="70ms"
+          role="presentation"
+          onpointerenter={(e) => showTip(e.currentTarget, { id: 'running', label: running.name, sub: detail })}
+          onpointerleave={() => clearTip('running')}
+        >
+          <span class="set-folder" aria-hidden="true">
+            {#each running.items as glyph}
+              <AppIcon kind={glyph.kind} icon={glyph.icon} size={9} />
+            {/each}
+          </span>
+          <span class="text">
+            <span class="title">{running.name}</span>
+            <span class="artist"><span class="live"></span>{detail}</span>
+          </span>
+        </div>
+      {/if}
       {#if view.media}
         {@const media = view.media}
-        <div class="divider" data-flip></div>
-        <div class="media" data-flip style:--stagger="80ms">
+        <div class="well media" data-flip style:--stagger="80ms">
+          {#if media.art}
+            <span class="glow" style:background-image="url({artUrl(media.art)})" aria-hidden="true"></span>
+          {/if}
           <div
             class="media-info"
             role="presentation"
@@ -436,7 +497,14 @@
               })}
             onpointerleave={() => clearTip('media:track')}
           >
-            {#if media.icon}
+            {#if media.art}
+              <span class="art">
+                <img src={artUrl(media.art)} width="26" height="26" alt="" draggable="false" />
+                {#if media.icon}
+                  <img class="badge" {...appIconSources(media.icon)} width="12" height="12" alt="" draggable="false" />
+                {/if}
+              </span>
+            {:else if media.icon}
               <img
                 {...appIconSources(media.icon)}
                 width="16"
@@ -576,6 +644,44 @@
     opacity: 1;
     transition: opacity 0s;
   }
+  /* Depth, both inside the surface's own clip (an inset box-shadow would not follow it): a soft
+     sheen on the lower half, and a 1 px rim light along the whole outline. The rim is the shape
+     minus the same shape inset by 1 px (even-odd), with every arc offset by 1 px. */
+  .surface::before,
+  .surface::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
+  .surface::before {
+    background: linear-gradient(to bottom, transparent, transparent 40%, var(--zuno-color-sheen)) 0 0 / 100%
+      var(--dock-full-h) no-repeat;
+  }
+  .surface::after {
+    background: var(--zuno-color-highlight);
+    clip-path: shape(
+      evenodd from 0 0,
+      hline to 100%,
+      arc to calc(100% - var(--dock-s)) var(--dock-s) of var(--dock-s),
+      vline to calc(100% - var(--dock-c)),
+      arc to calc(100% - var(--dock-s) - var(--dock-c)) 100% of var(--dock-c) cw,
+      hline to calc(var(--dock-s) + var(--dock-c)),
+      arc to var(--dock-s) calc(100% - var(--dock-c)) of var(--dock-c) cw,
+      vline to var(--dock-s),
+      arc to 0 0 of var(--dock-s),
+      close,
+      move to 0 -1px,
+      hline to 100%,
+      arc to calc(100% - var(--dock-s) - 1px) var(--dock-s) of calc(var(--dock-s) + 1px),
+      vline to calc(100% - var(--dock-c)),
+      arc to calc(100% - var(--dock-s) - var(--dock-c)) calc(100% - 1px) of max(0px, calc(var(--dock-c) - 1px)) cw,
+      hline to calc(var(--dock-s) + var(--dock-c)),
+      arc to calc(var(--dock-s) + 1px) calc(100% - var(--dock-c)) of max(0px, calc(var(--dock-c) - 1px)) cw,
+      vline to var(--dock-s),
+      arc to 0 -1px of calc(var(--dock-s) + 1px),
+      close
+    );
+  }
   /* Content fades and pops in while the surface grows, and leaves first on the way out. It is
      clipped to the shape's body as it is at every frame (between the shoulders, above the bottom
      corners), so no icon is ever drawn outside the dock. */
@@ -607,7 +713,7 @@
   .dock.blocked .content.on {
     pointer-events: none;
   }
-  .content.on :is(.open, .slot, .add, .media) {
+  .content.on :is(.open, .slot, .add, .well) {
     animation: dock-item-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-spring)
       calc(var(--content-delay) + var(--stagger, 0ms)) backwards;
   }
@@ -623,7 +729,7 @@
   .still .content.on {
     transition: none;
   }
-  .still .content.on :is(.open, .slot, .add, .media) {
+  .still .content.on :is(.open, .slot, .add, .well) {
     animation: none;
   }
 
@@ -698,10 +804,11 @@
     position: absolute;
     inset: -2px -6px;
   }
+  /* Engraved: a dark rim with a light edge beside it. */
   .divider {
-    width: 1px;
+    width: 2px;
     height: 20px;
-    background: var(--zuno-color-stroke-strong);
+    background: linear-gradient(to right, var(--zuno-color-stroke-strong) 1px, var(--zuno-color-highlight) 1px);
   }
   .apps {
     display: flex;
@@ -750,6 +857,7 @@
     display: grid;
     place-items: center;
     transform-origin: center center;
+    filter: drop-shadow(0 1px 1px var(--zuno-color-shadow-menu)) drop-shadow(0 4px 6px var(--zuno-color-shadow));
     transition:
       scale var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter),
       filter var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
@@ -758,7 +866,8 @@
   .slot:focus-visible .slot-icon,
   .slot.hovered .slot-icon {
     scale: 1.12;
-    filter: drop-shadow(0 2px 4px var(--zuno-color-shadow-tooltip)) brightness(1.04) saturate(1.06);
+    filter: drop-shadow(0 1px 1px var(--zuno-color-shadow-menu)) drop-shadow(0 6px 8px var(--zuno-color-shadow))
+      brightness(1.04) saturate(1.06);
   }
 
   .indicator {
@@ -805,19 +914,140 @@
     transform: scale(0.9);
   }
 
-  /* ---- Media module ---- */
-  .media {
+  /* ---- Wells: carved into the slab (media, next renewal, running set) ---- */
+  .well {
     box-sizing: border-box;
+    position: relative;
+    overflow: hidden;
     height: 34px;
     padding: 0 9px 0 8px;
     display: flex;
     align-items: center;
     gap: 7px;
-    background: linear-gradient(var(--zuno-color-card-top), var(--zuno-color-card-bottom));
-    border-radius: var(--zuno-radius-control);
+    background: var(--zuno-color-well);
+    border-radius: 8px;
+  }
+  /* Above the artwork glow: soft shadow along the top, a light lip along the bottom. */
+  .well::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
     box-shadow:
-      inset 0 0 0 1px var(--zuno-color-card-stroke),
-      var(--zuno-shadow-card);
+      inset 0 2px 4px var(--zuno-color-well-shadow),
+      inset 0 -1px 0 var(--zuno-color-highlight);
+    pointer-events: none;
+  }
+  .well > :not(.glow) {
+    position: relative;
+  }
+  /* A pool of the artwork's colour behind the artwork only (not a wash over the whole well),
+     blurred once per track change; the well clips it. */
+  .glow {
+    position: absolute;
+    left: -14px;
+    top: -16px;
+    width: 84px;
+    height: 66px;
+    border-radius: 50%;
+    background-size: cover;
+    background-position: center;
+    filter: blur(18px) saturate(1.4);
+    opacity: var(--zuno-color-well-glow);
+  }
+  .media {
+    padding-left: 4px;
+    padding-right: 6px;
+  }
+  .art {
+    position: relative;
+    flex: none;
+    width: 26px;
+    height: 26px;
+  }
+  .art > img:first-child {
+    display: block;
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    object-fit: cover;
+    box-shadow:
+      0 2px 5px var(--zuno-color-well-shadow),
+      inset 0 1px 0 var(--zuno-color-highlight);
+  }
+  .art > .badge {
+    position: absolute;
+    right: -3px;
+    bottom: -3px;
+    filter: drop-shadow(0 1px 1px var(--zuno-color-well-shadow));
+  }
+  .text {
+    display: flex;
+    flex-direction: column;
+    max-width: 120px;
+    line-height: 13px;
+    white-space: nowrap;
+  }
+  .text span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ring {
+    position: relative;
+    flex: none;
+    width: 26px;
+    height: 26px;
+    display: grid;
+    place-items: center;
+  }
+  .ring svg {
+    position: absolute;
+    inset: 0;
+    transform: rotate(-90deg);
+  }
+  .ring circle {
+    fill: none;
+    stroke-width: 2.5;
+  }
+  .track-ring {
+    stroke: var(--zuno-color-track);
+  }
+  .progress {
+    stroke: var(--zuno-color-accent);
+    stroke-linecap: round;
+  }
+  .initial {
+    font-size: 10px;
+    font-weight: var(--zuno-font-weight-semibold);
+    color: var(--zuno-color-text-secondary);
+  }
+  .artist.soon {
+    color: var(--zuno-color-accent-glyph);
+    font-weight: var(--zuno-font-weight-semibold);
+  }
+  .set-folder {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    padding: 3px;
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    place-items: center;
+    gap: 2px;
+    border-radius: 6px;
+    background: linear-gradient(var(--zuno-color-card-top), var(--zuno-color-card-bottom));
+    box-shadow: inset 0 0 0 1px var(--zuno-color-card-stroke);
+  }
+  .live {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-right: 4px;
+    border-radius: 3px;
+    vertical-align: 1px;
+    background: var(--zuno-color-success);
+    box-shadow: var(--zuno-shadow-success);
   }
   .media-info {
     display: flex;
@@ -927,7 +1157,7 @@
     }
   }
   :global(:root[data-motion='off']) .tooltip,
-  :global(:root[data-motion='off']) .content.on :is(.open, .slot, .add, .media) {
+  :global(:root[data-motion='off']) .content.on :is(.open, .slot, .add, .well) {
     animation: none;
   }
   :global(:root[data-motion='off']) .tooltip,

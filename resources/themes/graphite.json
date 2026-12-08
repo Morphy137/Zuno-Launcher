@@ -49,6 +49,7 @@
     "popup": "#2A2A2F",
     "scrim": "#1C1C1F99",
     "sectionDot": "#FFFFFF38",
+    "sheen": "#FFFFFF0F",
     "shadow": "#00000045",
     "shadowDock": "#0000002B",
     "shadowFlyout": "#0000003B",
@@ -72,6 +73,9 @@
     "textTertiary": "#6E6E78",
     "toggleOffKnob": "#A1A1AA",
     "track": "#FFFFFF14",
+    "well": "#121215",
+    "wellGlow": "0.6",
+    "wellShadow": "#000000A6",
     "windowStroke": "#FFFFFF1A"
   },
   "shadow": {
