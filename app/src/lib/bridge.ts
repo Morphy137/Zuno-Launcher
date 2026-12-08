@@ -1,6 +1,7 @@
 // Typed contract with the Rust host. Rust pushes state through events; the UI never polls.
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 
 export type LanguagePref = 'system' | 'en' | 'es';
 
@@ -50,9 +51,12 @@ export const setLanguage = (pref: LanguagePref) => invoke<void>('set_language', 
 export const onLocale = (handler: (locale: Locale) => void): Promise<UnlistenFn> =>
   listen<Locale>(EVENT_LOCALE, (e) => handler(e.payload));
 
-/** The theme changed (Settings › Personalization, or the Windows mode under Adaptive). */
+/**
+ * The theme changed (Settings › Personalization, or the Windows mode under Adaptive). Each surface
+ * gets its own payload (the dock's differs), so a page listens only to the events sent to it.
+ */
 export const onTheme = (handler: (theme: ThemePayload) => void): Promise<UnlistenFn> =>
-  listen<ThemePayload>(EVENT_THEME, (e) => handler(e.payload));
+  getCurrentWebviewWindow().listen<ThemePayload>(EVENT_THEME, (e) => handler(e.payload));
 
 // ---- Main window ----------------------------------------------------------------------------
 
