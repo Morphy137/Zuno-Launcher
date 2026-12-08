@@ -74,3 +74,11 @@ a short `FINDINGS.md`: what works, what does not, recommended approach, measured
   126.7 MB right after the hub was shown and hidden, 16.3 MB a minute later.
 - Idle, dock collapsed and hub hidden, with a media session playing: 0 ms CPU in zuno.exe and 32 ms in the
   WebView2 processes over 45 s.
+
+## Dock shape and memory recheck (release build, isolated instance, 1920×1080 @ 100 %)
+- Private working set, zuno + 7 WebView2 processes: 44.3 MB with the hub never shown (60 s after start), 87.0 MB
+  right after the hub was shown and hidden, then 24.2, 25.1 and 27.2 MB 1, 2 and 5 minutes later. The build
+  measured above (7fb0639) gives the same on the same machine and day (44.6, 75.6, then 24.9, 25.4 and 27.4 MB), so
+  the earlier 16–20 MB readings were run-to-run variance in WebView2 trimming, not a code regression; the
+  133 MB seen in round 3 came from a debug build measured right after the hub was used.
+- Idle, dock collapsed and hub hidden: 0 ms CPU in zuno.exe and its WebView2 processes over 45 s.

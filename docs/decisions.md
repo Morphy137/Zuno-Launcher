@@ -71,17 +71,19 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   Open Zuno and Launch set buttons were removed (owner feedback round 3), so the row ends with the apps or the
   media card and both ends keep the same inset.
 - Brand mark: Z1–Z4 rejected for now; a proper app logo comes later. The dock no longer shows the Z placeholder.
-- Dock material is a **solid theme surface** (v9: a vertical gradient from surface solid at the screen
-  edge to surface top, shoulders included), not Mica: DWM backdrops ignore `SetWindowRgn` and
+- Dock material is a **solid theme surface** (v9: one vertical gradient from surface solid at the screen
+  edge to surface top over the full dock height, shoulders included), not Mica: DWM backdrops ignore `SetWindowRgn` and
   would fill the whole window rectangle (S2). Mica is used only on rectangular windows.
 - The collapsed dock is a **native layered micro-notch window** (no webview) that doubles as the
   hover hot zone. No global mouse hook, no polling (S2). The dock webview window stays shown with a
   live page and an empty region while collapsed (low WebView2 memory target, no suspend): hiding and
   suspending it made every reveal wait for WebView2 to present fresh frames, so reveal motion ran unseen
   and the dock could look stuck on the pill (MVP feedback).
-- M3 dock window: as wide as the primary monitor and 124 px tall (`DOCK_WINDOW_HEIGHT`), transparent (per-pixel alpha), stripped to a bare `WS_POPUP` tool window (`prepare_dock_window`) with uxtheme disabled (`SetWindowTheme("", "")`), DWM non-client rendering disabled (`DWMNCRP_DISABLED`), a Win32 subclass returning `MA_NOACTIVATE` on `WM_MOUSEACTIVATE` and swallowing `WM_NCPAINT`/`WM_NCACTIVATE`/`WM_NCUAHDRAWCAPTION`/`WM_NCUAHDRAWFRAME`/`WM_ERASEBKGND`/`WM_NCCALCSIZE`, and `bRedraw = false` on `SetWindowRgn` so `uxtheme`/`DefWindowProcW` never paints the classic Aero Basic caption behind the concave shoulders. Closing the main window does not collapse the dock while the pointer is still on it (auto-hide collapses naturally after pointer leave). The page draws the shape anti-aliased (CSS body + radial-gradient shoulders — drawn directly with
-  `background: radial-gradient(...)` instead of CSS `mask` so offscreen mask compositing never leaks
-  a border) and reports it; `SetWindowRgn` only limits hit-testing, grown 2 px
+- M3 dock window: as wide as the primary monitor and 124 px tall (`DOCK_WINDOW_HEIGHT`), transparent (per-pixel alpha), stripped to a bare `WS_POPUP` tool window (`prepare_dock_window`) with uxtheme disabled (`SetWindowTheme("", "")`), DWM non-client rendering disabled (`DWMNCRP_DISABLED`), a Win32 subclass returning `MA_NOACTIVATE` on `WM_MOUSEACTIVATE` and swallowing `WM_NCPAINT`/`WM_NCACTIVATE`/`WM_NCUAHDRAWCAPTION`/`WM_NCUAHDRAWFRAME`/`WM_ERASEBKGND`/`WM_NCCALCSIZE`, and `bRedraw = false` on `SetWindowRgn` so `uxtheme`/`DefWindowProcW` never paints the classic Aero Basic caption behind the concave shoulders. Closing the main window does not collapse the dock while the pointer is still on it (auto-hide collapses naturally after pointer leave). The page draws the shape anti-aliased as **one element**: a single `clip-path: shape()` outline
+  (shoulders, body and corners) over one gradient, so the shoulders can never differ from the body (the
+  earlier body + radial-gradient shoulders drifted apart: the body's solid band was dropped and the
+  shoulders stayed flat, leaving a seam). Widths, shoulders and corners are snapped to device pixels so
+  the clip keeps crisp straight sides at every interface size; no CSS `mask` is used. The page reports the shape; `SetWindowRgn` only limits hit-testing, grown 2 px
   outside the drawn edge so it never cuts it. The soft shadow is a separate **click-through layered
   window** painted from the same geometry, so the shadow never swallows clicks and is never cut.
 - Dock sections are the sets listed in `dock.sections` (default: every set, in order); with no sets
