@@ -60,9 +60,9 @@ const LEAVE_DELAY_MS: u32 = 400;
 /// Micro notch fades to 40 % after this long collapsed (R1).
 const IDLE_FADE_MS: u32 = 3000;
 const IDLE_OPACITY: f64 = 0.4;
-/// Shadow fade-in once the shape settled: steps of ~16 ms.
+/// Shadow fade-in / fade-out: steps of ~16 ms (8 × 16 ms = 128 ms).
 const SHADOW_FADE_STEP_MS: u32 = 16;
-const SHADOW_FADE_STEPS: u8 = 7;
+const SHADOW_FADE_STEPS: u8 = 8;
 /// Hides the window even if the page never reports the end of its exit animation.
 const EXIT_FALLBACK_MS: u32 = 550;
 /// Coalesces bursts of window events into one rescan.
@@ -154,6 +154,7 @@ struct Dock {
     notch_idle: Cell<bool>,
     shadow_cache: RefCell<HashMap<(ShadowKind, u64, u64), Bitmap>>,
     shadow_alpha: Cell<u8>,
+    shadow_target: Cell<u8>,
     tracker: RefCell<Tracker>,
     media: RefCell<Option<MediaInfo>>,
     last_view: RefCell<Option<DockView>>,
@@ -245,6 +246,7 @@ pub fn create(app: &AppHandle, title: &str) -> tauri::Result<()> {
         notch_idle: Cell::new(false),
         shadow_cache: RefCell::new(HashMap::new()),
         shadow_alpha: Cell::new(0),
+        shadow_target: Cell::new(0),
         tracker: RefCell::new(Tracker::default()),
         media: RefCell::new(None),
         last_view: RefCell::new(None),
@@ -423,7 +425,13 @@ fn apply_shape(report: ShapeReport) {
                 show_shadow(d, kind, &report.spec, offset)
             }
             Some(_) => {}
-            None => hide_shadow(d),
+            None => {
+                if d.animations.get() {
+                    fade_out_shadow(d);
+                } else {
+                    hide_shadow(d);
+                }
+            }
         }
     });
 }
@@ -434,8 +442,10 @@ fn show_shadow(d: &Dock, kind: ShadowKind, spec: &NotchSpec, offset: i32) {
     let mut cache = d.shadow_cache.borrow_mut();
     let bmp =
         cache.entry(key).or_insert_with(|| geometry::shadow_bitmap(spec, monitor.scale, &shadow_of(&d.app, kind)));
-    let fade = d.animations.get() && d.shadow_alpha.get() == 0;
-    let alpha = if fade { 0 } else { 255 };
+    d.shadow_target.set(255);
+    let current = d.shadow_alpha.get();
+    let fade = d.animations.get() && current < 255;
+    let alpha = if fade { current } else { 255 };
     let m = monitor.rect;
     if let Err(e) = d.shadow.update(m.left + offset + bmp.left, m.top + bmp.top, bmp, alpha) {
         eprintln!("dock shadow paint failed: {e:?}");
@@ -448,20 +458,42 @@ fn show_shadow(d: &Dock, kind: ShadowKind, spec: &NotchSpec, offset: i32) {
     }
 }
 
+fn fade_out_shadow(d: &Dock) {
+    if !d.animations.get() || d.shadow_alpha.get() == 0 {
+        hide_shadow(d);
+        return;
+    }
+    d.shadow_target.set(0);
+    d.notch.set_timer(TIMER_SHADOW_FADE, SHADOW_FADE_STEP_MS);
+}
+
 fn hide_shadow(d: &Dock) {
     d.notch.kill_timer(TIMER_SHADOW_FADE);
     d.shadow.hide();
     d.shadow_alpha.set(0);
+    d.shadow_target.set(0);
 }
 
 fn step_shadow_fade() {
     with(|d| {
+        let target = d.shadow_target.get();
         let step = 255 / SHADOW_FADE_STEPS + 1;
-        let alpha = d.shadow_alpha.get().saturating_add(step);
-        d.shadow_alpha.set(alpha);
-        d.shadow.set_alpha(alpha);
-        if alpha < 255 {
-            d.notch.set_timer(TIMER_SHADOW_FADE, SHADOW_FADE_STEP_MS);
+        if target > 0 {
+            let alpha = d.shadow_alpha.get().saturating_add(step);
+            d.shadow_alpha.set(alpha);
+            d.shadow.set_alpha(alpha);
+            if alpha < 255 {
+                d.notch.set_timer(TIMER_SHADOW_FADE, SHADOW_FADE_STEP_MS);
+            }
+        } else {
+            let alpha = d.shadow_alpha.get().saturating_sub(step);
+            d.shadow_alpha.set(alpha);
+            if alpha == 0 {
+                d.shadow.hide();
+            } else {
+                d.shadow.set_alpha(alpha);
+                d.notch.set_timer(TIMER_SHADOW_FADE, SHADOW_FADE_STEP_MS);
+            }
         }
     });
 }
@@ -558,8 +590,12 @@ fn collapse(animate: bool) {
         d.sticky.set(false);
         d.notch.kill_timer(TIMER_LEAVE);
         d.notch.kill_timer(TIMER_DWELL);
-        hide_shadow(d);
         let animate = animate && d.animations.get() && d.page_ready.get();
+        if animate {
+            fade_out_shadow(d);
+        } else {
+            hide_shadow(d);
+        }
         d.leaving.set(animate);
         if animate {
             d.notch.set_timer(TIMER_EXIT, EXIT_FALLBACK_MS);
