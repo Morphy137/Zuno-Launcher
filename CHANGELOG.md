@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Features
+- **Personalization**: accent color (theme default, 8 presets or any color), window material (Mica, Mica
+  Alt, Acrylic, Solid) and panel transparency, corner style (the dock follows), hub tile size, app names and
+  density, icon style and motion (follow Windows, full, reduced, off), all applied live.
+- **Custom themes**: save the current look as a theme, duplicate, delete, import and export themes as JSON.
+- Reset personalization in one click.
+
 ## 0.1.0 — MVP
 
 First usable version of Zuno Launcher for Windows 11.

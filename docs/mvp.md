@@ -22,7 +22,7 @@ Approved scope for the first usable version. Decisions behind it live in `decisi
 - **i18n**: infrastructure plus `en` and `es` dictionaries.
 
 ## Out of scope (later)
-User-made themes, multiple docks, vertical/floating docks, "Edit dock" drag mode (presets only),
+Multiple docks, vertical/floating docks, "Edit dock" drag mode (presets only),
 other widgets (AI quotas, messages, weather), several widgets of one kind, visual layout editor, taskbar integration, plugins, final logo.
 
 ## Performance budget

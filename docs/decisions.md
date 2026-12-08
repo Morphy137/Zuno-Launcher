@@ -234,6 +234,39 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Settings › **Personalization** (between General and Dock) holds the theme: four preview cards drawn in
   each theme's own colors. Picking one applies it live to the window (material and DWM dark mode
   included), the dock, the notch and the dock shadow; pages crossfade with a view transition.
+- Personalization options (config v9, owner request after round 3), below the theme cards and applied live
+  to the window, settings, quick flyout, dock and notch. Rust applies them on top of the resolved theme
+  (`personalize::apply`), so every surface still reads only theme tokens and the defaults leave the look of
+  v8 unchanged:
+  - **Colors**: accent = theme default, 8 curated presets or a custom color (picker + hex). `accent`,
+    `accentTop`, `accentBottom`, `accentGlyph`, `accentGlow`, the mark gradient, `textOnAccent` and the toggle
+    shadow are derived from it; the fill and glyph are darkened (light themes) or lightened (dark themes)
+    until they reach 3:1 against the surface (glyph 4.5:1 on dark), and the text on the accent is white or
+    dark ink, whichever contrasts more.
+  - **Material**: window background theme default / Mica / Mica Alt / Acrylic / Solid (the dock stays solid),
+    plus a transparency slider (0–100, 50 = the theme) that scales the alpha of `surface`, `panel` and the
+    card tokens.
+  - **Shape**: corners Sharp / Default / Rounded set the radius tokens (window 0 / 8 / 12 px, controls 2 / 4 /
+    8 px); a 0 px window radius also turns off the Windows 11 corner rounding. The dock shape follows the
+    theme's window radius (shoulder, corner: 8/4, 24/12, 24/15 px), still one clip path with snapped edges, so
+    it stays seamless and the notch region and shadow follow.
+  - **Layout**: hub tile size Small / Medium / Large (100×72 / 126×84 / 150×104 px, icons 24 / 32 / 44), app
+    names on or off (square tiles without them; the name stays in the tooltip) and density Compact /
+    Comfortable (tile and list-row spacing). Interface size moved into this group. Set overlay tiles keep
+    their size.
+  - **Icons**: Duotone with the Fluent Color highlight (default), Fluent Color always, or Monochrome (a lit
+    glyph only takes the accent).
+  - **Motion**: Follow Windows / Full / Reduced (durations × 0.6, no overshoot) / Off. Rust resolves it with
+    the Windows "Animation effects" setting into the motion tokens, the native motion and `data-motion` on
+    every page (it replaced `prefers-reduced-motion`, so "Full" can override Windows).
+  - **Custom themes** (`%APPDATA%\Zuno\themes`, one JSON file per theme, the file name is the id `user-…`):
+    "Save as theme" keeps the current colors, material, transparency and corners as a theme (base palette +
+    the tokens that differ), selects it and puts those options back to their defaults so nothing changes on
+    screen. User themes show as cards after the built-ins with Duplicate, Export and Delete (deleting the theme
+    in use falls back to its base). Import validates the file: unknown or invalid tokens are ignored, missing
+    ones come from the base theme, and fonts, motion and `url()` values are never read. Exported settings keep
+    the selected theme id; a missing user theme falls back to Frost.
+  - **Reset personalization** puts every option back to its default and keeps the theme and interface size.
 - Icons (v9): UI glyphs are **Solar Bold Duotone** (480 Design, CC BY 4.0), monochrome in theme colors
   with the duotone layer at 50 %. A selected, active or toggled item lights up: its glyph swaps to the
   **Fluent Color** version (Microsoft, MIT) with a fade and scale. The 9 glyphs Fluent Color lacks
@@ -271,6 +304,9 @@ ecent.json` (state, never exported); sets and pinned items live in
 - Config schema v7 adds `widgets` (the panel's widgets in order, with their settings), `hiddenApps` and
   `appearance.uiScale`; v6 files get the default widgets and 100 %. Unknown or duplicate widget entries are
   skipped on load instead of making the file unreadable.
+- Config schema v9 adds the personalization options to `appearance` (`accent`, `material`, `transparency`,
+  `corners`, `tileSize`, `labels`, `density`, `icons`, `motion`); their defaults are the v8 look, so v8 files
+  load unchanged. An unusable value falls back to its default instead of making the file unreadable.
 - Config schema v8 drops `hub.runningSets` and `hub.pinned` and reduces `hub.widgets` to `{ collapsed }`; v7
   files with the panel hidden get the rail. It adds `mainWindow`, the local window placement.
 - Config schema v5 adds `dock.hiddenStyle`, `dock.edgeReveal` and `backup.lastExport` (local bookkeeping, never
