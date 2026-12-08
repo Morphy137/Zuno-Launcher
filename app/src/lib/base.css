@@ -2,12 +2,20 @@ html,
 body {
   margin: 0;
   height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
   font-family: var(--zuno-font-family);
   font-size: var(--zuno-font-size-body);
   color: var(--zuno-color-text-primary);
   background: transparent;
   user-select: none;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Stops scroll chaining and elastic bounce from inner scrollers (.content, widgets, settings, dialogs)
+   reaching the window, which would drag the whole titlebar and content. */
+* {
+  overscroll-behavior: none;
 }
 
 /* The page is transparent: DWM paints Mica / Mica Alt behind it and every surface (window,

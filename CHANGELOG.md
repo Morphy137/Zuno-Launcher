@@ -26,6 +26,7 @@
 - Dragging the Settings scrollbar moved the window instead of scrolling.
 - The main window flashed one opaque, sometimes stale frame before its fade-in.
 - Opening and closing the main window in quick succession no longer creeps it upward.
+- Scrolling past the end of a list no longer drags the whole window content up or down.
 
 ## 0.1.0 — MVP
 
