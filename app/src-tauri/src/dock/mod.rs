@@ -35,6 +35,7 @@ use zuno_core::{
         self, Bitmap, CORNER, DEFAULT_DOCK_WIDTH, DOCK_HEIGHT, DOCK_WINDOW_HEIGHT, NotchSpec, Rect, SHOULDER, Shadow,
         phys,
     },
+    personalize,
     platform::{self, Monitor},
     window::{desktop, identity::AppIdentity},
 };
@@ -236,7 +237,7 @@ pub fn create(app: &AppHandle, title: &str) -> tauri::Result<()> {
         sticky: Cell::new(false),
         suppressed: Cell::new(false),
         page_ready: Cell::new(false),
-        animations: Cell::new(platform::animations_enabled()),
+        animations: Cell::new(app.state::<AppState>().animations()),
         shapes: RefCell::new(HashMap::new()),
         applied: Cell::new(None),
         notch_key: Cell::new((0, 0, HiddenStyle::MicroNotch)),
@@ -523,7 +524,8 @@ fn reveal(mode: Mode, sticky: bool) {
         // Before the page has measured itself: the default body, centred like the page does.
         let default = with(|d| {
             let monitor = d.monitor.get();
-            let spec = NotchSpec::dock_with(DEFAULT_DOCK_WIDTH, d.height.get());
+            let (shoulder, corner) = shape();
+            let spec = NotchSpec { shoulder, corner, ..NotchSpec::dock_with(DEFAULT_DOCK_WIDTH, d.height.get()) };
             let left = geometry::centred_left(monitor.rect.width(), spec.width, monitor.scale);
             ShapeReport { mode, left, spec, shadow: None, extra: None }
         })
@@ -691,8 +693,11 @@ fn on_notch_event(event: NotchEvent) {
         NotchEvent::Timer(_) => {}
         NotchEvent::DisplayChanged => layout(),
         NotchEvent::AnimationSettingChanged => {
-            with(|d| d.animations.set(platform::animations_enabled()));
-            push_state(false);
+            // "Follow Windows" motion re-resolves the theme's motion tokens; the dock follows in
+            // `apply_theme`.
+            if let Some(app) = with(|d| d.app.clone()) {
+                appearance::system_mode_changed(&app);
+            }
         }
         NotchEvent::ColorModeChanged => {
             if let Some(app) = with(|d| d.app.clone()) {
@@ -843,10 +848,16 @@ pub struct DockGeometry {
     notch: NotchSpec,
 }
 
+/// `(shoulder, corner)` of the expanded dock in the current theme (its corner style).
+fn shape() -> (f64, f64) {
+    with(|d| personalize::dock_shape(&d.app.state::<AppState>().dock_theme())).unwrap_or((SHOULDER, CORNER))
+}
+
 pub fn geometry_payload() -> DockGeometry {
+    let (shoulder, corner) = shape();
     DockGeometry {
-        shoulder: SHOULDER,
-        corner: CORNER,
+        shoulder,
+        corner,
         height: with(|d| d.height.get()).unwrap_or(DOCK_HEIGHT),
         window_height: DOCK_WINDOW_HEIGHT,
         notch: geometry::MICRO,
@@ -1016,7 +1027,11 @@ pub fn apply_theme() {
         with(|d| {
             d.notch_key.set((0, 0, HiddenStyle::MicroNotch));
             d.shadow_cache.borrow_mut().clear();
+            d.animations.set(d.app.state::<AppState>().animations());
+            // The corner style may have changed the shape: the page re-reports it.
+            let _ = d.app.emit_to(LABEL, EVENT_GEOMETRY, geometry_payload());
         });
+        push_state(false);
         paint_notch();
         let current = with(|d| d.applied.take().map(|(report, _)| report)).flatten();
         if let Some(report) = current {

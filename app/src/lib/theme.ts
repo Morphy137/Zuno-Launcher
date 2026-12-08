@@ -1,7 +1,11 @@
 import type { ThemePayload } from './bridge';
 import { setIconScheme } from './icon-scheme.svelte';
+import { setLayout } from './layout.svelte';
 
 let current = '';
+
+/** Everything a payload changes, so an identical push is skipped. */
+const keyOf = (theme: ThemePayload) => JSON.stringify(theme);
 
 function apply(theme: ThemePayload): void {
   const root = document.documentElement;
@@ -11,7 +15,12 @@ function apply(theme: ThemePayload): void {
   root.dataset.theme = theme.id;
   root.dataset.material = theme.material;
   root.dataset.iconMode = theme.iconMode;
-  current = `${theme.id}/${theme.material}`;
+  // Personalization flags read by CSS (`:root[data-motion='off']`, `[data-icons]`, …).
+  root.dataset.motion = theme.motion ? 'on' : 'off';
+  root.dataset.icons = theme.icons;
+  root.dataset.density = theme.density;
+  setLayout(theme);
+  current = keyOf(theme);
 }
 
 /** Exposes theme tokens as CSS custom properties; components read nothing else. */
@@ -21,12 +30,11 @@ export function applyTheme(theme: ThemePayload): void {
 
 /**
  * Switches a live page to another theme with a crossfade of the whole page (a view transition),
- * or at once when Windows animations are off. A theme the page already shows is ignored.
+ * or at once when motion is off. A theme the page already shows is ignored.
  */
 export function switchTheme(theme: ThemePayload): void {
-  if (`${theme.id}/${theme.material}` === current) return;
-  const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (still || !document.startViewTransition || document.visibilityState !== 'visible') {
+  if (keyOf(theme) === current) return;
+  if (!theme.motion || !document.startViewTransition || document.visibilityState !== 'visible') {
     apply(theme);
     return;
   }

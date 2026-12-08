@@ -27,7 +27,7 @@ pub fn bootstrap(window: WebviewWindow, state: State<'_, AppState>) -> Bootstrap
     let themes = state.themes();
     Bootstrap {
         locale: state.locale(),
-        theme: if is_dock { ThemePayload::of(&themes.dock, true) } else { ThemePayload::of(&themes.window, false) },
+        theme: ThemePayload::of(&themes, is_dock),
         dock: is_dock.then(dock::geometry_payload),
     }
 }

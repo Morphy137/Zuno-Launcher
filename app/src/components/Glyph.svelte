@@ -59,4 +59,23 @@
     transform: scale(1.08);
     filter: drop-shadow(0 0 2px var(--zuno-color-accent-glow));
   }
+  /* Personalization › Icons: Fluent Color always... */
+  :global(:root[data-icons='color']) .swap .mono {
+    opacity: 0;
+  }
+  :global(:root[data-icons='color']) .swap .lit {
+    opacity: 1;
+    transform: none;
+  }
+  /* ...or monochrome, where a lit glyph only takes the accent. */
+  :global(:root[data-icons='mono']) .swap.on .mono {
+    opacity: 1;
+    color: var(--zuno-color-accent-glyph);
+    transform: scale(1.08);
+    filter: drop-shadow(0 0 2px var(--zuno-color-accent-glow));
+  }
+  :global(:root[data-icons='mono']) .swap.on .lit {
+    opacity: 0;
+    transform: scale(0.76) rotate(-8deg);
+  }
 </style>

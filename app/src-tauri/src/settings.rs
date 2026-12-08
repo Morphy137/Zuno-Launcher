@@ -7,9 +7,11 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, WebviewWindow};
 use zuno_core::{
     autostart,
-    config::{Config, ConfigError, ConfigStore, ExportRecord, HiddenStyle, PathEnv, UI_SCALES},
+    config::{Appearance, Config, ConfigError, ConfigStore, ExportRecord, HiddenStyle, PathEnv, UI_SCALES},
     dialog::{self, SettingsFilter},
+    personalize,
     theme::{self, ThemeChoice},
+    user_themes::UserTheme,
 };
 
 use crate::{commands::EVENT_LOCALE, dock, hotkey, hub, state::AppState, surfaces, tray};
@@ -22,10 +24,16 @@ const EXPORT_FILE_NAME: &str = "zuno-settings.json";
 pub struct SettingsView {
     /// Real Run-key state, not the stored preference.
     start_with_windows: bool,
-    /// The configured theme id (a [`theme::CHOICES`] entry).
+    /// The configured theme id (a [`theme::CHOICES`] entry or a user theme id).
     theme: String,
-    /// Every selectable theme with the colors its preview card draws.
+    /// Every selectable theme with the colors its preview card draws: built-ins, then user themes.
     themes: Vec<ThemeOption>,
+    /// The personalization options as stored.
+    appearance: Appearance,
+    /// Accent swatches offered besides the theme's own and a custom color.
+    accent_presets: [&'static str; 8],
+    /// The selected theme's own accent (the "Theme default" swatch).
+    theme_accent: String,
     dock: DockSettingsView,
     catalog_busy: bool,
     /// Unix seconds of the last app scan.
@@ -51,7 +59,11 @@ pub struct DockSettingsView {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThemeOption {
-    id: &'static str,
+    id: String,
+    /// A user theme's name; built-ins are named by the page's dictionaries.
+    name: Option<String>,
+    /// The built-in palette a user theme was made from.
+    base: Option<String>,
     light: ThemePreview,
     dark: Option<ThemePreview>,
 }
@@ -86,19 +98,27 @@ fn preview(palette: &theme::Theme) -> ThemePreview {
 }
 
 fn kebab(camel: &str) -> String {
-    camel.chars().flat_map(|c| if c.is_ascii_uppercase() { vec!['-', c.to_ascii_lowercase()] } else { vec![c] }).collect()
+    camel
+        .chars()
+        .flat_map(|c| if c.is_ascii_uppercase() { vec!['-', c.to_ascii_lowercase()] } else { vec![c] })
+        .collect()
 }
 
-fn theme_options() -> Vec<ThemeOption> {
-    theme::CHOICES
-        .iter()
-        .map(|&id| {
-            let choice = ThemeChoice::parse(id);
-            let light = preview(&choice.resolve(false));
-            let dark = choice.follows_system().then(|| preview(&choice.resolve(true)));
-            ThemeOption { id, light, dark }
-        })
-        .collect()
+fn theme_options(users: &[UserTheme]) -> Vec<ThemeOption> {
+    let builtins = theme::CHOICES.iter().map(|&id| {
+        let choice = ThemeChoice::parse(id, &[]);
+        let light = preview(&choice.resolve(false, &[]));
+        let dark = choice.follows_system().then(|| preview(&choice.resolve(true, &[])));
+        ThemeOption { id: id.to_string(), name: None, base: None, light, dark }
+    });
+    let made = users.iter().map(|u| ThemeOption {
+        id: u.id.clone(),
+        name: Some(u.name.clone()),
+        base: Some(u.base.clone()),
+        light: preview(&u.theme()),
+        dark: None,
+    });
+    builtins.chain(made).collect()
 }
 
 #[derive(Clone, Serialize)]
@@ -108,13 +128,18 @@ pub struct SectionChoice {
     enabled: bool,
 }
 
-/// `catalog_busy` and `scanned_at` come from [`AppState`] before its config lock is taken.
-pub fn build(config: &Config, catalog_busy: bool, scanned_at: u64) -> SettingsView {
+/// `catalog_busy`, `scanned_at` and `users` come from [`AppState`] before its config lock is taken.
+pub fn build(config: &Config, catalog_busy: bool, scanned_at: u64, users: &[UserTheme]) -> SettingsView {
     let dock = &config.dock;
+    let choice = ThemeChoice::parse(&config.appearance.theme, users);
+    let dark = zuno_core::platform::uses_dark_mode(true);
     SettingsView {
         start_with_windows: autostart::is_enabled(),
-        theme: ThemeChoice::parse(&config.appearance.theme).id().to_string(),
-        themes: theme_options(),
+        theme: choice.id().to_string(),
+        themes: theme_options(users),
+        appearance: config.appearance.clone(),
+        accent_presets: personalize::ACCENT_PRESETS,
+        theme_accent: choice.resolve(dark, users).color.get("accent").cloned().unwrap_or_default(),
         dock: DockSettingsView {
             auto_hide: dock.auto_hide,
             hidden_style: dock.hidden_style,

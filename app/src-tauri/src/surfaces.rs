@@ -244,8 +244,8 @@ fn show_now<R: Runtime>(app: &AppHandle<R>) {
     }
     // Fresh data for the page that just woke up, and the safety net for missed notifications
     // (a suspended page may miss a theme change; it skips one it already shows).
-    let theme = app.state::<AppState>().window_theme();
-    let _ = app.emit_to(MAIN, appearance::EVENT_THEME, appearance::ThemePayload::of(&theme, false));
+    let themes = app.state::<AppState>().themes();
+    let _ = app.emit_to(MAIN, appearance::EVENT_THEME, appearance::ThemePayload::of(&themes, false));
     hub::emit(app);
     crate::widgets::push_media(app);
     catalog::reconcile_if_stale(app);

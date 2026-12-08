@@ -11,7 +11,13 @@ export interface Locale {
   entries: Record<string, string>;
 }
 
-export type Material = 'mica' | 'micaAlt' | 'solid';
+export type Material = 'mica' | 'micaAlt' | 'acrylic' | 'solid';
+export type MaterialPref = 'theme' | Material;
+export type Corners = 'sharp' | 'default' | 'rounded';
+export type TileSize = 'small' | 'medium' | 'large';
+export type Density = 'compact' | 'comfortable';
+export type IconStyle = 'highlight' | 'color' | 'mono';
+export type MotionPref = 'system' | 'full' | 'reduced' | 'off';
 
 export interface ThemePayload {
   id: string;
@@ -19,7 +25,30 @@ export interface ThemePayload {
   material: Material;
   iconMode: string;
   variables: [string, string][];
+  /** Anything animates (Personalization › Motion, or Windows' "Animation effects"). */
+  motion: boolean;
+  icons: IconStyle;
+  tileSize: TileSize;
+  labels: boolean;
+  density: Density;
 }
+
+/** Settings › Personalization options as stored (`accent`/`transparency` null: the theme's own). */
+export interface AppearancePrefs {
+  theme: string;
+  uiScale: UiScale;
+  accent: string | null;
+  material: MaterialPref;
+  transparency: number | null;
+  corners: Corners;
+  tileSize: TileSize;
+  labels: boolean;
+  density: Density;
+  icons: IconStyle;
+  motion: MotionPref;
+}
+
+export type AppearancePatch = Partial<Omit<AppearancePrefs, 'theme' | 'uiScale'>>;
 
 /** Dock shape constants from the Rust geometry (logical px). */
 export interface DockGeometry {
@@ -170,9 +199,14 @@ export type HiddenStyle = 'microNotch' | 'hairline' | 'invisible';
 
 export type ThemeId = 'frost' | 'graphite' | 'midnight' | 'adaptive';
 
-/** A theme card: `--preview-*` colors of its palette (Adaptive has a light and a dark one). */
+/**
+ * A theme card: `--preview-*` colors of its palette (Adaptive has a light and a dark one). User
+ * themes carry their `name` and the built-in `base` they were made from.
+ */
 export interface ThemeOption {
-  id: ThemeId;
+  id: string;
+  name: string | null;
+  base: ThemeId | null;
   light: [string, string][];
   dark: [string, string][] | null;
 }
@@ -186,8 +220,12 @@ export interface SectionChoice {
 export interface SettingsView {
   /** Real "Start with Windows" state (the Run key), not only the stored preference. */
   startWithWindows: boolean;
-  theme: ThemeId;
+  theme: string;
   themes: ThemeOption[];
+  appearance: AppearancePrefs;
+  accentPresets: string[];
+  /** The selected theme's own accent. */
+  themeAccent: string;
   dock: {
     autoHide: boolean;
     hiddenStyle: HiddenStyle;
@@ -325,7 +363,17 @@ export type HotkeyError = 'conflict' | 'unavailable';
 export type ImportError = 'newer' | 'invalid';
 
 /** The settings view always uses the full-width window; Rust resizes it. */
-export const setTheme = (id: ThemeId) => invoke<void>('set_theme', { id });
+export const setTheme = (id: string) => invoke<void>('set_theme', { id });
+export const setAppearance = (patch: AppearancePatch) => invoke<void>('set_appearance', { patch });
+export const resetPersonalization = () => invoke<void>('reset_personalization');
+/** Saves the current look as a user theme and selects it; resolves to its id. */
+export const saveTheme = (name: string) => invoke<string>('save_theme', { name });
+export const duplicateTheme = (id: string) => invoke<string>('duplicate_theme', { id });
+export const deleteTheme = (id: string) => invoke<void>('delete_theme', { id });
+/** Resolves to the file name, or null when cancelled. */
+export const exportTheme = (id: string) => invoke<string | null>('export_theme', { id });
+/** Resolves to the imported theme's name, or null when cancelled; rejects with 'newer' or 'invalid'. */
+export const importTheme = () => invoke<string | null>('import_theme');
 export const setStartWithWindows = (enabled: boolean) => invoke<void>('set_start_with_windows', { enabled });
 export const setDockOption = (change: DockOption) => invoke<void>('set_dock_option', { change });
 export const setDockSections = (ids: string[]) => invoke<void>('set_dock_sections', { ids });

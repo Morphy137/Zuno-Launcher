@@ -918,16 +918,14 @@
       transform: translateY(-6px) scale(0.92);
     }
   }
-  @media (prefers-reduced-motion: reduce) {
-    .tooltip,
-    .content.on :is(.open, .slot, .add, .media) {
-      animation: none;
-    }
-    .tooltip,
-    .slot-icon,
-    .add :global(.glyph),
-    .open :global(.glyph) {
-      transition: none;
-    }
+  :global(:root[data-motion='off']) .tooltip,
+  :global(:root[data-motion='off']) .content.on :is(.open, .slot, .add, .media) {
+    animation: none;
+  }
+  :global(:root[data-motion='off']) .tooltip,
+  :global(:root[data-motion='off']) .slot-icon,
+  :global(:root[data-motion='off']) .add :global(.glyph),
+  :global(:root[data-motion='off']) .open :global(.glyph) {
+    transition: none;
   }
 </style>

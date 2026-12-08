@@ -114,6 +114,7 @@ pub fn build(state: &AppState) -> HubState {
     let running_sets = sets::running(state);
     let displays = native::displays();
     let (catalog_busy, scanned_at) = (state.reconciling(), state.last_reconcile_unix());
+    let users = state.user_themes();
     let inner = state.lock();
     let lookup = Lookup::new(&inner.apps);
     let catalog_ready = !inner.apps.is_empty();
@@ -196,7 +197,7 @@ pub fn build(state: &AppState) -> HubState {
         hotkey: inner.config.general.hotkey.clone(),
         dock_hotkey: inner.config.dock.hotkey.clone(),
         catalog_ready,
-        settings: crate::settings::build(&inner.config, catalog_busy, scanned_at),
+        settings: crate::settings::build(&inner.config, catalog_busy, scanned_at, &users),
     }
 }
 
