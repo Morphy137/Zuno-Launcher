@@ -83,6 +83,17 @@ fn probes(state: &AppState, set: &Set, remembered: &HashMap<String, isize>) -> V
     set.items.iter().map(|item| placement::probe(item, &lookup, &windir, remembered.get(&item.id).copied())).collect()
 }
 
+/// Open app windows, freshly rescanned. Titles are read after the runtime lock is released: a
+/// window call made under a lock can wait on a thread that is itself waiting for that lock.
+fn open_windows(state: &AppState) -> Vec<OpenWindow> {
+    let tracker = {
+        let mut runtime = state.runtime();
+        runtime.tracker.rescan();
+        runtime.tracker.clone()
+    };
+    tracker.windows()
+}
+
 /// Each item's open window, if any.
 pub fn open_items(state: &AppState, set: &Set, windows: &[OpenWindow]) -> Vec<Option<isize>> {
     matching::assign(&probes(state, set, &remembered(state, &set.id)), windows)
@@ -102,9 +113,7 @@ pub fn start(app: &AppHandle, set_id: &str, launch: bool) -> Result<(), String> 
     let open: Vec<Option<isize>> = if launch {
         set.items.iter().map(|item| remembered.get(&item.id).copied()).collect()
     } else {
-        let mut runtime = state.runtime();
-        runtime.tracker.rescan();
-        matching::assign(&probes, &runtime.tracker.windows())
+        matching::assign(&probes, &open_windows(&state))
     };
     let requests: Vec<Request> = set
         .items
@@ -170,11 +179,7 @@ pub fn running(state: &AppState) -> Vec<RunningSetView> {
         inner.config.sets.clone()
     };
     let displays = native::displays();
-    let windows = {
-        let mut runtime = state.runtime();
-        runtime.tracker.rescan();
-        runtime.tracker.windows()
-    };
+    let windows = open_windows(state);
     let views: Vec<RunningSetView> = sets
         .iter()
         .filter_map(|set| {
@@ -220,11 +225,7 @@ pub fn arrange_set(app: AppHandle, set_id: String) -> Result<(), String> {
 #[tauri::command]
 pub fn save_layout(app: AppHandle, state: State<'_, AppState>, set_id: String) -> Result<SaveResult, String> {
     let set = state.lock().config.set(&set_id).cloned().ok_or("unknown set")?;
-    let windows = {
-        let mut runtime = state.runtime();
-        runtime.tracker.rescan();
-        runtime.tracker.windows()
-    };
+    let windows = open_windows(&state);
     let open = open_items(&state, &set, &windows);
     let displays = native::displays();
     let layout: std::collections::BTreeMap<_, _> = set

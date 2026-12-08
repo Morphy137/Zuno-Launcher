@@ -381,8 +381,9 @@ pub fn set_section(
 
 /// Expands the widgets panel or folds it into the icon rail. The window grows or shrinks by the
 /// panel's width difference only, keeping its left edge and the size the user gave it.
+/// Async so the hub state is rebuilt off the UI thread; the resize itself runs there.
 #[tauri::command]
-pub fn set_widgets_collapsed(app: AppHandle, state: State<'_, AppState>, collapsed: bool) {
+pub async fn set_widgets_collapsed(app: AppHandle, state: State<'_, AppState>, collapsed: bool) -> Result<(), ()> {
     let delta = state.edit_config(|c| {
         let before = c.hub.widgets.width();
         c.hub.widgets.collapsed = collapsed;
@@ -390,6 +391,7 @@ pub fn set_widgets_collapsed(app: AppHandle, state: State<'_, AppState>, collaps
     });
     crate::surfaces::resize_main_by(&app, delta);
     emit(&app);
+    Ok(())
 }
 
 /// Validates by registering first; the saved hotkey only changes if Windows accepted it.
