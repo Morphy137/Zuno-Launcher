@@ -28,15 +28,35 @@ export interface DockMedia {
   title: string;
   artist: string;
   icon: string | null;
+  /** Artwork generation (0: none). */
+  art: number;
   playing: boolean;
   canPrevious: boolean;
   canNext: boolean;
+}
+
+export interface DockRenewal {
+  name: string;
+  icon: string | null;
+  days: number;
+  /** Elapsed part of the current cycle, 0..1. */
+  progress: number;
+}
+
+export interface DockRunningSet {
+  name: string;
+  open: number;
+  total: number;
+  /** The first items of the set, for its 2×2 folder. */
+  items: { kind: ItemKind; icon: string | null }[];
 }
 
 export interface DockView {
   sections: DockSection[];
   active: number;
   media: DockMedia | null;
+  renewal: DockRenewal | null;
+  runningSet: DockRunningSet | null;
   animations: boolean;
 }
 

@@ -6,6 +6,7 @@ use zuno_core::{
     catalog::lookup::Lookup,
     config::{Config, Item, Pinned, Target},
     dock::media::MediaInfo,
+    widgets::{self, Widget},
     window::identity::{AppIdentity, app_for_source},
 };
 
@@ -21,7 +22,39 @@ pub struct DockView {
     pub sections: Vec<SectionView>,
     pub active: usize,
     pub media: Option<MediaView>,
+    /// Next subscription renewal (only when the hub shows the Subscriptions widget).
+    pub renewal: Option<RenewalView>,
+    /// A running set (only when the hub shows the Running sets widget).
+    pub running_set: Option<RunningSetView>,
     pub animations: bool,
+}
+
+#[derive(Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RenewalView {
+    pub name: String,
+    pub icon: Option<String>,
+    /// Days until the renewal (0: today).
+    pub days: i64,
+    /// Elapsed part of the current cycle, 0..1.
+    pub progress: f32,
+}
+
+#[derive(Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RunningSetView {
+    pub name: String,
+    pub open: usize,
+    pub total: usize,
+    /// The first items of the set, for its 2×2 folder.
+    pub items: Vec<SetGlyph>,
+}
+
+#[derive(Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SetGlyph {
+    pub kind: &'static str,
+    pub icon: Option<String>,
 }
 
 #[derive(Clone, Serialize, PartialEq)]
@@ -55,6 +88,8 @@ pub struct MediaView {
     pub title: String,
     pub artist: String,
     pub icon: Option<String>,
+    /// Artwork generation served at `zuno-icon/media-art/<art>` (0: none).
+    pub art: u32,
     pub playing: bool,
     pub can_previous: bool,
     pub can_next: bool,
@@ -94,13 +129,23 @@ pub fn build(
 ) -> DockView {
     let pinned_name = state.text("section.pinned");
     // Before the config lock below: matching reads it too.
-    let active_set = {
+    let (active_set, sets, wants_running) = {
         let inner = state.lock();
         let ids: Vec<String> = sections(&inner, &pinned_name).into_iter().map(|s| s.0).collect();
-        ids.get(active_index(&inner, &ids)).and_then(|id| inner.config.set(id).cloned())
+        let active = ids.get(active_index(&inner, &ids)).and_then(|id| inner.config.set(id).cloned());
+        (active, inner.config.sets.clone(), crate::widgets::wants_running_sets(&inner.config))
     };
-    let active_open =
-        active_set.map_or(0, |set| crate::sets::open_items(state, &set, &tracker.windows()).iter().flatten().count());
+    let windows = tracker.windows();
+    let open_in = |set: &zuno_core::config::Set| crate::sets::open_items(state, set, &windows).iter().flatten().count();
+    let active_open = active_set.as_ref().map_or(0, open_in);
+    let running_set = wants_running.then(|| {
+        let active_id = active_set.as_ref().map(|s| s.id.as_str());
+        let mut running: Vec<_> = sets.iter().map(|set| (set, open_in(set))).filter(|(_, open)| *open > 0).collect();
+        // The dock's own set first, then the others in config order.
+        running.sort_by_key(|(set, _)| Some(set.id.as_str()) != active_id);
+        running.into_iter().next().map(|(set, open)| (set.clone(), open))
+    });
+    let running_set = running_set.flatten();
     let inner = state.lock();
     let lookup = Lookup::new(&inner.apps);
     let raw = sections(&inner, &pinned_name);
@@ -123,11 +168,7 @@ pub fn build(
                     let identity = (i == active).then(|| AppIdentity::of(item, &lookup)).flatten();
                     let running = identity.as_ref().is_some_and(|id| tracker.window_of(id).is_some());
                     let active = identity.as_ref().zip(foreground_app).is_some_and(|(id, w)| id.matches(w));
-                    let kind = match item.target {
-                        Target::StoreApp { .. } | Target::Win32App { .. } => "app",
-                        Target::Folder { .. } => "folder",
-                        Target::Script { .. } => "script",
-                    };
+                    let kind = kind_of(item);
                     DockItem {
                         id: item.id.clone(),
                         name: item.name.clone(),
@@ -144,9 +185,47 @@ pub fn build(
         title: m.title.clone(),
         artist: m.artist.clone(),
         icon: app_for_source(&inner.apps, &m.source).and_then(|a| a.icon.clone()),
+        art: m.art,
         playing: m.playing,
         can_previous: m.can_previous,
         can_next: m.can_next,
     });
-    DockView { sections, active, media, animations }
+    let renewal = renewal(&inner);
+    let running_set = running_set.map(|(set, open)| RunningSetView {
+        name: set.name.clone(),
+        open,
+        total: set.items.len(),
+        items: set
+            .items
+            .iter()
+            .take(4)
+            .map(|item| SetGlyph { kind: kind_of(item), icon: lookup.find(item).and_then(|a| a.icon.clone()) })
+            .collect(),
+    });
+    DockView { sections, active, media, renewal, running_set, animations }
+}
+
+fn kind_of(item: &Item) -> &'static str {
+    match item.target {
+        Target::StoreApp { .. } | Target::Win32App { .. } => "app",
+        Target::Folder { .. } => "folder",
+        Target::Script { .. } => "script",
+    }
+}
+
+/// The nearest subscription renewal, when the hub shows the Subscriptions widget.
+fn renewal(inner: &Inner) -> Option<RenewalView> {
+    let today = widgets::today();
+    let entries = inner.config.widgets.iter().find_map(|w| match w {
+        Widget::Subscriptions { entries } => Some(entries),
+        _ => None,
+    })?;
+    let next = entries.iter().min_by_key(|e| (e.days_until(today), e.name.to_lowercase()))?;
+    let icon = next.app.as_ref().and_then(|id| inner.apps.iter().find(|a| &a.id == id)).and_then(|a| a.icon.clone());
+    Some(RenewalView {
+        name: next.name.clone(),
+        icon,
+        days: next.days_until(today),
+        progress: next.cycle_progress(today),
+    })
 }

@@ -93,6 +93,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Dock widgets (v11): besides the media card, two compact wells: **next subscription renewal** (app icon inside
   a progress ring of the elapsed cycle, name + "in N days") and **running set** (2×2 set folder, name, live
   dot + "N of M open"). They reuse the Subscriptions and Running sets data of the hub widgets.
+  They show only while the hub has the matching widget; the running well shows the dock's own set when it is
+  running, else the first running one. Data comes with the dock state (event-driven, only while visible).
+  Tokens `sheen`, `well` and `wellGlow` (artwork glow opacity) exist in every theme.
 - The collapsed dock is a **native layered micro-notch window** (no webview) that doubles as the
   hover hot zone. No global mouse hook, no polling (S2). The dock webview window stays shown with a
   live page and an empty region while collapsed (low WebView2 memory target, no suspend): hiding and
