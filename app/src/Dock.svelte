@@ -142,7 +142,9 @@
   });
 
   function measure(): void {
-    rowMeasured = rowEl.getBoundingClientRect().width;
+    // Layout width, not getBoundingClientRect: the content is still scaled (0.96) while it pops in,
+    // which made the dock 4 % too narrow and cut its right end.
+    rowMeasured = parseFloat(getComputedStyle(rowEl).width) || 0;
   }
 
   // ---- Reveal / collapse ----------------------------------------------------------------------
