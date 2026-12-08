@@ -18,8 +18,8 @@ use windows::{
             Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow},
             WindowsAndMessaging::{
                 EnumChildWindows, EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW,
-                GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, SW_MINIMIZE, SW_RESTORE,
-                SetForegroundWindow, ShowWindowAsync, SwitchToThisWindow, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+                GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW, SW_MINIMIZE, SW_RESTORE,
+                SetForegroundWindow, WM_CLOSE, ShowWindowAsync, SwitchToThisWindow, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
                 WS_EX_TOOLWINDOW,
             },
         },
@@ -181,6 +181,13 @@ pub fn activate(window: isize) {
 pub fn minimize(window: isize) {
     unsafe {
         let _ = ShowWindowAsync(hwnd(window), SW_MINIMIZE);
+    }
+}
+
+/// Asks `window` to close, as its title bar's Close does (posted: the app may prompt or refuse).
+pub fn close(window: isize) {
+    unsafe {
+        let _ = PostMessageW(Some(hwnd(window)), WM_CLOSE, Default::default(), Default::default());
     }
 }
 

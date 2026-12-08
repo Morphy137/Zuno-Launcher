@@ -7,7 +7,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, WebviewWindow};
 use zuno_core::{
     autostart,
-    config::{Appearance, Config, ConfigError, ConfigStore, ExportRecord, HiddenStyle, PathEnv, UI_SCALES},
+    config::{Appearance, Config, ConfigError, ConfigStore, ExportRecord, HiddenStyle, PathEnv, TooltipStyle, UI_SCALES},
     dialog::{self, SettingsFilter},
     personalize,
     theme::{self, Material, ThemeChoice},
@@ -53,6 +53,8 @@ pub struct DockSettingsView {
     hidden_style: HiddenStyle,
     edge_reveal: bool,
     hide_on_fullscreen: bool,
+    tooltip_style: TooltipStyle,
+    rich_card: bool,
     /// Every set, in order, and whether the dock shows it.
     sections: Vec<SectionChoice>,
 }
@@ -149,6 +151,8 @@ pub fn build(config: &Config, catalog_busy: bool, scanned_at: u64, users: &[User
             hidden_style: dock.hidden_style,
             edge_reveal: dock.edge_reveal,
             hide_on_fullscreen: dock.hide_on_fullscreen,
+            tooltip_style: dock.tooltip_style,
+            rich_card: dock.rich_card,
             sections: config
                 .sets
                 .iter()
@@ -194,6 +198,8 @@ pub enum DockOption {
     HiddenStyle(HiddenStyle),
     EdgeReveal(bool),
     HideOnFullscreen(bool),
+    TooltipStyle(TooltipStyle),
+    RichCard(bool),
 }
 
 #[tauri::command]
@@ -203,6 +209,8 @@ pub fn set_dock_option(app: AppHandle, state: State<'_, AppState>, change: DockO
         DockOption::HiddenStyle(v) => c.dock.hidden_style = v,
         DockOption::EdgeReveal(v) => c.dock.edge_reveal = v,
         DockOption::HideOnFullscreen(v) => c.dock.hide_on_fullscreen = v,
+        DockOption::TooltipStyle(v) => c.dock.tooltip_style = v,
+        DockOption::RichCard(v) => c.dock.rich_card = v,
     });
     dock::apply_settings();
     hub::emit(&app);

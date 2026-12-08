@@ -34,6 +34,16 @@ impl Tracker {
         self.order.iter().copied().find(|h| self.identities.get(h).is_some_and(|w| app.matches(w)))
     }
 
+    /// Every open window of the app, topmost first.
+    pub fn windows_of(&self, app: &AppIdentity) -> Vec<isize> {
+        self.order.iter().copied().filter(|h| self.identities.get(h).is_some_and(|w| app.matches(w))).collect()
+    }
+
+    /// The window is one of the tracked app windows.
+    pub fn tracks(&self, hwnd: isize) -> bool {
+        self.identities.contains_key(&hwnd)
+    }
+
     pub fn identity(&self, hwnd: isize) -> Option<&WindowIdentity> {
         self.identities.get(&hwnd)
     }

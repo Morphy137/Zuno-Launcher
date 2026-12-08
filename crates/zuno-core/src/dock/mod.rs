@@ -5,4 +5,5 @@
 pub mod layered;
 pub mod media;
 pub mod notch;
+pub mod thumbnails;
 pub mod winevents;

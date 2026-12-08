@@ -29,10 +29,11 @@ use zuno_core::{
         layered::LayeredWindow,
         media::{self, MediaCommand, MediaInfo},
         notch::{Notch, NotchEvent},
+        thumbnails::Thumbnails,
         winevents::{self, Watcher, WinEvent},
     },
     geometry::{
-        self, Bitmap, CORNER, DEFAULT_DOCK_WIDTH, DOCK_HEIGHT, DOCK_WINDOW_HEIGHT, NotchSpec, Rect, SHOULDER, Shadow,
+        self, Bitmap, CORNER, DEFAULT_DOCK_WIDTH, DOCK_HEIGHT, DOCK_WINDOW_HEIGHT, DOCK_WINDOW_HEIGHT_RICH, NotchSpec, Rect, SHOULDER, Shadow,
         phys,
     },
     personalize,
@@ -168,6 +169,8 @@ struct Dock {
     /// Interface size: the page zoom factor. The dock body follows it (its height is the taskbar
     /// height at 100 %), so every page length converts to pixels with `monitor.scale × zoom`.
     zoom: Cell<f64>,
+    /// Live window previews of the rich hover card (none while it is closed).
+    thumbnails: RefCell<Thumbnails>,
 }
 
 thread_local! {
@@ -206,7 +209,7 @@ pub fn create(app: &AppHandle, title: &str) -> tauri::Result<()> {
     let monitor = platform::primary_monitor();
     let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("dock.html".into()))
         .title(title)
-        .inner_size(monitor.rect.width() as f64 / monitor.scale, DOCK_WINDOW_HEIGHT)
+        .inner_size(monitor.rect.width() as f64 / monitor.scale, window_height_of(&app.state::<AppState>()))
         .transparent(true)
         .decorations(false)
         .shadow(false)
@@ -254,6 +257,7 @@ pub fn create(app: &AppHandle, title: &str) -> tauri::Result<()> {
         dwelling: Cell::new(false),
         hub_watch: Cell::new(false),
         zoom: Cell::new(zoom),
+        thumbnails: RefCell::new(Thumbnails::default()),
     };
     DOCK.with(|d| d.set(dock).ok());
     with(|d| {
@@ -287,6 +291,16 @@ fn auto_hide() -> bool {
     with(|d| d.app.state::<AppState>().lock().config.dock.auto_hide).unwrap_or(true)
 }
 
+/// Window height in page px: taller only while the rich hover card is on, so the plain dock keeps
+/// its small transparent surface.
+fn window_height_of(state: &AppState) -> f64 {
+    if state.lock().config.dock.rich_card { DOCK_WINDOW_HEIGHT_RICH } else { DOCK_WINDOW_HEIGHT }
+}
+
+fn window_height() -> f64 {
+    with(|d| window_height_of(&d.app.state::<AppState>())).unwrap_or(DOCK_WINDOW_HEIGHT)
+}
+
 fn edge_reveal() -> bool {
     with(|d| d.app.state::<AppState>().lock().config.dock.edge_reveal).unwrap_or(true)
 }
@@ -303,7 +317,7 @@ fn layout() {
             let _ = d.app.emit_to(LABEL, EVENT_GEOMETRY, geometry_payload());
         }
         let m = monitor.rect;
-        let height = phys(DOCK_WINDOW_HEIGHT, monitor.scale);
+        let height = phys(window_height_of(&d.app.state::<AppState>()), monitor.scale);
         platform::set_topmost_bounds(d.hwnd, Rect { left: m.left, top: m.top, right: m.right, bottom: m.top + height });
         d.notch_key.set((0, 0, HiddenStyle::MicroNotch));
         d.shadow_cache.borrow_mut().clear();
@@ -620,6 +634,7 @@ fn finish_collapse() {
         d.notch.kill_timer(TIMER_EXIT);
         platform::clear_region(d.hwnd);
         hide_shadow(d);
+        d.thumbnails.borrow_mut().clear();
         d.applied.set(None);
         winevents::watch_windows(Watcher::Dock, false);
         true
@@ -895,7 +910,7 @@ pub fn geometry_payload() -> DockGeometry {
         shoulder,
         corner,
         height: with(|d| d.height.get()).unwrap_or(DOCK_HEIGHT),
-        window_height: DOCK_WINDOW_HEIGHT,
+        window_height: window_height(),
         notch: geometry::MICRO,
     }
 }
@@ -1040,6 +1055,18 @@ pub fn set_dock_hotkey(app: AppHandle, state: tauri::State<'_, AppState>, accele
 /// auto-hide right away. Callable from any thread.
 pub fn apply_settings() {
     on_main(|| {
+        let resized = with(|d| {
+            let m = d.monitor.get();
+            let want = phys(window_height(), m.scale);
+            platform::window_rect(d.hwnd).is_some_and(|r| r.bottom - r.top != want)
+        })
+        .unwrap_or(false);
+        if resized {
+            layout();
+            with(|d| {
+                let _ = d.app.emit_to(LABEL, EVENT_GEOMETRY, geometry_payload());
+            });
+        }
         with(|d| d.notch_key.set((0, 0, HiddenStyle::MicroNotch)));
         paint_notch();
         check_fullscreen(winevents::foreground());
@@ -1103,4 +1130,110 @@ pub fn apply_zoom(zoom: f64) {
 /// Config or catalog changed: refresh a visible dock.
 pub fn refresh() {
     on_main(|| push_state(false));
+}
+
+// ---- Rich hover card (v12 T5) -------------------------------------------------------------------
+
+/// An open window of a dock app, for the rich card.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowInfo {
+    hwnd: isize,
+    title: String,
+}
+
+/// A window preview to draw, in page px of the dock window.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewSlot {
+    hwnd: isize,
+    rect: LogicalRect,
+}
+
+/// The item and its open windows (topmost first), freshly rescanned.
+fn item_windows(state: &AppState, id: &str) -> Result<(zuno_core::config::Item, Vec<isize>), String> {
+    let item = state.find_item(id).ok_or_else(|| format!("unknown item {id}"))?;
+    let identity = {
+        let inner = state.lock();
+        AppIdentity::of(&item, &Lookup::new(&inner.apps))
+    };
+    let windows = identity
+        .and_then(|identity| {
+            with(|d| {
+                let mut tracker = d.tracker.borrow_mut();
+                tracker.rescan();
+                tracker.windows_of(&identity)
+            })
+        })
+        .unwrap_or_default();
+    Ok((item, windows))
+}
+
+#[tauri::command]
+pub fn dock_windows(state: tauri::State<'_, AppState>, id: String) -> Result<Vec<WindowInfo>, String> {
+    let (_, windows) = item_windows(&state, &id)?;
+    Ok(windows
+        .into_iter()
+        .map(|hwnd| WindowInfo { hwnd, title: zuno_core::placement::native::title(hwnd) })
+        .collect())
+}
+
+/// Shows live previews of tracked windows at the given places (an empty list removes them).
+#[tauri::command]
+pub fn dock_previews(previews: Vec<PreviewSlot>) {
+    with(|d| {
+        let mut thumbnails = d.thumbnails.borrow_mut();
+        if previews.is_empty() || d.mode.get() == Mode::Hidden {
+            thumbnails.clear();
+            return;
+        }
+        let scale = d.monitor.get().scale;
+        let tracker = d.tracker.borrow();
+        let sources: Vec<(isize, Rect)> = previews
+            .iter()
+            .filter(|p| tracker.tracks(p.hwnd) && p.rect.width > 0.0 && p.rect.height > 0.0)
+            .map(|p| {
+                let r = p.rect;
+                let rect = Rect {
+                    left: phys(r.x, scale),
+                    top: phys(r.y, scale),
+                    right: phys(r.x + r.width, scale),
+                    bottom: phys(r.y + r.height, scale),
+                };
+                (p.hwnd, rect)
+            })
+            .collect();
+        thumbnails.show(d.hwnd, &sources);
+    });
+}
+
+#[tauri::command]
+pub fn dock_focus_window(hwnd: isize) {
+    let tracked = with(|d| d.tracker.borrow().tracks(hwnd)).unwrap_or(false);
+    if tracked && desktop::is_window(hwnd) {
+        desktop::activate(hwnd);
+    }
+}
+
+/// Starts another instance of the item (a new window for most apps).
+#[tauri::command]
+pub fn dock_new_window(app: AppHandle, state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
+    let item = state.find_item(&id).ok_or_else(|| format!("unknown item {id}"))?;
+    std::thread::spawn(move || match zuno_core::launch::launch(&item) {
+        Ok(()) => {
+            app.state::<AppState>().record_recent(&item);
+            crate::hub::emit(&app);
+        }
+        Err(e) => eprintln!("dock launch {} failed: {e}", item.name),
+    });
+    Ok(())
+}
+
+/// Asks every open window of the item to close.
+#[tauri::command]
+pub fn dock_close_windows(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
+    let (_, windows) = item_windows(&state, &id)?;
+    with(|d| d.thumbnails.borrow_mut().clear());
+    windows.into_iter().for_each(desktop::close);
+    Ok(())
 }

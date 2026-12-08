@@ -2,7 +2,7 @@
 // the page reports the shape it draws so Rust can clip the window and paint the shadow.
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { DockGeometry, ItemKind } from './bridge';
+import type { DockGeometry, ItemKind, TooltipStyle } from './bridge';
 
 export type DockMode = 'hidden' | 'expanded';
 
@@ -58,6 +58,20 @@ export interface DockView {
   renewal: DockRenewal | null;
   runningSet: DockRunningSet | null;
   animations: boolean;
+  tooltip: TooltipStyle;
+  richCard: boolean;
+}
+
+/** An open window of a dock app (rich hover card). */
+export interface DockWindow {
+  hwnd: number;
+  title: string;
+}
+
+/** Where to draw a live window preview, in page px of the dock window. */
+export interface PreviewSlot {
+  hwnd: number;
+  rect: { x: number; y: number; width: number; height: number };
 }
 
 export interface NotchSpec {
@@ -106,6 +120,11 @@ export const switchSection = (section: string) => invoke<void>('dock_switch', { 
 export const activateItem = (id: string) => invoke<void>('dock_activate', { id });
 export const openMain = () => invoke<void>('dock_open_main');
 export const mediaCommand = (command: MediaCommand) => invoke<void>('dock_media', { command });
+export const itemWindows = (id: string) => invoke<DockWindow[]>('dock_windows', { id });
+export const showPreviews = (previews: PreviewSlot[]) => invoke<void>('dock_previews', { previews });
+export const focusWindow = (hwnd: number) => invoke<void>('dock_focus_window', { hwnd });
+export const newWindow = (id: string) => invoke<void>('dock_new_window', { id });
+export const closeWindows = (id: string) => invoke<void>('dock_close_windows', { id });
 
 let initial: DockView | null = null;
 

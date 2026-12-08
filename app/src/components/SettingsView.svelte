@@ -31,6 +31,7 @@
     type Corners,
     type Density,
     type HiddenStyle,
+    type TooltipStyle,
     type IconStyle,
     type LanguagePref,
     type MaterialPref,
@@ -65,6 +66,7 @@
   ];
   const languages: LanguagePref[] = ['system', 'en', 'es'];
   const hiddenStyles: HiddenStyle[] = ['microNotch', 'hairline', 'invisible'];
+  const tooltipStyles: TooltipStyle[] = ['drip', 'capsule', 'inline'];
   const uiScales: UiScale[] = [50, 75, 100, 125, 150];
   const materials: MaterialPref[] = ['theme', 'mica', 'micaAlt', 'acrylic', 'solid'];
   const cornerStyles: Corners[] = ['sharp', 'default', 'rounded'];
@@ -567,6 +569,22 @@
               value={dock.hiddenStyle}
               options={hiddenStyles.map((s) => ({ value: s, label: t(`settings.dock.hiddenStyle.${s}`) }))}
               onchange={(value) => setDockOption({ option: 'hiddenStyle', value })}
+            />
+          </SettingCard>
+          <SettingCard icon="text" title={t('settings.dock.tooltip')} description={t('settings.dock.tooltip.desc')}>
+            <Dropdown
+              name={t('settings.dock.tooltip')}
+              value={dock.tooltipStyle}
+              options={tooltipStyles.map((s) => ({ value: s, label: t(`settings.dock.tooltip.${s}`) }))}
+              onchange={(value) => setDockOption({ option: 'tooltipStyle', value })}
+            />
+          </SettingCard>
+          <SettingCard icon="layers" title={t('settings.dock.richCard')} description={t('settings.dock.richCard.desc')}>
+            <Toggle
+              label
+              name={t('settings.dock.richCard')}
+              checked={dock.richCard}
+              onchange={(value) => setDockOption({ option: 'richCard', value })}
             />
           </SettingCard>
           <SettingCard

@@ -44,7 +44,7 @@ const empty: HubState = {
     accentPresets: [],
     themeAccent: '',
     windowMaterial: 'mica',
-    dock: { autoHide: true, hiddenStyle: 'microNotch', edgeReveal: true, hideOnFullscreen: true, sections: [] },
+    dock: { autoHide: true, hiddenStyle: 'microNotch', edgeReveal: true, hideOnFullscreen: true, tooltipStyle: 'drip', richCard: false, sections: [] },
     catalogBusy: false,
     catalogScannedAt: 0,
     lastExport: null,

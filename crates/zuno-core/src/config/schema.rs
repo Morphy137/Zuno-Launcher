@@ -81,6 +81,10 @@ pub struct DockConfig {
     pub hidden_style: HiddenStyle,
     /// Reveal the dock when the pointer reaches the screen edge (the hotkey always works).
     pub edge_reveal: bool,
+    /// How a hovered dock control shows its label (v12).
+    pub tooltip_style: TooltipStyle,
+    /// Resting on an app opens a card with its windows and quick actions (v12 T5).
+    pub rich_card: bool,
     /// Set ids shown as dock sections, in order. `None` shows every set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sections: Option<Vec<String>>,
@@ -97,6 +101,8 @@ impl Default for DockConfig {
             hotkey: "ctrl+alt+d".into(),
             hidden_style: HiddenStyle::default(),
             edge_reveal: true,
+            tooltip_style: TooltipStyle::default(),
+            rich_card: false,
             sections: None,
             active_section: None,
         }
@@ -114,6 +120,19 @@ pub enum HiddenStyle {
     Hairline,
     /// Nothing drawn; only the edge hot zone remains.
     Invisible,
+}
+
+/// Dock hover label (v12).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TooltipStyle {
+    /// T1: the slab flows down from the hovered control into a short tab with the name.
+    #[default]
+    Drip,
+    /// T3: a small glass capsule under the control.
+    Capsule,
+    /// T4: an app's name inside the dock, under its icon; other controls use the capsule.
+    Inline,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
