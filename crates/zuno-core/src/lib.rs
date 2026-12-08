@@ -11,6 +11,7 @@ pub mod dock;
 mod fsutil;
 pub mod geometry;
 pub mod i18n;
+pub mod icons;
 #[cfg(windows)]
 pub mod launch;
 pub mod personalize;
@@ -19,6 +20,7 @@ pub mod placement;
 pub mod platform;
 pub mod recent;
 pub mod theme;
+pub mod tokens;
 pub mod user_themes;
 pub mod widgets;
 pub mod window;
