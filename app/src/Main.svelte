@@ -16,6 +16,7 @@
     onUiScale,
     pinItem,
     reportPaint,
+    mainPainted,
     setSection,
     setWidgetsCollapsed,
     toggleMaximizeMain,
@@ -47,6 +48,8 @@
 
   let search = $state<HTMLInputElement>();
   let query = $state('');
+  /** The search field has focus: it lights up and its glyph takes the accent. */
+  let searchFocused = $state(false);
   let openSetId = $state<string>();
   let renameNewSet = $state(false);
   let menu = $state<{ x: number; y: number; entries: MenuEntry[] }>();
@@ -488,7 +491,12 @@
     syncMaximized();
     // First paint after load (cold) and after every show (warm), for the performance budget.
     const reportAfterPaint = (kind: 'cold' | 'warm') =>
-      requestAnimationFrame(() => requestAnimationFrame(() => reportPaint(kind)));
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          mainPainted();
+          reportPaint(kind);
+        }),
+      );
     reportAfterPaint('cold');
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') resetView();
@@ -588,11 +596,13 @@
   <div class="hub" class:away={settingsOpen} inert={settingsOpen} onanimationend={(e) => e.target === e.currentTarget && (entering = false)}>
   <div class="left" data-tauri-drag-region bind:this={leftEl} style:flex={heldLeft === undefined ? null : `0 0 ${heldLeft}px`}>
     <div class="bar" data-tauri-drag-region>
-      <label class="search">
-        <Glyph name="search" size={16} />
+      <label class="search" class:focused={searchFocused}>
+        <Glyph name="search" size={16} on={searchFocused} />
         <input
           bind:this={search}
           bind:value={query}
+          onfocus={() => (searchFocused = true)}
+          onblur={() => (searchFocused = false)}
           data-nav
           type="text"
           placeholder={t('search.placeholder')}
@@ -629,6 +639,7 @@
                 {#each results as result (result.type === 'set' ? `set:${result.setId}` : result.item.id)}
                   {#if result.type === 'set'}
                     <SetTile
+                      setId={result.setId}
                       name={result.name}
                       preview={result.preview}
                       onopen={() => (openSetId = result.setId)}
@@ -668,6 +679,7 @@
                   >
                     {#if pin.type === 'set'}
                       <SetTile
+                        setId={pin.setId}
                         name={pin.name}
                         preview={pin.preview}
                         onopen={() => (openSetId = pin.setId)}
@@ -890,7 +902,7 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    background: linear-gradient(var(--zuno-color-surface-top), var(--zuno-color-surface));
+    background: linear-gradient(var(--zuno-color-backdrop-top), var(--zuno-color-backdrop));
     border-radius: var(--zuno-radius-window);
   }
   .window.maximized {
@@ -922,14 +934,16 @@
   .window.blocked {
     pointer-events: none;
   }
-  /* Rust drops and fades the whole window (Mica included); inner content animates flush inside. */
+  /* Rust slides and fades the whole window (Mica included); the content settles in flush inside
+     it with a slight scale from the top, like a Windows 11 flyout. */
   .window.entering .hub {
+    transform-origin: 50% 0;
     animation: hub-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter);
   }
   @keyframes hub-in {
     from {
-      opacity: 0.75;
-      transform: translateY(-4px);
+      opacity: 0.6;
+      transform: translateY(-4px) scale(0.985);
     }
   }
   /* Interface size change: the zoomed content settles in while the window resizes around it. */
@@ -951,7 +965,7 @@
   }
   /* Tiles and rows pop in one after another as the window opens (≤ 150 ms of stagger). */
   .window.entering :global(:is(.grid, .rows) > *) {
-    animation: item-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-bounce) backwards;
+    animation: item-in var(--zuno-motion-duration-normal) var(--zuno-motion-easing-enter) backwards;
   }
   .window.entering :global(:is(.grid, .rows) > :nth-child(2)) {
     animation-delay: 22ms;
@@ -974,7 +988,7 @@
   @keyframes item-in {
     from {
       opacity: 0;
-      transform: translateY(10px) scale(0.94);
+      transform: translateY(8px) scale(0.96);
     }
   }
   /* Hub content and the settings view are stacked; only opacity and transform animate. */
@@ -1120,7 +1134,22 @@
     border-radius: var(--zuno-radius-control);
     box-shadow:
       inset 0 0 0 1px var(--zuno-color-stroke-strong),
-      var(--zuno-shadow-field);
+      inset 0 0 0 0 var(--zuno-color-accent),
+      var(--zuno-shadow-field),
+      0 0 0 0 var(--zuno-color-accent-glow);
+    transition:
+      background-color var(--zuno-motion-duration-fast) var(--zuno-motion-easing-standard),
+      box-shadow var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
+  }
+  /* Focused like a Windows 11 text box: a brighter field, an accent edge with a heavier bottom
+     line and a soft accent glow around it. */
+  .search.focused {
+    background: var(--zuno-color-field-focus);
+    box-shadow:
+      inset 0 0 0 1px var(--zuno-color-accent),
+      inset 0 -2px 0 0 var(--zuno-color-accent),
+      var(--zuno-shadow-field),
+      0 0 0 3px var(--zuno-color-accent-glow);
   }
   .search input {
     flex: 1;

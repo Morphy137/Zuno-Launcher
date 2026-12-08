@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { setSection, type HubConfig, type SectionId } from '../lib/bridge';
   import { t } from '../lib/i18n.svelte';
-  import { pop } from '../lib/motion';
+  import { flyout } from '../lib/motion';
   import Glyph from './Glyph.svelte';
 
   let {
@@ -56,8 +56,8 @@
   tabindex="-1"
   bind:this={menu}
   {onkeydown}
-  in:pop={{ size: 'fast', ease: 'bounce', start: 0.94 }}
-  out:pop={{ size: 'faster', ease: 'exit', start: 0.96 }}
+  in:flyout={{ size: 'fast', ease: 'enter', from: 'top' }}
+  out:flyout={{ size: 'faster', ease: 'exit', from: 'top' }}
 >
   <button class="row" role="menuitem" onclick={() => oncreate('set')}>
     <Glyph name="plus" size={14} /><span>{t('header.more.newSet')}</span>

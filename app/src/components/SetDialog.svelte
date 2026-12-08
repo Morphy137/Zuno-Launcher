@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import {
     addPath,
     addToSet,
@@ -16,7 +16,7 @@
     type SetView,
   } from '../lib/bridge';
   import { clearLaunch, isFinished, launchProgress } from '../lib/hub.svelte';
-  import { pop, shift, veil } from '../lib/motion';
+  import { dim, shift, unfold } from '../lib/motion';
   import { arrowDirections, moveFocus } from '../lib/nav';
   import { t } from '../lib/i18n.svelte';
   import AppIcon from './AppIcon.svelte';
@@ -42,6 +42,19 @@
   } = $props();
 
   let root: HTMLDivElement;
+
+  // Kept from the opening: on close the parent has already dropped `set`.
+  const tileId = untrack(() => set.id);
+  /** The set's folder tile on screen: the popup unfolds out of it and folds back into it. */
+  function tileRect(): DOMRect | null {
+    for (const el of document.querySelectorAll(`[data-set-tile="${CSS.escape(tileId)}"]`)) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width && rect.bottom > 0 && rect.top < window.innerHeight) return rect;
+    }
+    return null;
+  }
+  const windowRadius = () =>
+    Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--zuno-radius-window')) || 0;
   let titleInput = $state<HTMLInputElement>();
   let renaming = $state(false);
   let draft = $state('');
@@ -202,14 +215,14 @@
   class="scrim"
   role="presentation"
   style:padding-right="{inset}px"
-  in:veil|global={{ size: 'normal', ease: 'enter' }}
-  out:veil|global={{ size: 'fast', ease: 'exit' }}
+  in:dim|global={{ size: 'normal', ease: 'enter', blur: 4 }}
+  out:dim|global={{ size: 'fast', ease: 'exit', blur: 4 }}
   onpointerdown={(e) => e.target === e.currentTarget && onclose()}
 >
   <div
     class="popup"
-    in:pop|global={{ size: 'normal', ease: 'bounce', start: 0.9 }}
-    out:pop|global={{ size: 'fast', ease: 'exit', start: 0.94 }}
+    in:unfold|global={{ size: 'normal', ease: 'enter', from: tileRect, radius: windowRadius() }}
+    out:unfold|global={{ size: 'fast', ease: 'exit', from: tileRect, radius: windowRadius() }}
     role="dialog"
     aria-modal="true"
     aria-label={set.name}
@@ -379,6 +392,7 @@
     align-items: flex-start;
     padding-top: 32px;
     background: var(--zuno-color-scrim);
+    backdrop-filter: blur(4px);
     border-radius: var(--zuno-radius-window);
   }
   .popup {

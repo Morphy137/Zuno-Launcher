@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { pop } from '../lib/motion';
+  import { flyout } from '../lib/motion';
 
   export interface MenuEntry {
     label: string;
@@ -47,9 +47,10 @@
   bind:this={menu}
   style:left="{left}px"
   style:top="{top}px"
+  style:transform-origin="{x - left}px {y - top}px"
   {onkeydown}
-  in:pop={{ size: 'fast', ease: 'bounce', start: 0.93 }}
-  out:pop={{ size: 'faster', ease: 'exit', start: 0.96 }}
+  in:flyout={{ size: 'fast', ease: 'enter', from: y - top > 8 ? 'bottom' : 'top' }}
+  out:flyout={{ size: 'faster', ease: 'exit', from: y - top > 8 ? 'bottom' : 'top' }}
 >
   {#each entries as entry, i (i)}
     {#if entry.separated}<hr />{/if}

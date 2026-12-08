@@ -12,8 +12,15 @@ use crate::{
 pub const ACCENT_PRESETS: [&str; 8] =
     ["#2F6BEB", "#0E9F9A", "#2E9E5B", "#D98A0B", "#E5583E", "#D9367A", "#7B5CF0", "#5B6B82"];
 
-/// Tokens that draw panels and cards, scaled by the transparency option.
-const TRANSLUCENT: [&str; 6] = ["surface", "panel", "card", "cardTop", "cardBottom", "cardSubtle"];
+/// The window's own background, painted straight over the DWM material.
+const BACKDROP: [&str; 2] = ["backdrop", "backdropTop"];
+
+/// Panels and cards drawn on the backdrop. Light themes fill them with real colors; dark themes
+/// tint the backdrop with a few percent of white or black, which only reads right over it.
+const LAYERS: [&str; 5] = ["panel", "card", "cardTop", "cardBottom", "cardSubtle"];
+
+/// Below this alpha a layer is a tint of the backdrop rather than a fill of its own.
+const TINT_ALPHA: f64 = 0.5;
 
 /// Dark text used on light accents (the Graphite theme's `textOnAccent`).
 const DARK_ON_ACCENT: [u8; 3] = [0x0B, 0x14, 0x26];
@@ -139,11 +146,46 @@ pub fn accent_tokens(accent: [u8; 3], dark: bool, surface: [u8; 3]) -> Vec<(&'st
     ]
 }
 
-/// Moves a token's alpha for the transparency option: 50 keeps it, 0 makes it opaque and 100
-/// leaves a fifth of it.
-fn transparent(alpha: f64, transparency: u8) -> f64 {
+/// `rgb` at `alpha` over an opaque `under`.
+fn blend(rgb: [u8; 3], alpha: f64, under: [u8; 3]) -> [u8; 3] {
+    std::array::from_fn(|i| (f64::from(rgb[i]) * alpha + f64::from(under[i]) * (1.0 - alpha)).round() as u8)
+}
+
+/// The least alpha of a `backdrop` color that keeps `text` at 4.5:1 over it whatever shows
+/// through, from white to black (before the material's own tint helps).
+fn readable_floor(backdrop: [u8; 3], text: [u8; 3]) -> f64 {
+    let readable = |a: f64| [[0; 3], [255; 3]].iter().all(|&under| contrast(text, blend(backdrop, a, under)) >= 4.5);
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..16 {
+        let mid = (lo + hi) / 2.0;
+        if readable(mid) { hi = mid } else { lo = mid }
+    }
+    hi
+}
+
+/// The backdrop's alpha for the transparency option: 50 keeps the theme's, 0 makes it opaque
+/// and 100 goes down to `floor`, the most see-through the theme's text stays readable on.
+fn backdrop_alpha(alpha: f64, transparency: u8, floor: f64) -> f64 {
     let t = f64::from(transparency.min(100));
-    if t <= 50.0 { alpha + (1.0 - alpha) * (50.0 - t) / 50.0 } else { alpha * (1.0 - 0.8 * (t - 50.0) / 50.0) }
+    if t <= 50.0 {
+        alpha + (1.0 - alpha) * (50.0 - t) / 50.0
+    } else {
+        alpha + (floor.min(alpha) - alpha) * (t - 50.0) / 50.0
+    }
+}
+
+/// A layer's alpha for the transparency option. Tints keep theirs: over an opaque backdrop they
+/// already give the theme's own card color, and raising them would paint the card white (or
+/// black) under light text. Fills turn opaque toward 0 and keep half their alpha at 100.
+fn layer_alpha(alpha: f64, transparency: u8) -> f64 {
+    let t = f64::from(transparency.min(100));
+    if alpha < TINT_ALPHA {
+        alpha
+    } else if t <= 50.0 {
+        alpha + (1.0 - alpha) * (50.0 - t) / 50.0
+    } else {
+        alpha * (1.0 - 0.5 * (t - 50.0) / 50.0)
+    }
 }
 
 /// `(window, control)` radii of a corner style, logical px.
@@ -202,10 +244,18 @@ pub fn apply(theme: &Theme, prefs: &Appearance, windows_animations: bool) -> The
         MaterialPref::Acrylic => Material::Acrylic,
         MaterialPref::Solid => Material::Solid,
     };
-    if let Some(transparency) = prefs.transparency {
-        for key in TRANSLUCENT {
+    // A solid window has no material behind it: see-through layers would show the bare desktop.
+    if let Some(transparency) = prefs.transparency.filter(|_| out.material.window != Material::Solid) {
+        let text = out.color.get("textPrimary").and_then(|c| parse_rgba(c)).map_or([0x80; 3], |(rgb, _)| rgb);
+        for key in BACKDROP {
             if let Some((rgb, alpha)) = out.color.get(key).and_then(|c| parse_rgba(c)) {
-                out.color.insert(key.into(), hex_alpha(rgb, transparent(alpha, transparency)));
+                let floor = readable_floor(rgb, text);
+                out.color.insert(key.into(), hex_alpha(rgb, backdrop_alpha(alpha, transparency, floor)));
+            }
+        }
+        for key in LAYERS {
+            if let Some((rgb, alpha)) = out.color.get(key).and_then(|c| parse_rgba(c)) {
+                out.color.insert(key.into(), hex_alpha(rgb, layer_alpha(alpha, transparency)));
             }
         }
     }
@@ -274,24 +324,75 @@ mod tests {
 
     #[test]
     fn material_corners_and_transparency_become_tokens() {
-        let prefs = Appearance {
-            material: MaterialPref::Acrylic,
-            corners: Corners::Sharp,
-            transparency: Some(0),
-            ..Appearance::default()
-        };
+        let prefs = Appearance { material: MaterialPref::Acrylic, corners: Corners::Sharp, ..Appearance::default() };
         let t = apply(&theme("frost"), &prefs, true);
         assert_eq!(t.material.window, Material::Acrylic);
         assert_eq!(t.material.dock, Material::Solid);
         assert_eq!((t.radius["window"].as_str(), t.radius["control"].as_str()), ("0px", "2px"));
-        assert!(TRANSLUCENT.iter().all(|k| t.color[*k].len() == 7), "0 % transparency is opaque");
-        let clear = apply(&theme("frost"), &Appearance { transparency: Some(100), ..Appearance::default() }, true);
-        let alpha = |th: &Theme| parse_rgba(&th.color["surface"]).unwrap().1;
-        assert!(alpha(&clear) < alpha(&theme("frost")));
         assert_eq!(
             apply(&theme("frost"), &Appearance { transparency: Some(50), ..Appearance::default() }, true),
             theme("frost")
         );
+    }
+
+    fn alpha(theme: &Theme, key: &str) -> f64 {
+        parse_rgba(&theme.color[key]).unwrap().1
+    }
+
+    /// The color a stack of layers shows over an opaque `under`.
+    fn over(under: [u8; 3], layers: &[([u8; 3], f64)]) -> [u8; 3] {
+        layers.iter().fold(under, |acc, (rgb, a)| {
+            std::array::from_fn(|i| (f64::from(rgb[i]) * a + f64::from(acc[i]) * (1.0 - a)).round() as u8)
+        })
+    }
+
+    #[test]
+    fn transparency_runs_from_opaque_theme_cards_to_a_visible_material() {
+        for id in ["frost", "graphite", "midnight"] {
+            for material in [MaterialPref::Mica, MaterialPref::MicaAlt, MaterialPref::Acrylic] {
+                let at = |transparency| {
+                    apply(
+                        &theme(id),
+                        &Appearance { material, transparency: Some(transparency), ..Default::default() },
+                        true,
+                    )
+                };
+                let (opaque, clear) = (at(0), at(100));
+                for key in BACKDROP {
+                    assert_eq!(alpha(&opaque, key), 1.0, "{id} {material:?} {key} at 0");
+                    assert!(alpha(&clear, key) < 0.75, "{id} {material:?} {key} at 100 lets the material show");
+                }
+                // At 0 % the card is the theme's own card color over the opaque backdrop, with
+                // readable text whatever the material shows.
+                let backdrop = rgb(&opaque, "backdrop");
+                let card = over(backdrop, &[parse_rgba(&opaque.color["card"]).unwrap()]);
+                let text = rgb(&opaque, "textPrimary");
+                assert!(contrast(text, card) >= 7.0, "{id} {material:?} text on the opaque card");
+                assert!(contrast(rgb(&opaque, "textSecondary"), card) >= 4.5, "{id} {material:?} secondary");
+                for key in LAYERS {
+                    let (rgb0, a0) = parse_rgba(&theme(id).color[key]).unwrap();
+                    let (rgb1, a1) = parse_rgba(&opaque.color[key]).unwrap();
+                    assert_eq!(rgb0, rgb1, "{id} {key} keeps its color");
+                    assert!(a1 >= a0, "{id} {key} never gets more see-through at 0");
+                }
+                // At 100 % the text stays readable whatever shows through the material.
+                for behind in [[0, 0, 0], [255, 255, 255], [255, 220, 0], [30, 136, 229]] {
+                    for key in BACKDROP {
+                        let backdrop = over(behind, &[parse_rgba(&clear.color[key]).unwrap()]);
+                        let text = rgb(&clear, "textPrimary");
+                        assert!(contrast(text, backdrop) >= 4.4, "{id} {material:?} text on {key} over {behind:?}");
+                    }
+                }
+                for step in [0, 25, 50, 75, 100] {
+                    let t = at(step);
+                    assert!(LAYERS.iter().chain(BACKDROP.iter()).all(|k| alpha(&t, k) > 0.0), "{id} {step}");
+                }
+            }
+            // A solid window ignores the option: nothing is behind it.
+            let solid = Appearance { material: MaterialPref::Solid, transparency: Some(100), ..Default::default() };
+            let base = Appearance { material: MaterialPref::Solid, ..Default::default() };
+            assert_eq!(apply(&theme(id), &solid, true), apply(&theme(id), &base, true), "{id} solid");
+        }
     }
 
     #[test]

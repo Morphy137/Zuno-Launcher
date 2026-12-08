@@ -42,7 +42,7 @@
   import type { GlyphName } from '../lib/icons';
   import { hub } from '../lib/hub.svelte';
   import { languagePref, languageTag, t } from '../lib/i18n.svelte';
-  import { pop, shift, veil } from '../lib/motion';
+  import { dim, pop, shift } from '../lib/motion';
   import { relativeTime } from '../lib/time';
   import AppIcon from './AppIcon.svelte';
   import ContextMenu, { type MenuEntry } from './ContextMenu.svelte';
@@ -100,6 +100,8 @@
   /** The transparency slider while it is dragged (it is saved on release). */
   let transparencyDraft = $state<number>();
   const transparency = $derived(transparencyDraft ?? appearance.transparency ?? 50);
+  /** Nothing is behind a solid window, so transparency has no effect there. */
+  const solidWindow = $derived(settings.windowMaterial === 'solid');
   let themeNotice = $state<{ text: string; error: boolean }>();
   let themeDialog = $state<{ kind: 'save' } | { kind: 'delete'; option: ThemeOption }>();
   let newThemeName = $state('');
@@ -358,7 +360,11 @@
       onchange={(material) => setAppearance({ material })}
     />
   </SettingCard>
-  <SettingCard icon="eye" title={t('settings.transparency')} description={t('settings.transparency.desc')}>
+  <SettingCard
+    icon="eye"
+    title={t('settings.transparency')}
+    description={t(solidWindow ? 'settings.transparency.solid' : 'settings.transparency.desc')}
+  >
     <span class="summary">
       {appearance.transparency === null && transparencyDraft === undefined
         ? t('settings.transparency.default')
@@ -371,6 +377,7 @@
       max="100"
       step="5"
       value={transparency}
+      disabled={solidWindow}
       style:--fill="{transparency}%"
       aria-label={t('settings.transparency')}
       oninput={(e) => (transparencyDraft = Number(e.currentTarget.value))}
@@ -673,15 +680,15 @@
 </div>
 
 {#if confirmReset}
-  <div class="scrim" transition:veil={{ size: 'fast', ease: 'standard' }}>
+  <div class="scrim" transition:dim={{ size: 'fast', ease: 'standard', blur: 3 }}>
     <div
       class="dialog"
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="reset-title"
       aria-describedby="reset-body"
-      in:pop={{ size: 'fast', ease: 'bounce', start: 0.92 }}
-      out:pop={{ size: 'faster', ease: 'exit', start: 0.95 }}
+      in:pop={{ size: 'fast', ease: 'enter', start: 0.94 }}
+      out:pop={{ size: 'faster', ease: 'exit', start: 0.96 }}
     >
       <div class="dialog-body">
         <h2 id="reset-title">{t('settings.reset.title')}</h2>
@@ -701,14 +708,14 @@
 {/if}
 
 {#if themeDialog}
-  <div class="scrim" transition:veil={{ size: 'fast', ease: 'standard' }}>
+  <div class="scrim" transition:dim={{ size: 'fast', ease: 'standard', blur: 3 }}>
     <div
       class="dialog"
       role="dialog"
       aria-modal="true"
       aria-labelledby="theme-dialog-title"
-      in:pop={{ size: 'fast', ease: 'bounce', start: 0.92 }}
-      out:pop={{ size: 'faster', ease: 'exit', start: 0.95 }}
+      in:pop={{ size: 'fast', ease: 'enter', start: 0.94 }}
+      out:pop={{ size: 'faster', ease: 'exit', start: 0.96 }}
     >
       {#if themeDialog.kind === 'save'}
         <form
@@ -1029,6 +1036,7 @@
     display: grid;
     place-items: center;
     background: var(--zuno-color-scrim);
+    backdrop-filter: blur(3px);
     border-radius: var(--zuno-radius-window);
   }
   .dialog {
@@ -1233,10 +1241,13 @@
       0 1px 3px var(--zuno-color-shadow);
     transition: box-shadow var(--zuno-motion-duration-faster) var(--zuno-motion-easing-standard);
   }
-  .slider:hover::-webkit-slider-thumb {
+  .slider:hover:not(:disabled)::-webkit-slider-thumb {
     box-shadow:
       inset 0 0 0 4px var(--zuno-color-accent),
       0 1px 3px var(--zuno-color-shadow);
+  }
+  .slider:disabled {
+    opacity: 0.45;
   }
   .swatch:focus-visible,
   .swatch.custom:focus-within,

@@ -102,7 +102,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   hotkey grows the notch straight into the expanded dock; there is never an intermediate pill. The dwell
   is armed once per visit and checked in Rust against the notch window, so a pointer that only crosses
   the edge does not open the dock; leave is decided from the drawn geometry. One surface morphs notch →
-  expanded (≈ 260 ms, content fades in after it grows) and shrinks back into the notch on collapse. An empty section still shows the whole dock with a borderless icon-only `+` slot (`plus` glyph, `38 × 40 px` matching an app slot so empty sets never resize the dock); dock controls avoid inline text labels and native Windows `title` tooltips in favor of a unified custom themed tooltip positioned below the dock (reported in `SetWindowRgn` `extra` so it never clips while gliding). Hovering app slots expands the icon smoothly to 1.12 (enter easing, no overshoot) with a subtle ambient glow and color boost; a click plays one press-and-settle (92 % and back, 280 ms, no overshoot), never a repeated hop. While the dock grows or shrinks, pointer events, hover and tooltips stay off until every finite animation ends and then until the pointer really moves, so an item that slid under a still cursor does not light up. The notch fades to 40 % after 3 s by repainting its bitmap (never the window alpha, which would make the alpha-1 hot band click-through) and re-asserts its topmost place on every foreground change. "Hide over fullscreen" ignores cloaked windows and maximized resizable windows (they cover the monitor when the taskbar auto-hides). Animations follow the Windows "Animation effects"
+  expanded (≈ 260 ms, content fades in after it grows) and shrinks back into the notch on collapse. An empty section still shows the whole dock with a borderless icon-only `+` slot (`plus` glyph, `38 × 40 px` matching an app slot so empty sets never resize the dock); dock controls avoid inline text labels and native Windows `title` tooltips in favor of one custom label positioned below the dock (reported in `SetWindowRgn` `extra` so it never clips while gliding). Since owner feedback round 4 the label is just floating text (an app shows only its name: no running status, dot or box), kept readable on any wallpaper by a tight halo in the theme's `surfaceSolid`, and it fades and slides in softly. Hovering app slots expands the icon smoothly to 1.12 (enter easing, no overshoot) with a subtle ambient glow and color boost; a click plays one press-and-settle (92 % and back, 280 ms, no overshoot), never a repeated hop. While the dock grows or shrinks, pointer events, hover and tooltips stay off until every finite animation ends and then until the pointer really moves, so an item that slid under a still cursor does not light up. The notch fades to 40 % after 3 s by repainting its bitmap (never the window alpha, which would make the alpha-1 hot band click-through) and re-asserts its topmost place on every foreground change. "Hide over fullscreen" ignores cloaked windows and maximized resizable windows (they cover the monitor when the taskbar auto-hides). Animations follow the Windows "Animation effects"
   setting.
 - Hidden style (M5): micro notch (default), hairline (44 × 3 px at 25 % ink, 3 px below the edge) or invisible
   (only the 2 px hot band). All three are the same native layered window, so the band stays the hot zone.
@@ -132,7 +132,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   the DPI scale) are saved on hide and quit in `mainWindow` (local, never exported or replaced by import/reset)
   and restored at start inside the nearest work area; the first open anchors under the dock.
 - Pinned tiles glide (FLIP) only when the tile list changes (drag, move, pin, unpin), never after a width
-  change: animating a reflow from the old layout made tiles fly across the grid and snap back. Drag works from the 34 px titlebar and empty header, widgets panel and settings areas. Recent shows as rows with a relative time; the "· N items" hint only appears while a section is collapsed.
+  change: animating a reflow from the old layout made tiles fly across the grid and snap back. Drag works from the 34 px titlebar and empty header, widgets panel and settings areas. A press on a scrollbar always scrolls, also
+  when its container is a drag region (the Settings content was: dragging its scrollbar moved the window). Recent shows as rows with a relative time; the "· N items" hint only appears while a section is collapsed.
 - Settings (v8): **SA + SC**. Settings is a view inside the main window (SA: back arrow, nav list General /
   Dock / Apps / Backup / About, Windows 11 setting cards), so it adds no window or WebView2 renderer. The gear
   opens a quick flyout (SC: Start with Windows, Auto-hide dock, Language, "All settings" → SA). The standalone
@@ -149,10 +150,25 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   refuses is "used by another app"; the old one stays in both cases.
 - Motion uses the `--zuno-motion-*` tokens (including `easingSpring` and `easingBounce` overshoot curves) and only runs during interaction. Tokens: faster 120, fast 190,
   normal 280, slow 380 ms; enter `cubic-bezier(0.22, 0.9, 0.32, 1)`, exit `cubic-bezier(0.55, 0, 0.8, 0.4)`, spring `cubic-bezier(0.34, 1.56, 0.64, 1)`, bounce `cubic-bezier(0.22, 1.22, 0.36, 1)`.
-  The main window opens with a native whole-window fade (layered alpha, Mica included) and a 12 px bounce drop from the dock
-  while its root surface stays 100% flush with the DWM Mica frame (no root scale/translate) and inner tiles/rows pop in with ≤ 132 ms of stagger; it closes with a fast
-  fade and a 10 px upward tuck back toward the dock. Tiles raise onto a card and expand the icon to 1.1 on hover (no lift, no overshoot) and play the same single press as the dock on click; the window ignores the pointer while it opens or closes, until the pointer moves; sections, set overlay, All apps, settings,
-  dialogs, menus, and the quick flyout scale their motion by action impact using the same tokens. The Windows "Animation effects" setting turns all of it off.
+  The main window opens like a Windows 11 flyout (owner feedback round 4): it is shown **cloaked** (DWM
+  composes nothing of it; tao's show resets the layered style, which used to present one opaque and often stale
+  frame), the page paints a fresh frame and reports it (`main_painted`, 150 ms at the latest), then it is
+  uncloaked at alpha 0 and fades in with a 10 px slide down from the dock (fast, enter easing, no overshoot)
+  while its root surface stays 100% flush with the DWM Mica frame (no root scale/translate); inside, the content
+  settles from 98.5 % and tiles/rows rise in with ≤ 132 ms of stagger. It closes with a fast fade and an 8 px
+  upward tuck back toward the dock. A motion that interrupts another starts from the resting rect, so quick
+  toggles never creep the window. Tiles raise onto a card and expand the icon to 1.1 on hover (no lift, no overshoot) and play the same single press as the dock on click; the window ignores the pointer while it opens or closes, until the pointer moves; sections, set overlay, All apps, settings,
+  dialogs, menus, and the quick flyout scale their motion by action impact using the same tokens. Menus, dropdowns,
+  the ⋯ and widget pickers and the quick flyout fade in quickly while they slide 8 px out of their anchor and
+  scale up from it (a dropdown grows from its button), and reverse faster on close; dialogs scale in from 94 %
+  over a scrim that fades in with a 3–4 px backdrop blur. A set folder opens like a Windows 11 Start folder: the
+  popup grows out of its tile (uniform zoom plus a clip to the tile's shape, so nothing stretches) over a dimmed,
+  blurred hub and folds back into the tile on close. No overshoot on any of them; only transform, opacity, clip
+  and the scrim blur animate, and nothing runs once they end. Personalization › Motion (or the Windows
+  "Animation effects" setting when it follows Windows) turns all of it off.
+- The search field lights up while focused: a brighter field (`fieldFocus` token), an accent edge with a
+  heavier bottom line, a soft accent glow and the magnifier in the accent (it has no Fluent Color version), all
+  eased; no browser outline.
 - Zuno pages behave like app surfaces, not a browser: no default context menu, zoom, pinch or swipe
   navigation, and in release builds no browser shortcuts (refresh, print, find, back) or DevTools. App
   menus still open on right-click.
@@ -170,7 +186,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - The widgets panel (v6 V1, restyled with the v9 tokens) shows widget cards from a registry; the config keeps
   which widgets show, their order and their settings (`widgets`, config v7). A kind appears at most once.
   Default: **Media, Running sets, Subscriptions**. The panel's + opens a picker of the registry; each card has
-  a menu (Move up, Move down, Remove), also on right-click. Collapsed to the rail (V4), each widget is a round
+  a menu (Remove), also on right-click. Cards reorder by dragging (owner feedback round 4; Move up / Move down
+  removed): the Pinned grid's feel, a 5 px threshold, the lifted card follows the pointer on an opaque fill, its
+  slot stays as an accent drop indicator while the others reflow with the spring token, and the order is saved
+  on drop. The rail's icons reorder the same way; Alt+Up / Alt+Down moves the focused widget. Collapsed to the rail (V4), each widget is a round
   live icon with its hint as a tooltip (artwork + playing dot, running dot + count, nearest renewal "3d").
 - Media: the Windows media session (SMTC) shared with the dock, event-driven (session, media properties,
   playback; no timeline). The artwork is read once per media-properties change, kept in memory and served at
@@ -250,8 +269,13 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     until they reach 3:1 against the surface (glyph 4.5:1 on dark), and the text on the accent is white or
     dark ink, whichever contrasts more.
   - **Material**: window background theme default / Mica / Mica Alt / Acrylic / Solid (the dock stays solid),
-    plus a transparency slider (0–100, 50 = the theme) that scales the alpha of `surface`, `panel` and the
-    card tokens.
+    plus a transparency slider (0–100, 50 = the theme). The window paints `backdropTop` → `backdrop` straight
+    over the material; 0 makes them opaque and 100 lowers them to the least alpha at which the theme's text
+    still reaches 4.5:1 over white or black showing through (computed per theme). Panels and cards on top are
+    either fills (light themes, alpha ≥ 0.5: opaque at 0, half their alpha at 100) or tints of the backdrop
+    (dark themes, a few % of white or black), which keep their alpha: raising them turned Graphite cards
+    near-white under light text (owner feedback round 4). The slider is disabled for a solid window, which has
+    no material behind it.
   - **Shape**: corners Sharp / Default / Rounded set the radius tokens (window 0 / 8 / 12 px, controls 2 / 4 /
     8 px); a 0 px window radius also turns off the Windows 11 corner rounding. The dock shape follows the
     theme's window radius (shoulder, corner: 8/4, 24/12, 24/15 px), still one clip path with snapped edges, so
@@ -295,8 +319,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   then the plain targetsize/scale assets. The cache schema version is hashed into icon file names, so a bump
   re-extracts every icon under new names.
 - Scripts launch in a visible PowerShell console with `-ExecutionPolicy RemoteSigned` for that process only.
-- "Recent" lives in `%LOCALAPPDATA%\Zuno
-ecent.json` (state, never exported); sets and pinned items live in
+- "Recent" lives in `%LOCALAPPDATA%\Zuno\recent.json` (state, never exported); sets and pinned items live in
   the config.
 
 ## Distribution & config

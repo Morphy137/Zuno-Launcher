@@ -10,9 +10,9 @@ use windows::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
         Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME},
         Graphics::Dwm::{
-            DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_COLOR_NONE, DWMWA_NCRENDERING_POLICY,
-            DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND,
-            DwmSetWindowAttribute,
+            DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_CLOAK, DWMWA_COLOR_NONE,
+            DWMWA_NCRENDERING_POLICY, DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE,
+            DWMWCP_DONOTROUND, DWMWCP_ROUND, DwmSetWindowAttribute,
         },
         Graphics::Gdi::{
             CombineRgn, CreateRectRgn, DeleteObject, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST,
@@ -256,6 +256,15 @@ pub fn set_rounded_corners(raw: isize, round: bool) {
             (&raw const preference).cast(),
             size_of_val(&preference) as u32,
         );
+    }
+}
+
+/// Cloaks (or uncloaks) a window: DWM composes nothing of it while its page keeps rendering, so
+/// it can be shown and painted before anything of it is seen.
+pub fn set_cloaked(raw: isize, cloaked: bool) {
+    let value = i32::from(cloaked);
+    unsafe {
+        let _ = DwmSetWindowAttribute(hwnd(raw), DWMWA_CLOAK, (&raw const value).cast(), size_of_val(&value) as u32);
     }
 }
 

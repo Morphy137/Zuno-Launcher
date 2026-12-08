@@ -3,7 +3,7 @@
   import { setDockOption, setLanguage, setStartWithWindows, type LanguagePref } from '../lib/bridge';
   import { hub } from '../lib/hub.svelte';
   import { languagePref, t } from '../lib/i18n.svelte';
-  import { rise, shift } from '../lib/motion';
+  import { flyout, shift } from '../lib/motion';
   import Glyph from './Glyph.svelte';
   import Toggle from './Toggle.svelte';
 
@@ -67,8 +67,8 @@
   aria-label={t('quick.title')}
   tabindex="-1"
   onkeydowncapture={onkeydown}
-  in:rise={{ size: 'fast', ease: 'bounce' }}
-  out:rise={{ size: 'faster', ease: 'exit' }}
+  in:flyout={{ size: 'fast', ease: 'enter', from: 'bottom' }}
+  out:flyout={{ size: 'faster', ease: 'exit', from: 'bottom' }}
 >
   {#key languageList}
     <div class="rows" in:shift={{ size: 'fast', ease: 'bounce', dx: languageList ? 14 : -14 }}>

@@ -98,14 +98,15 @@ impl Config {
         self.widgets.len() != before
     }
 
-    /// Moves a widget one place up (`-1`) or down (`1`). False at either end.
-    pub fn move_widget(&mut self, kind: WidgetKind, delta: i32) -> bool {
+    /// Moves a widget to `to` (its index once moved, clamped to the end). False when nothing moves.
+    pub fn move_widget(&mut self, kind: WidgetKind, to: usize) -> bool {
         let Some(from) = self.widgets.iter().position(|w| w.kind() == kind) else { return false };
-        let to = from as i64 + i64::from(delta.signum());
-        if to < 0 || to as usize >= self.widgets.len() || delta == 0 {
+        let to = to.min(self.widgets.len() - 1);
+        if to == from {
             return false;
         }
-        self.widgets.swap(from, to as usize);
+        let widget = self.widgets.remove(from);
+        self.widgets.insert(to, widget);
         true
     }
 
@@ -326,9 +327,12 @@ mod tests {
         let kinds = |c: &Config| c.widgets.iter().map(Widget::kind).collect::<Vec<_>>();
         assert_eq!(kinds(&cfg), WidgetKind::ALL);
         assert!(!cfg.add_widget(WidgetKind::Media));
-        assert!(cfg.move_widget(WidgetKind::Subscriptions, -1));
-        assert!(!cfg.move_widget(WidgetKind::Media, -1));
+        assert!(cfg.move_widget(WidgetKind::Subscriptions, 1));
+        assert!(!cfg.move_widget(WidgetKind::Media, 0));
         assert_eq!(kinds(&cfg), [WidgetKind::Media, WidgetKind::Subscriptions, WidgetKind::RunningSets]);
+        assert!(cfg.move_widget(WidgetKind::Media, 9), "past the end lands last");
+        assert_eq!(kinds(&cfg), [WidgetKind::Subscriptions, WidgetKind::RunningSets, WidgetKind::Media]);
+        assert!(cfg.move_widget(WidgetKind::Media, 0));
         assert!(cfg.remove_widget(WidgetKind::Media));
         assert!(!cfg.remove_widget(WidgetKind::Media));
         assert!(cfg.add_widget(WidgetKind::Media));

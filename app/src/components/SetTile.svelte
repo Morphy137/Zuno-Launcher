@@ -5,6 +5,7 @@
   import AppIcon from './AppIcon.svelte';
 
   let {
+    setId,
     name,
     preview,
     onopen,
@@ -12,6 +13,8 @@
     width,
     height,
   }: {
+    /** The set this folder opens; its overlay unfolds from here. */
+    setId?: string;
     name: string;
     preview: ItemView[];
     onopen: () => void;
@@ -28,6 +31,7 @@
 <button
   class="tile"
   data-nav
+  data-set-tile={setId}
   style:width="{width ?? metrics.width}px"
   style:height="{height ?? metrics.height}px"
   style:--folder="{width === undefined ? metrics.folder : 42}px"

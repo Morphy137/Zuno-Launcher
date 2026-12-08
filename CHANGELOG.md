@@ -8,12 +8,24 @@
   density, icon style and motion (follow Windows, full, reduced, off), all applied live.
 - **Custom themes**: save the current look as a theme, duplicate, delete, import and export themes as JSON.
 - Reset personalization in one click.
+- **Widgets** reorder by dragging their cards (or the rail icons); Alt+Up / Alt+Down moves the focused one.
+- **Search** lights up when focused: accent edge and glow, a brighter field and an accent magnifier.
+- **Dock labels**: hovering an app shows just its name floating under it, readable on any wallpaper.
+- **Motion**: the main window opens and closes like a Windows 11 flyout; menus, dropdowns and flyouts grow
+  from their anchor; dialogs scale in over a dimmed, blurred backdrop; a set folder opens out of its tile
+  and folds back into it. All of it follows the Motion setting.
 
 ### Fixes
 - The main window could freeze ("Not responding") when the widgets panel was folded or expanded while
   the app catalog refreshed in the background (a lock-order deadlock between the UI thread and the
   catalog refresh).
 - Folding and expanding the widgets panel quickly no longer drifts the window width.
+- Lowering Transparency turned dark-theme cards near-white with unreadable titles; 0 % now gives opaque
+  cards in the theme's own color and 100 % lets the chosen material show through with readable text.
+  Transparency is disabled for a solid background.
+- Dragging the Settings scrollbar moved the window instead of scrolling.
+- The main window flashed one opaque, sometimes stale frame before its fade-in.
+- Opening and closing the main window in quick succession no longer creeps it upward.
 
 ## 0.1.0 — MVP
 

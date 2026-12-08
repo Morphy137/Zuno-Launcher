@@ -27,7 +27,8 @@
   let button = $state<HTMLButtonElement>();
   let list = $state<HTMLDivElement>();
   let open = $state(false);
-  let position = $state({ left: 0, top: 0, width: 0 });
+  /** Where the list opens; `originY` is the button's middle inside it, where it grows from. */
+  let position = $state({ left: 0, top: 0, width: 0, originY: 0 });
 
   const selected = $derived(options.find((o) => o.value === value));
 
@@ -37,11 +38,8 @@
     const index = Math.max(0, options.findIndex((o) => o.value === value));
     const height = options.length * ITEM + PAD * 2;
     const top = rect.top + (rect.height - ITEM) / 2 - PAD - index * ITEM;
-    position = {
-      left: rect.left,
-      top: Math.min(Math.max(8, top), window.innerHeight - height - 8),
-      width: rect.width,
-    };
+    const listTop = Math.min(Math.max(8, top), window.innerHeight - height - 8);
+    position = { left: rect.left, top: listTop, width: rect.width, originY: rect.top + rect.height / 2 - listTop };
     open = true;
     await tick();
     list?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
@@ -101,9 +99,10 @@
     style:left="{position.left}px"
     style:top="{position.top}px"
     style:width="{position.width}px"
+    style:transform-origin="center {position.originY}px"
     onkeydown={onlistkey}
-    in:pop={{ size: 'fast', ease: 'bounce', start: 0.94 }}
-    out:pop={{ size: 'faster', ease: 'exit', start: 0.96 }}
+    in:pop={{ size: 'fast', ease: 'enter', start: 0.95 }}
+    out:pop={{ size: 'faster', ease: 'exit', start: 0.97 }}
   >
     {#each options as option (option.value)}
       <button
@@ -172,7 +171,6 @@
       inset 0 0 0 1px var(--zuno-color-window-stroke),
       inset 0 1px 0 var(--zuno-color-highlight),
       0 4px 12px var(--zuno-color-shadow-menu);
-    transform-origin: center;
   }
   .option {
     position: relative;

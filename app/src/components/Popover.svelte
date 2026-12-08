@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { onMount } from 'svelte';
-  import { rise } from '../lib/motion';
+  import { flyout } from '../lib/motion';
 
   let {
     label,
@@ -31,8 +31,8 @@
   aria-label={label}
   tabindex="-1"
   bind:this={panel}
-  in:rise={{ size: 'fast', ease: 'bounce' }}
-  out:rise={{ size: 'faster', ease: 'exit' }}
+  in:flyout={{ size: 'fast', ease: 'enter', from: 'bottom' }}
+  out:flyout={{ size: 'faster', ease: 'exit', from: 'bottom' }}
 >
   {@render children()}
 </div>

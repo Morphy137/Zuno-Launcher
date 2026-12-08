@@ -226,6 +226,7 @@ export interface SettingsView {
   accentPresets: string[];
   /** The selected theme's own accent. */
   themeAccent: string;
+  windowMaterial: Material;
   dock: {
     autoHide: boolean;
     hiddenStyle: HiddenStyle;
@@ -306,7 +307,8 @@ export const mediaCommand = (command: 'previous' | 'togglePlayPause' | 'next') =
   invoke<void>('dock_media', { command });
 export const addWidget = (kind: WidgetKind) => invoke<void>('add_widget', { kind });
 export const removeWidget = (kind: WidgetKind) => invoke<void>('remove_widget', { kind });
-export const moveWidget = (kind: WidgetKind, delta: -1 | 1) => invoke<void>('move_widget', { kind, delta });
+/** Moves a widget to `to`, its index once moved. */
+export const moveWidget = (kind: WidgetKind, to: number) => invoke<void>('move_widget', { kind, to });
 
 export interface SubscriptionInput {
   /** Empty for a new entry. */
@@ -349,6 +351,8 @@ export const onMainClosing = (handler: () => void): Promise<UnlistenFn> => liste
 
 /** Performance instrumentation: first paint after load (`cold`) and after each show (`warm`). */
 export const reportPaint = (kind: 'cold' | 'warm') => invoke<void>('report_paint', { kind });
+/** The shown page painted a fresh frame: Rust starts the window's open motion. */
+export const mainPainted = () => invoke<void>('main_painted');
 
 // ---- Settings -------------------------------------------------------------------------------
 

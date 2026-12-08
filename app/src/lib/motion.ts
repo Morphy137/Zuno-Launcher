@@ -54,6 +54,67 @@ export function rise(_node: Element, params: { size: DurationToken; ease: Easing
   };
 }
 
+/** Side of a flyout its anchor is on: it slides in from there. */
+export type AnchorSide = 'top' | 'bottom' | 'left' | 'right';
+
+/**
+ * Windows 11 flyout (menus, dropdowns, the quick flyout, pickers): fades in quickly while it
+ * slides a few px out of its anchor and scales up from it (set `transform-origin` on the anchor
+ * side); closing reverses it faster. No overshoot.
+ */
+export function flyout(
+  _node: Element,
+  params: { size: DurationToken; ease: EasingToken; from?: AnchorSide },
+): TransitionConfig {
+  const d = 8;
+  const [x, y] = { top: [0, -d], bottom: [0, d], left: [-d, 0], right: [d, 0] }[params.from ?? 'top'];
+  return {
+    duration: duration(params.size),
+    easing: easing(params.ease),
+    css: (t, u) => `opacity: ${clamp01(t * 1.6)}; transform: translate(${u * x}px, ${u * y}px) scale(${0.96 + 0.04 * t});`,
+  };
+}
+
+/**
+ * Windows 11 Start folder: the panel grows out of `from()` (the tile it was opened from) into its
+ * place and shrinks back into it on close. A uniform zoom plus a clip to the tile's shape, so the
+ * content is never stretched; only transform, clip and opacity change. Without a tile it pops.
+ */
+export function unfold(
+  node: Element,
+  params: { size: DurationToken; ease: EasingToken; from: () => DOMRect | null | undefined; radius?: number },
+): TransitionConfig {
+  const tile = params.from();
+  const box = node.getBoundingClientRect();
+  if (!tile || !box.width || !box.height) return pop(node, { size: params.size, ease: params.ease, start: 0.94 });
+  // The zoom that makes the panel cover the tile, then the clip that trims it to the tile.
+  const s0 = Math.min(1, Math.max(tile.width / box.width, tile.height / box.height));
+  const clipX = Math.max(0, (box.width - tile.width / s0) / 2);
+  const clipY = Math.max(0, (box.height - tile.height / s0) / 2);
+  const dx = tile.left + tile.width / 2 - (box.left + box.width / 2);
+  const dy = tile.top + tile.height / 2 - (box.top + box.height / 2);
+  const r0 = 8 / s0;
+  const r1 = params.radius ?? 8;
+  return {
+    duration: duration(params.size),
+    easing: easing(params.ease),
+    css: (t, u) =>
+      `opacity: ${clamp01(t * 3)}; ` +
+      `transform: translate(${u * dx}px, ${u * dy}px) scale(${s0 + (1 - s0) * t}); ` +
+      `clip-path: inset(${u * clipY}px ${u * clipX}px round ${r1 + (r0 - r1) * u}px);`,
+  };
+}
+
+/** Scrim behind a dialog or folder: fades in while the content behind it softly blurs. */
+export function dim(_node: Element, params: { size: DurationToken; ease: EasingToken; blur?: number }): TransitionConfig {
+  const blur = params.blur ?? 0;
+  return {
+    duration: duration(params.size),
+    easing: easing(params.ease),
+    css: (t) => `opacity: ${clamp01(t)};${blur ? ` backdrop-filter: blur(${(t * blur).toFixed(2)}px);` : ''}`,
+  };
+}
+
 /** View switch: fade plus a short slide from (`dx`, `dy`) px. */
 export function shift(
   _node: Element,

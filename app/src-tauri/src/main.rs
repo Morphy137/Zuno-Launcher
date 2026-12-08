@@ -78,6 +78,7 @@ fn main() {
             hub::is_main_maximized,
             hub::refresh_catalog,
             commands::report_paint,
+            surfaces::main_painted,
             dock::dock_state,
             dock::dock_mode,
             dock::dock_shape,

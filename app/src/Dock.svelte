@@ -29,7 +29,6 @@
     id: string;
     label: string;
     sub?: string;
-    live?: boolean;
     anchorX: number;
   }
 
@@ -380,16 +379,12 @@
                 showTip(e.currentTarget, {
                   id: slotId,
                   label: item.name,
-                  sub: item.running ? t('dock.item.runningShort') : undefined,
-                  live: item.running,
                 })}
               onpointerleave={() => clearTip(slotId)}
               onfocus={(e) =>
                 showTip(e.currentTarget, {
                   id: slotId,
                   label: item.name,
-                  sub: item.running ? t('dock.item.runningShort') : undefined,
-                  live: item.running,
                 })}
               onblur={() => clearTip(slotId)}
             >
@@ -501,7 +496,6 @@
 
 {#if tipVisible && tip}
   <div class="tooltip" bind:this={tooltipEl} style:left="{tipLeft}px" style:top="{tooltipTop}px" role="tooltip">
-    {#if tip.live}<span class="tip-live"></span>{/if}
     <span class="name">{tip.label}</span>
     {#if tip.sub}<span class="position">{tip.sub}</span>{/if}
   </div>
@@ -878,7 +872,9 @@
     background: var(--zuno-color-subtle-pressed);
   }
 
-  /* ---- Custom Unified Dock Tooltip ---- */
+  /* ---- Dock labels: floating text under the hovered control, no box ---- */
+  /* The label sits over whatever is under the dock (wallpaper, windows), so a tight halo in the
+     theme's own surface color keeps it readable on light and dark backgrounds alike. */
   .tooltip {
     position: absolute;
     box-sizing: border-box;
@@ -887,35 +883,29 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 11px;
+    font-size: 12px;
     white-space: nowrap;
     pointer-events: none;
-    background: linear-gradient(var(--zuno-color-surface-top), var(--zuno-color-popup));
-    border-radius: var(--zuno-radius-control);
-    box-shadow:
-      inset 0 0 0 1px var(--zuno-color-window-stroke),
-      inset 0 1px 0 var(--zuno-color-highlight),
-      0 2px 8px var(--zuno-color-shadow-tooltip);
+    color: var(--zuno-color-text-primary);
+    text-shadow:
+      0 0 1px var(--zuno-color-surface-solid),
+      0 0 1px var(--zuno-color-surface-solid),
+      0 0 2px var(--zuno-color-surface-solid),
+      0 0 3px var(--zuno-color-surface-solid),
+      0 0 7px var(--zuno-color-surface-solid);
     transition: left var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
-    animation: tooltip-in var(--zuno-motion-duration-fast) var(--zuno-motion-easing-spring);
-  }
-  .tip-live {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--zuno-color-accent);
-    box-shadow: 0 0 3px var(--zuno-color-accent-glow);
+    animation: tooltip-in var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
   }
   .tooltip .name {
     font-weight: var(--zuno-font-weight-semibold);
   }
   .tooltip .position {
-    color: var(--zuno-color-text-tertiary);
+    color: var(--zuno-color-text-secondary);
   }
   @keyframes tooltip-in {
     from {
       opacity: 0;
-      transform: translateY(-6px) scale(0.92);
+      transform: translateY(-4px);
     }
   }
   :global(:root[data-motion='off']) .tooltip,
