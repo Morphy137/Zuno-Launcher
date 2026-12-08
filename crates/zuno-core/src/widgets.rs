@@ -197,6 +197,18 @@ impl Subscription {
     pub fn days_until(&self, today: Date) -> i64 {
         self.next_renewal(today).ordinal() - today.ordinal()
     }
+
+    /// How much of the current cycle (previous renewal → next) has passed, 0..=1.
+    pub fn cycle_progress(&self, today: Date) -> f32 {
+        let step = match self.repeat {
+            Repeat::Monthly => 1,
+            Repeat::Yearly => 12,
+        };
+        let next = self.next_renewal(today);
+        let length = next.ordinal() - next.add_months(-step, self.date.day).ordinal();
+        let elapsed = length - (next.ordinal() - today.ordinal());
+        (elapsed as f32 / length.max(1) as f32).clamp(0.0, 1.0)
+    }
 }
 
 /// Today's local date.
@@ -227,6 +239,17 @@ mod tests {
         assert!(Date::parse("soon").is_none());
         assert_eq!(d("1970-01-01").ordinal(), 0);
         assert_eq!(d("2026-12-07").ordinal() - d("2026-11-07").ordinal(), 30);
+    }
+
+    #[test]
+    fn cycle_progress_is_the_elapsed_part_of_the_cycle() {
+        let monthly = sub("2026-01-10", Repeat::Monthly);
+        // The renewal day closes the cycle.
+        assert_eq!(monthly.cycle_progress(d("2026-12-10")), 1.0);
+        let part = monthly.cycle_progress(d("2026-12-25"));
+        assert!((part - 15.0 / 31.0).abs() < 1e-6);
+        // A first renewal still ahead stays within 0..=1.
+        assert!((0.0..=1.0).contains(&sub("2027-03-01", Repeat::Yearly).cycle_progress(d("2026-12-07"))));
     }
 
     #[test]
