@@ -10,7 +10,7 @@ Strategy: **strangler**. The Tauri app (`app/`) keeps building, passing its test
 |---|---|---|
 | 0 | Feasibility spike (`spikes/gpui`) | Done: GO with the idle patch |
 | 1 | `crates/zuno-shell`: window kinds, Win32 glue, hotkeys, tray, single instance, patched GPUI, toolchain | **Done** |
-| 2 | Typed theme tokens, i18n and icons in `zuno-core` (no CSS variables) | In progress (separate session) |
+| 2 | Typed theme tokens, i18n and icons in `zuno-core` (no CSS variables) | Done (separate session) |
 | 3 | Component library on `gpui-component` 0.13 (same pin); accessibility roles live here | Pending |
 | 4 | Dock: D2 shape, reveal, labels, slots, media well, shadow window; reuses the native notch | Pending |
 | 5 | Hub: pinned grid with drag reorder, sets overlay, recent, all apps, widgets panel | Pending |
