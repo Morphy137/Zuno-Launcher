@@ -75,6 +75,7 @@
     "track": "#1B263B14",
     "well": "#E0E5EC",
     "wellGlow": "0.45",
+    "wellShadow": "#1B263B2E",
     "windowStroke": "#1B263B1F"
   },
   "shadow": {

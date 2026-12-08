@@ -493,7 +493,14 @@
               })}
             onpointerleave={() => clearTip('media:track')}
           >
-            {#if media.icon}
+            {#if media.art}
+              <span class="art">
+                <img src={artUrl(media.art)} width="26" height="26" alt="" draggable="false" />
+                {#if media.icon}
+                  <img class="badge" {...appIconSources(media.icon)} width="12" height="12" alt="" draggable="false" />
+                {/if}
+              </span>
+            {:else if media.icon}
               <img
                 {...appIconSources(media.icon)}
                 width="16"
@@ -923,21 +930,52 @@
     inset: 0;
     border-radius: inherit;
     box-shadow:
-      inset 0 2px 4px var(--zuno-color-shadow),
+      inset 0 2px 4px var(--zuno-color-well-shadow),
       inset 0 -1px 0 var(--zuno-color-highlight);
     pointer-events: none;
   }
   .well > :not(.glow) {
     position: relative;
   }
-  /* The artwork, blurred once per track change; the well clips it. */
+  /* A pool of the artwork's colour behind the artwork only (not a wash over the whole well),
+     blurred once per track change; the well clips it. */
   .glow {
     position: absolute;
-    inset: -24px;
+    left: -14px;
+    top: -16px;
+    width: 84px;
+    height: 66px;
+    border-radius: 50%;
     background-size: cover;
     background-position: center;
-    filter: blur(18px);
+    filter: blur(18px) saturate(1.4);
     opacity: var(--zuno-color-well-glow);
+  }
+  .media {
+    padding-left: 4px;
+    padding-right: 6px;
+  }
+  .art {
+    position: relative;
+    flex: none;
+    width: 26px;
+    height: 26px;
+  }
+  .art > img:first-child {
+    display: block;
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    object-fit: cover;
+    box-shadow:
+      0 2px 5px var(--zuno-color-well-shadow),
+      inset 0 1px 0 var(--zuno-color-highlight);
+  }
+  .art > .badge {
+    position: absolute;
+    right: -3px;
+    bottom: -3px;
+    filter: drop-shadow(0 1px 1px var(--zuno-color-well-shadow));
   }
   .text {
     display: flex;
