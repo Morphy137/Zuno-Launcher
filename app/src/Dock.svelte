@@ -63,6 +63,9 @@
   const CARD_DELAY_MS = 900;
   /** Time to travel between a slot and the card (and to cross gaps between inline slots). */
   const LEAVE_GRACE_MS = 250;
+  /** A label outlives its control this long, so moving to the next one glides it instead of
+   * hiding and showing it again. */
+  const TIP_GRACE_MS = 140;
   const CARD_PREVIEWS = 3;
   const CARD_GAP = 8;
 
@@ -218,10 +221,22 @@
     });
   });
 
+  /** Side padding of the floating label: the drip also holds its two fillets. */
+  const tipPadding = $derived(floatingKind === 'drip' ? DRIP_FILLET + 12 : 14);
+
   function syncTooltipWidth(): void {
-    if (!tooltipEl) return;
-    // Layout width: the enter animation scales the tooltip.
-    const measured = Math.ceil(tooltipEl.offsetWidth);
+    const text = tooltipEl?.querySelector<HTMLElement>('.tip-text');
+    if (!text) return;
+    // The text's layout width (the enter animation scales the tooltip); the body gets an explicit
+    // width so it can ease to the next label's width while it glides.
+    const measured = Math.ceil(text.offsetWidth) + 2 * tipPadding;
+    const body = text.parentElement!;
+    if (!body.dataset.sized) {
+      // A label that just appeared takes its width at once; only a gliding one eases.
+      body.dataset.sized = '1';
+      body.style.transition = 'none';
+      requestAnimationFrame(() => requestAnimationFrame(() => (body.style.transition = '')));
+    }
     if (measured > 0 && measured !== tipWidth) {
       tipWidth = measured;
     }
@@ -233,6 +248,7 @@
     void tip.id;
     void tip.label;
     void tip.sub;
+    void tipPadding;
     tick().then(syncTooltipWidth);
   });
 
@@ -314,13 +330,13 @@
   function clearTip(id?: string): void {
     if (id && hoveredId !== id) return;
     clearTimeout(cardTimer);
-    // Inline labels and the card wait a moment: the pointer may only be crossing a gap.
-    if (card || (inline && id?.startsWith('item:'))) {
-      startGrace();
+    if (!id) {
+      hoveredId = null;
+      hideTooltip();
       return;
     }
-    hoveredId = null;
-    hideTooltip();
+    // The pointer may only be crossing the gap to the next control: keep the label so it glides.
+    startGrace(card || (inline && id.startsWith('item:')) ? LEAVE_GRACE_MS : TIP_GRACE_MS);
   }
 
   function hideTooltip(): void {
@@ -332,12 +348,12 @@
     closeCard();
   }
 
-  function startGrace(): void {
+  function startGrace(delay = LEAVE_GRACE_MS): void {
     clearTimeout(graceTimer);
     graceTimer = setTimeout(() => {
       hoveredId = null;
       hideTooltip();
-    }, LEAVE_GRACE_MS);
+    }, delay);
   }
 
   // ---- Rich hover card (v12 T5) ---------------------------------------------------------------
@@ -750,9 +766,11 @@
     role="tooltip"
     out:pop={{ size: 'faster', ease: 'exit', start: 0.96 }}
   >
-    <span class="tip-body">
-      <span class="name">{tip.label}</span>
-      {#if tip.sub && !tip.item}<span class="position">{tip.sub}</span>{/if}
+    <span class="tip-body" style:width="{tipWidth}px">
+      <span class="tip-text">
+        <span class="name">{tip.label}</span>
+        {#if tip.sub && !tip.item}<span class="position">{tip.sub}</span>{/if}
+      </span>
     </span>
   </div>
 {/if}
@@ -769,7 +787,7 @@
     aria-label={item.name}
     tabindex="-1"
     onpointerenter={() => clearTimeout(graceTimer)}
-    onpointerleave={startGrace}
+    onpointerleave={() => startGrace()}
     out:pop={{ size: 'faster', ease: 'exit', start: 0.96 }}
   >
     <div class="card-head">
@@ -1366,8 +1384,17 @@
     transition: left var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
   }
   .tip-body {
+    box-sizing: border-box;
     height: 100%;
     display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    transition: width var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
+  }
+  .tip-text {
+    flex: none;
+    display: inline-flex;
     align-items: center;
     gap: 6px;
   }
@@ -1377,20 +1404,17 @@
   .tooltip .position {
     color: var(--zuno-color-text-secondary);
   }
-  /* T1: the slab itself flows down from the control. Same paint as the body's lower edge (surface
-     top plus the full sheen), same 1 px rim; concave fillets like the dock shoulders. The shadow
-     sits on a wrapper (a clip path would cut it) and starts below the joint. */
+  /* T1: the slab itself flows down from the control: the colour of the body's lower edge (surface
+     top, where its gradient ends), the same 1 px rim, concave fillets like the dock shoulders. The
+     shadow sits on a wrapper (a clip path would cut it) and starts below the joint. */
   .drip {
-    filter: drop-shadow(0 8px 8px var(--zuno-color-shadow));
+    filter: drop-shadow(0 10px 12px var(--zuno-color-shadow));
     animation: drip-in var(--zuno-motion-duration-fast) var(--zuno-motion-easing-enter);
   }
   .drip .tip-body {
     --round: 13px;
     position: relative;
-    padding: 0 calc(var(--fillet) + 12px);
-    background:
-      linear-gradient(var(--zuno-color-sheen), var(--zuno-color-sheen)),
-      var(--zuno-color-surface-top);
+    background: var(--zuno-color-surface-top);
     clip-path: shape(
       from 0 0,
       hline to 100%,
@@ -1440,7 +1464,6 @@
   }
   /* T3: a small glass capsule in the dock's material. */
   .capsule .tip-body {
-    padding: 0 14px;
     border-radius: 15px;
     background:
       linear-gradient(to bottom, transparent 40%, var(--zuno-color-sheen)),
@@ -1613,6 +1636,7 @@
     animation: none;
   }
   :global(:root[data-motion='off']) .tooltip,
+  :global(:root[data-motion='off']) .tip-body,
   :global(:root[data-motion='off']) .slot-icon,
   :global(:root[data-motion='off']) .add :global(.glyph),
   :global(:root[data-motion='off']) .open :global(.glyph) {
