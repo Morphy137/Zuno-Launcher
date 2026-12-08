@@ -32,6 +32,7 @@ use crate::{appearance, catalog, dock, hub, motion, state::AppState, webview};
 
 pub const MAIN: &str = "main";
 pub const EVENT_MAIN_OPENING: &str = "zuno://main-opening";
+pub const EVENT_MAIN_REVEAL: &str = "zuno://main-reveal";
 pub const EVENT_MAIN_CLOSING: &str = "zuno://main-closing";
 /// A widgets width change finished (or needed no native resize): the page releases its layout.
 pub const EVENT_MAIN_RESIZED: &str = "zuno://main-resized";
@@ -55,8 +56,9 @@ static HIDING: AtomicBool = AtomicBool::new(false);
 /// The saved placement was maximized: the first show maximizes again.
 static RESTORE_MAXIMIZED: AtomicBool = AtomicBool::new(false);
 /// The open motion of a shown window, waiting for the page's first frame ([`main_painted`]).
+static OPEN_GEN: AtomicU64 = AtomicU64::new(0);
 #[allow(clippy::type_complexity)]
-static PENDING_OPEN: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
+static PENDING_OPEN: Mutex<Option<(u64, Box<dyn FnOnce() + Send>)>> = Mutex::new(None);
 /// Where the window rests once the running open or close motion ends. A motion that interrupts it
 /// starts from there, not from the half-moved rect, which made the window creep up.
 static RESTING: Mutex<Option<Rect>> = Mutex::new(None);
@@ -304,10 +306,11 @@ fn open_motion<R: Runtime>(app: &AppHandle<R>, main: &WebviewWindow<R>, hwnd: is
         resume(main);
         let _ = main.show();
         let _ = app.emit_to(MAIN, EVENT_MAIN_OPENING, ());
-        let app = app.clone();
-        when_painted(move || {
+        let open_app = app.clone();
+        when_painted(app, move || {
             reveal(hwnd);
-            motion::run(&app, &VISIBILITY, duration, ease, fade, move || platform::set_window_alpha(hwnd, None));
+            let _ = open_app.emit_to(MAIN, EVENT_MAIN_REVEAL, ());
+            motion::run(&open_app, &VISIBILITY, duration, ease, fade, move || platform::set_window_alpha(hwnd, None));
         });
         return;
     }
@@ -325,11 +328,12 @@ fn open_motion<R: Runtime>(app: &AppHandle<R>, main: &WebviewWindow<R>, hwnd: is
     resume(main);
     let _ = main.show();
     let _ = app.emit_to(MAIN, EVENT_MAIN_OPENING, ());
-    let app = app.clone();
-    when_painted(move || {
+    let open_app = app.clone();
+    when_painted(app, move || {
         reveal(hwnd);
+        let _ = open_app.emit_to(MAIN, EVENT_MAIN_REVEAL, ());
         motion::run(
-            &app,
+            &open_app,
             &VISIBILITY,
             duration,
             ease,
@@ -353,21 +357,33 @@ fn reveal(hwnd: isize) {
 }
 
 /// Runs `open` once the page reports a fresh frame, or after [`PAINT_WAIT`] at the latest.
-fn when_painted(open: impl FnOnce() + Send + 'static) {
-    *PENDING_OPEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(open));
-    thread::spawn(|| {
+fn when_painted<R: Runtime>(app: &AppHandle<R>, open: impl FnOnce() + Send + 'static) {
+    let generation = OPEN_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    *PENDING_OPEN.lock().unwrap_or_else(|e| e.into_inner()) = Some((generation, Box::new(open)));
+    let app = app.clone();
+    thread::spawn(move || {
         thread::sleep(PAINT_WAIT);
-        main_painted();
+        let _ = app.run_on_main_thread(move || fire_pending_open(Some(generation)));
     });
+}
+
+fn fire_pending_open(expected_gen: Option<u64>) {
+    let open = {
+        let mut guard = PENDING_OPEN.lock().unwrap_or_else(|e| e.into_inner());
+        match (expected_gen, guard.as_ref()) {
+            (Some(expected), Some((current, _))) if *current != expected => None,
+            _ => guard.take().map(|(_, open)| open),
+        }
+    };
+    if let Some(open) = open {
+        open();
+    }
 }
 
 /// The shown page painted its first fresh frame: the pending open motion starts.
 #[tauri::command]
 pub fn main_painted() {
-    let open = PENDING_OPEN.lock().unwrap_or_else(|e| e.into_inner()).take();
-    if let Some(open) = open {
-        open();
-    }
+    fire_pending_open(None);
 }
 
 /// Hotkey / Z-button behavior: hide when the main window is up and not minimized, otherwise open
@@ -428,6 +444,7 @@ fn hide_now<R: Runtime>(app: &AppHandle<R>) {
         return;
     }
     // A show that has not started fading yet must not fade in after this.
+    OPEN_GEN.fetch_add(1, Ordering::SeqCst);
     PENDING_OPEN.lock().unwrap_or_else(|e| e.into_inner()).take();
     let _ = app.emit_to(MAIN, EVENT_MAIN_CLOSING, ());
     let maximized = main.is_maximized().unwrap_or(false);

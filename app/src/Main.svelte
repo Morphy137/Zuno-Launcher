@@ -14,6 +14,7 @@
     onMainClosing,
     onMainOpening,
     onMainResized,
+    onMainReveal,
     onUiScale,
     pinItem,
     reportPaint,
@@ -61,14 +62,8 @@
   // The All apps list is only in the DOM while it is shown or sliding away.
   let appsMounted = $state(false);
   let unmountTimer: ReturnType<typeof setTimeout> | undefined;
-  /**
-   * Open motion of the content: `armed` holds its first frame (scaled down, transparent) while the
-   * window is shown but not revealed yet, `entering` runs it from the native reveal until every
-   * animation in the window has ended.
-   */
-  let opening = $state<'armed' | 'entering'>();
-  let openSeq = 0;
-  let openPending = false;
+  let entering = $state(false);
+  let enterSeq = 0;
   let windowEl: HTMLDivElement;
   /** No hover or clicks while the window opens or closes. */
   const gate = new PointerGate();
@@ -432,18 +427,30 @@
   }
 
   /**
-   * Runs the content's open motion. The classes are only dropped once every animation (the staggered
-   * tiles included) has ended, so nothing snaps into place after the window has opened.
+   * Runs the content's open motion when Rust reveals the window. The class is only dropped once
+   * every animation (the staggered tiles included) has ended, so nothing snaps into place.
    */
-  async function enter(seq: number) {
-    opening = 'entering';
+  async function playEnter() {
+    const seq = ++enterSeq;
+    closing = false;
+    if (duration('normal') <= 0) {
+      entering = false;
+      gate.settle(windowEl);
+      return;
+    }
+    if (entering) {
+      entering = false;
+      await tick();
+      if (seq !== enterSeq) return;
+    }
+    entering = true;
     gate.settle(windowEl);
     await tick();
     const running = windowEl.getAnimations({ subtree: true }).filter(
       (a) => Number.isFinite(Number(a.effect?.getComputedTiming().endTime)),
     );
     await Promise.allSettled(running.map((a) => a.finished));
-    if (seq === openSeq && opening === 'entering') opening = undefined;
+    if (seq === enterSeq) entering = false;
   }
 
   function syncMaximized() {
@@ -462,9 +469,8 @@
   }
 
   function resetView() {
-    openSeq++;
-    openPending = false;
-    opening = undefined;
+    enterSeq++;
+    entering = false;
     closing = false;
     settingsOpen = false;
     query = '';
@@ -517,41 +523,29 @@
     syncMaximized();
     // First paint after load (cold) and after every show (warm), for the performance budget.
     // The window is revealed (uncloaked, fading in) once `mainPainted` returns.
-    const reportAfterPaint = (kind: 'cold' | 'warm', seq = openSeq) =>
+    const reportAfterPaint = (kind: 'cold' | 'warm') =>
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {
-          if (seq !== openSeq) return;
-          mainPainted().then(() => {
-            if (seq !== openSeq) return;
-            openPending = false;
-            if (opening === 'armed') enter(seq);
-          });
+          mainPainted();
           reportPaint(kind);
         }),
       );
-    const beginOpen = () => {
-      if (openPending) return;
-      openPending = true;
-      const seq = ++openSeq;
+    const prepareOpen = () => {
       closing = false;
-      // With motion off the window appears at once, so there is no first frame to hold.
-      opening = duration('normal') > 0 ? 'armed' : undefined;
-      if (opening) gate.close();
-      else gate.settle(windowEl);
       syncMaximized();
       search?.focus();
-      reportAfterPaint('warm', seq);
+      reportAfterPaint('warm');
     };
     reportAfterPaint('cold');
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') resetView();
-      else beginOpen();
+      else prepareOpen();
     };
-    const unlistenOpening = onMainOpening(beginOpen);
+    const unlistenOpening = onMainOpening(prepareOpen);
+    const unlistenReveal = onMainReveal(playEnter);
     const unlistenClosing = onMainClosing(() => {
-      openSeq++;
-      openPending = false;
-      opening = undefined;
+      enterSeq++;
+      entering = false;
       closing = true;
       gate.close();
     });
@@ -566,6 +560,7 @@
       window.removeEventListener('resize', syncMaximized);
       document.removeEventListener('visibilitychange', onVisibility);
       unlistenOpening.then((u) => u());
+      unlistenReveal.then((u) => u());
       unlistenClosing.then((u) => u());
       unlistenResized.then((u) => u());
       unlistenScale.then((u) => u());
@@ -577,8 +572,7 @@
 
 <div
   class="window"
-  class:armed={opening === 'armed'}
-  class:entering={opening === 'entering'}
+  class:entering
   class:closing
   class:maximized
   class:rescaling
@@ -991,10 +985,6 @@
   /* Both scale around the top centre of the window, above the workspace by the titlebar. */
   .workspace {
     transform-origin: 50% -34px;
-  }
-  .window.armed :is(.titlebar, .workspace) {
-    opacity: 0;
-    transform: scale(0.92);
   }
   .window.entering :is(.titlebar, .workspace) {
     animation: window-in var(--open-duration) var(--zuno-motion-easing-enter) backwards;
