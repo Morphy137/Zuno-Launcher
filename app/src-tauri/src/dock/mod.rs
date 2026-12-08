@@ -64,7 +64,7 @@ const IDLE_OPACITY: f64 = 0.4;
 const SHADOW_FADE_STEP_MS: u32 = 16;
 const SHADOW_FADE_STEPS: u8 = 7;
 /// Hides the window even if the page never reports the end of its exit animation.
-const EXIT_FALLBACK_MS: u32 = 400;
+const EXIT_FALLBACK_MS: u32 = 550;
 /// Coalesces bursts of window events into one rescan.
 const RESCAN_DELAY_MS: u32 = 60;
 /// Coalesces window events into one Running sets check while the hub shows.

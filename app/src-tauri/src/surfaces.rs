@@ -31,6 +31,7 @@ use zuno_core::{
 use crate::{appearance, catalog, dock, hub, motion, state::AppState, webview};
 
 pub const MAIN: &str = "main";
+pub const EVENT_MAIN_OPENING: &str = "zuno://main-opening";
 pub const EVENT_MAIN_CLOSING: &str = "zuno://main-closing";
 /// A widgets width change finished (or needed no native resize): the page releases its layout.
 pub const EVENT_MAIN_RESIZED: &str = "zuno://main-resized";
@@ -289,9 +290,10 @@ fn show_now<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// Anchors the window under the dock and opens it: a fade plus a short slide down from the dock
-/// (decelerating, no overshoot), started once the page has painted a fresh frame.
+/// (decelerating, no overshoot), started once the page has painted a fresh frame. The page expands
+/// its content over the same time (`--open-duration`, between the fast and normal tokens).
 fn open_motion<R: Runtime>(app: &AppHandle<R>, main: &WebviewWindow<R>, hwnd: isize) {
-    let duration = motion::duration(app, "fast");
+    let duration = (motion::duration(app, "fast") + motion::duration(app, "normal")) / 2;
     let ease = motion::easing(app, "enter");
     platform::set_cloaked(hwnd, true);
     if RESTORE_MAXIMIZED.swap(false, Ordering::SeqCst) {
@@ -301,6 +303,7 @@ fn open_motion<R: Runtime>(app: &AppHandle<R>, main: &WebviewWindow<R>, hwnd: is
     if main.is_maximized().unwrap_or(false) {
         resume(main);
         let _ = main.show();
+        let _ = app.emit_to(MAIN, EVENT_MAIN_OPENING, ());
         let app = app.clone();
         when_painted(move || {
             reveal(hwnd);
@@ -321,6 +324,7 @@ fn open_motion<R: Runtime>(app: &AppHandle<R>, main: &WebviewWindow<R>, hwnd: is
     platform::move_window(hwnd, Rect { top: at.top - drop, bottom: at.bottom - drop, ..at });
     resume(main);
     let _ = main.show();
+    let _ = app.emit_to(MAIN, EVENT_MAIN_OPENING, ());
     let app = app.clone();
     when_painted(move || {
         reveal(hwnd);
@@ -411,7 +415,8 @@ pub fn hide_all<R: Runtime>(app: &AppHandle<R>) {
     let _ = app.clone().run_on_main_thread(move || hide_now(&app));
 }
 
-/// Closes with a fast fade and an upward tuck back toward the dock, then hides and suspends the page.
+/// Closes with a fast fade and an upward tuck back toward the dock (the page shrinks its content
+/// meanwhile), then hides and suspends the page.
 fn hide_now<R: Runtime>(app: &AppHandle<R>) {
     dock::collapse_now();
     let Some(main) = app.get_webview_window(MAIN) else { return };
