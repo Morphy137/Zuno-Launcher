@@ -150,7 +150,7 @@ impl WindowsWindowInner {
             WM_MOUSEHWHEEL => self.handle_mouse_horizontal_wheel_msg(handle, wparam, lparam),
             WM_SYSKEYUP => self.handle_syskeyup_msg(wparam, lparam),
             WM_KEYUP => self.handle_keyup_msg(wparam, lparam),
-            WM_CHAR => self.handle_char_msg(wparam),
+            WM_CHAR => self.handle_char_msg(handle, wparam),
             WM_IME_STARTCOMPOSITION => self.handle_ime_position(handle),
             WM_IME_COMPOSITION => self.handle_ime_composition(handle, lparam),
             WM_SETCURSOR => self.handle_set_cursor(handle, lparam),
@@ -428,6 +428,9 @@ impl WindowsWindowInner {
     // It's a known bug that you can't trigger `ctrl-shift-0`. See:
     // https://superuser.com/questions/1455762/ctrl-shift-number-key-combination-has-stopped-working-for-a-few-numbers
     pub(crate) fn handle_keydown_msg(&self, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
+        if VIRTUAL_KEY(wparam.loword()) == VK_PACKET {
+            self.state.pending_packet_char.set(true);
+        }
         let Some(input) = handle_key_event(
             wparam,
             lparam,
@@ -471,13 +474,45 @@ impl WindowsWindowInner {
         if handled { Some(0) } else { Some(1) }
     }
 
-    fn handle_char_msg(&self, wparam: WPARAM) -> Option<isize> {
+    fn handle_char_msg(&self, handle: HWND, wparam: WPARAM) -> Option<isize> {
         let input = self.parse_char_message(wparam)?;
-        self.with_input_handler(|input_handler| {
-            input_handler.replace_text_in_range(None, &input);
-        });
+        let from_packet = self.state.pending_packet_char.take();
+        let inserted = self
+            .with_input_handler(|input_handler| {
+                input_handler.replace_text_in_range(None, &input);
+            })
+            .is_some();
+        if !inserted && from_packet {
+            self.dispatch_packet_char(handle, input);
+        }
 
         Some(0)
+    }
+
+    /// Injected text (touch keyboard, emoji panel, voice typing, remote tools) has no key-down
+    /// GPUI can see, so without a focused text input it would be lost. Report it as a key-down
+    /// carrying the character, like a real key press, so views can route typing to an input.
+    fn dispatch_packet_char(&self, handle: HWND, input: String) {
+        let Some(mut func) = self.state.callbacks.input.take() else {
+            return;
+        };
+        let keystroke = Keystroke {
+            modifiers: current_modifiers(),
+            key: input.to_lowercase(),
+            key_char: Some(input),
+        };
+        let handled = !func(PlatformInput::KeyDown(KeyDownEvent {
+            keystroke,
+            is_held: false,
+            prefer_character_input: true,
+        }))
+        .propagate;
+        self.state.callbacks.input.set(Some(func));
+        if handled {
+            // Draw now so the input focused by that key-down registers its input handler
+            // before the rest of the injected characters, already queued, arrive.
+            self.draw_window(handle, false);
+        }
     }
 
     fn handle_mouse_down_msg(
