@@ -206,6 +206,17 @@ impl Surface {
         window.refresh();
     }
 
+    /// Smallest size (logical client px) the user can resize the window to; `None` lifts it
+    /// (e.g. while a native open motion grows the window from a thin strip).
+    pub fn set_min_size(&self, size: Option<(f32, f32)>) {
+        win::with_behavior(self.hwnd(), |b| b.min_size = size);
+    }
+
+    /// Physical offset of the client area inside the window rectangle (invisible resize border).
+    pub fn client_offset(&self) -> (i32, i32) {
+        win::client_offset(self.hwnd())
+    }
+
     pub fn hide(&self) {
         win::hide(self.hwnd());
     }

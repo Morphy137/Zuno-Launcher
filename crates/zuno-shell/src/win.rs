@@ -47,6 +47,9 @@ pub(crate) struct Behavior {
     pub bottom: bool,
     /// Last region, re-applied at the new DPI when the window changes monitors or scale.
     pub region: Option<Region>,
+    /// Smallest client size the user can resize to, logical px; changeable at run time (GPUI's
+    /// own minimum is fixed when the window opens).
+    pub min_size: Option<(f32, f32)>,
 }
 
 thread_local! {
@@ -94,6 +97,18 @@ unsafe extern "system" fn subclass_proc(
             let region = BEHAVIORS.with(|map| map.borrow().get(&key).and_then(|b| b.region.clone()));
             if let Some(region) = region {
                 apply_region(hwnd, &region);
+            }
+            return result;
+        }
+        WM_GETMINMAXINFO => {
+            let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+            let min = BEHAVIORS.with(|map| map.borrow().get(&key).and_then(|b| b.min_size));
+            if let Some((width, height)) = min {
+                let s = scale(hwnd);
+                let (dx, dy) = client_offset(hwnd);
+                let info = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
+                info.ptMinTrackSize.x = dpi::to_physical(width, s) + 2 * dx;
+                info.ptMinTrackSize.y = dpi::to_physical(height, s) + dy + dx;
             }
             return result;
         }

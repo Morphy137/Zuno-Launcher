@@ -24,7 +24,7 @@ use windows::{
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
                 GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetCursorPos, GetWindowLongPtrW, GetWindowPlacement,
-                GetWindowRect, HWND_TOPMOST, LWA_ALPHA, MA_NOACTIVATE, SPI_GETCLIENTAREAANIMATION, SW_HIDE,
+                GetWindowRect, HWND_TOPMOST, IsIconic, LWA_ALPHA, MA_NOACTIVATE, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_RESTORE,
                 SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
                 SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetLayeredWindowAttributes, SetWindowLongPtrW,
                 SetWindowPos, ShowWindow, SystemParametersInfoW, WINDOWPLACEMENT, WM_ERASEBKGND, WM_MOUSEACTIVATE,
@@ -279,6 +279,17 @@ pub fn show_no_activate(raw: isize) {
     unsafe {
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
         let _ = SetWindowPos(hwnd(raw), Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+    }
+}
+
+pub fn is_minimized(raw: isize) -> bool {
+    unsafe { IsIconic(hwnd(raw)).as_bool() }
+}
+
+/// Restores a minimized window (and shows it).
+pub fn restore(raw: isize) {
+    unsafe {
+        let _ = ShowWindow(hwnd(raw), SW_RESTORE);
     }
 }
 
