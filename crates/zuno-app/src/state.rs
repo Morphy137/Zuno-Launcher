@@ -1,9 +1,11 @@
 //! What every surface reads: the config, the app catalog, the strings and the resolved themes,
 //! loaded from the same files as the Tauri app (`%APPDATA%\Zuno`, `%LOCALAPPDATA%\Zuno`).
 //!
-//! Until phase 8 the Tauri app owns those files: this build only reads them (a file it cannot
-//! parse is skipped, never renamed or rewritten), so both can run side by side. Choices that the
-//! Tauri app would persist (the dock's active section) live in memory here.
+//! Until phase 8 both apps share those files. Reads never rename or rewrite a file this build
+//! cannot parse. Writes go through [`Store::edit`] (`ConfigStore::edit`: under a cross-process
+//! lock, the edit runs on the file's current content and is saved atomically), so neither app
+//! drops the other's changes; the file watcher brings the Tauri app's edits in. The dock's active
+//! section stays in memory here (the Tauri dock persists its own).
 
 use std::path::{Path, PathBuf};
 
@@ -27,6 +29,7 @@ pub struct Store {
     system_languages: Vec<String>,
     pub config: Config,
     pub apps: Vec<CatalogApp>,
+    pub recent: RecentList,
     pub user_themes: Vec<UserTheme>,
 }
 
@@ -46,6 +49,7 @@ pub struct Changes {
     pub config: bool,
     pub catalog: bool,
     pub themes: bool,
+    pub recent: bool,
 }
 
 impl Store {
@@ -59,6 +63,7 @@ impl Store {
             recent_path: cache.dir().join("recent.json"),
             config: read_config(&config_store).unwrap_or_default(),
             apps: cache.load().apps,
+            recent: RecentList::load(&cache.dir().join("recent.json")),
             user_themes: theme_store.list(),
             system_languages: platform::user_ui_languages(),
             config_store,
@@ -108,6 +113,11 @@ impl Store {
             self.apps = apps;
             changes.catalog = true;
         }
+        let recent = RecentList::load(&self.recent_path);
+        if recent != self.recent {
+            self.recent = recent;
+            changes.recent = true;
+        }
         let user_themes = self.theme_store.list();
         if user_themes != self.user_themes {
             self.user_themes = user_themes;
@@ -116,15 +126,44 @@ impl Store {
         changes
     }
 
-    /// Resolves an item by id: pinned, inside any set, then straight from the catalog.
+    /// Edits the config: on the file's current content, saved at once (see the module notes).
+    /// Returns `f`'s result and what changed in memory; the caller tells the surfaces.
+    pub fn edit<R>(&mut self, f: impl FnOnce(&mut Config) -> R) -> (R, Changes) {
+        let before = self.config.clone();
+        let active_section = self.config.dock.active_section.clone();
+        let (result, saved) = self.config_store.edit(&mut self.config, f);
+        if let Err(e) = saved {
+            eprintln!("config {} not saved: {e}", self.config_store.path().display());
+        }
+        self.config.dock.active_section = active_section;
+        let changes = Changes {
+            config: self.config != before,
+            themes: self.config.appearance != before.appearance,
+            ..Changes::default()
+        };
+        (result, changes)
+    }
+
+    /// Records a launch in Recent (the file is read again first, so the Tauri app's entries stay).
+    pub fn record_launch(&mut self, item: &Item) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        match RecentList::record_in(&self.recent_path, item, now) {
+            Ok(list) => self.recent = list,
+            Err(e) => eprintln!("recent save failed: {e}"),
+        }
+    }
+
+    /// Resolves an item by id: pinned, inside any set, in Recent, then straight from the catalog.
     pub fn find_item(&self, id: &str) -> Option<Item> {
         let pinned = self.config.pinned.iter().filter_map(|p| match p {
             Pinned::Item(item) => Some(item),
             Pinned::Set { .. } => None,
         });
         let in_sets = self.config.sets.iter().flat_map(|s| s.items.iter());
+        let recent = self.recent.entries().iter().map(|r| &r.item);
         pinned
             .chain(in_sets)
+            .chain(recent)
             .find(|item| item.id == id)
             .cloned()
             .or_else(|| self.apps.iter().find(|a| a.id == id).map(Item::from_app))
@@ -136,12 +175,11 @@ impl Store {
     }
 }
 
-/// Adds a launch to Recent. The file is read again first, so the Tauri app's entries stay.
+/// Adds a launch to Recent from any thread. The file is read again first, so the Tauri app's
+/// entries stay; the file watcher brings the change into the [`Store`].
 pub fn record_recent(path: &Path, item: &Item) {
-    let mut recent = RecentList::load(path);
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    recent.record(item, now);
-    if let Err(e) = recent.save(path) {
+    if let Err(e) = RecentList::record_in(path, item, now) {
         eprintln!("recent save failed: {e}");
     }
 }

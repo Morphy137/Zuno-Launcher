@@ -153,6 +153,8 @@ impl RenderOnce for ContextMenu {
                     .left(s(2.0 * slide))
                     .px(s(10.0))
                     .py(s(6.0))
+                    // CSS `line-height: normal` for Segoe UI at the caption size.
+                    .line_height(s(16.0))
                     .rounded(theme.radius_control())
                     .bg(mix(hsla(c.card_solid).opacity(0.0), hsla(c.card_solid), bg))
                     .text_color(hsla(if entry.danger { c.danger } else { c.text_primary }))

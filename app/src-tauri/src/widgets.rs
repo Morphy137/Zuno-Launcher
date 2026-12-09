@@ -7,7 +7,7 @@ use zuno_core::{
     catalog::CatalogApp,
     config::Config,
     dock::media::MediaInfo,
-    widgets::{self, Date, Repeat, Subscription, Widget, WidgetKind},
+    widgets::{self, Date, Repeat, Subscription, WidgetKind},
     window::identity::app_for_source,
 };
 
@@ -15,27 +15,7 @@ use crate::{hub, sets::RunningSetView, state::AppState, surfaces};
 
 pub const EVENT_MEDIA: &str = "zuno://media";
 
-#[derive(Clone, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum WidgetView {
-    Media,
-    RunningSets { sets: Vec<RunningSetView> },
-    Subscriptions { entries: Vec<SubscriptionView> },
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SubscriptionView {
-    id: String,
-    name: String,
-    app: Option<String>,
-    icon: Option<String>,
-    date: Date,
-    repeat: Repeat,
-    next: Date,
-    /// Days until the next renewal (0: today), computed when the state is built (on every show).
-    days: i64,
-}
+pub use zuno_core::hub::WidgetView;
 
 /// The Media widget's state; `art` is the artwork generation served at `zuno-icon/media-art/<art>`.
 #[derive(Clone, Serialize, PartialEq)]
@@ -53,37 +33,7 @@ pub struct MediaView {
 /// Widget views in panel order, sorted subscriptions included. `running` comes from
 /// [`crate::sets::running`], computed before the config lock is taken.
 pub fn build(config: &Config, apps: &[CatalogApp], running: &[RunningSetView]) -> Vec<WidgetView> {
-    let today = widgets::today();
-    config
-        .widgets
-        .iter()
-        .map(|widget| match widget {
-            Widget::Media => WidgetView::Media,
-            Widget::RunningSets => WidgetView::RunningSets { sets: running.to_vec() },
-            Widget::Subscriptions { entries } => {
-                let mut entries: Vec<SubscriptionView> =
-                    entries.iter().map(|e| subscription_view(e, apps, today)).collect();
-                entries.sort_by(|a, b| {
-                    a.days.cmp(&b.days).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-                });
-                WidgetView::Subscriptions { entries }
-            }
-        })
-        .collect()
-}
-
-fn subscription_view(entry: &Subscription, apps: &[CatalogApp], today: Date) -> SubscriptionView {
-    let icon = entry.app.as_ref().and_then(|id| apps.iter().find(|a| &a.id == id)).and_then(|a| a.icon.clone());
-    SubscriptionView {
-        id: entry.id.clone(),
-        name: entry.name.clone(),
-        app: entry.app.clone(),
-        icon,
-        date: entry.date,
-        repeat: entry.repeat,
-        next: entry.next_renewal(today),
-        days: entry.days_until(today),
-    }
+    zuno_core::hub::widget_views(config, apps, running, widgets::today())
 }
 
 fn media_view(state: &AppState, info: Option<&MediaInfo>) -> Option<MediaView> {

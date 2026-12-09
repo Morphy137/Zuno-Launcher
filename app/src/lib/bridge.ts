@@ -411,3 +411,8 @@ export const EVENT_UI_SCALE = 'zuno://ui-scale';
 export const onUiScale = (handler: (zoom: number) => void): Promise<UnlistenFn> =>
   listen<number>(EVENT_UI_SCALE, (e) => handler(e.payload));
 export const refreshCatalog = () => invoke<void>('refresh_catalog');
+
+/** Settings asked for from outside (the GPUI build's gear until phase 8): true once. */
+export const takeSettingsRequest = () => invoke<boolean>('take_settings_request');
+export const onSettingsRequest = (handler: () => void): Promise<UnlistenFn> =>
+  listen('zuno://open-settings', () => handler());

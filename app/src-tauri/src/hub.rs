@@ -1,112 +1,29 @@
 //! Main-window data and commands. The UI holds one `HubState` and replaces it whenever Rust
 //! pushes `zuno://hub`; it never polls and keeps no copy of the config.
 
-use std::{collections::HashSet, path::Path};
-
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use zuno_core::{
-    catalog::lookup::Lookup,
-    config::{HubConfig, Item, Pinned, SectionPrefs, Target},
+    config::{HubConfig, Item, SectionPrefs},
     dialog::{self, PickKind},
+    hub::{self as model, HubModel},
     placement::native,
-    recent::RecentList,
 };
 
 use crate::{catalog, hotkey, sets, state::AppState, surfaces};
 
 pub const EVENT_HUB: &str = "zuno://hub";
 
-/// Mini icons shown on a set tile (2×2).
-const SET_PREVIEW: usize = 4;
-
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HubState {
-    pinned: Vec<PinnedView>,
-    sets: Vec<SetView>,
-    recent: Vec<RecentView>,
-    apps: Vec<AppView>,
-    widgets: Vec<crate::widgets::WidgetView>,
-    /// Apps hidden from All apps and search (Settings › Apps).
-    hidden: Vec<AppView>,
+    #[serde(flatten)]
+    model: HubModel,
+    widgets: Vec<model::WidgetView>,
     hub: HubConfig,
     hotkey: String,
     dock_hotkey: String,
-    catalog_ready: bool,
     settings: crate::settings::SettingsView,
-}
-
-/// A launched item and when (Unix seconds); the UI renders it as a relative time.
-#[derive(Clone, Serialize)]
-pub struct RecentView {
-    #[serde(flatten)]
-    item: ItemView,
-    at: u64,
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ItemView {
-    id: String,
-    name: String,
-    kind: &'static str,
-    /// Icon file stem; the UI builds `zuno-icon` URLs from it.
-    icon: Option<String>,
-    /// The app is no longer installed, or the folder/script is gone.
-    missing: bool,
-    launch_count: u32,
-    last_used_at: u64,
-}
-
-#[derive(Clone, Serialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum PinnedView {
-    Item {
-        item: ItemView,
-    },
-    #[serde(rename_all = "camelCase")]
-    Set {
-        set_id: String,
-        name: String,
-        count: usize,
-        preview: Vec<ItemView>,
-    },
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SetView {
-    id: String,
-    name: String,
-    items: Vec<ItemView>,
-    /// Saved positions, by item.
-    layout: Vec<ItemLayoutView>,
-    /// Distinct monitors the saved layout uses.
-    layout_monitors: usize,
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ItemLayoutView {
-    item_id: String,
-    /// 1-based number of the saved monitor among the connected ones (primary first); `None`
-    /// when it is not connected (the primary one is used).
-    monitor: Option<usize>,
-    width: i32,
-    height: i32,
-    maximized: bool,
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AppView {
-    id: String,
-    name: String,
-    icon: Option<String>,
-    pinned: bool,
-    launch_count: u32,
-    last_used_at: u64,
 }
 
 pub fn build(state: &AppState) -> HubState {
@@ -116,109 +33,13 @@ pub fn build(state: &AppState) -> HubState {
     let (catalog_busy, scanned_at) = (state.reconciling(), state.last_reconcile_unix());
     let users = state.user_themes();
     let inner = state.lock();
-    let lookup = Lookup::new(&inner.apps);
-    let catalog_ready = !inner.apps.is_empty();
-    let view = |item: &Item| item_view(item, &lookup, &inner.recent, catalog_ready);
-
-    let sets: Vec<SetView> = inner
-        .config
-        .sets
-        .iter()
-        .map(|s| SetView {
-            id: s.id.clone(),
-            name: s.name.clone(),
-            items: s.items.iter().map(view).collect(),
-            layout: s
-                .layout
-                .iter()
-                .map(|(item_id, l)| ItemLayoutView {
-                    item_id: item_id.clone(),
-                    monitor: displays.iter().position(|d| d.id.eq_ignore_ascii_case(&l.monitor)).map(|i| i + 1),
-                    width: l.width,
-                    height: l.height,
-                    maximized: l.maximized,
-                })
-                .collect(),
-            layout_monitors: s.layout.values().map(|l| l.monitor.to_lowercase()).collect::<HashSet<_>>().len(),
-        })
-        .collect();
-    let app_view = |a: &zuno_core::catalog::CatalogApp| {
-        let usage = inner.recent.usage_of(&a.id);
-        AppView {
-            id: a.id.clone(),
-            name: a.name.clone(),
-            icon: a.icon.clone(),
-            pinned: inner.config.is_pinned(&a.id),
-            launch_count: usage.count,
-            last_used_at: usage.last_at,
-        }
-    };
-    let pinned = inner
-        .config
-        .pinned
-        .iter()
-        .filter_map(|p| match p {
-            Pinned::Item(item) => Some(PinnedView::Item { item: view(item) }),
-            Pinned::Set { set_id } => {
-                let set = sets.iter().find(|s| &s.id == set_id)?;
-                Some(PinnedView::Set {
-                    set_id: set.id.clone(),
-                    name: set.name.clone(),
-                    count: set.items.len(),
-                    preview: inner.config.set(set_id)?.items.iter().take(SET_PREVIEW).map(view).collect(),
-                })
-            }
-        })
-        .collect();
     HubState {
-        pinned,
-        recent: inner.recent.entries().iter().map(|r| RecentView { item: view(&r.item), at: r.at }).collect(),
-        apps: inner.apps.iter().filter(|a| !inner.config.is_hidden(&a.id)).map(app_view).collect(),
-        hidden: inner
-            .config
-            .hidden_apps
-            .iter()
-            .map(|id| match inner.apps.iter().find(|a| &a.id == id) {
-                Some(app) => app_view(app),
-                // Uninstalled since it was hidden: still listed so it can be unhidden.
-                None => AppView {
-                    id: id.clone(),
-                    name: id.rsplit(['\\', '!', ':']).next().unwrap_or(id).to_string(),
-                    icon: None,
-                    pinned: false,
-                    launch_count: 0,
-                    last_used_at: 0,
-                },
-            })
-            .collect(),
+        model: model::build(&inner.config, &inner.apps, &inner.recent, &displays),
         widgets: crate::widgets::build(&inner.config, &inner.apps, &running_sets),
-        sets,
         hub: inner.config.hub.clone(),
         hotkey: inner.config.general.hotkey.clone(),
         dock_hotkey: inner.config.dock.hotkey.clone(),
-        catalog_ready,
         settings: crate::settings::build(&inner.config, catalog_busy, scanned_at, &users),
-    }
-}
-
-fn item_view(item: &Item, lookup: &Lookup<'_>, recent: &RecentList, catalog_ready: bool) -> ItemView {
-    let (kind, icon, missing) = match &item.target {
-        Target::StoreApp { .. } | Target::Win32App { .. } => {
-            let app = lookup.find(item);
-            ("app", app.and_then(|a| a.icon.clone()), catalog_ready && app.is_none())
-        }
-        Target::Folder { path } => ("folder", None, !Path::new(path).is_dir()),
-        Target::Script { path } => ("script", None, !Path::new(path).is_file()),
-    };
-    let usage = recent.usage_of(&item.id);
-    ItemView {
-        id: item.id.clone(),
-        name: item.name.clone(),
-        kind,
-        icon,
-        missing,
-        launch_count: usage.count,
-        last_used_at: usage.last_at,
     }
 }
 

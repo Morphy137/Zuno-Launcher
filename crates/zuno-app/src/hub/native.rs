@@ -1,0 +1,128 @@
+//! The hub window's native side (`app/src-tauri/src/surfaces.rs`): default size, where it opens
+//! (under the dock until the user moved it, then where they left it, kept on screen), and the
+//! rectangles of the open curtain, the close fold and the widgets-width change. The motions
+//! themselves are run by the hub; this module only computes rectangles.
+
+use zuno_core::{
+    config::MainWindow,
+    geometry::{self, Rect, phys},
+    platform,
+};
+
+/// v6 "App window" workspace (440 px) plus the 34 px titlebar, logical px at 100 %.
+pub const HEIGHT: f32 = 474.0;
+pub const MIN_WIDTH: f32 = 580.0;
+pub const MIN_HEIGHT: f32 = 400.0;
+/// The window unfolds vertically like a curtain from this height and folds back up on close.
+pub const FOLDED_HEIGHT: f64 = 40.0;
+/// The open curtain also slides down this far; the close fold tucks up this far.
+pub const OPEN_DROP: f64 = 10.0;
+pub const CLOSE_TUCK: f64 = 8.0;
+/// Gap between the dock and a hub anchored under it.
+const DOCK_GAP: f64 = 8.0;
+
+/// `rect` moved (and shrunk only if it must) to fit inside `work`.
+pub fn inside(rect: Rect, work: Rect) -> Rect {
+    let (width, height) = (rect.width().min(work.width()), rect.height().min(work.height()));
+    let left = rect.left.min(work.right - width).max(work.left);
+    let top = rect.top.min(work.bottom - height).max(work.top);
+    Rect { left, top, right: left + width, bottom: top + height }
+}
+
+/// Where a window `outer_width` physical px wide opens under the dock: centred on the primary
+/// monitor, the dock's body height (the taskbar's, times the interface size) plus a gap below
+/// its top edge.
+pub fn dock_anchor(outer_width: i32, zoom: f64) -> (i32, i32) {
+    let monitor = platform::primary_monitor();
+    let body = geometry::dock_height(platform::taskbar_thickness(), monitor.scale);
+    let m = monitor.rect;
+    (m.left + (m.width() - outer_width) / 2, m.top + phys(body + DOCK_GAP, monitor.scale * zoom))
+}
+
+/// The saved placement converted to the current display scale, at least `min` physical px, kept
+/// inside the work area of `hwnd`'s monitor.
+pub fn restored(saved: MainWindow, scale: f64, min: (i32, i32), work: Rect) -> Rect {
+    let ratio = if saved.scale > 0.0 { scale / saved.scale } else { 1.0 };
+    let size = |v: i32| (f64::from(v) * ratio).round() as i32;
+    let (width, height) = (size(saved.width).max(min.0), size(saved.height).max(min.1));
+    inside(Rect { left: saved.x, top: saved.y, right: saved.x + width, bottom: saved.y + height }, work)
+}
+
+/// One frame of the open curtain at eased progress `p`: from a `folded`-px strip `drop` px above
+/// `at`, growing down to `at`.
+pub fn unfold(at: Rect, folded: i32, drop: i32, p: f64) -> Rect {
+    let dy = lerp(-drop, 0, p);
+    let height = lerp(folded.min(at.height()), at.height(), p);
+    Rect { left: at.left, top: at.top + dy, right: at.right, bottom: at.top + dy + height }
+}
+
+/// One frame of the close fold at eased progress `p`: from `from` up to a `folded`-px strip
+/// tucked `tuck` px above `at`.
+pub fn fold(from: Rect, at: Rect, folded: i32, tuck: i32, p: f64) -> Rect {
+    let top = lerp(from.top, at.top - tuck, p);
+    let height = lerp(from.height(), folded.min(at.height()), p);
+    Rect { left: at.left, top, right: at.right, bottom: top + height }
+}
+
+/// The window `base` grown (or shrunk) by `delta` physical px on the right, the left edge kept
+/// unless the work area has no room.
+pub fn widened(base: Rect, delta: i32, work: Rect) -> Rect {
+    let width = (base.width() + delta).min(work.width());
+    let left = base.left.min(work.right - width).max(work.left);
+    Rect { left, top: base.top, right: left + width, bottom: base.bottom }
+}
+
+pub fn lerp(from: i32, to: i32, p: f64) -> i32 {
+    from + (f64::from(to - from) * p).round() as i32
+}
+
+pub fn lerp_rect(from: Rect, to: Rect, p: f64) -> Rect {
+    Rect {
+        left: lerp(from.left, to.left, p),
+        top: lerp(from.top, to.top, p),
+        right: lerp(from.right, to.right, p),
+        bottom: lerp(from.bottom, to.bottom, p),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WORK: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1032 };
+
+    #[test]
+    fn inside_moves_before_it_shrinks() {
+        let r = inside(Rect { left: 1800, top: -20, right: 2660, bottom: 454 }, WORK);
+        assert_eq!(r, Rect { left: 1060, top: 0, right: 1920, bottom: 474 });
+        let huge = inside(Rect { left: 0, top: 0, right: 4000, bottom: 3000 }, WORK);
+        assert_eq!(huge, WORK);
+    }
+
+    #[test]
+    fn restored_scales_with_the_display() {
+        let saved = MainWindow { x: 100, y: 80, width: 860, height: 474, scale: 1.0, maximized: false };
+        let r = restored(saved, 1.5, (870, 600), WORK);
+        assert_eq!((r.width(), r.height()), (1290, 711));
+        let small = restored(MainWindow { width: 100, height: 100, ..saved }, 1.0, (580, 400), WORK);
+        assert_eq!((small.width(), small.height()), (580, 400));
+    }
+
+    #[test]
+    fn curtain_frames_start_folded_and_end_at_rest() {
+        let at = Rect { left: 10, top: 100, right: 870, bottom: 574 };
+        assert_eq!(unfold(at, 40, 10, 0.0), Rect { left: 10, top: 90, right: 870, bottom: 130 });
+        assert_eq!(unfold(at, 40, 10, 1.0), at);
+        assert_eq!(fold(at, at, 40, 8, 0.0), at);
+        assert_eq!(fold(at, at, 40, 8, 1.0), Rect { left: 10, top: 92, right: 870, bottom: 132 });
+    }
+
+    #[test]
+    fn widening_keeps_the_left_edge_until_the_screen_ends() {
+        let base = Rect { left: 100, top: 50, right: 760, bottom: 524 };
+        assert_eq!(widened(base, 200, WORK), Rect { left: 100, top: 50, right: 960, bottom: 524 });
+        let at_edge = Rect { left: 1200, top: 50, right: 1860, bottom: 524 };
+        assert_eq!(widened(at_edge, 200, WORK), Rect { left: 1060, top: 50, right: 1920, bottom: 524 });
+        assert_eq!(widened(base, -200, WORK), Rect { left: 100, top: 50, right: 560, bottom: 524 });
+    }
+}

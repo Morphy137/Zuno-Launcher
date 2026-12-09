@@ -17,11 +17,13 @@
     onMainReveal,
     onMainSettled,
     onUiScale,
+    onSettingsRequest,
     pinItem,
     reportPaint,
     mainPainted,
     setSection,
     setWidgetsCollapsed,
+    takeSettingsRequest,
     toggleMaximizeMain,
     unpinItem,
     type ItemView,
@@ -573,6 +575,9 @@
       gate.close();
     });
     const unlistenResized = onMainResized(releaseLeft);
+    const takeSettings = () => takeSettingsRequest().then((asked) => asked && openSettings());
+    takeSettings();
+    const unlistenSettings = onSettingsRequest(takeSettings);
     const unlistenScale = onUiScale(() => {
       rescaling = false;
       requestAnimationFrame(() => (rescaling = true));
@@ -587,6 +592,7 @@
       unlistenSettled.then((u) => u());
       unlistenClosing.then((u) => u());
       unlistenResized.then((u) => u());
+      unlistenSettings.then((u) => u());
       unlistenScale.then((u) => u());
     };
   });

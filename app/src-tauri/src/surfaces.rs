@@ -39,6 +39,12 @@ pub const EVENT_MAIN_RESIZED: &str = "zuno://main-resized";
 /// The open curtain unfold finished (or needed no native resize): the page releases its stage height.
 pub const EVENT_MAIN_SETTLED: &str = "zuno://main-settled";
 
+/// Launch argument (from the GPUI build until phase 8): open the hub on its Settings view.
+pub const ARG_SETTINGS: &str = "--settings";
+pub const EVENT_OPEN_SETTINGS: &str = "zuno://open-settings";
+/// Settings were asked for; the page takes the request when it is ready.
+static SETTINGS_REQUESTED: AtomicBool = AtomicBool::new(false);
+
 /// v6 "App window" workspace (440 px) plus 34 px custom titlebar.
 const MAIN_HEIGHT: f64 = 474.0;
 const MAIN_MIN_WIDTH: f64 = 580.0;
@@ -285,6 +291,10 @@ fn show_now<R: Runtime>(app: &AppHandle<R>) {
         dock::watch_hub(true);
         app.state::<AppState>().set_hub_visible(true);
     }
+    // The GPUI build may have edited the config meanwhile.
+    if app.state::<AppState>().refresh_config() {
+        let _ = app.state::<AppState>().reload_theme();
+    }
     // Fresh data for the page that just woke up, and the safety net for missed notifications
     // (a suspended page may miss a theme change; it skips one it already shows).
     let themes = app.state::<AppState>().themes();
@@ -422,6 +432,18 @@ fn fire_pending_open(expected_gen: Option<u64>) {
     if let Some(open) = open {
         open();
     }
+}
+
+/// Opens the Settings view of the hub once its page takes the request.
+pub fn request_settings<R: Runtime>(app: &AppHandle<R>) {
+    SETTINGS_REQUESTED.store(true, Ordering::SeqCst);
+    let _ = app.emit_to(MAIN, EVENT_OPEN_SETTINGS, ());
+}
+
+/// True once after [`request_settings`].
+#[tauri::command]
+pub fn take_settings_request() -> bool {
+    SETTINGS_REQUESTED.swap(false, Ordering::SeqCst)
 }
 
 /// The shown page painted its first fresh frame: the pending open motion starts.

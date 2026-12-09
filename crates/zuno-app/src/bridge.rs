@@ -1,6 +1,6 @@
-//! Side by side with the Tauri app until the GPUI hub exists (phase 5): the dock's Open Zuno and
-//! `+` open the installed Zuno's hub by launching it again, which its single instance turns into
-//! "show the main window".
+//! Side by side with the Tauri app until phase 7 brings Settings to the GPUI hub: the hub's gear
+//! opens the installed Zuno's Settings view by launching it with `--settings`, which its single
+//! instance turns into "show the main window on Settings".
 
 use std::path::PathBuf;
 
@@ -10,15 +10,15 @@ fn installed_zuno() -> Option<PathBuf> {
     exe.is_file().then_some(exe)
 }
 
-pub fn open_hub() {
+pub fn open_settings() {
     let Some(exe) = installed_zuno() else {
-        eprintln!("no installed Zuno to open the hub with");
+        eprintln!("no installed Zuno to open Settings with");
         return;
     };
     // Off the UI thread: process creation can stall on antivirus scans.
     std::thread::spawn(move || {
-        if let Err(e) = std::process::Command::new(&exe).spawn() {
-            eprintln!("open hub via {} failed: {e}", exe.display());
+        if let Err(e) = std::process::Command::new(&exe).arg("--settings").spawn() {
+            eprintln!("open settings via {} failed: {e}", exe.display());
         }
     });
 }

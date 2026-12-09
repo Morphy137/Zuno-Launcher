@@ -13,7 +13,7 @@ Strategy: **strangler**. The Tauri app (`app/`) keeps building, passing its test
 | 2 | Typed theme tokens, i18n and icons in `zuno-core` (no CSS variables) | **Done** |
 | 3 | `crates/zuno-ui`: component library (theme bridge, motion, assets, strings, components, accessibility) | **Done** |
 | 4 | Dock: D2 shape, reveal, labels, slots, media well, shadow window; reuses the native notch | **Done** (`zuno-gpui` preview) |
-| 5 | Hub: pinned grid with drag reorder, sets overlay, recent, all apps, widgets panel | Pending |
+| 5 | Hub: pinned grid with drag reorder, sets overlay, recent, all apps, widgets panel | **Done** (`zuno-gpui` preview) |
 | 6 | Desktop widgets (pinned widget windows, dragged out of the hub) | Pending |
 | 7 | Settings view in the hub | Pending |
 | 8 | Remove Tauri: drop `app/`, call `zuno-core` directly, new installer (manifest with DPI awareness), no WebView2 | Pending |
@@ -99,14 +99,58 @@ Strategy: **strangler**. The Tauri app (`app/`) keeps building, passing its test
   the window rect, not the client area; GPUI reports the pointer leaving a window only as a window hover
   change (`Window::is_window_hovered`), never to element `on_hover`.
 
-## Notes for phase 5 and later
+## Phase 5 — the GPUI hub (`crates/zuno-app/src/hub`)
 
-- Not verified on screen yet: the media well with a playing session (artwork, glow, controls), 125 %+ scale,
-  motion off / Windows animations off, hidden styles other than hairline, fullscreen hide. All are
-  implemented and their math is unit-tested; check them when the hub lands.
-- The dock still lacks the 4–6 % scale of the card/capsule entrance (no transforms; capsule scales its box).
-- Hub (phase 5) plugs into `app::Modules`; tray "Open Zuno" and the dock's Open button should switch from
-  `bridge::open_hub` to it.
+- **Shared with Tauri** (`zuno-core::hub`): the hub view model (`build`, `search` ranking, `picker_candidates`,
+  `widget_views`, `relative_time`); the Tauri app now builds its `HubState` from it.
+- **Config writes, both hosts** (`decisions.md` › Distribution & config): every change goes through
+  `ConfigStore::edit` (per-file named mutex, re-read, apply, atomic write only if changed; a missing, corrupt or
+  newer file is never overwritten); Recent through `RecentList::record_in` under the same lock. The GPUI app
+  writes via `state::Store::edit`, which keeps the in-memory dock section, and tells every surface
+  (`Input::StoreEdited`). The Tauri hub re-reads the config on show (`state::refresh_config`).
+- **Surface**: Mica `Hub` window with the shared TitleBar; search (type-to-search, usage ranking, arrow-key
+  spatial navigation); pinned grid with sets as folders and drag reorder (5 px threshold, spring reflow, accent
+  drop slot, save on drop); Recent drawer, Running sets, All apps; context menus (pin/unpin, hide, move, set
+  items); hidden apps; set overlay (inline rename, launch with progress, items edit with picker, Save current
+  layout) growing out of its tile; widgets panel and icon rail (drag reorder, Alt+Up/Down, Media, Running sets,
+  Subscriptions with its dialog, add-widget picker, per-card menu); open/close curtain under the dock; window
+  placement shared with Tauri (`mainWindow`); Esc layering; accessibility roles. Open location and run as admin
+  are not there because the Tauri app has neither.
+- **Wiring**: tray left click and "Open Zuno", the dock's Open and `+`, a second launch and the hub hotkey open
+  the GPUI hub. Side by side the hub hotkey is `ctrl+alt+h`. Settings stays in Tauri until phase 7: the gear
+  runs the installed `zuno.exe --settings` (`bridge::open_settings`; a Tauri build older than this phase
+  ignores the flag and only shows its hub).
+- **GPUI rules learned**: keyed element state (`use_keyed_state`, `bounds_state`, `focus_handle`) may only be
+  read while rendering, so handlers read last-frame bounds and focus handles from `hub::ui::Anchors`; an
+  `occlude`d layer hides pointer moves from its parents (the pointer gate listens itself); a deferred menu that
+  held focus must hand it back on close or the hub's keys go nowhere; minimum window size changes at runtime
+  through `Surface::set_min_size` (zuno-shell `WM_GETMINMAXINFO`).
+- **No transforms**: the set overlay grows as a clip box from the tile's rect to the popup's (no scale); the
+  lifted tile and widget card are absolutely placed copies.
+- **Verified on screen at 100 %** against the installed Tauri app: Frost and Midnight, default, search with
+  results, set overlay, widgets expanded and rail, context menu, drag in progress, live theme switch. Layout
+  within ~1–2 px. Comparison sheet in the phase 5 hand-over note.
+- **Numbers** (release, same machine, `docs/mvp.md` method, both apps running):
+
+  | | Tauri | GPUI |
+  |---|---|---|
+  | Hotkey → first hub pixels (probe mid-window, so it includes the curtain) | 98–107 ms | 74–84 ms (in-app 3–15 ms) |
+  | Private working set, hub never shown (60 s after start) | 43.9 MB (zuno + WebView2) | 21.8 MB |
+  | Private working set, hub shown / right after hidden / 1 min later | 89.0 / 79.1 / 15.1 MB | 34.8 / 29.9 / 25.8 MB |
+  | Idle CPU over 45 s, hub hidden / hub open untouched | 62 ms / 0 ms | 0 ms / 0 ms |
+
+  The focused search caret follows Windows' caret timeout (`GetCaretBlinkTime`, `SPI_GETCARETTIMEOUT`):
+  it stops blinking after 5 s, as in every Windows text box; before that fix an open hub repainted at 2 Hz.
+
+## Notes for phases 6 and 7
+
+- Phase 6 (desktop widgets): `zuno-core::hub::widget_views` and the hub's widget bodies (`hub/panel.rs`) are
+  the starting point; a widget window would reuse `media_body` / `running_body` / `subscriptions_body`.
+- Phase 7 (settings in the hub): replace `bridge::open_settings`; then drop `--settings` from the Tauri app.
+- Not verified on screen yet: 125 %+ scale, motion off, maximized hub, running-set progress during a real
+  launch, the subscription dialog against Tauri, the dock media well with a playing session.
+- Tauri bug, not fixed (Tauri goes away in phase 8): after Win+D, Tauri windows come back as minimized bars.
+- The installed Tauri build only re-reads the config on restart; builds from this phase re-read it on show.
 
 ## Notes from phase 3
 

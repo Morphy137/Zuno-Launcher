@@ -34,16 +34,7 @@ pub struct Runtime {
     last_running: Vec<RunningSetView>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RunningSetView {
-    pub set_id: String,
-    pub name: String,
-    pub open: usize,
-    pub total: usize,
-    /// Monitors the open windows are on.
-    pub monitors: usize,
-}
+pub use zuno_core::hub::RunningSetView;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
