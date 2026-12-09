@@ -175,9 +175,15 @@ Strategy: **strangler**. The Tauri app (`app/`) keeps building, passing its test
   | Private working set | 21.8 MB | 23.7 MB | 24.4 MB |
   | Idle CPU over 45 s | 0 ms | 0 ms | 0 ms |
 
-- **Not verified on screen yet** (no input control during the run): dragging out of the hub with the ghost,
-  moving and snapping, the widget menu and lock by pointer, 125 %, a playing media session. A widget opened
-  while Show desktop is active stays hidden until the desktop is toggled back.
+- Also verified on screen with the pointer: drag out of the hub (live ghost over other windows, drop makes
+  the widget, the panel loses the card), move with horizontal snapping to another widget, Lock (no move),
+  the widget menu (flips left at the screen edge), Return to panel, Subscriptions + opening the dialog in
+  the hub.
+- **Not verified on screen yet**: 125 %, a playing media session. A widget opened while Show desktop is
+  active stays hidden until the desktop is toggled back.
+- Fixed on the way: the app's input loop dropped the first input that arrived during a burst of file
+  changes (a config edit's `StoreEdited` was lost behind its own file event); passive surfaces (dock,
+  widgets) are restored when something minimizes them ("minimize all").
 
 ## Notes for phases 6 and 7
 
