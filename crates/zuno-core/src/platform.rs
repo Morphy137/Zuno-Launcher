@@ -23,8 +23,8 @@ use windows::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetCursorPos, GetWindowLongPtrW, GetWindowPlacement,
-                GetWindowRect, HWND_TOPMOST, IsIconic, LWA_ALPHA, MA_NOACTIVATE, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_RESTORE,
+                GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetCaretBlinkTime, GetCursorPos, GetWindowLongPtrW, GetWindowPlacement,
+                GetWindowRect, HWND_TOPMOST, IsIconic, LWA_ALPHA, MA_NOACTIVATE, SPI_GETCARETTIMEOUT, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_RESTORE,
                 SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
                 SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetLayeredWindowAttributes, SetWindowLongPtrW,
                 SetWindowPos, ShowWindow, SystemParametersInfoW, WINDOWPLACEMENT, WM_ERASEBKGND, WM_MOUSEACTIVATE,
@@ -359,6 +359,22 @@ pub fn animations_enabled() -> bool {
         );
     }
     enabled.as_bool()
+}
+
+/// The text caret's blink interval in ms (`None`: it does not blink) and the idle time in ms after
+/// which it stops blinking (Settings › Accessibility › Text cursor; Windows' default is 5000).
+pub fn caret_blink() -> (Option<u32>, u32) {
+    let interval = unsafe { GetCaretBlinkTime() };
+    let mut timeout: u32 = 5000;
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_GETCARETTIMEOUT,
+            0,
+            Some(&mut timeout as *mut _ as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+    }
+    ((interval != 0 && interval != u32::MAX).then_some(interval), timeout)
 }
 
 /// Windows light/dark mode: `apps` is the app mode (windows), otherwise the system mode (taskbar,
