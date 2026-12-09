@@ -38,6 +38,7 @@ pub struct Button {
     disabled: bool,
     on: bool,
     wide: bool,
+    square: bool,
     on_click: Option<Handler>,
 }
 
@@ -52,6 +53,7 @@ impl Button {
             disabled: false,
             on: false,
             wide: false,
+            square: false,
             on_click: None,
         }
     }
@@ -103,6 +105,12 @@ impl Button {
     /// Fills the row (`flex: 1`).
     pub fn wide(mut self) -> Self {
         self.wide = true;
+        self
+    }
+
+    /// `.btn.square`: a 32 px square (glyph only), with the variant's surface.
+    pub fn square(mut self) -> Self {
+        self.square = true;
         self
     }
 
@@ -204,6 +212,9 @@ impl RenderOnce for Button {
                         el.shadow(shadows)
                     });
             }
+        }
+        if self.square {
+            el = el.w(theme.px(32.0)).px_0();
         }
 
         if let Some(glyph) = self.glyph.clone() {
