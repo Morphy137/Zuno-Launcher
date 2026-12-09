@@ -101,6 +101,11 @@ impl Dock {
 
     pub(super) fn show_previews(&mut self, window: &Window) {
         let scale = window.scale_factor();
+        // DWM places thumbnails relative to the window rect, which starts before the client area.
+        let (ox, oy) = match (self.client_rect(), zuno_core::platform::window_rect(self.hwnd)) {
+            (Some(c), Some(w)) => (c.left - w.left, c.top - w.top),
+            _ => (0, 0),
+        };
         let Some(card) = &mut self.card else { return };
         let tracker = &self.tracker;
         let sources: Vec<(isize, Rect)> = card
@@ -109,7 +114,15 @@ impl Dock {
             .filter(|(hwnd, _)| tracker.tracks(*hwnd))
             .map(|(hwnd, b)| {
                 let r = |v: Pixels| (f32::from(v) * scale).round() as i32;
-                (*hwnd, Rect { left: r(b.origin.x), top: r(b.origin.y), right: r(b.right()), bottom: r(b.bottom()) })
+                (
+                    *hwnd,
+                    Rect {
+                        left: r(b.origin.x) + ox,
+                        top: r(b.origin.y) + oy,
+                        right: r(b.right()) + ox,
+                        bottom: r(b.bottom()) + oy,
+                    },
+                )
             })
             .collect();
         card.thumbnails.show(self.hwnd, &sources);

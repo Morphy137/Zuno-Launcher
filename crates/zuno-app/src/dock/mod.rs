@@ -368,7 +368,7 @@ impl Dock {
     }
 
     /// The client area in physical screen px.
-    fn client_rect(&self) -> Option<Rect> {
+    pub(super) fn client_rect(&self) -> Option<Rect> {
         use windows::Win32::{
             Foundation::{HWND, POINT, RECT},
             Graphics::Gdi::ClientToScreen,
