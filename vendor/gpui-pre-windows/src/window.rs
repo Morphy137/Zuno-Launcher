@@ -61,6 +61,8 @@ pub struct WindowsWindowState {
     pub input_handler: Cell<Option<PlatformInputHandler>>,
     pub ime_enabled: Cell<bool>,
     pub pending_surrogate: Cell<Option<u16>>,
+    /// The next `WM_CHAR` comes from a `VK_PACKET` key-down (`SendInput` with `KEYEVENTF_UNICODE`).
+    pub pending_packet_char: Cell<bool>,
     pub last_reported_modifiers: Cell<Option<Modifiers>>,
     pub last_reported_capslock: Cell<Option<Capslock>>,
     pub hovered: Cell<bool>,
@@ -177,6 +179,7 @@ impl WindowsWindowState {
             input_handler: Cell::new(input_handler),
             ime_enabled: Cell::new(true),
             pending_surrogate: Cell::new(pending_surrogate),
+            pending_packet_char: Cell::new(false),
             last_reported_modifiers: Cell::new(last_reported_modifiers),
             last_reported_capslock: Cell::new(last_reported_capslock),
             hovered: Cell::new(hovered),
