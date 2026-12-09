@@ -419,6 +419,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   defaults (sets and pinned items included) after confirmation.
 - "Start with Windows" is the `HKCU\…\Run` value `Zuno`; the toggle reads the registry (and Task Manager's
   `StartupApproved` disable), so it shows the real state. Enabling clears a Task Manager disable.
+- Import keeps the local backup record, window placement and desktop widgets; reset keeps the backup record
+  and window placement.
+- While the GPUI preview runs beside Tauri: "Start with Windows" registers the installed `zuno.exe`, and the
+  configured shortcuts are registered only when changed from the GPUI settings.
 - No cloud sync. Provide **config export/import** that tolerates different paths across PCs.
 
 ## i18n

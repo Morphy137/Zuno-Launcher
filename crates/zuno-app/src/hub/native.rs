@@ -85,11 +85,43 @@ pub fn lerp_rect(from: Rect, to: Rect, p: f64) -> Rect {
     }
 }
 
+/// The width of [`rescaled`].
+pub fn rescaled_width(from: Rect, frame_width: i32, scale: f64, zoom: (f64, f64), work: Rect) -> i32 {
+    // Through whole page pixels, so repeated size changes never drift the size.
+    let page = (f64::from(from.width() - frame_width) / (scale * zoom.0)).round();
+    (phys(page * zoom.1, scale) + frame_width).min(work.width())
+}
+
+/// The window at a new interface size (`zoom` is old and new, `frame` the width and height around
+/// the page): the page keeps its size in page pixels, the window stays on screen, and one that
+/// hung under the dock (`anchor` is the dock's bottom at the old and new size) follows it.
+pub fn rescaled(from: Rect, frame: (i32, i32), scale: f64, zoom: (f64, f64), anchor: (i32, i32), work: Rect) -> Rect {
+    let width = rescaled_width(from, frame.0, scale, zoom, work);
+    let page = f64::from(from.height() - frame.1) / (scale * zoom.0);
+    let default = f64::from(HEIGHT);
+    let page = if (page - default).abs() < 1.5 { default } else { page.round() };
+    let height = (phys(page * zoom.1, scale) + frame.1).min(work.height());
+    let left = from.left.min(work.right - width).max(work.left);
+    let top = if (anchor.0 - from.top).abs() <= 2 { anchor.1 } else { from.top };
+    let top = top.min(work.bottom - height).max(work.top);
+    Rect { left, top, right: left + width, bottom: top + height }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const WORK: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1032 };
+
+    #[test]
+    fn rescaled_keeps_the_page_size_and_the_dock_anchor() {
+        let from = Rect { left: 500, top: 60, right: 1360, bottom: 534 };
+        let bigger = rescaled(from, (0, 0), 1.0, (1.0, 1.25), (60, 75), WORK);
+        assert_eq!(bigger, Rect { left: 500, top: 75, right: 1575, bottom: 668 });
+        assert_eq!(rescaled(bigger, (0, 0), 1.0, (1.25, 1.0), (75, 60), WORK), from);
+        // Moved away from the dock: the top edge stays.
+        assert_eq!(rescaled(from, (0, 0), 1.0, (1.0, 1.25), (10, 20), WORK).top, 60);
+    }
 
     #[test]
     fn inside_moves_before_it_shrinks() {

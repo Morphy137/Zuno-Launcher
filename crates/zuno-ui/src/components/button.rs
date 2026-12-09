@@ -26,6 +26,8 @@ pub enum ButtonVariant {
     Subtle,
     /// A 34 px square with a glyph; `on` raises it onto a card.
     Icon,
+    /// Filled with the danger colour: confirming a deletion or a reset.
+    Destructive,
 }
 
 #[derive(IntoElement)]
@@ -39,6 +41,8 @@ pub struct Button {
     on: bool,
     wide: bool,
     square: bool,
+    danger: bool,
+    caption: bool,
     on_click: Option<Handler>,
 }
 
@@ -54,6 +58,8 @@ impl Button {
             on: false,
             wide: false,
             square: false,
+            danger: false,
+            caption: false,
             on_click: None,
         }
     }
@@ -114,6 +120,22 @@ impl Button {
         self
     }
 
+    /// Danger-coloured text (secondary buttons that remove something).
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+
+    /// Caption-sized text (the buttons of setting cards).
+    pub fn caption(mut self) -> Self {
+        self.caption = true;
+        self
+    }
+
+    pub fn destructive(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self::new(id, ButtonVariant::Destructive).label(label)
+    }
+
     pub fn on_click(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(handler));
         self
@@ -166,7 +188,7 @@ impl RenderOnce for Button {
             .justify_center()
             .gap(theme.px(6.0))
             .rounded(radius)
-            .text_size(theme.text_size(TextSize::Control))
+            .text_size(theme.text_size(if self.caption { TextSize::Caption } else { TextSize::Control }))
             .when(self.wide, |el| el.flex_1())
             .when(self.disabled, |el| el.opacity(if self.variant == ButtonVariant::Primary { 0.5 } else { 0.45 }));
 
@@ -184,8 +206,16 @@ impl RenderOnce for Button {
                     // `filter: brightness(1.08)` on hover.
                     .child(div().absolute().inset_0().rounded(radius).bg(gpui::white().opacity(0.08 * hover)));
             }
+            ButtonVariant::Destructive => {
+                glyph_color = hsla(c.text_on_accent);
+                el = el
+                    .h(theme.px(32.0))
+                    .px(theme.px(14.0))
+                    .text_color(glyph_color)
+                    .bg(hsla(c.danger).opacity(1.0 - 0.1 * hover));
+            }
             ButtonVariant::Secondary => {
-                glyph_color = hsla(c.text_primary);
+                glyph_color = hsla(if self.danger { c.danger } else { c.text_primary });
                 let mut shadows = vec![theme.ring(c.stroke_strong)];
                 shadows.extend(theme.shadows(&s.control));
                 el = el

@@ -1,6 +1,6 @@
 //! Global hotkey accelerators in the format the settings store (`ctrl+alt+z`, the
 //! `tauri-plugin-global-shortcut` syntax written by `app/src/lib/hotkey.ts`), parsed into the
-//! modifier flags and virtual-key code `RegisterHotKey` takes. Pure.
+//! modifier flags and virtual-key code `RegisterHotKey` takes; and recording one from a key press.
 
 use std::{fmt, str::FromStr};
 
@@ -142,6 +142,57 @@ impl FromStr for Accelerator {
     }
 }
 
+/// Builds the stored form (`ctrl+alt+z`) from a recorded key press, like `acceleratorFrom` in
+/// `app/src/lib/hotkey.ts`: letters, digits, function keys and the navigation keys, with a
+/// modifier unless it is a function key. `None` for anything else (keep recording).
+pub fn record(key: &str, modifiers: Modifiers) -> Option<String> {
+    let function = key.strip_prefix('f').is_some_and(|n| n.parse::<u8>().is_ok_and(|n| (1..=24).contains(&n)));
+    let plain = key.len() == 1 && key.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+    let named = matches!(
+        key,
+        "space" | "up" | "down" | "left" | "right" | "enter" | "tab" | "backspace" | "delete" | "insert" | "home"
+            | "end" | "pageup" | "pagedown"
+    );
+    if !(function || plain || named) || (modifiers.is_empty() && !function) {
+        return None;
+    }
+    let mut parts: Vec<&str> = [
+        (modifiers.ctrl, "ctrl"),
+        (modifiers.alt, "alt"),
+        (modifiers.shift, "shift"),
+        (modifiers.win, "super"),
+    ]
+    .into_iter()
+    .filter_map(|(on, name)| on.then_some(name))
+    .collect();
+    parts.push(key);
+    Some(parts.join("+"))
+}
+
+/// One label per key chip: `ctrl+alt+z` → `Ctrl`, `Alt`, `Z` (the key names Windows prints).
+pub fn labels(accelerator: &str) -> Vec<String> {
+    accelerator
+        .split('+')
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            if part.eq_ignore_ascii_case("super") {
+                return "Win".to_string();
+            }
+            let mut chars = part.chars();
+            chars.next().map(|first| first.to_ascii_uppercase().to_string() + chars.as_str()).unwrap_or_default()
+        })
+        .collect()
+}
+
+/// The digit key held down right now and whether Shift is: GPUI reports Shift+digit as the
+/// layout's symbol and drops the Shift, so recording reads the physical key. Only meaningful
+/// while the key press is being handled.
+pub fn held_digit() -> Option<(char, bool)> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT};
+    let down = |vk: i32| unsafe { GetKeyState(vk) } < 0;
+    ('0'..='9').find(|&digit| down(digit as i32)).map(|digit| (digit, down(i32::from(VK_SHIFT.0))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,6 +226,27 @@ mod tests {
         assert_eq!(parse("f1").unwrap().vk, VK_F1);
         assert_eq!(parse("F24").unwrap().vk, VK_F1 + 23);
         assert_eq!(parse("f25"), Err(ParseError::UnknownKey("f25".into())));
+    }
+
+    #[test]
+    fn records_what_the_settings_accept() {
+        let ctrl_alt = Modifiers { ctrl: true, alt: true, ..Default::default() };
+        assert_eq!(record("z", ctrl_alt).as_deref(), Some("ctrl+alt+z"));
+        assert_eq!(record("f5", Modifiers::default()).as_deref(), Some("f5"));
+        let all = Modifiers { ctrl: true, alt: true, shift: true, win: true };
+        assert_eq!(record("pageup", all).as_deref(), Some("ctrl+alt+shift+super+pageup"));
+        assert_eq!(record("z", Modifiers::default()), None);
+        assert_eq!(record("escape", ctrl_alt), None);
+        assert_eq!(record("!", ctrl_alt), None);
+        for accelerator in ["ctrl+alt+z", "super+space", "shift+7", "f12"] {
+            assert!(parse(accelerator).is_ok(), "{accelerator}");
+        }
+    }
+
+    #[test]
+    fn chip_labels() {
+        assert_eq!(labels("ctrl+alt+z"), ["Ctrl", "Alt", "Z"]);
+        assert_eq!(labels("super+pageup"), ["Win", "Pageup"]);
     }
 
     #[test]

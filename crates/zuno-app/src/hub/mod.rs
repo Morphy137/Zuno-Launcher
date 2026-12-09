@@ -14,6 +14,7 @@ pub(crate) mod launch;
 mod native;
 mod panel;
 mod set_overlay;
+mod settings;
 mod sort;
 mod subscription;
 pub(crate) mod ui;
@@ -201,6 +202,9 @@ pub struct Hub {
     /// A drag just ended: the click it ends with must not open the tile.
     swallow_click: bool,
     motion: Motion,
+    settings: settings::SettingsUi,
+    /// The interface size the window is sized for.
+    zoom_applied: f64,
     windows_task: Option<Task<()>>,
     root_focus: FocusHandle,
 }
@@ -247,6 +251,8 @@ impl Hub {
         .detach();
         let sub = subscription::SubscriptionUi::new(window, cx);
         let hwnd = surface.raw_handle();
+        let settings = settings::SettingsUi::new(window, cx);
+        let zoom_applied = f64::from(Theme::of(cx).tokens().ui_scale);
         let restore_maximized = Store::of(cx).config.main_window.is_some_and(|m| m.maximized);
         let mut hub = Self {
             surface,
@@ -292,6 +298,8 @@ impl Hub {
             widget_flip: Flip::default(),
             swallow_click: false,
             motion: Motion { restore_maximized, ..Motion::default() },
+            settings,
+            zoom_applied,
             windows_task: None,
             root_focus: cx.focus_handle(),
         };
@@ -616,6 +624,7 @@ impl Hub {
         self.set.mode = SetMode::Items;
         self.set.renaming = false;
         self.sub.close();
+        self.reset_settings_view(cx);
         self.pin_drag = None;
         self.widget_drag = None;
         if std::mem::take(&mut self.widget_out)
@@ -630,12 +639,14 @@ impl Hub {
     /// A desktop Running sets widget was clicked: the hub shows with that set open.
     pub fn show_set(&mut self, set_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.show(window, cx);
+        self.reset_settings_view(cx);
         self.open_set(set_id, None, false, window, cx);
     }
 
     /// A desktop Subscriptions widget's + or row: the hub shows with the subscription dialog.
     pub fn show_subscription(&mut self, entry: Option<SubscriptionView>, window: &mut Window, cx: &mut Context<Self>) {
         self.show(window, cx);
+        self.reset_settings_view(cx);
         self.sub.open(entry, window, cx);
     }
 
@@ -650,7 +661,66 @@ impl Hub {
         self.apply_material(cx);
         window.set_background_appearance(self.background(cx));
         self.apply_min_size(cx);
+        let zoom = self.zoom(cx);
+        let from = std::mem::replace(&mut self.zoom_applied, zoom);
+        if (zoom - from).abs() > f64::EPSILON {
+            self.rescale(from, zoom, window, cx);
+        }
+        self.settings.refresh(cx);
         cx.notify();
+    }
+
+    /// Resizes the window for a new interface size, live.
+    fn rescale(&mut self, from: f64, to: f64, window: &mut Window, cx: &mut Context<Self>) {
+        if window.is_maximized() {
+            return;
+        }
+        let Some(current) = platform::window_rect(self.hwnd) else { return };
+        // A running width motion ends where it was heading.
+        let base = self.motion.resize_target.unwrap_or(current);
+        let (dx, dy) = self.surface.client_offset();
+        let scale = f64::from(self.surface.scale());
+        let width = native::rescaled_width(base, 2 * dx, scale, (from, to), platform::work_area(self.hwnd));
+        let anchor = (native::dock_anchor(base.width(), from).1, native::dock_anchor(width, to).1);
+        let target =
+            native::rescaled(base, (2 * dx, dy + dx), scale, (from, to), anchor, platform::work_area(self.hwnd));
+        self.motion.resting = None;
+        let transition = if self.is_shown() {
+            Transition::token(cx, DurationToken::Normal, EasingToken::Enter)
+        } else {
+            Transition::INSTANT
+        };
+        self.glide(current, target, transition, window, cx);
+    }
+
+    /// Grows or shrinks the window by `delta` logical px, keeping its left edge.
+    fn widen(&mut self, delta: f64, window: &mut Window, cx: &mut Context<Self>) {
+        if window.is_maximized() {
+            return;
+        }
+        let Some(from) = platform::window_rect(self.hwnd) else { return };
+        let base = self.motion.resize_target.unwrap_or(from);
+        let to = native::widened(base, phys(delta, f64::from(self.surface.scale())), platform::work_area(self.hwnd));
+        let transition = Transition::token(cx, DurationToken::Fast, EasingToken::Enter);
+        self.glide(from, to, transition, window, cx);
+    }
+
+    /// Moves the window's rectangle from `from` to `to` (the resize channel).
+    fn glide(&mut self, from: Rect, to: Rect, transition: Transition, window: &mut Window, cx: &mut Context<Self>) {
+        self.motion.resize_target = Some(to);
+        cx.notify();
+        self.run_motion(
+            MotionChannel::Resize,
+            transition,
+            move |p| Some(native::lerp_rect(from, to, p)),
+            |hub, _, cx| {
+                hub.motion.resize_target = None;
+                hub.motion.held_left = None;
+                cx.notify();
+            },
+            window,
+            cx,
+        );
     }
 
     fn background(&self, cx: &App) -> WindowBackgroundAppearance {
@@ -696,10 +766,14 @@ impl Hub {
         {
             self.set.open = None;
         }
+        self.settings.refresh(cx);
         cx.notify();
     }
 
-    pub fn store_changed(&mut self, _changes: Changes, _window: &mut Window, cx: &mut Context<Self>) {
+    pub fn store_changed(&mut self, changes: Changes, window: &mut Window, cx: &mut Context<Self>) {
+        if changes.config {
+            window.set_window_title(&t(cx, "main.title"));
+        }
         if self.surface.is_visible() {
             self.refresh(cx);
         }
@@ -873,30 +947,12 @@ impl Hub {
         let delta = f64::from(if collapsed { RAIL_WIDTH - PANEL_WIDTH } else { PANEL_WIDTH - RAIL_WIDTH }) * zoom;
         self.collapsed_choice = Some(collapsed);
         edit(cx, |c| c.hub.widgets.collapsed = collapsed);
-        if window.is_maximized() {
-            return;
-        }
-        let Some(from) = platform::window_rect(self.hwnd) else { return };
-        if let Some(bounds) = ui::anchor(&"hub-left".into(), cx) {
+        if !window.is_maximized()
+            && let Some(bounds) = ui::anchor(&"hub-left".into(), cx)
+        {
             self.motion.held_left = Some(f32::from(bounds.size.width));
         }
-        let base = self.motion.resize_target.unwrap_or(from);
-        let to = native::widened(base, phys(delta, f64::from(self.surface.scale())), platform::work_area(self.hwnd));
-        self.motion.resize_target = Some(to);
-        let transition = Transition::token(cx, DurationToken::Fast, EasingToken::Enter);
-        cx.notify();
-        self.run_motion(
-            MotionChannel::Resize,
-            transition,
-            move |p| Some(native::lerp_rect(from, to, p)),
-            |hub, _, cx| {
-                hub.motion.resize_target = None;
-                hub.motion.held_left = None;
-                cx.notify();
-            },
-            window,
-            cx,
-        );
+        self.widen(delta, window, cx);
     }
 
     fn open_set(
@@ -1188,6 +1244,12 @@ impl Hub {
         } else if self.sub.is_open() {
             self.sub.close();
             cx.notify();
+        } else if self.settings.quick.open {
+            self.settings.quick.close();
+            self.focus_search(window, cx);
+            cx.notify();
+        } else if self.settings.open {
+            self.settings_escape(window, cx);
         } else if self.picker_open {
             self.picker_open = false;
             cx.notify();
@@ -1207,6 +1269,15 @@ impl Hub {
 
     /// Arrow keys move focus spatially across tiles and rows (`nav.ts`).
     fn navigate(&mut self, direction: (f32, f32), window: &mut Window, cx: &mut Context<Self>) {
+        // Settings is one column of controls: Up and Down step through them.
+        if self.settings.open {
+            match direction.1 {
+                y if y > 0.0 => window.focus_next(cx),
+                y if y < 0.0 => window.focus_prev(cx),
+                _ => {}
+            }
+            return;
+        }
         let targets = cx.default_global::<NavTargets>().0.clone();
         let search = self.search.read(cx).focus_handle(cx);
         let in_search = search.is_focused(window);
@@ -1266,6 +1337,9 @@ impl Hub {
             return;
         }
         if self.menu.as_ref().is_some_and(|m| m.open) || self.more_open || self.picker_open {
+            return;
+        }
+        if self.settings.open || self.settings.quick.open {
             return;
         }
         let Some(text) = event.keystroke.key_char.clone() else { return };
@@ -1469,18 +1543,39 @@ impl Render for Hub {
             .opacity(title_opacity)
             .child(TitleBar::new("hub-titlebar", t(cx, "main.title"), close));
 
-        let left = home::render(self, window, cx);
-        let panel_width = if collapsed { RAIL_WIDTH } else { PANEL_WIDTH };
-        let panel = panel::render(self, collapsed, window, cx);
-        let held_left = self.motion.held_left;
-        let workspace = div()
-            .relative()
-            .flex_1()
-            .min_h_0()
+        // Settings slides in from the right over the hub, which drifts left and fades out.
+        let settings_open = self.settings.open;
+        let slide = if settings_open {
+            Transition::bounce(cx)
+        } else {
+            Transition::token(cx, DurationToken::Fast, EasingToken::Exit)
+        };
+        let shown = zuno_ui::motion::animate("hub-settings-layer", f32::from(u8::from(settings_open)), slide, window, cx);
+        let covered = settings_open && (shown - 1.0).abs() < 0.001;
+        let settings_layer = (settings_open || shown > 0.001).then(|| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w_full()
+                .left(s(24.0 * (1.0 - shown)))
+                .opacity(shown.clamp(0.0, 1.0))
+                .child(settings::render(self, window, cx))
+        });
+
+        let home_layer = (!covered).then(|| {
+            let left = home::render(self, window, cx);
+            let panel_width = if collapsed { RAIL_WIDTH } else { PANEL_WIDTH };
+            let panel = panel::render(self, collapsed, window, cx);
+            let held_left = self.motion.held_left;
+            div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .w_full()
+            .left(s(-24.0 * shown))
+            .opacity((1.0 - shown).clamp(0.0, 1.0))
             .flex()
-            .overflow_hidden()
-            .top(s(work_dy))
-            .opacity(work_opacity)
             .child(match held_left {
                 Some(width) => div().flex_none().w(px(width)).h_full().child(left),
                 None => div().flex_1().min_w_0().h_full().child(left),
@@ -1491,7 +1586,17 @@ impl Render for Hub {
                 // revealed or covered by the moving edge instead of reflowing.
                 Some(_) => div().flex_1().min_w_0().h_full().overflow_hidden().bg(hsla(c.panel)).child(panel),
                 None => div().flex_none().w(s(panel_width)).h_full().bg(hsla(c.panel)).child(panel),
-            });
+            })
+        });
+        let workspace = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .top(s(work_dy))
+            .opacity(work_opacity)
+            .children(home_layer)
+            .children(settings_layer);
 
         if let Some(menu) = self.menu.as_mut().filter(|m| m.open && m.return_to.is_none()) {
             menu.return_to = window.focused(cx);
@@ -1506,6 +1611,8 @@ impl Render for Hub {
         });
         let overlay = set_overlay::render(self, window, cx);
         let dialog = subscription::render(self, window, cx);
+        let quick = settings::render_quick(self, window, cx);
+        let settings_overlays = settings::overlays(self, cx);
 
         let backdrop = if tokens.materials.window == Material::Solid {
             &tokens.gradients.window_solid
@@ -1558,6 +1665,8 @@ impl Render for Hub {
             })
             .children(overlay)
             .children(dialog)
+            .children(settings_overlays)
+            .children(quick)
             .children(menu)
             // The window stroke and top light edge, over everything, taking no layout room.
             .child(div().absolute().inset_0().rounded(radius).shadow(stroke))

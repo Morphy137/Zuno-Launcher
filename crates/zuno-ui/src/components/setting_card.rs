@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use zuno_shell::gpui::{
     self, AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use super::{Glyph, Handler};
@@ -23,6 +23,7 @@ pub struct SettingCard {
     title: SharedString,
     description: Option<SharedString>,
     error: bool,
+    attached: bool,
     control: Option<AnyElement>,
     on_click: Option<Handler>,
 }
@@ -35,6 +36,7 @@ impl SettingCard {
             title: title.into(),
             description: None,
             error: false,
+            attached: false,
             control: None,
             on_click: None,
         }
@@ -48,6 +50,12 @@ impl SettingCard {
     /// Shows the description as an error (announced as an alert).
     pub fn error(mut self, error: bool) -> Self {
         self.error = error;
+        self
+    }
+
+    /// Square bottom corners: a list or panel hangs below the card.
+    pub fn attached(mut self) -> Self {
+        self.attached = true;
         self
     }
 
@@ -130,6 +138,7 @@ impl RenderOnce for SettingCard {
             .gap(s(14.0))
             .px(s(16.0))
             .rounded(radius)
+            .when(self.attached, |el| el.rounded_bl(px(0.)).rounded_br(px(0.)))
             .text_color(hsla(c.text_primary))
             .bg(theme.gradient(&gradients.card))
             .shadow(shadows)

@@ -1,0 +1,574 @@
+//! Settings › Personalization: theme cards, saving and importing themes, accent, material,
+//! transparency, shape, layout, icons and motion.
+
+use zuno_core::{
+    config::{Corners, Density, IconStyle, MaterialPref, MotionPref, TileSize, UI_SCALES},
+    personalize,
+    tokens::Rgba,
+};
+use zuno_shell::gpui::{
+    self, AnyElement, App, Context, ElementId, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+};
+use zuno_ui::{
+    Theme,
+    components::{
+        Button, ContextMenu, Dialog, Dropdown, InfoBar, MenuEntry, SettingCard, Slider, Swatch, SwatchStyle, ThemeCard,
+    },
+    i18n::{t, t_with},
+    theme::hsla,
+};
+
+use super::{
+    Hub, ThemeDialog, ThemeMenu, ThemeOption, action, config_dropdown, config_toggle, edit, gap, group_title, summary,
+};
+use crate::{
+    hub::{home::on_hub, ui},
+    state::Store,
+};
+
+const MATERIALS: [(MaterialPref, &str); 5] = [
+    (MaterialPref::Theme, "settings.material.theme"),
+    (MaterialPref::Mica, "settings.material.mica"),
+    (MaterialPref::MicaAlt, "settings.material.micaAlt"),
+    (MaterialPref::Acrylic, "settings.material.acrylic"),
+    (MaterialPref::Solid, "settings.material.solid"),
+];
+const CORNERS: [(Corners, &str); 3] = [
+    (Corners::Sharp, "settings.corners.sharp"),
+    (Corners::Default, "settings.corners.default"),
+    (Corners::Rounded, "settings.corners.rounded"),
+];
+const TILE_SIZES: [(TileSize, &str); 3] = [
+    (TileSize::Small, "settings.tileSize.small"),
+    (TileSize::Medium, "settings.tileSize.medium"),
+    (TileSize::Large, "settings.tileSize.large"),
+];
+const DENSITIES: [(Density, &str); 2] =
+    [(Density::Compact, "settings.density.compact"), (Density::Comfortable, "settings.density.comfortable")];
+const ICON_STYLES: [(IconStyle, &str); 3] = [
+    (IconStyle::Highlight, "settings.icons.highlight"),
+    (IconStyle::Color, "settings.icons.color"),
+    (IconStyle::Mono, "settings.icons.mono"),
+];
+const MOTIONS: [(MotionPref, &str); 4] = [
+    (MotionPref::System, "settings.motion.system"),
+    (MotionPref::Full, "settings.motion.full"),
+    (MotionPref::Reduced, "settings.motion.reduced"),
+    (MotionPref::Off, "settings.motion.off"),
+];
+
+fn card(id: &'static str, glyph: &'static str, title: &str, description: &str, cx: &App) -> SettingCard {
+    SettingCard::new(id, glyph, t(cx, title)).description(t(cx, description))
+}
+
+fn theme_name(option: &ThemeOption, cx: &App) -> SharedString {
+    match &option.user {
+        Some((name, _)) => name.clone().into(),
+        None => t(cx, &format!("theme.{}", option.id)),
+    }
+}
+
+fn hex(color: Rgba) -> String {
+    format!("#{:02X}{:02X}{:02X}", color.r, color.g, color.b)
+}
+
+/// The accent on screen: the chosen one, or the theme's own.
+fn accent(hub: &Hub, cx: &App) -> String {
+    match &Store::of(cx).config.appearance.accent {
+        Some(accent) => accent.to_uppercase(),
+        None => hub.settings.data.theme_accent.map(hex).unwrap_or_default(),
+    }
+}
+
+fn rgba(value: &str) -> Option<Rgba> {
+    personalize::parse_rgb(value).map(|[r, g, b]| Rgba { r, g, b, a: 255 })
+}
+
+fn set_accent(value: Option<String>, cx: &mut App) {
+    edit(cx, |c| c.appearance.accent = value);
+}
+
+impl Hub {
+    /// Enter or leaving the hex field: a valid `#RRGGBB` becomes the accent; the field then shows
+    /// the accent in use again.
+    pub(super) fn commit_hex(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.settings.hex.read(cx).value().trim().to_uppercase();
+        let current = accent(self, cx);
+        let value = format!("#{}", raw.strip_prefix('#').unwrap_or(&raw));
+        let valid = value.len() == 7 && value[1..].bytes().all(|b| b.is_ascii_hexdigit());
+        let next = if valid && value != current {
+            set_accent(Some(value.clone()), cx);
+            value
+        } else {
+            current
+        };
+        self.settings.hex.update(cx, |s, cx| s.set_value(next, window, cx));
+        cx.notify();
+    }
+
+    fn open_theme_dialog(&mut self, dialog: ThemeDialog, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.theme_name.update(cx, |s, cx| s.set_value("", window, cx));
+        self.settings.theme_dialog = Some(dialog);
+        self.settings.theme_dialog_open = true;
+        cx.notify();
+    }
+
+    pub(super) fn close_theme_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.theme_dialog_open = false;
+        self.focus_settings(window, cx);
+    }
+
+    fn close_theme_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = self.settings.theme_menu.as_mut().filter(|m| m.open) else { return };
+        menu.open = false;
+        if !self.settings.theme_dialog_open
+            && let Some(focus) = menu.return_to.take()
+        {
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
+}
+
+fn themes(hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {
+    let selected = Store::of(cx).config.appearance.theme.clone();
+    let options = &hub.settings.data.themes;
+    let current = options.iter().find(|o| o.id == selected).or_else(|| options.first());
+    let name = current.map(|o| theme_name(o, cx)).unwrap_or_default();
+    let header =
+        card("settings-theme", "palette", "settings.theme", "settings.theme.desc", cx).control(summary(name, cx));
+
+    let theme = Theme::of(cx).clone();
+    let mut cards: Vec<AnyElement> = Vec::new();
+    for option in options {
+        let name = theme_name(option, cx);
+        let description = match &option.user {
+            Some((_, base)) => {
+                let base = t(cx, &format!("theme.{base}"));
+                t_with(cx, "theme.user.desc", &[("base", &base)])
+            }
+            None => t(cx, &format!("theme.{}.desc", option.id)),
+        };
+        let id = option.id.clone();
+        let mut card = ThemeCard::new(
+            ElementId::from(SharedString::from(format!("theme:{id}"))),
+            name.clone(),
+            description,
+            option.light.clone(),
+            {
+                let id = id.clone();
+                move |_, cx| edit(cx, |c| c.appearance.theme = id.clone())
+            },
+        )
+        .dark(option.dark.clone())
+        .selected(option.id == selected);
+        if option.user.is_some() {
+            let view = cx.entity().downgrade();
+            card = card.on_menu(move |at, window, cx| {
+                let (id, name) = (id.clone(), name.to_string());
+                let return_to = window.focused(cx);
+                let _ = view.update(cx, |hub, cx| {
+                    hub.settings.theme_menu = Some(ThemeMenu { open: true, at, id, name, return_to });
+                    cx.notify();
+                });
+            });
+        }
+        cards.push(card.into_any_element());
+    }
+    // Two equal columns.
+    let mut grid = div()
+        .id("settings-themes")
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(theme.px(8.0))
+        .mt(theme.px(4.0))
+        .role(Role::RadioGroup)
+        .aria_label(t(cx, "settings.theme"));
+    let mut cards = cards.into_iter().peekable();
+    while cards.peek().is_some() {
+        let cell = |card: Option<AnyElement>| div().flex_1().flex_basis(gpui::px(0.)).min_w_0().children(card);
+        let (first, second) = (cards.next(), cards.next());
+        grid = grid.child(div().flex().gap(theme.px(8.0)).child(cell(first)).child(cell(second)));
+    }
+    vec![header.into_any_element(), grid.into_any_element()]
+}
+
+fn colors(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
+    let theme = Theme::of(cx).clone();
+    let c = &theme.tokens().colors;
+    let s = |v: f32| theme.px(v);
+    let chosen = Store::of(cx).config.appearance.accent.as_ref().map(|a| a.to_uppercase());
+    let shown = accent(hub, cx);
+    let custom = chosen.as_ref().is_some_and(|a| !personalize::ACCENT_PRESETS.contains(&a.as_str()));
+
+    // The field follows the accent unless it is being typed in.
+    let field_state = hub.settings.hex.clone();
+    if !field_state.read(cx).focus_handle(cx).is_focused(window) && field_state.read(cx).value() != shown.as_str() {
+        let value = shown.clone();
+        field_state.update(cx, |state, cx| state.set_value(value, window, cx));
+    }
+
+    let separator = || div().flex_none().w(gpui::px(1.)).h(s(18.0)).bg(hsla(c.stroke_strong));
+    let mut swatches: Vec<AnyElement> = Vec::new();
+    if let Some(theme_accent) = hub.settings.data.theme_accent {
+        swatches.push(
+            Swatch::new("accent-theme", SwatchStyle::ThemeDefault(theme_accent), t(cx, "settings.accent.theme"))
+                .checked(chosen.is_none())
+                .on_click(|_, cx| set_accent(None, cx))
+                .into_any_element(),
+        );
+        swatches.push(separator().into_any_element());
+    }
+    for preset in personalize::ACCENT_PRESETS {
+        let Some(color) = rgba(preset) else { continue };
+        let name = t_with(cx, "settings.accent.preset", &[("color", &preset)]);
+        swatches.push(
+            Swatch::new(preset, SwatchStyle::Plain(color), name)
+                .checked(chosen.as_deref() == Some(preset))
+                .on_click(move |_, cx| set_accent(Some(preset.to_string()), cx))
+                .into_any_element(),
+        );
+    }
+    swatches.push(separator().into_any_element());
+    swatches.push(
+        Swatch::new("accent-custom", SwatchStyle::Custom, t(cx, "settings.accent.custom"))
+            .checked(custom)
+            .on_click(on_hub(cx, |hub, window, cx| {
+                let initial = personalize::parse_rgb(&accent(hub, cx)).unwrap_or_default();
+                hub.pick_accent(initial, window, cx);
+            }))
+            .into_any_element(),
+    );
+    let field = ui::field(&field_state, t(cx, "settings.accent.hex"), 28.0, cx).w(s(84.0)).font_family("Consolas");
+
+    let mut shadows = vec![theme.ring(c.card_stroke)];
+    shadows.extend(theme.shadows(&theme.tokens().shadows.card));
+    let radius = theme.radius_control();
+    let current = rgba(&shown).map(|color| {
+        div().flex_none().size(s(20.0)).rounded(s(10.0)).bg(hsla(color)).shadow(vec![theme.ring(c.stroke_strong)])
+    });
+    let mut header = card("settings-accent", "pipette", "settings.accent", "settings.accent.desc", cx).attached();
+    if let Some(current) = current {
+        header = header.control(current);
+    }
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .child(header)
+        .child(
+            div()
+                .id("settings-swatches")
+                .role(Role::RadioGroup)
+                .aria_label(t(cx, "settings.accent"))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(s(8.0))
+                .py(s(12.0))
+                .pl(s(48.0))
+                .pr(s(14.0))
+                .rounded_bl(radius)
+                .rounded_br(radius)
+                .bg(hsla(c.card_subtle))
+                .shadow(shadows)
+                .children(swatches)
+                .child(div().ml_auto().child(field)),
+        )
+        .into_any_element()
+}
+
+pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
+    let appearance = Store::of(cx).config.appearance.clone();
+    let mut items = themes(hub, cx);
+
+    items.push(group_title("settings.personalization.themes", cx));
+    items.push(
+        card("settings-theme-save", "save", "settings.theme.save", "settings.theme.save.desc", cx)
+            .control(action("settings-theme-save-button", "settings.theme.save.button", cx, |hub, window, cx| {
+                hub.open_theme_dialog(ThemeDialog::Save, window, cx)
+            }))
+            .into_any_element(),
+    );
+    items.push(
+        card("settings-theme-import", "import", "settings.theme.import", "settings.theme.import.desc", cx)
+            .control(action("settings-theme-import-button", "settings.theme.import.button", cx, |hub, window, cx| {
+                hub.import_theme(window, cx)
+            }))
+            .into_any_element(),
+    );
+    if let Some(notice) = &hub.settings.theme_notice {
+        items.push(gap(2.0, cx));
+        items.push(InfoBar::new("settings-theme-notice", notice.text.clone()).error(notice.error).into_any_element());
+    }
+
+    items.push(group_title("settings.personalization.colors", cx));
+    items.push(colors(hub, window, cx));
+
+    items.push(group_title("settings.personalization.material", cx));
+    items.push(
+        card("settings-material", "layers", "settings.material", "settings.material.desc", cx)
+            .control(config_dropdown(
+                "settings-material-list",
+                "settings.material",
+                &MATERIALS,
+                appearance.material,
+                |c, v| c.appearance.material = v,
+                cx,
+            ))
+            .into_any_element(),
+    );
+    items.push(transparency(hub, appearance.transparency, cx));
+
+    items.push(group_title("settings.personalization.shape", cx));
+    items.push(
+        card("settings-corners", "corners", "settings.corners", "settings.corners.desc", cx)
+            .control(config_dropdown(
+                "settings-corners-list",
+                "settings.corners",
+                &CORNERS,
+                appearance.corners,
+                |c, v| c.appearance.corners = v,
+                cx,
+            ))
+            .into_any_element(),
+    );
+
+    items.push(group_title("settings.personalization.layout", cx));
+    items.push(
+        card("settings-tile-size", "tiles", "settings.tileSize", "settings.tileSize.desc", cx)
+            .control(config_dropdown(
+                "settings-tile-size-list",
+                "settings.tileSize",
+                &TILE_SIZES,
+                appearance.tile_size,
+                |c, v| c.appearance.tile_size = v,
+                cx,
+            ))
+            .into_any_element(),
+    );
+    items.push(
+        card("settings-labels", "text", "settings.labels", "settings.labels.desc", cx)
+            .control(config_toggle("settings-labels-toggle", t(cx, "settings.labels"), appearance.labels, |c, v| {
+                c.appearance.labels = v
+            }))
+            .into_any_element(),
+    );
+    items.push(
+        card("settings-density", "density", "settings.density", "settings.density.desc", cx)
+            .control(config_dropdown(
+                "settings-density-list",
+                "settings.density",
+                &DENSITIES,
+                appearance.density,
+                |c, v| c.appearance.density = v,
+                cx,
+            ))
+            .into_any_element(),
+    );
+    items.push(ui_scale(appearance.ui_scale, cx));
+
+    items.push(group_title("settings.personalization.icons", cx));
+    items.push(
+        card("settings-icons", "sparkle", "settings.icons", "settings.icons.desc", cx)
+            .control(config_dropdown(
+                "settings-icons-list",
+                "settings.icons",
+                &ICON_STYLES,
+                appearance.icons,
+                |c, v| c.appearance.icons = v,
+                cx,
+            ))
+            .into_any_element(),
+    );
+
+    items.push(group_title("settings.personalization.motion", cx));
+    items.push(
+        card("settings-motion", "motion", "settings.motion", "settings.motion.desc", cx)
+            .control(config_dropdown(
+                "settings-motion-list",
+                "settings.motion",
+                &MOTIONS,
+                appearance.motion,
+                |c, v| c.appearance.motion = v,
+                cx,
+            ))
+            .into_any_element(),
+    );
+
+    items.push(gap(10.0, cx));
+    items.push(
+        card(
+            "settings-appearance-reset",
+            "reset",
+            "settings.personalization.reset",
+            "settings.personalization.reset.desc",
+            cx,
+        )
+        .control(
+            action("settings-appearance-reset-button", "settings.personalization.reset.button", cx, |_, _, cx| {
+                edit(cx, |c| c.appearance.reset_personalization());
+            })
+            .danger(),
+        )
+        .into_any_element(),
+    );
+    items
+}
+
+fn transparency(hub: &Hub, saved: Option<u8>, cx: &mut Context<Hub>) -> AnyElement {
+    let draft = hub.settings.transparency_draft;
+    let solid = hub.settings.data.solid_window;
+    let value = draft.or(saved).unwrap_or(50);
+    let text = if saved.is_none() && draft.is_none() {
+        t(cx, "settings.transparency.default")
+    } else {
+        t_with(cx, "settings.transparency.value", &[("percent", &value)])
+    };
+    let view = cx.entity().downgrade();
+    let committed = view.clone();
+    let slider = Slider::new("settings-transparency-slider", value, t(cx, "settings.transparency"))
+        .disabled(solid)
+        .on_input(move |value, _, cx| {
+            let _ = view.update(cx, |hub, cx| {
+                hub.settings.transparency_draft = Some(value);
+                cx.notify();
+            });
+        })
+        .on_commit(move |value, _, cx| {
+            let _ = committed.update(cx, |hub, cx| {
+                hub.settings.transparency_draft = None;
+                edit(cx, |c| c.appearance.transparency = Some(value));
+                cx.notify();
+            });
+        });
+    let gap_px = Theme::of(cx).px(14.0);
+    card(
+        "settings-transparency",
+        "eye",
+        "settings.transparency",
+        if solid { "settings.transparency.solid" } else { "settings.transparency.desc" },
+        cx,
+    )
+    .control(div().flex_none().flex().items_center().gap(gap_px).child(summary(text, cx)).child(slider))
+    .into_any_element()
+}
+
+fn ui_scale(current: u32, cx: &mut Context<Hub>) -> AnyElement {
+    let current = if UI_SCALES.contains(&current) { current } else { 100 };
+    let labels: Vec<SharedString> = UI_SCALES
+        .iter()
+        .map(|percent| {
+            let key = if *percent == 100 { "settings.uiScale.default" } else { "settings.uiScale.option" };
+            t_with(cx, key, &[("percent", percent)])
+        })
+        .collect();
+    let selected = UI_SCALES.iter().position(|p| *p == current).unwrap_or(0);
+    let dropdown = Dropdown::new("settings-ui-scale-list", labels, selected, t(cx, "settings.uiScale")).on_change(
+        |index, _, cx| {
+            if let Some(percent) = UI_SCALES.get(index).copied() {
+                edit(cx, |c| c.appearance.ui_scale = percent);
+            }
+        },
+    );
+    card("settings-ui-scale", "textSize", "settings.uiScale", "settings.uiScale.desc", cx)
+        .control(dropdown)
+        .into_any_element()
+}
+
+pub fn overlays(hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {
+    let mut overlays = Vec::new();
+    let close = || {
+        |hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>| hub.close_theme_dialog(window, cx)
+    };
+    match hub.settings.theme_dialog.clone() {
+        Some(ThemeDialog::Save) => {
+            let empty = hub.settings.theme_name.read(cx).value().trim().is_empty();
+            let field = ui::field(
+                &hub.settings.theme_name,
+                t(cx, "settings.theme.saveDialog.placeholder"),
+                32.0,
+                cx,
+            )
+            .mt(Theme::of(cx).px(14.0));
+            overlays.push(
+                Dialog::new(
+                    "settings-theme-save-dialog",
+                    hub.settings.theme_dialog_open,
+                    t(cx, "settings.theme.saveDialog.title"),
+                    on_hub(cx, close()),
+                )
+                .description(t(cx, "settings.theme.saveDialog.body"))
+                .child(field)
+                .actions([
+                    Button::secondary("settings-theme-save-cancel", t(cx, "settings.theme.saveDialog.cancel"))
+                        .wide()
+                        .on_click(on_hub(cx, close()))
+                        .into_any_element(),
+                    Button::primary("settings-theme-save-confirm", t(cx, "settings.theme.saveDialog.save"))
+                        .wide()
+                        .disabled(empty)
+                        .on_click(on_hub(cx, |hub, window, cx| hub.save_theme(window, cx)))
+                        .into_any_element(),
+                ])
+                .into_any_element(),
+            );
+        }
+        Some(ThemeDialog::Delete { id, name }) => {
+            overlays.push(
+                Dialog::new(
+                    "settings-theme-delete-dialog",
+                    hub.settings.theme_dialog_open,
+                    t_with(cx, "settings.theme.deleteDialog.title", &[("name", &name)]),
+                    on_hub(cx, close()),
+                )
+                .description(t(cx, "settings.theme.deleteDialog.body"))
+                .actions([
+                    Button::secondary("settings-theme-delete-cancel", t(cx, "settings.reset.cancel"))
+                        .wide()
+                        .on_click(on_hub(cx, close()))
+                        .into_any_element(),
+                    Button::destructive(
+                        "settings-theme-delete-confirm",
+                        t(cx, "settings.theme.deleteDialog.confirm"),
+                    )
+                    .wide()
+                    .on_click(on_hub(cx, move |hub, window, cx| hub.delete_theme(&id, window, cx)))
+                    .into_any_element(),
+                ])
+                .into_any_element(),
+            );
+        }
+        None => {}
+    }
+    if let Some(menu) = &hub.settings.theme_menu {
+        let (duplicate, export, delete) = (menu.id.clone(), menu.id.clone(), menu.id.clone());
+        let name = menu.name.clone();
+        let entries = vec![
+            MenuEntry::new(
+                t(cx, "settings.theme.duplicate"),
+                on_hub(cx, move |hub, _, cx| hub.duplicate_theme(&duplicate, cx)),
+            ),
+            MenuEntry::new(
+                t(cx, "settings.theme.export"),
+                on_hub(cx, move |hub, window, cx| hub.export_theme(&export, window, cx)),
+            ),
+            MenuEntry::new(
+                t(cx, "settings.theme.delete"),
+                on_hub(cx, move |hub, window, cx| {
+                    let dialog = ThemeDialog::Delete { id: delete.clone(), name: name.clone() };
+                    hub.open_theme_dialog(dialog, window, cx);
+                }),
+            )
+            .danger()
+            .separated(),
+        ];
+        let close = on_hub(cx, |hub, window, cx| hub.close_theme_menu(window, cx));
+        overlays.push(
+            ContextMenu::new("settings-theme-menu", menu.open, menu.at, entries, close).into_any_element(),
+        );
+    }
+    overlays
+}

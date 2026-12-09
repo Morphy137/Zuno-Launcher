@@ -275,6 +275,7 @@
   "settings.backup.reset": "Reset to defaults",
   "settings.backup.reset.desc": "Asks for confirmation; export first to keep a copy",
   "settings.backup.reset.button": "Reset…",
+  "date.medium": "MMM d, yyyy",
   "settings.backup.info": "Last export: {date} · {file} · Recent apps are not included.",
   "settings.backup.info.never": "Not exported yet · Recent apps are not included.",
   "settings.backup.imported": "Imported {file}. App paths now point to this PC.",

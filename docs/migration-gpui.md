@@ -15,7 +15,7 @@ Strategy: **strangler**. The Tauri app (`app/`) keeps building, passing its test
 | 4 | Dock: D2 shape, reveal, labels, slots, media well, shadow window; reuses the native notch | **Done** (`zuno-gpui` preview) |
 | 5 | Hub: pinned grid with drag reorder, sets overlay, recent, all apps, widgets panel | **Done** (`zuno-gpui` preview) |
 | 6 | Desktop widgets (pinned widget windows, dragged out of the hub) | **Done** (`zuno-gpui` preview) |
-| 7 | Settings view in the hub | Pending |
+| 7 | Settings view in the hub | **Done** (`zuno-gpui` preview) |
 | 8 | Remove Tauri: drop `app/`, call `zuno-core` directly, new installer (manifest with DPI awareness), no WebView2 | Pending |
 
 ## Phase 1 — what `zuno-shell` provides
@@ -192,10 +192,45 @@ Strategy: **strangler**. The Tauri app (`app/`) keeps building, passing its test
   changes (a config edit's `StoreEdited` was lost behind its own file event); passive surfaces (dock,
   widgets) are restored when something minimizes them ("minimize all").
 
+## Phase 7 — settings in the hub (`crates/zuno-app/src/hub/settings`)
+
+- **View**: a layer of the hub (`Page`: General, Personalization, Dock with the Sections drill-in and its
+  breadcrumb, Apps, Backup, About) plus the quick-settings flyout the gear opens. `bridge::open_settings` and
+  the Tauri `--settings` flag are gone. Every write goes through `ConfigStore::edit` and applies live; an
+  interface-size change rescales the hub around the dock side.
+- **New in `zuno-ui`**: `HotkeyCard`, `InfoBar`, `Slider`, `Swatch`, `ThemeCard`, attached card panels.
+  **In `zuno-shell`**: recording and labelling `Accelerator`s. **In `zuno-core`**: the system color dialog and
+  Windows date formatting.
+- **Shortcuts** (`hotkeys.rs`): the preview keeps its own chords (ctrl+alt+g / ctrl+alt+h). The configured ones
+  are registered only when changed here or by an import, because the installed Tauri app owns them.
+- **Dialogs** (file, color) run off the UI thread; the app list refresh runs in the catalog helper process.
+- **Verified on screen** (100 % Windows scale): every page and the flyout; live theme, accent, transparency,
+  language, interface size 125 % and motion off; theme save / duplicate / delete; shortcut recording, the
+  conflict message and a new chord opening the hub; backup export, import and the reset dialog (cancelled);
+  app list refresh; the color dialog; the dock following the accent and size. From phase 6: the drag-out ghost
+  and drop work while Win+D is active.
+- **Not verified on screen**: Windows display scale 125 %+, "Start with Windows" (it writes the `Run` key),
+  confirming a reset, theme import / export, the About links, hidden apps rows (none hidden), the Tauri
+  frontend type check after removing `--settings` (`app/node_modules` was not installed).
+- **Differences from Svelte**: the window cannot be dragged from the settings area (only the title bar); the
+  hidden-app row has no exit animation; arrows step focus instead of navigating spatially.
+- **Numbers** (release, same machine, `docs/mvp.md` method, one process):
+
+  | | Private working set | Idle CPU over 45 s |
+  |---|---|---|
+  | Hub never shown (60 s after start) | 21.9 MB | 0 ms |
+  | Settings open, untouched | 28.0 MB | 0 ms |
+  | Settings and hub closed: right after / 1 min later | 27.8 / 27.6 MB | 0 ms |
+
+## Notes for phase 8
+
+- Register the configured shortcuts at start (today only after a change) and drop the preview chords.
+- Point "Start with Windows" at the new executable (the preview registers the installed `zuno.exe`).
+- The GPUI host has no catalog watchers or startup reconcile yet: only the manual refresh.
+
 ## Notes for phases 6 and 7
 
-- Phase 7 (settings in the hub): replace `bridge::open_settings`; then drop `--settings` from the Tauri app.
-- Not verified on screen yet: 125 %+ scale, motion off, maximized hub, running-set progress during a real
+- Not verified on screen yet: 125 %+ Windows scale, maximized hub, running-set progress during a real
   launch, the subscription dialog against Tauri, the dock media well with a playing session.
 - Tauri bug, not fixed (Tauri goes away in phase 8): after Win+D, Tauri windows come back as minimized bars.
 - The installed Tauri build only re-reads the config on restart; builds from this phase re-read it on show.

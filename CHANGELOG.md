@@ -8,6 +8,8 @@
   density, icon style and motion (follow Windows, full, reduced, off), all applied live.
 - **Custom themes**: save the current look as a theme, duplicate, delete, import and export themes as JSON.
 - Reset personalization in one click.
+- **Settings** (GPUI preview): the gear opens quick settings (start with Windows, auto-hide, language) and
+  "All settings", a view inside the main window with General, Personalization, Dock, Apps, Backup and About.
 - **Widgets** reorder by dragging their cards (or the rail icons); Alt+Up / Alt+Down moves the focused one.
 - **Desktop widgets** (GPUI preview): drag a widget out of the hub onto the desktop, or use "Place on
   desktop" in its menu. It stays under your windows, survives Win+D, snaps gently to screen edges and other

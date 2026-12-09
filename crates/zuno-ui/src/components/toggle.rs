@@ -24,18 +24,25 @@ pub struct Toggle {
     checked: bool,
     name: SharedString,
     label: bool,
+    decorative: bool,
     on_change: Option<OnChange>,
 }
 
 impl Toggle {
     /// `name` is the accessible name.
     pub fn new(id: impl Into<ElementId>, checked: bool, name: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), checked, name: name.into(), label: false, on_change: None }
+        Self { id: id.into(), checked, name: name.into(), label: false, decorative: false, on_change: None }
     }
 
     /// Shows "On"/"Off" beside the switch.
     pub fn label(mut self) -> Self {
         self.label = true;
+        self
+    }
+
+    /// Only draws the switch: no focus, role or clicks (the row around it is the switch).
+    pub fn decorative(mut self) -> Self {
+        self.decorative = true;
         self
     }
 
@@ -93,6 +100,10 @@ impl RenderOnce for Toggle {
                     fill,
                 )),
             );
+
+        if self.decorative {
+            return div().flex_none().child(track);
+        }
 
         let mut switch = div()
             .id(id.clone())

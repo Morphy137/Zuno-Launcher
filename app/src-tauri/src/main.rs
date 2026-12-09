@@ -29,16 +29,12 @@ fn main() {
         std::process::exit(code);
     }
 
-    let open_settings = args.iter().any(|a| a == surfaces::ARG_SETTINGS);
     let mut builder = tauri::Builder::default();
     // `ZUNO_ISOLATED=1` (with its own APPDATA/LOCALAPPDATA) runs a second, independent instance
     // for automated checks next to the user's own Zuno.
     if std::env::var_os("ZUNO_ISOLATED").is_none() {
         // Must be the first plugin: a second launch only shows the running instance.
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if args.iter().any(|a| a == surfaces::ARG_SETTINGS) {
-                surfaces::request_settings(app);
-            }
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             surfaces::show_all(app);
         }));
     }
@@ -84,7 +80,6 @@ fn main() {
             hub::refresh_catalog,
             commands::report_paint,
             surfaces::main_painted,
-            surfaces::take_settings_request,
             dock::dock_state,
             dock::dock_mode,
             dock::dock_shape,
@@ -138,10 +133,6 @@ fn main() {
             hotkey::register_saved(handle);
             catalog::start_watchers(handle);
             catalog::reconcile_in_background(handle, "startup");
-            if open_settings {
-                surfaces::request_settings(handle);
-                surfaces::show_all(handle);
-            }
             if state.is_first_run() {
                 // Persist once so the welcome window only appears on the very first start.
                 state.edit_config(|_| ());

@@ -97,6 +97,19 @@ impl Store {
         Themes { window: resolve(platform::uses_dark_mode(true)), dock: resolve(platform::uses_dark_mode(false)) }
     }
 
+    pub fn theme_store(&self) -> &ThemeStore {
+        &self.theme_store
+    }
+
+    /// Reads the user themes again after saving or deleting one.
+    pub fn reload_user_themes(&mut self) {
+        self.user_themes = self.theme_store.list();
+    }
+
+    pub fn cache(&self) -> &CatalogCache {
+        &self.cache
+    }
+
     /// Re-reads every file. The dock's in-memory active section survives a config reload.
     pub fn reload(&mut self) -> Changes {
         let mut changes = Changes::default();

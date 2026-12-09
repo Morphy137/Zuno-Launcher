@@ -3,10 +3,11 @@
 
 use windows::{
     Win32::{
-        Foundation::HWND,
+        Foundation::{COLORREF, HWND},
         System::Com::{
             CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
         },
+        UI::Controls::Dialogs::{CC_ANYCOLOR, CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW, ChooseColorW},
         UI::Shell::{
             Common::COMDLG_FILTERSPEC, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS,
             FileOpenDialog, FileSaveDialog, IFileDialog, IFileOpenDialog, IFileSaveDialog, IShellItem,
@@ -50,7 +51,33 @@ pub fn save_settings(owner: isize, title: &str, file_name: &str, filter: Setting
     on_sta(move || show_save(owner, &title, &name, &label))
 }
 
-fn on_sta(f: impl FnOnce() -> Option<String> + Send + 'static) -> Option<String> {
+/// The system colour picker, opened on `initial` (`[r, g, b]`). `None` when the user cancels.
+pub fn pick_color(owner: isize, initial: [u8; 3]) -> Option<[u8; 3]> {
+    on_sta(move || show_color(owner, initial))
+}
+
+fn show_color(owner: isize, [r, g, b]: [u8; 3]) -> Option<[u8; 3]> {
+    // The dialog's sixteen "custom colours" row, kept for the life of the process.
+    static CUSTOM: std::sync::Mutex<[u32; 16]> = std::sync::Mutex::new([0x00FF_FFFF; 16]);
+    let mut custom = *CUSTOM.lock().unwrap_or_else(|e| e.into_inner());
+    let mut choice = CHOOSECOLORW {
+        lStructSize: std::mem::size_of::<CHOOSECOLORW>() as u32,
+        hwndOwner: HWND(owner as *mut _),
+        rgbResult: COLORREF(u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16)),
+        lpCustColors: custom.as_mut_ptr().cast(),
+        Flags: CC_RGBINIT | CC_FULLOPEN | CC_ANYCOLOR,
+        ..Default::default()
+    };
+    // SAFETY: `custom` (16 entries) and `choice` outlive the modal call.
+    let picked = unsafe { ChooseColorW(&mut choice) }.as_bool();
+    *CUSTOM.lock().unwrap_or_else(|e| e.into_inner()) = custom;
+    picked.then(|| {
+        let v = choice.rgbResult.0;
+        [v as u8, (v >> 8) as u8, (v >> 16) as u8]
+    })
+}
+
+fn on_sta<T: Send + 'static>(f: impl FnOnce() -> Option<T> + Send + 'static) -> Option<T> {
     std::thread::spawn(move || {
         // SAFETY: balanced with CoUninitialize below, on the same thread.
         let initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();

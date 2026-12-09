@@ -27,7 +27,7 @@ use super::{
     tile_id,
     ui::{self, handler, interactive, nav},
 };
-use crate::{bridge, state::Store};
+use crate::{state::Store};
 
 /// Recent shows about four rows; the rest scrolls.
 const RECENT_MAX: f32 = 164.0;
@@ -638,14 +638,13 @@ fn footer(
             .id("hub-notice").role(Role::Status)
             .child(notice)
     });
-    // Settings stay in the Tauri app until phase 7.
     let gear = ui::square(
         "hub-settings",
         "settings",
         t(cx, "quick.title"),
         30.0,
         false,
-        handler(|_, _| bridge::open_settings()),
+        handler(on_hub(cx, |hub, _, cx| hub.toggle_quick_settings(cx))),
         window,
         cx,
     );
