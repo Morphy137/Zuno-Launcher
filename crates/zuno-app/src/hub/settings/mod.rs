@@ -1,0 +1,664 @@
+//! Settings inside the hub (`SettingsView.svelte`): a layer that slides over the workspace, with
+//! the page list on the left, plus the gear's quick flyout. Every change goes through
+//! [`ConfigStore::edit`](zuno_core::config::ConfigStore::edit) and applies live.
+
+mod commands;
+mod pages;
+mod personalization;
+mod quick;
+
+use gpui_base::input::InputEvent;
+use zuno_core::{
+    config::Config,
+    personalize, platform,
+    theme::{self, Material, ThemeChoice},
+    tokens::{Colors, ResolvedTheme, Rgba},
+    user_themes::UserTheme,
+};
+use zuno_shell::{
+    gpui::{
+        self, AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+        Keystroke, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+        Window, div, prelude::FluentBuilder as _,
+    },
+    hotkey,
+};
+use zuno_ui::{
+    InputState, Theme,
+    components::{Button, Dropdown, Glyph, ScrollArea, SearchInput, Toggle},
+    i18n::{t, t_with},
+    motion::{Transition, animate, animate_from},
+    style::{focus_ring, mix},
+    theme::{TextSize, hsla},
+};
+
+pub use self::quick::render as render_quick;
+use super::{
+    Hub, edit,
+    home::on_hub,
+    ui::{self, handler, interactive},
+};
+use crate::{
+    app::{Input, Inputs},
+    hotkeys::{HotkeyCommand, HotkeyFailure, HotkeyKind},
+    state::Store,
+};
+
+const NAV_WIDTH: f32 = 196.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Page {
+    #[default]
+    General,
+    Personalization,
+    Dock,
+    Apps,
+    Backup,
+    About,
+}
+
+impl Page {
+    const ALL: [Self; 6] = [Self::General, Self::Personalization, Self::Dock, Self::Apps, Self::Backup, Self::About];
+
+    fn title_key(self) -> &'static str {
+        match self {
+            Self::General => "settings.nav.general",
+            Self::Personalization => "settings.nav.personalization",
+            Self::Dock => "settings.nav.dock",
+            Self::Apps => "settings.nav.apps",
+            Self::Backup => "settings.nav.backup",
+            Self::About => "settings.nav.about",
+        }
+    }
+
+    fn glyph(self) -> &'static str {
+        match self {
+            Self::General => "settings",
+            Self::Personalization => "palette",
+            Self::Dock => "dock",
+            Self::Apps => "apps",
+            Self::Backup => "backup",
+            Self::About => "info",
+        }
+    }
+}
+
+/// The result of the last backup or theme action, shown under the page.
+struct Notice {
+    text: SharedString,
+    error: bool,
+}
+
+#[derive(Clone)]
+enum ThemeDialog {
+    Save,
+    Delete { id: String, name: String },
+}
+
+struct ThemeMenu {
+    open: bool,
+    at: gpui::Point<gpui::Pixels>,
+    id: String,
+    name: String,
+    return_to: Option<FocusHandle>,
+}
+
+struct Recording {
+    kind: HotkeyKind,
+    /// The edit button: recording ends when focus leaves it.
+    focus: Option<FocusHandle>,
+    _keys: Subscription,
+}
+
+struct ThemeOption {
+    id: String,
+    /// A user theme's name and base; built-ins are named by the dictionaries.
+    user: Option<(String, String)>,
+    light: Colors,
+    dark: Option<Colors>,
+}
+
+/// What the view reads from outside the config, rebuilt when the hub refreshes.
+#[derive(Default)]
+struct Data {
+    themes: Vec<ThemeOption>,
+    /// The selected theme's own accent (the "Theme default" swatch).
+    theme_accent: Option<Rgba>,
+    /// Nothing is behind a solid window, so transparency has no effect there.
+    solid_window: bool,
+    /// The real Run-key state, not the stored preference.
+    start_with_windows: bool,
+    /// Unix seconds of the last app scan.
+    scanned_at: u64,
+}
+
+pub struct SettingsUi {
+    pub open: bool,
+    page: Page,
+    /// Dock › Sections drill-in.
+    sections_open: bool,
+    confirm_reset: bool,
+    /// Kept while closed so the dialog can play its exit.
+    theme_dialog: Option<ThemeDialog>,
+    theme_dialog_open: bool,
+    theme_name: Entity<InputState>,
+    theme_menu: Option<ThemeMenu>,
+    theme_notice: Option<Notice>,
+    backup_notice: Option<Notice>,
+    startup_failed: bool,
+    hex: Entity<InputState>,
+    /// The transparency slider while it is dragged (saved on release).
+    transparency_draft: Option<u8>,
+    recording: Option<Recording>,
+    hotkey_failure: [Option<HotkeyFailure>; 2],
+    catalog_busy: bool,
+    pub quick: quick::QuickUi,
+    data: Data,
+    focus: FocusHandle,
+}
+
+impl SettingsUi {
+    pub fn new(window: &mut Window, cx: &mut Context<Hub>) -> Self {
+        let theme_name = SearchInput::state(window, cx);
+        cx.subscribe_in(&theme_name, window, |hub, _, event: &InputEvent, window, cx| match event {
+            InputEvent::Change => cx.notify(),
+            InputEvent::PressEnter { .. } => hub.save_theme(window, cx),
+            _ => {}
+        })
+        .detach();
+        let hex = SearchInput::state(window, cx);
+        cx.subscribe_in(&hex, window, |hub, _, event: &InputEvent, window, cx| match event {
+            InputEvent::PressEnter { .. } => hub.commit_hex(window, cx),
+            InputEvent::Blur => hub.commit_hex(window, cx),
+            _ => {}
+        })
+        .detach();
+        cx.observe_window_activation(window, |hub, window, cx| {
+            if !window.is_window_active() {
+                hub.stop_recording(cx);
+                hub.settings.quick.close();
+            }
+        })
+        .detach();
+        Self {
+            open: false,
+            page: Page::default(),
+            sections_open: false,
+            confirm_reset: false,
+            theme_dialog: None,
+            theme_dialog_open: false,
+            theme_name,
+            theme_menu: None,
+            theme_notice: None,
+            backup_notice: None,
+            startup_failed: false,
+            hex,
+            transparency_draft: None,
+            recording: None,
+            hotkey_failure: [None, None],
+            catalog_busy: false,
+            quick: quick::QuickUi::new(cx.focus_handle()),
+            data: Data::default(),
+            focus: cx.focus_handle(),
+        }
+    }
+
+    /// Rebuilds [`Data`]; only worth it while the view or the flyout shows.
+    pub fn refresh(&mut self, cx: &App) {
+        if !self.open && !self.quick.open {
+            return;
+        }
+        let store = Store::of(cx);
+        let users = &store.user_themes;
+        let prefs = &store.config.appearance;
+        let dark = platform::uses_dark_mode(true);
+        let resolved = ThemeChoice::parse(&prefs.theme, users).resolve(dark, users);
+        self.data = Data {
+            themes: theme_options(users),
+            theme_accent: resolved.color.get("accent").and_then(|a| personalize::parse_rgb(a)).map(|[r, g, b]| {
+                Rgba { r, g, b, a: 255 }
+            }),
+            solid_window: personalize::apply(&resolved, prefs, true).material.window == Material::Solid,
+            start_with_windows: zuno_core::autostart::is_enabled(),
+            scanned_at: std::fs::metadata(store.cache().catalog_path())
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_secs()),
+        };
+    }
+}
+
+fn theme_options(users: &[UserTheme]) -> Vec<ThemeOption> {
+    let plain = Config::default().appearance;
+    let colors = |palette: &theme::Theme| ResolvedTheme::new(palette, &plain, true).colors;
+    let builtins = theme::CHOICES.iter().map(|&id| {
+        let choice = ThemeChoice::parse(id, &[]);
+        ThemeOption {
+            id: id.to_string(),
+            user: None,
+            light: colors(&choice.resolve(false, &[])),
+            dark: choice.follows_system().then(|| colors(&choice.resolve(true, &[]))),
+        }
+    });
+    let made = users.iter().map(|u| ThemeOption {
+        id: u.id.clone(),
+        user: Some((u.name.clone(), u.base.clone())),
+        light: colors(&u.theme()),
+        dark: None,
+    });
+    builtins.chain(made).collect()
+}
+
+// ---- Commands on the view itself --------------------------------------------------------------
+
+impl Hub {
+    /// The flyout's "All settings".
+    pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.quick.close();
+        self.menu = None;
+        self.more_open = false;
+        self.picker_open = false;
+        self.settings.open = true;
+        self.go_settings(Page::General, window, cx);
+        self.settings.refresh(cx);
+    }
+
+    pub(super) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reset_settings_view(cx);
+        self.focus_search(window, cx);
+        cx.notify();
+    }
+
+    /// Closes the view and the flyout (also when the hub hides).
+    pub(super) fn reset_settings_view(&mut self, cx: &mut Context<Self>) {
+        self.stop_recording(cx);
+        let ui = &mut self.settings;
+        ui.open = false;
+        ui.sections_open = false;
+        ui.confirm_reset = false;
+        ui.theme_dialog = None;
+        ui.theme_dialog_open = false;
+        ui.theme_menu = None;
+        ui.transparency_draft = None;
+        ui.quick.close();
+    }
+
+    fn go_settings(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_recording(cx);
+        let ui = &mut self.settings;
+        ui.page = page;
+        ui.sections_open = false;
+        ui.backup_notice = None;
+        ui.theme_notice = None;
+        ui.startup_failed = false;
+        ui.hotkey_failure = [None, None];
+        self.focus_settings(window, cx);
+    }
+
+    fn set_sections_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.sections_open = open;
+        self.focus_settings(window, cx);
+    }
+
+    /// Focus goes to the view, not a control, so no ring shows; Tab then starts at Back.
+    fn focus_settings(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.settings.focus, cx);
+        cx.notify();
+    }
+
+    /// Esc inside Settings: out of the Sections drill-in, then out of Settings. Dialogs and menus
+    /// take their own Esc while they hold focus.
+    pub(super) fn settings_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.confirm_reset {
+            self.settings.confirm_reset = false;
+            self.focus_settings(window, cx);
+        } else if self.settings.theme_dialog_open {
+            self.close_theme_dialog(window, cx);
+        } else if self.settings.sections_open {
+            self.set_sections_open(false, window, cx);
+        } else {
+            self.close_settings(window, cx);
+        }
+    }
+
+    // ---- Shortcut recording ---------------------------------------------------------------------
+
+    /// The edit button of a shortcut card: starts recording, or cancels it.
+    fn toggle_recording(&mut self, kind: HotkeyKind, window: &mut Window, cx: &mut Context<Self>) {
+        let was = self.settings.recording.as_ref().map(|r| r.kind);
+        self.stop_recording(cx);
+        self.settings.hotkey_failure[kind as usize] = None;
+        cx.notify();
+        if was == Some(kind) {
+            return;
+        }
+        cx.global::<Inputs>().send(Input::Hotkey(HotkeyCommand::Record(true)));
+        let view = cx.entity().downgrade();
+        let this_window = window.window_handle();
+        // Ahead of every key binding, so Esc, Tab or Enter are recorded rather than acted on.
+        let keys = cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() != this_window {
+                return;
+            }
+            cx.stop_propagation();
+            let keystroke = event.keystroke.clone();
+            let _ = view.update(cx, |hub, cx| hub.record_key(&keystroke, cx));
+        });
+        self.settings.recording = Some(Recording { kind, focus: window.focused(cx), _keys: keys });
+    }
+
+    fn record_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
+        let Some(kind) = self.settings.recording.as_ref().map(|r| r.kind) else { return };
+        let m = keystroke.modifiers;
+        if keystroke.key == "escape" && !(m.control || m.alt || m.shift || m.platform) {
+            self.stop_recording(cx);
+            return;
+        }
+        let mut modifiers = hotkey::Modifiers { ctrl: m.control, alt: m.alt, shift: m.shift, win: m.platform };
+        let mut key = keystroke.key.clone();
+        // Shift+digit arrives as its symbol: read the physical digit instead.
+        if let Some((digit, shift)) = hotkey::held_digit() {
+            key = digit.to_string();
+            modifiers.shift = shift;
+        }
+        let Some(accelerator) = hotkey::record(&key, modifiers) else { return };
+        self.stop_recording(cx);
+        cx.global::<Inputs>().send(Input::Hotkey(HotkeyCommand::Set(kind, accelerator)));
+    }
+
+    pub(super) fn stop_recording(&mut self, cx: &mut Context<Self>) {
+        if self.settings.recording.take().is_some() {
+            cx.global::<Inputs>().send(Input::Hotkey(HotkeyCommand::Record(false)));
+            cx.notify();
+        }
+    }
+
+    pub fn hotkey_result(
+        &mut self,
+        kind: HotkeyKind,
+        result: Result<(), HotkeyFailure>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.hotkey_failure[kind as usize] = result.err();
+        cx.notify();
+    }
+}
+
+// ---- Pieces shared by the pages ---------------------------------------------------------------
+
+fn gap(height: f32, cx: &App) -> AnyElement {
+    div().flex_none().h(Theme::of(cx).px(height)).into_any_element()
+}
+
+fn group_title(key: &str, cx: &App) -> AnyElement {
+    let theme = Theme::of(cx);
+    div()
+        .flex_none()
+        .mt(theme.px(10.0))
+        .mb(theme.px(4.0))
+        .px(theme.px(2.0))
+        .text_size(theme.text_size(TextSize::Control))
+        .font_weight(theme.semibold())
+        .child(t(cx, key))
+        .into_any_element()
+}
+
+/// The current value of a card, before its control.
+fn summary(text: impl Into<SharedString>, cx: &App) -> Div {
+    let theme = Theme::of(cx);
+    div()
+        .flex_none()
+        .max_w(theme.px(200.0))
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .text_size(theme.text_size(TextSize::Caption))
+        .text_color(hsla(theme.tokens().colors.text_secondary))
+        .child(text.into())
+}
+
+/// A card button (`.action`).
+fn action(
+    id: impl Into<ElementId>,
+    key: &str,
+    cx: &Context<Hub>,
+    f: impl Fn(&mut Hub, &mut Window, &mut Context<Hub>) + 'static,
+) -> Button {
+    Button::secondary(id, t(cx, key)).caption().on_click(on_hub(cx, f))
+}
+
+/// A toggle that edits the config.
+fn config_toggle(
+    id: &'static str,
+    name: SharedString,
+    checked: bool,
+    set: impl Fn(&mut Config, bool) + 'static,
+) -> Toggle {
+    Toggle::new(id, checked, name).label().on_change(move |value, _, cx| edit(cx, |c| set(c, value)))
+}
+
+/// A dropdown that edits the config; `options` pairs each value with its label key.
+fn config_dropdown<T: Copy + PartialEq + 'static>(
+    id: &'static str,
+    name: &str,
+    options: &'static [(T, &'static str)],
+    current: T,
+    set: impl Fn(&mut Config, T) + 'static,
+    cx: &App,
+) -> Dropdown {
+    let labels = options.iter().map(|(_, key)| t(cx, key)).collect::<Vec<_>>();
+    let selected = options.iter().position(|(value, _)| *value == current).unwrap_or(0);
+    Dropdown::new(id, labels, selected, t(cx, name)).on_change(move |index, _, cx| {
+        if let Some((value, _)) = options.get(index) {
+            edit(cx, |c| set(c, *value));
+        }
+    })
+}
+
+// ---- Rendering ---------------------------------------------------------------------------------
+
+fn nav(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Div {
+    let theme = Theme::of(cx).clone();
+    let c = &theme.tokens().colors;
+    let s = |v: f32| theme.px(v);
+    let radius = theme.radius_control();
+
+    let back_id: ElementId = "settings-back".into();
+    let (back, i) = interactive(
+        back_id.clone(),
+        t(cx, "settings.back"),
+        Some(handler(on_hub(cx, |hub, window, cx| hub.close_settings(window, cx)))),
+        window,
+        cx,
+    );
+    let back = back
+        .flex_none()
+        .h(s(32.0))
+        .flex()
+        .items_center()
+        .gap(s(10.0))
+        .px(s(8.0))
+        .rounded(radius)
+        .font_weight(theme.semibold())
+        .bg(mix(hsla(c.subtle_hover).opacity(0.0), hsla(c.subtle_hover), i.hover))
+        .child(Glyph::new("back").size(16.0).color(hsla(c.glyph)))
+        .child(t(cx, "settings.title"))
+        .when(i.ring, |el| el.child(focus_ring(&theme, radius, 1.0)));
+
+    let mut items: Vec<AnyElement> = Vec::new();
+    for page in Page::ALL {
+        let selected = hub.settings.page == page;
+        let id: ElementId = SharedString::from(page.title_key()).into();
+        let (el, i) = interactive(
+            id.clone(),
+            t(cx, page.title_key()),
+            Some(handler(on_hub(cx, move |hub, window, cx| hub.go_settings(page, window, cx)))),
+            window,
+            cx,
+        );
+        let pill = animate(
+            zuno_ui::motion::child_id(&id, "pill"),
+            f32::from(u8::from(selected)),
+            Transition::spring(cx),
+            window,
+            cx,
+        );
+        let el = el
+            .role(Role::Tab)
+            .aria_selected(selected)
+            .flex_none()
+            .h(s(34.0))
+            .flex()
+            .items_center()
+            .gap(s(10.0))
+            .pr(s(10.0))
+            .rounded(radius)
+            .text_size(theme.text_size(TextSize::Control))
+            .map(|el| {
+                if selected {
+                    let mut shadows = vec![theme.ring(c.card_stroke)];
+                    shadows.extend(theme.shadows(&theme.tokens().shadows.card));
+                    el.font_weight(theme.semibold()).bg(theme.gradient(&theme.tokens().gradients.card)).shadow(shadows)
+                } else {
+                    el.bg(mix(hsla(c.subtle_hover).opacity(0.0), hsla(c.subtle_hover), i.hover))
+                }
+            })
+            .child(
+                div().flex_none().w(s(3.0)).h(s(16.0)).flex().items_center().child(
+                    div()
+                        .w(s(3.0))
+                        .h(s((16.0 * pill).max(0.0)))
+                        .rounded(s(2.0))
+                        .when(selected, |el| el.bg(hsla(c.accent))),
+                ),
+            )
+            .child(Glyph::new(page.glyph()).size(16.0).on(selected).color(hsla(c.glyph_muted)))
+            .child(ui::ellipsis(t(cx, page.title_key())))
+            .when(i.ring, |el| el.child(focus_ring(&theme, radius, 1.0)));
+        items.push(ui::measure(&id, el, window, cx).flex_none().into_any_element());
+    }
+
+    div()
+        .flex_none()
+        .w(s(NAV_WIDTH))
+        .h_full()
+        .flex()
+        .flex_col()
+        .gap(s(2.0))
+        .pt(s(18.0))
+        .px(s(10.0))
+        .pb(s(14.0))
+        .child(div().flex().child(ui::measure(&back_id, back, window, cx)))
+        .child(div().flex_none().h(s(10.0)))
+        .children(items)
+        .child(
+            div()
+                .mt_auto()
+                .px(s(8.0))
+                .text_size(theme.text_size(TextSize::Small))
+                .text_color(hsla(c.text_tertiary))
+                .child(t_with(cx, "settings.version", &[("version", &env!("CARGO_PKG_VERSION"))])),
+        )
+}
+
+/// The page title, or "Dock › Sections".
+fn heading(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Div {
+    let theme = Theme::of(cx).clone();
+    let c = &theme.tokens().colors;
+    let s = |v: f32| theme.px(v);
+    let title = div()
+        .flex_none()
+        .h(s(27.0))
+        .flex()
+        .items_center()
+        .gap(s(8.0))
+        .text_size(theme.text_size(TextSize::Subtitle))
+        .line_height(s(27.0))
+        .font_weight(theme.semibold());
+    if hub.settings.page != Page::Dock || !hub.settings.sections_open {
+        return title.child(t(cx, hub.settings.page.title_key()));
+    }
+    let id: ElementId = "settings-crumb".into();
+    let (crumb, i) = interactive(
+        id.clone(),
+        t(cx, "settings.dock.sections.back"),
+        Some(handler(on_hub(cx, |hub, window, cx| hub.set_sections_open(false, window, cx)))),
+        window,
+        cx,
+    );
+    let crumb = crumb
+        .rounded(theme.radius_control())
+        .text_color(mix(hsla(c.text_secondary), hsla(c.text_primary), i.hover))
+        .child(t(cx, "settings.nav.dock"))
+        .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 1.0)));
+    title
+        .child(ui::measure(&id, crumb, window, cx))
+        .child(Glyph::new("chevronRight").size(16.0).color(hsla(c.text_secondary)))
+        .child(t(cx, "settings.dock.sections"))
+}
+
+/// The whole view: page list and the current page.
+pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
+    if let Some(recording) = &hub.settings.recording
+        && recording.focus.as_ref().is_some_and(|f| !f.is_focused(window))
+    {
+        hub.stop_recording(cx);
+    }
+    let theme = Theme::of(cx).clone();
+    let s = |v: f32| theme.px(v);
+    let page = hub.settings.page;
+    let sections = hub.settings.sections_open && page == Page::Dock;
+    let body = match page {
+        Page::General => pages::general(hub, cx),
+        Page::Personalization => personalization::page(hub, window, cx),
+        Page::Dock if sections => pages::sections(cx),
+        Page::Dock => pages::dock(cx),
+        Page::Apps => pages::apps(hub, cx),
+        Page::Backup => pages::backup(hub, cx),
+        Page::About => pages::about(cx),
+    };
+    // A page glides up as it appears; its scroll starts at the top.
+    let key = format!("settings-page:{}:{sections}", page.title_key());
+    let enter = animate_from(SharedString::from(key.clone()), 0.0, 1.0, Transition::bounce(cx), window, cx);
+    let content = div()
+        .relative()
+        .top(s(10.0 * (1.0 - enter)))
+        .opacity(enter.clamp(0.0, 1.0))
+        .flex()
+        .flex_col()
+        .gap(s(4.0))
+        .pt(s(18.0))
+        .pl(s(8.0))
+        .pr(s(24.0))
+        .pb(s(16.0))
+        .child(heading(hub, window, cx))
+        .child(gap(8.0, cx))
+        .children(body);
+    let nav = nav(hub, window, cx);
+    div()
+        .id("settings")
+        .track_focus(&hub.settings.focus)
+        .size_full()
+        .flex()
+        .child(nav)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(ScrollArea::new(SharedString::from(format!("{key}:scroll"))).size_full().child(content)),
+        )
+        .into_any_element()
+}
+
+/// Dialogs and menus, children of the hub's root so they cover the whole window.
+pub fn overlays(hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {
+    if !hub.settings.open {
+        return Vec::new();
+    }
+    let mut overlays = personalization::overlays(hub, cx);
+    overlays.extend(pages::reset_dialog(hub, cx));
+    overlays
+}

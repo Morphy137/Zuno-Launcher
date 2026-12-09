@@ -1,7 +1,6 @@
 //! The running app: one UI-thread loop that receives everything coming from outside GPUI (shell
 //! service, native notch, WinEvents, media session, file changes, set launches) and hands it to
-//! the surface modules: the dock, the hub and the desktop widgets. Settings (phase 7) plugs in
-//! next to them in [`Modules`] and gets the same inputs.
+//! the surface modules: the dock, the hub (which holds Settings) and the desktop widgets.
 
 use std::time::Duration;
 
@@ -18,6 +17,7 @@ use zuno_ui::{I18n, Theme, i18n::t};
 
 use crate::{
     dock::{self, Dock, DockTheme},
+    hotkeys::{CONFIG_DOCK, CONFIG_MAIN, HotkeyCommand, Hotkeys},
     hub::{self, Hub},
     state::{Changes, Store},
     watch,
@@ -49,6 +49,8 @@ pub enum Input {
     StoreEdited(Changes),
     /// Open, close or toggle the hub (dock buttons).
     Hub(HubRequest),
+    /// Settings records or changes a global shortcut.
+    Hotkey(HotkeyCommand),
     SetProgress(String, Progress),
     SetDone(String, Vec<Report>),
 }
@@ -163,6 +165,7 @@ pub fn run(
         }
         modules.desktop = Some(cx.update(Desktop::start));
         let mut service = Some(service);
+        let mut hotkeys = Hotkeys::default();
         // An input taken while draining a burst of file changes, handled next.
         let mut held: Option<Input> = None;
         loop {
@@ -183,7 +186,7 @@ pub fn run(
                     }
                 }
             }
-            let quit = cx.update(|cx| handle(&modules, &service, input, cx));
+            let quit = cx.update(|cx| handle(&modules, &service, &mut hotkeys, input, cx));
             if quit {
                 cx.update(|cx| modules.hub(cx, |h, w, cx| h.before_exit(w, cx)));
                 // Removes the tray icon and the hotkeys before the process ends.
@@ -214,8 +217,23 @@ fn forward<T: Send + 'static>(
 }
 
 /// Returns true to quit.
-fn handle(modules: &Modules, service: &Option<ShellService>, input: Input, cx: &mut App) -> bool {
+fn handle(
+    modules: &Modules,
+    service: &Option<ShellService>,
+    hotkeys: &mut Hotkeys,
+    input: Input,
+    cx: &mut App,
+) -> bool {
     match input {
+        Input::Hotkey(command) => {
+            if let Some(service) = service
+                && let Some((kind, result)) = hotkeys.run(command, service, cx)
+            {
+                modules.hub(cx, |h, w, cx| h.hotkey_result(kind, result, w, cx));
+            }
+        }
+        Input::Shell(ShellEvent::Hotkey(CONFIG_MAIN)) => modules.hub(cx, |h, w, cx| h.toggle(w, cx)),
+        Input::Shell(ShellEvent::Hotkey(CONFIG_DOCK)) => modules.dock(cx, |d, w, cx| d.toggle_from_hotkey(w, cx)),
         Input::Shell(ShellEvent::Hotkey(HOTKEY_DOCK)) => modules.dock(cx, |d, w, cx| d.toggle_from_hotkey(w, cx)),
         Input::Shell(ShellEvent::Hotkey(HOTKEY_HUB)) | Input::Hub(HubRequest::Toggle) => {
             modules.hub(cx, |h, w, cx| h.toggle(w, cx))

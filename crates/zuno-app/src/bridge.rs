@@ -1,8 +1,9 @@
-//! Side by side with the Tauri app until phase 7 brings Settings to the GPUI hub: the hub's gear
-//! opens the installed Zuno's Settings view by launching it with `--settings`, which its single
-//! instance turns into "show the main window on Settings".
+//! Side by side with the Tauri app until phase 8 removes it: both share one "start with Windows"
+//! entry, which must keep pointing at the installed Zuno, not at a preview build.
 
 use std::path::PathBuf;
+
+use zuno_core::autostart;
 
 /// `%LOCALAPPDATA%\Zuno\zuno.exe`, where the per-user installer puts the Tauri app.
 fn installed_zuno() -> Option<PathBuf> {
@@ -10,15 +11,14 @@ fn installed_zuno() -> Option<PathBuf> {
     exe.is_file().then_some(exe)
 }
 
-pub fn open_settings() {
-    let Some(exe) = installed_zuno() else {
-        eprintln!("no installed Zuno to open Settings with");
-        return;
+/// Registers (the installed Zuno, or else this executable) or removes the sign-in entry.
+pub fn set_autostart(enabled: bool) -> Result<(), String> {
+    if !enabled {
+        return autostart::set(None);
+    }
+    let exe = match installed_zuno() {
+        Some(exe) => exe,
+        None => std::env::current_exe().map_err(|e| e.to_string())?,
     };
-    // Off the UI thread: process creation can stall on antivirus scans.
-    std::thread::spawn(move || {
-        if let Err(e) = std::process::Command::new(&exe).arg("--settings").spawn() {
-            eprintln!("open settings via {} failed: {e}", exe.display());
-        }
-    });
+    autostart::set(Some(&exe.to_string_lossy()))
 }
