@@ -27,6 +27,7 @@ impl CubicBezier {
         Some(Self::new(x1, y1, x2, y2))
     }
 
+    #[cfg(test)]
     pub fn css(&self) -> String {
         format!("cubic-bezier({}, {}, {}, {})", self.x1, self.y1, self.x2, self.y2)
     }
@@ -74,6 +75,7 @@ pub(super) fn parse_ms(value: &str) -> Option<Duration> {
     (ms >= 0.0).then(|| Duration::from_micros((ms * 1000.0).round() as u64))
 }
 
+#[cfg(test)]
 pub(super) fn css_ms(duration: Duration) -> String {
     format!("{}ms", (duration.as_secs_f64() * 1000.0).round())
 }

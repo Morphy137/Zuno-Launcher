@@ -1,5 +1,5 @@
 //! Global hotkey accelerators in the format the settings store (`ctrl+alt+z`, the
-//! `tauri-plugin-global-shortcut` syntax written by `app/src/lib/hotkey.ts`), parsed into the
+//! `tauri-plugin-global-shortcut` syntax earlier builds wrote), parsed into the
 //! modifier flags and virtual-key code `RegisterHotKey` takes; and recording one from a key press.
 
 use std::{fmt, str::FromStr};
@@ -150,21 +150,29 @@ pub fn record(key: &str, modifiers: Modifiers) -> Option<String> {
     let plain = key.len() == 1 && key.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
     let named = matches!(
         key,
-        "space" | "up" | "down" | "left" | "right" | "enter" | "tab" | "backspace" | "delete" | "insert" | "home"
-            | "end" | "pageup" | "pagedown"
+        "space"
+            | "up"
+            | "down"
+            | "left"
+            | "right"
+            | "enter"
+            | "tab"
+            | "backspace"
+            | "delete"
+            | "insert"
+            | "home"
+            | "end"
+            | "pageup"
+            | "pagedown"
     );
     if !(function || plain || named) || (modifiers.is_empty() && !function) {
         return None;
     }
-    let mut parts: Vec<&str> = [
-        (modifiers.ctrl, "ctrl"),
-        (modifiers.alt, "alt"),
-        (modifiers.shift, "shift"),
-        (modifiers.win, "super"),
-    ]
-    .into_iter()
-    .filter_map(|(on, name)| on.then_some(name))
-    .collect();
+    let mut parts: Vec<&str> =
+        [(modifiers.ctrl, "ctrl"), (modifiers.alt, "alt"), (modifiers.shift, "shift"), (modifiers.win, "super")]
+            .into_iter()
+            .filter_map(|(on, name)| on.then_some(name))
+            .collect();
     parts.push(key);
     Some(parts.join("+"))
 }

@@ -22,6 +22,7 @@ impl Shadow {
         Self { x, y, blur, spread: 0.0, color, inset: true }
     }
 
+    #[cfg(test)]
     fn css(&self) -> String {
         let length = |v: f32| if v == 0.0 { "0".to_string() } else { format!("{v}px") };
         let mut out = String::new();
@@ -87,6 +88,7 @@ impl Shadows {
             .map(Self)
     }
 
+    #[cfg(test)]
     pub fn css(&self) -> String {
         if self.0.is_empty() { "none".into() } else { self.0.iter().map(Shadow::css).collect::<Vec<_>>().join(", ") }
     }

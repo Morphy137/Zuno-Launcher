@@ -7,8 +7,8 @@ use std::{collections::HashMap, rc::Rc};
 use gpui_base::input::{Input, InputAccessibility, InputEditorStyle};
 
 use zuno_shell::gpui::{
-    App, Bounds, Context, DispatchPhase, Div, ElementId, Entity, FocusHandle, Global, InteractiveElement as _, IntoElement,
-    MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Role, SharedString, Stateful,
+    App, Bounds, Context, DispatchPhase, Div, ElementId, Entity, FocusHandle, Global, InteractiveElement as _,
+    IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, canvas, div, prelude::FluentBuilder as _,
 };
 use zuno_ui::{
@@ -221,7 +221,9 @@ pub fn field(state: &Entity<InputState>, label: SharedString, height: f32, cx: &
     state.update(cx, |state, _| {
         state.set_editor_style(style);
         state.set_accessibility(
-            InputAccessibility::new(Some(Role::TextInput)).with_label(Some(label.clone())).with_placeholder(Some(label)),
+            InputAccessibility::new(Some(Role::TextInput))
+                .with_label(Some(label.clone()))
+                .with_placeholder(Some(label)),
         );
     });
     let bottom = theme.shadow(&zuno_core::tokens::Shadow::inset(0.0, -1.0, 0.0, c.accent));

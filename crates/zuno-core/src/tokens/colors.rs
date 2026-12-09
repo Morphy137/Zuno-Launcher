@@ -1,6 +1,7 @@
 //! The `color` token group as typed fields. One list drives the struct, the read from a theme
 //! and the write back to CSS, so a token can never be added to one and forgotten in another.
 
+#[cfg(test)]
 use std::collections::BTreeMap;
 
 use super::{Source, color::Rgba};
@@ -23,6 +24,7 @@ macro_rules! colors {
                 Self { $($field: src.color($key),)* well_glow: src.opacity("wellGlow") }
             }
 
+            #[cfg(test)]
             pub(super) fn write(&self, out: &mut BTreeMap<&'static str, String>) {
                 $(out.insert($key, self.$field.css());)*
                 out.insert("wellGlow", self.well_glow.to_string());

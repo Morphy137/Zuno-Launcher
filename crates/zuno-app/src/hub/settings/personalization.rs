@@ -480,19 +480,12 @@ fn ui_scale(current: u32, cx: &mut Context<Hub>) -> AnyElement {
 
 pub fn overlays(hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {
     let mut overlays = Vec::new();
-    let close = || {
-        |hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>| hub.close_theme_dialog(window, cx)
-    };
+    let close = || |hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>| hub.close_theme_dialog(window, cx);
     match hub.settings.theme_dialog.clone() {
         Some(ThemeDialog::Save) => {
             let empty = hub.settings.theme_name.read(cx).value().trim().is_empty();
-            let field = ui::field(
-                &hub.settings.theme_name,
-                t(cx, "settings.theme.saveDialog.placeholder"),
-                32.0,
-                cx,
-            )
-            .mt(Theme::of(cx).px(14.0));
+            let field = ui::field(&hub.settings.theme_name, t(cx, "settings.theme.saveDialog.placeholder"), 32.0, cx)
+                .mt(Theme::of(cx).px(14.0));
             overlays.push(
                 Dialog::new(
                     "settings-theme-save-dialog",
@@ -530,13 +523,10 @@ pub fn overlays(hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {
                         .wide()
                         .on_click(on_hub(cx, close()))
                         .into_any_element(),
-                    Button::destructive(
-                        "settings-theme-delete-confirm",
-                        t(cx, "settings.theme.deleteDialog.confirm"),
-                    )
-                    .wide()
-                    .on_click(on_hub(cx, move |hub, window, cx| hub.delete_theme(&id, window, cx)))
-                    .into_any_element(),
+                    Button::destructive("settings-theme-delete-confirm", t(cx, "settings.theme.deleteDialog.confirm"))
+                        .wide()
+                        .on_click(on_hub(cx, move |hub, window, cx| hub.delete_theme(&id, window, cx)))
+                        .into_any_element(),
                 ])
                 .into_any_element(),
             );
@@ -566,9 +556,7 @@ pub fn overlays(hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {
             .separated(),
         ];
         let close = on_hub(cx, |hub, window, cx| hub.close_theme_menu(window, cx));
-        overlays.push(
-            ContextMenu::new("settings-theme-menu", menu.open, menu.at, entries, close).into_any_element(),
-        );
+        overlays.push(ContextMenu::new("settings-theme-menu", menu.open, menu.at, entries, close).into_any_element());
     }
     overlays
 }

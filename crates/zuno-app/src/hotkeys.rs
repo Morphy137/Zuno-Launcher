@@ -3,7 +3,10 @@
 //! refuses is unavailable, and either way the old one stays.
 
 use zuno_core::config::Config;
-use zuno_shell::{Accelerator, ShellService, gpui::{App, BorrowAppContext as _}};
+use zuno_shell::{
+    Accelerator, ShellService,
+    gpui::{App, BorrowAppContext as _},
+};
 
 use crate::{
     app::{Input, Inputs},

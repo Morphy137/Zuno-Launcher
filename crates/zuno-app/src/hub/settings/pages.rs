@@ -249,13 +249,10 @@ pub fn apps(hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {
         let time = t_with(cx, key, &[("count", &count)]).to_lowercase();
         t_with(cx, "settings.apps.refresh.desc", &[("time", &time)])
     };
-    let refresh = SettingCard::new("settings-refresh", "sync", t(cx, "settings.apps.refresh"))
-        .description(description)
-        .control(
-            action("settings-refresh-button", "settings.apps.refresh.button", cx, |hub, _, cx| {
-                hub.refresh_catalog(cx)
-            })
-            .disabled(busy),
+    let refresh =
+        SettingCard::new("settings-refresh", "sync", t(cx, "settings.apps.refresh")).description(description).control(
+            action("settings-refresh-button", "settings.apps.refresh.button", cx, |hub, _, cx| hub.refresh_catalog(cx))
+                .disabled(busy),
         );
     let installed: SharedString = if hub.model.catalog_ready {
         (hub.model.apps.len() + hub.model.hidden.len()).to_string().into()

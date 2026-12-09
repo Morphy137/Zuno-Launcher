@@ -1,5 +1,6 @@
-//! The components. Each one matches its Svelte counterpart in `app/src/components/` (look,
-//! hover/press/focus states, keyboard behaviour) and sets its accessibility role and label.
+//! The components. Each one matches the design of its counterpart in the former Svelte UI (named
+//! in its docs; look, hover/press/focus states, keyboard behaviour) and sets its accessibility
+//! role and label.
 //!
 //! Interactive components are `RenderOnce` values with an id: their pointer, focus and motion
 //! state lives in GPUI keyed state under that id, so keep ids stable and unique per view.

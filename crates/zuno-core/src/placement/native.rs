@@ -1,6 +1,7 @@
 //! Win32 side of placement: displays with stable ids, window frames and show states, moving a
 //! window so its visible frame matches a target, process trees and the console host probe.
-//! Geometry is physical pixels; the process must be Per-Monitor-V2 DPI aware (Tauri is).
+//! Geometry is physical pixels; the process must be Per-Monitor-V2 DPI aware (Zuno's
+//! manifest declares it).
 
 use std::{
     collections::{HashMap, HashSet},

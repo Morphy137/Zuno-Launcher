@@ -1,4 +1,4 @@
-//! The dock (phase 4): the Tauri dock's behaviour on GPUI. One full-width, region-clipped Dock
+//! The dock (ported from the former Tauri dock). One full-width, region-clipped Dock
 //! surface on the top edge of the primary monitor draws the D2 slab and its content; the
 //! collapsed state is `zuno-core`'s native layered micro notch (also the hover hot zone and the
 //! host of the dock's one-shot timers) and the soft outer shadow is `zuno-core`'s click-through

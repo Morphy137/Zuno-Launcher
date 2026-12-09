@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/zuno-core", "crates/zuno-shell", "crates/zuno-ui", "crates/zuno-app", "app/src-tauri"]
+members = ["crates/zuno-core", "crates/zuno-shell", "crates/zuno-ui", "crates/zuno-app"]
 # Spikes are throwaway standalone crates with their own lock files; vendor/ holds patched
 # third-party crates used only through [patch.crates-io].
 exclude = ["spikes", "vendor"]

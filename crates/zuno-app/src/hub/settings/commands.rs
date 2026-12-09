@@ -96,9 +96,7 @@ impl Hub {
                     hub.settings.backup_notice = Some(Notice { text, error: true });
                     return;
                 }
-                let at = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_secs());
+                let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                 edit(cx, |c| c.backup.last_export = Some(ExportRecord { at, file: file_name(&path) }));
                 // The info bar shows the new last export.
                 hub.settings.backup_notice = None;

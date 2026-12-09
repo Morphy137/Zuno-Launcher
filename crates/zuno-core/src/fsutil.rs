@@ -19,8 +19,8 @@ pub(crate) fn write_atomic(dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
     result
 }
 
-/// Cross-process lock on one file, held until dropped: Zuno processes sharing a file (the Tauri
-/// app and the GPUI build until phase 8) take it around read-modify-write. A Windows named mutex
+/// Cross-process lock on one file, held until dropped: Zuno processes sharing a file (an isolated
+/// dev instance, an older build) take it around read-modify-write. A Windows named mutex
 /// named after the file's path; a lock left by a crashed process is taken over.
 pub(crate) struct FileLock {
     #[cfg(windows)]

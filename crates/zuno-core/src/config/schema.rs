@@ -66,7 +66,7 @@ impl Default for Config {
 pub struct General {
     pub language: LanguagePref,
     pub start_with_windows: bool,
-    /// Accelerator in `tauri-plugin-global-shortcut` syntax, e.g. `ctrl+alt+z`.
+    /// Accelerator such as `ctrl+alt+z` (`zuno_shell::Accelerator` syntax).
     pub hotkey: String,
 }
 

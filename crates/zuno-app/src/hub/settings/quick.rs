@@ -3,9 +3,9 @@
 
 use zuno_core::i18n::LanguagePref;
 use zuno_shell::gpui::{
-    Anchor, AnyElement, App, Context, ElementId, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Toggled, Window, div, point, prelude::FluentBuilder as _,
-    px,
+    Anchor, AnyElement, App, Context, ElementId, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Toggled, Window, div, point,
+    prelude::FluentBuilder as _, px,
 };
 use zuno_ui::{
     Theme,
@@ -140,9 +140,7 @@ fn rows(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement
         LanguagePref::En => "settings.language.en",
         LanguagePref::Es => "settings.language.es",
     };
-    let rule = |cx: &App| {
-        div().flex_none().h(px(1.)).bg(hsla(Theme::of(cx).tokens().colors.stroke)).into_any_element()
-    };
+    let rule = |cx: &App| div().flex_none().h(px(1.)).bg(hsla(Theme::of(cx).tokens().colors.stroke)).into_any_element();
     if hub.settings.quick.languages {
         let mut items = vec![
             row(

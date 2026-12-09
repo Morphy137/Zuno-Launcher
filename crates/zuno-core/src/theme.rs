@@ -138,14 +138,9 @@ impl Theme {
     pub fn is_dark(&self) -> bool {
         self.scheme == "dark"
     }
-
-    /// The palette's `--zuno-*` CSS custom properties with the default personalization; the
-    /// pages receive the same list from [`ResolvedTheme`](crate::tokens::ResolvedTheme).
-    pub fn css_variables(&self) -> Vec<(String, String)> {
-        crate::tokens::ResolvedTheme::of_palette(self).css_variables()
-    }
 }
 
+#[cfg(test)]
 pub(crate) fn kebab(camel: &str) -> String {
     let mut out = String::with_capacity(camel.len() + 4);
     for c in camel.chars() {
@@ -204,7 +199,7 @@ mod tests {
 
     #[test]
     fn css_variables_are_kebab_case() {
-        let vars = Theme::resolve(DEFAULT_THEME_ID).css_variables();
+        let vars = crate::tokens::ResolvedTheme::of_palette(&Theme::resolve(DEFAULT_THEME_ID)).css_variables();
         assert!(vars.contains(&("--zuno-color-text-primary".into(), "#141922".into())));
         assert!(vars.contains(&("--zuno-radius-control".into(), "4px".into())));
         assert!(vars.iter().any(|(k, _)| k == "--zuno-shadow-card-raised"));

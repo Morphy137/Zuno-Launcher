@@ -11,10 +11,9 @@ use zuno_core::{
     widgets::WidgetKind,
 };
 use zuno_shell::gpui::{
-    AnyElement, App, Context, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
-    MouseButton, ObjectFit, ParentElement as _, Pixels, Point, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, deferred, div, img, point,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, ElementId, FocusHandle, InteractiveElement as _, IntoElement, MouseButton, ObjectFit,
+    ParentElement as _, Pixels, Point, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, Window, deferred, div, img, point, prelude::FluentBuilder as _, px,
 };
 use zuno_ui::{
     Theme,
@@ -72,13 +71,8 @@ pub fn render(hub: &mut Hub, collapsed: bool, window: &mut Window, cx: &mut Cont
         window,
         cx,
     );
-    let turn = animate(
-        child_id(&toggle_id, "turn"),
-        f32::from(u8::from(collapsed)),
-        Transition::spring(cx),
-        window,
-        cx,
-    );
+    let turn =
+        animate(child_id(&toggle_id, "turn"), f32::from(u8::from(collapsed)), Transition::spring(cx), window, cx);
     let toggle = el
         .flex_none()
         .ml_auto()
@@ -89,7 +83,12 @@ pub fn render(hub: &mut Hub, collapsed: bool, window: &mut Window, cx: &mut Cont
         .rounded(theme.radius_control())
         .bg(hsla(c.subtle_hover).opacity(i.hover * hsla(c.subtle_hover).a))
         // Expanded: < folds left. Collapsed: turned to > to expand.
-        .child(Glyph::new("chevronLeft").size(14.0 * (1.0 + 0.08 * i.hover)).color(hsla(c.text_secondary)).rotated(180.0 * turn))
+        .child(
+            Glyph::new("chevronLeft")
+                .size(14.0 * (1.0 + 0.08 * i.hover))
+                .color(hsla(c.text_secondary))
+                .rotated(180.0 * turn),
+        )
         .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 1.0)));
     let toggle = ui::measure(&toggle_id, toggle, window, cx);
     let header = div()
@@ -178,7 +177,11 @@ fn layout_slots(hub: &mut Hub, items: &[WidgetView], window: &mut Window, cx: &m
     keys.iter().map(|(k, _)| offsets.get(k).copied().unwrap_or(point(px(0.), px(0.)))).collect()
 }
 
-fn start_drag(kind: WidgetKind, index: usize, cx: &Context<Hub>) -> impl Fn(&zuno_shell::gpui::MouseDownEvent, &mut Window, &mut App) + use<> {
+fn start_drag(
+    kind: WidgetKind,
+    index: usize,
+    cx: &Context<Hub>,
+) -> impl Fn(&zuno_shell::gpui::MouseDownEvent, &mut Window, &mut App) + use<> {
     let view = cx.entity().downgrade();
     move |e, _, cx| {
         let origin = ui::anchor(&slot_id(kind), cx).map_or(e.position, |b| b.origin);
@@ -279,7 +282,8 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
                     .relative()
                     .top(offsets[index].y)
                     .track_focus(&focus)
-                    .id(SharedString::from(format!("widget-slot:{}", kind_key(kind)))).role(Role::ListItem)
+                    .id(SharedString::from(format!("widget-slot:{}", kind_key(kind))))
+                    .role(Role::ListItem)
                     .on_mouse_down(MouseButton::Left, start_drag(kind, index, cx))
                     .child(card),
                 &slot_bounds,
@@ -288,7 +292,15 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
         );
     }
     let list = measured(
-        div().relative().flex().flex_col().gap(s(10.0)).id("widget-list").role(Role::List).children(slots).children(top_layer),
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(s(10.0))
+            .id("widget-list")
+            .role(Role::List)
+            .children(slots)
+            .children(top_layer),
         &ui::bounds(&"widgets-list".into(), window, cx),
     );
     ScrollArea::new("widgets-scroll").flex_1().min_h_0().child(div().pb(s(16.0)).child(list)).into_any_element()
@@ -314,9 +326,10 @@ fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Contex
     let actions = actions(cx);
     let live = widgets::Live { media: hub.media.as_ref(), art: &mut hub.art, actions: &actions };
     let body = widgets::body(widget, live, window, cx);
-    let mut card = WidgetCard::new(SharedString::from(format!("wcard:{}", kind_key(kind))), label).on_menu(move |at, _, cx| {
-        let _ = view.update(cx, |hub, cx| hub.open_menu(at, MenuSpec::Widget(kind), cx));
-    });
+    let mut card =
+        WidgetCard::new(SharedString::from(format!("wcard:{}", kind_key(kind))), label).on_menu(move |at, _, cx| {
+            let _ = view.update(cx, |hub, cx| hub.open_menu(at, MenuSpec::Widget(kind), cx));
+        });
     for child in body {
         card = card.child(child);
     }
@@ -327,7 +340,13 @@ fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Contex
 fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
     match widget {
         WidgetView::Media => match &hub.media {
-            Some(m) => [m.title.as_str(), m.artist.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" — ").into(),
+            Some(m) => [m.title.as_str(), m.artist.as_str()]
+                .iter()
+                .filter(|s| !s.is_empty())
+                .copied()
+                .collect::<Vec<_>>()
+                .join(" — ")
+                .into(),
             None => t(cx, "widgets.media.idle"),
         },
         WidgetView::RunningSets { sets } if sets.is_empty() => t(cx, "widgets.running.none"),
@@ -372,7 +391,10 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             .justify_center()
             .rounded(theme.px(8.0))
             .bg(hsla(c.accent))
-            .shadow(vec![theme.shadow(&zuno_core::tokens::Shadow { spread: 2.0, ..zuno_core::tokens::Shadow::new(0.0, 0.0, 0.0, c.panel) })])
+            .shadow(vec![theme.shadow(&zuno_core::tokens::Shadow {
+                spread: 2.0,
+                ..zuno_core::tokens::Shadow::new(0.0, 0.0, 0.0, c.panel)
+            })])
             .text_size(theme.px(10.0))
             .font_weight(theme.semibold())
             .text_color(hsla(c.text_on_accent))
@@ -397,7 +419,9 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             WidgetView::Media => {
                 let playing = hub.media.as_ref().is_some_and(|m| m.playing);
                 let mut parts = vec![match hub.art.get(hub.media.as_ref(), 34.0, cx) {
-                    Some(image) => img(image).size_full().rounded_full().object_fit(ObjectFit::Cover).into_any_element(),
+                    Some(image) => {
+                        img(image).size_full().rounded_full().object_fit(ObjectFit::Cover).into_any_element()
+                    }
                     None => Glyph::new("music").size(16.0).on(playing).color(hsla(c.glyph)).into_any_element(),
                 }];
                 if playing {
@@ -410,7 +434,10 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                             .rounded_full()
                             .bg(hsla(c.accent))
                             .shadow(vec![
-                                theme.shadow(&zuno_core::tokens::Shadow { spread: 2.0, ..zuno_core::tokens::Shadow::new(0.0, 0.0, 0.0, c.panel) }),
+                                theme.shadow(&zuno_core::tokens::Shadow {
+                                    spread: 2.0,
+                                    ..zuno_core::tokens::Shadow::new(0.0, 0.0, 0.0, c.panel)
+                                }),
                                 theme.shadow(&zuno_core::tokens::Shadow::new(0.0, 0.0, 6.0, c.accent_glow)),
                             ])
                             .into_any_element(),
@@ -427,8 +454,13 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             }
             WidgetView::Subscriptions { entries } => {
                 let next = entries.first();
-                let mut parts =
-                    vec![Glyph::new("calendar").size(16.0).on(next.is_some_and(|e| e.days <= 3)).color(hsla(c.glyph)).into_any_element()];
+                let mut parts = vec![
+                    Glyph::new("calendar")
+                        .size(16.0)
+                        .on(next.is_some_and(|e| e.days <= 3))
+                        .color(hsla(c.glyph))
+                        .into_any_element(),
+                ];
                 if let Some(next) = next {
                     let hint = if next.days <= 0 {
                         SharedString::from("!")
@@ -441,7 +473,19 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             }
         };
         let is_lifted = lifted.as_ref().is_some_and(|(k, _)| *k == kind_key(kind));
-        let grow = ui::eased(&id, "grow", if is_lifted { 1.12 } else if i.pressed { 0.92 } else { 1.0 + 0.1 * i.hover }, window, cx);
+        let grow = ui::eased(
+            &id,
+            "grow",
+            if is_lifted {
+                1.12
+            } else if i.pressed {
+                0.92
+            } else {
+                1.0 + 0.1 * i.hover
+            },
+            window,
+            cx,
+        );
         let size = 34.0 * grow;
         let mut shadows = vec![theme.ring(c.card_stroke)];
         shadows.extend(theme.shadows(&theme.tokens().shadows.card));
@@ -463,13 +507,20 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
         if is_lifted {
             slots.push(
                 measured(
-                    div().size(s(34.0)).rounded_full().bg(hsla(c.accent_glow)).shadow(vec![theme.ring(c.accent)]).opacity(0.7),
+                    div()
+                        .size(s(34.0))
+                        .rounded_full()
+                        .bg(hsla(c.accent_glow))
+                        .shadow(vec![theme.ring(c.accent)])
+                        .opacity(0.7),
                     &slot_bounds,
                 )
                 .into_any_element(),
             );
             let top = lifted.as_ref().map(|(_, y)| *y).unwrap_or_default();
-            top_layer = Some(div().absolute().top(top).left_0().right_0().flex().justify_center().child(icon).into_any_element());
+            top_layer = Some(
+                div().absolute().top(top).left_0().right_0().flex().justify_center().child(icon).into_any_element(),
+            );
             continue;
         }
         let focus = widget_focus(kind, window, cx);
@@ -483,7 +534,8 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                     .items_center()
                     .justify_center()
                     .track_focus(&focus)
-                    .id(SharedString::from(format!("rail-slot:{}", kind_key(kind)))).role(Role::ListItem)
+                    .id(SharedString::from(format!("rail-slot:{}", kind_key(kind))))
+                    .role(Role::ListItem)
                     .on_mouse_down(MouseButton::Left, start_drag(kind, index, cx))
                     .child(icon),
                 &slot_bounds,
@@ -498,7 +550,8 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             .flex_col()
             .items_center()
             .gap(s(12.0))
-            .id("rail-list").role(Role::List)
+            .id("rail-list")
+            .role(Role::List)
             .aria_label(t(cx, "widgets.title"))
             .children(slots)
             .children(top_layer),
@@ -569,7 +622,10 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
                     .gap(s(1.0))
                     .when(is_added, |el| el.opacity(0.55))
                     .child(
-                        div().text_size(theme.text_size(TextSize::Caption)).font_weight(theme.semibold()).child(t(cx, label_key(kind))),
+                        div()
+                            .text_size(theme.text_size(TextSize::Caption))
+                            .font_weight(theme.semibold())
+                            .child(t(cx, label_key(kind))),
                     )
                     .child(
                         div()
@@ -578,11 +634,11 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
                             .child(t(cx, &format!("{}.desc", label_key(kind)))),
                     ),
             )
-            .child(
-                Glyph::new(if is_added { "check" } else { "plus" })
-                    .size(14.0)
-                    .color(mix(hsla(c.text_tertiary), hsla(c.text_primary), if is_added { 0.0 } else { i.hover })),
-            )
+            .child(Glyph::new(if is_added { "check" } else { "plus" }).size(14.0).color(mix(
+                hsla(c.text_tertiary),
+                hsla(c.text_primary),
+                if is_added { 0.0 } else { i.hover },
+            )))
             .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 1.0)));
         rows.push(ui::measure(&row_id, el, window, cx).into_any_element());
     }
@@ -633,10 +689,8 @@ pub fn drag_widget(hub: &mut Hub, position: Point<Pixels>, cx: &mut Context<Hub>
     }
     let Some(list) = ui::anchor(&"widgets-list".into(), cx) else { return };
     let kinds: Vec<WidgetKind> = shown(hub).iter().map(|w| w.kind()).collect();
-    let heights: Vec<f32> = kinds
-        .iter()
-        .map(|k| ui::anchor(&slot_id(*k), cx).map_or(0.0, |b| f32::from(b.size.height)))
-        .collect();
+    let heights: Vec<f32> =
+        kinds.iter().map(|k| ui::anchor(&slot_id(*k), cx).map_or(0.0, |b| f32::from(b.size.height))).collect();
     let gap = f32::from(Theme::of(cx).px(if hub.widgets_collapsed(cx) { 12.0 } else { 10.0 }));
     let Some(drag) = hub.widget_drag.as_mut() else { return };
     let index = drag.index();

@@ -100,8 +100,8 @@ impl ConfigStore {
         Ok(write_atomic(&self.path(), &serde_json::to_vec_pretty(config)?)?)
     }
 
-    /// Read-modify-write, safe while another Zuno process (the Tauri app and the GPUI build
-    /// until phase 8) edits the same file: under a cross-process lock, `config` is first
+    /// Read-modify-write, safe while another process (a second Zuno, the user's editor) edits
+    /// the same file: under a cross-process lock, `config` is first
     /// refreshed from the file (kept as is when the file is missing or unreadable), then `f`
     /// runs on it and the result is written atomically if it changed. A file written by a newer
     /// Zuno is never overwritten: the change then only lives in memory.

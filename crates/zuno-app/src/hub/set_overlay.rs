@@ -174,14 +174,10 @@ fn popup(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hub
         ui::measure(&id, el, window, cx).into_any_element()
     };
     let subtitle = subtitle(set, progress.as_ref(), launching, cx);
-    let head = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(s(2.0))
-        .child(title)
-        .child(div().text_size(theme.text_size(TextSize::Caption)).text_color(hsla(c.text_secondary)).child(subtitle));
+    let head =
+        div().w_full().flex().flex_col().items_center().gap(s(2.0)).child(title).child(
+            div().text_size(theme.text_size(TextSize::Caption)).text_color(hsla(c.text_secondary)).child(subtitle),
+        );
 
     let body = match hub.set.mode {
         SetMode::Items => items(set, progress.as_ref(), launching, window, cx),
@@ -335,12 +331,13 @@ fn items(
         .glyph("play")
         .disabled(empty || launching)
         .on_click(on_hub(cx, move |hub, _, cx| hub.launch_set(&set_id, cx)));
-    let edit_layout = Button::secondary("set-edit-layout", t(cx, "set.editLayout")).glyph("layout").disabled(empty).on_click(
-        on_hub(cx, |hub, _, cx| {
+    let edit_layout = Button::secondary("set-edit-layout", t(cx, "set.editLayout"))
+        .glyph("layout")
+        .disabled(empty)
+        .on_click(on_hub(cx, |hub, _, cx| {
             hub.set.mode = SetMode::Layout;
             cx.notify();
-        }),
-    );
+        }));
     let more_set = set.id.clone();
     let more_anchor = bounds_state(&"set-more".into(), window, cx);
     let more = Button::new("set-more", ButtonVariant::Secondary)
@@ -348,9 +345,9 @@ fn items(
         .accessible_label(t(cx, "set.more"))
         .square()
         .on_click(on_hub(cx, move |hub, window, cx| {
-        let at = more_anchor.read(cx).map_or(window.mouse_position(), |b| b.bottom_left() + point(px(0.), px(4.)));
-        hub.open_menu(at, MenuSpec::SetMore { set_id: more_set.clone() }, cx);
-    }));
+            let at = more_anchor.read(cx).map_or(window.mouse_position(), |b| b.bottom_left() + point(px(0.), px(4.)));
+            hub.open_menu(at, MenuSpec::SetMore { set_id: more_set.clone() }, cx);
+        }));
     let more = measured(more, &bounds_state(&"set-more".into(), window, cx));
     for id in ["set-launch", "set-edit-layout", "set-more"] {
         ui::nav(&id.into(), cx);
@@ -364,11 +361,12 @@ fn picker(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hu
     let theme = Theme::of(cx).clone();
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
-    let back = Button::icon("picker-back", "chevronLeft", t(cx, "picker.back")).on_click(on_hub(cx, |hub, window, cx| {
-        hub.set.mode = SetMode::Items;
-        hub.focus_search(window, cx);
-        cx.notify();
-    }));
+    let back =
+        Button::icon("picker-back", "chevronLeft", t(cx, "picker.back")).on_click(on_hub(cx, |hub, window, cx| {
+            hub.set.mode = SetMode::Items;
+            hub.focus_search(window, cx);
+            cx.notify();
+        }));
     let search = ui::field(&hub.set.pick, t(cx, "picker.search"), 32.0, cx).flex_1();
     let bar = div().w_full().flex().gap(s(8.0)).child(back).child(search);
     let query = hub.set.pick.read(cx).value().to_string();
@@ -422,15 +420,30 @@ fn picker(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hu
     let actions = div()
         .flex()
         .gap(s(8.0))
-        .child(Button::secondary("picker-folder", t(cx, "picker.addFolder")).glyph("folder").on_click(on_hub(
-            cx,
-            move |hub, window, cx| hub.add_path(PickKind::Folder, Some(folder_set.clone()), window, cx),
-        )))
-        .child(Button::secondary("picker-script", t(cx, "picker.addScript")).glyph("script").on_click(on_hub(
-            cx,
-            move |hub, window, cx| hub.add_path(PickKind::Script, Some(script_set.clone()), window, cx),
-        )));
-    div().w_full().flex().flex_col().items_center().gap(s(10.0)).child(bar).child(list).child(actions).into_any_element()
+        .child(
+            Button::secondary("picker-folder", t(cx, "picker.addFolder"))
+                .glyph("folder")
+                .on_click(on_hub(cx, move |hub, window, cx| {
+                    hub.add_path(PickKind::Folder, Some(folder_set.clone()), window, cx)
+                })),
+        )
+        .child(
+            Button::secondary("picker-script", t(cx, "picker.addScript"))
+                .glyph("script")
+                .on_click(on_hub(cx, move |hub, window, cx| {
+                    hub.add_path(PickKind::Script, Some(script_set.clone()), window, cx)
+                })),
+        );
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(s(10.0))
+        .child(bar)
+        .child(list)
+        .child(actions)
+        .into_any_element()
 }
 
 fn layout_meta(layout: Option<&ItemLayoutView>, cx: &mut Context<Hub>) -> SharedString {
@@ -492,11 +505,11 @@ fn layout(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hu
                     .justify_center()
                     .rounded(theme.radius_control())
                     .bg(hsla(c.card).opacity(i.hover * hsla(c.card).a))
-                    .child(
-                        Glyph::new("close")
-                            .size(12.0)
-                            .color(mix(hsla(c.text_secondary), hsla(c.text_primary), i.hover)),
-                    )
+                    .child(Glyph::new("close").size(12.0).color(mix(
+                        hsla(c.text_secondary),
+                        hsla(c.text_primary),
+                        i.hover,
+                    )))
                     .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 0.0)));
                 ui::measure(&id, el, window, cx)
             });
@@ -527,7 +540,8 @@ fn layout(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hu
         .text_center()
         .text_size(theme.text_size(TextSize::Caption))
         .text_color(hsla(c.text_secondary))
-        .id("layout-hint").role(Role::Status)
+        .id("layout-hint")
+        .role(Role::Status)
         .child(note);
     let set_id = set.id.clone();
     let save = Button::primary("layout-save", t(cx, "layout.save"))

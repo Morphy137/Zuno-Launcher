@@ -1,4 +1,5 @@
-//! Zuno Launcher core. No UI framework dependency: the Tauri app is a thin host around this crate.
+//! Zuno Launcher core. No UI framework dependency: the GPUI app (`zuno-app`) draws what this crate
+//! models and reads.
 
 #[cfg(windows)]
 pub mod autostart;

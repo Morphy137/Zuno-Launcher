@@ -183,12 +183,11 @@ impl RenderOnce for ThemeCard {
             Some(dark) => el.child(mini(theme, &self.light, Some(false))).child(mini(theme, dark, Some(true))),
             None => el.child(mini(theme, &self.light, None)),
         });
-        let dot = div()
-            .flex_none()
-            .size(s(16.0))
-            .rounded(s(8.0))
-            .border(s(1.0 + 4.0 * radio))
-            .border_color(mix(hsla(c.toggle_off_knob), hsla(c.accent), radio));
+        let dot = div().flex_none().size(s(16.0)).rounded(s(8.0)).border(s(1.0 + 4.0 * radio)).border_color(mix(
+            hsla(c.toggle_off_knob),
+            hsla(c.accent),
+            radio,
+        ));
         let one_line = |text: SharedString| div().whitespace_nowrap().overflow_hidden().text_ellipsis().child(text);
         let text = div()
             .flex_1()

@@ -130,10 +130,9 @@ fn icon_file(stem: &str, size: u32, scheme: IconScheme) -> String {
 }
 
 /// Icon file stem: id hash plus fingerprint hash, so a changed fingerprint yields a new file
-/// name and the webview never serves a stale cached icon.
+/// name and no cache keyed by file name serves a stale icon.
 pub fn icon_stem(app: &CatalogApp) -> String {
-    // The schema version is hashed in so re-extracted icons never reuse a name the webview has
-    // cached as immutable.
+    // The schema version is hashed in so re-extracted icons never reuse an earlier name.
     let fingerprint = format!("{SCHEMA_VERSION}:{}", app.fingerprint);
     format!("{:08x}-{:06x}", fnv1a(&app.id) as u32, fnv1a(&fingerprint) as u32 & 0xff_ffff)
 }
