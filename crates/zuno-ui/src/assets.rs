@@ -44,14 +44,18 @@ impl AssetSource for Assets {
         if let Some(bytes) = icons::asset(path) {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
-        match self.catalog_file(path) {
-            Some(file) => match std::fs::read(file) {
-                Ok(bytes) => Ok(Some(Cow::Owned(bytes))),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(e) => Err(e.into()),
-            },
-            None => Ok(None),
+        let Some(file) = self.catalog_file(path) else { return Ok(None) };
+        // Only packaged apps have a `-light` icon; the others use their one icon in both schemes
+        // (as the Tauri icon route does).
+        let dark = path.strip_suffix("-light.png").and_then(|stem| self.catalog_file(&format!("{stem}.png")));
+        for candidate in std::iter::once(file).chain(dark) {
+            match std::fs::read(candidate) {
+                Ok(bytes) => return Ok(Some(Cow::Owned(bytes))),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.into()),
+            }
         }
+        Ok(None)
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
@@ -80,6 +84,7 @@ mod tests {
         let assets = Assets::new(Some(dir.clone()));
         assert_eq!(assets.load(&catalog_path("abc-1f-32.png")).unwrap().as_deref(), Some(&b"png"[..]));
         assert!(assets.load("catalog/missing-32.png").unwrap().is_none());
+        assert_eq!(assets.load("catalog/abc-1f-32-light.png").unwrap().as_deref(), Some(&b"png"[..]));
         for bad in ["catalog/../secret.png", "catalog/a/b.png", "catalog/", "catalog/.hidden", r"catalogx.png"] {
             assert!(assets.catalog_file(bad).is_none(), "{bad}");
         }

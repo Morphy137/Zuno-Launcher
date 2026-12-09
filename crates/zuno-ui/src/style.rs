@@ -4,8 +4,8 @@
 use std::time::{Duration, Instant};
 
 use zuno_shell::gpui::{
-    App, Div, ElementId, Entity, FocusHandle, Hsla, InteractiveElement as _, IntoElement,
-    MouseButton, Pixels, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
+    App, Bounds, Div, ElementId, Entity, FocusHandle, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Pixels, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
 use crate::{
@@ -61,7 +61,8 @@ pub fn focus_visible(handle: &FocusHandle, window: &Window) -> bool {
 
 /// The 2 px accent outline of a focused control, `offset` px outside it (negative: inside).
 pub fn focus_ring(theme: &Theme, radius: Pixels, offset: f32) -> impl IntoElement {
-    let o = theme.px(offset);
+    // Like CSS `outline-offset`: the 2 px line starts `offset` px out, leaving a gap before it.
+    let o = theme.px(offset + 2.0);
     div()
         .absolute()
         .top(-o)
@@ -73,16 +74,47 @@ pub fn focus_ring(theme: &Theme, radius: Pixels, offset: f32) -> impl IntoElemen
         .border_color(hsla(theme.tokens().colors.accent))
 }
 
+/// Window bounds of an element from the last frame, kept under `id` (anchors for overlays).
+pub fn bounds_state(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<Option<Bounds<Pixels>>> {
+    window.use_keyed_state(child_id(id, "bounds"), cx, |_, _| None)
+}
+
+/// Wraps `child` so its window bounds land in `state` every frame (no redraw).
+pub fn measured(child: impl IntoElement, state: &Entity<Option<Bounds<Pixels>>>) -> Div {
+    let state = state.clone();
+    div()
+        .on_children_prepainted(move |bounds, _, cx| {
+            if let Some(b) = bounds.first().copied() {
+                state.update(cx, |s, _| *s = Some(b));
+            }
+        })
+        .child(child)
+}
+
+/// Open/close progress of an overlay keyed by `id`: fades in fast on the enter curve and out
+/// faster on the exit curve. `None` once it is closed and the exit has finished.
+pub fn presence(id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> Option<f32> {
+    let transition = if open { Transition::enter(cx) } else { Transition::exit(cx) };
+    let t =
+        crate::motion::animate_from(child_id(id, "presence"), 0.0, f32::from(u8::from(open)), transition, window, cx);
+    (open || t > 0.001).then_some(t)
+}
+
+/// Whether the overlay `id` opened since the last frame (to move focus into it once).
+pub fn just_opened(id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> bool {
+    let was = window.use_keyed_state(child_id(id, "was-open"), cx, |_, _| false);
+    let before = *was.read(cx);
+    if before != open {
+        was.update(cx, |w, _| *w = open);
+    }
+    open && !before
+}
+
 /// `a` → `b` by `t`, per RGBA channel (like a CSS colour transition).
 pub fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
     let (a, b) = (a.to_rgb(), b.to_rgb());
-    zuno_shell::gpui::Rgba {
-        r: lerp(a.r, b.r, t),
-        g: lerp(a.g, b.g, t),
-        b: lerp(a.b, b.b, t),
-        a: lerp(a.a, b.a, t),
-    }
-    .into()
+    zuno_shell::gpui::Rgba { r: lerp(a.r, b.r, t), g: lerp(a.g, b.g, t), b: lerp(a.b, b.b, t), a: lerp(a.a, b.a, t) }
+        .into()
 }
 
 /// One soft press-and-settle (`pressBounce` in `motion.ts`): down to 92 % at 35 % of the
@@ -93,11 +125,7 @@ pub fn press_scale(elapsed: Duration, normal: Duration, theme: &Theme) -> f32 {
     }
     let t = elapsed.as_secs_f32() / normal.as_secs_f32();
     let m = &theme.tokens().motion;
-    if t < 0.35 {
-        lerp(1.0, 0.92, m.standard.ease(t / 0.35))
-    } else {
-        lerp(0.92, 1.0, m.enter.ease((t - 0.35) / 0.65))
-    }
+    if t < 0.35 { lerp(1.0, 0.92, m.standard.ease(t / 0.35)) } else { lerp(0.92, 1.0, m.enter.ease((t - 0.35) / 0.65)) }
 }
 
 /// When the last press of `id` started; [`press_bounce`] turns it into a scale.
@@ -108,8 +136,8 @@ pub fn press_clock(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<
 /// The current press scale of `clock`, requesting frames while it plays.
 pub fn press_bounce(clock: &Entity<Option<Instant>>, window: &mut Window, cx: &mut App) -> f32 {
     let theme = Theme::of(cx);
-    let normal = Transition::token(cx, zuno_core::tokens::DurationToken::Normal, zuno_core::tokens::EasingToken::Enter)
-        .duration;
+    let normal =
+        Transition::token(cx, zuno_core::tokens::DurationToken::Normal, zuno_core::tokens::EasingToken::Enter).duration;
     let Some(start) = *clock.read(cx) else { return 1.0 };
     let scale = press_scale(start.elapsed(), normal, theme);
     if start.elapsed() < normal {

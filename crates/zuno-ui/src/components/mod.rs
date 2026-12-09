@@ -1,1 +1,46 @@
+//! The components. Each one matches its Svelte counterpart in `app/src/components/` (look,
+//! hover/press/focus states, keyboard behaviour) and sets its accessibility role and label.
+//!
+//! Interactive components are `RenderOnce` values with an id: their pointer, focus and motion
+//! state lives in GPUI keyed state under that id, so keep ids stable and unique per view.
+//! Overlays (menu, dropdown list, popover, dialog) take an `open` flag and must keep being
+//! rendered while closed so they can play their exit.
 
+mod app_icon;
+mod button;
+mod card;
+mod dialog;
+mod dropdown;
+mod glyph;
+mod menu;
+mod popover;
+mod scroll;
+mod search;
+mod section;
+mod setting_card;
+mod tile;
+mod toggle;
+mod tooltip;
+
+use std::rc::Rc;
+
+use zuno_shell::gpui::{App, Window};
+
+pub use app_icon::{AppIcon, ItemKind};
+pub use button::{Button, ButtonVariant};
+pub use card::WidgetCard;
+pub use dialog::Dialog;
+pub use dropdown::Dropdown;
+pub use glyph::Glyph;
+pub use menu::{ContextMenu, MenuEntry};
+pub use popover::Popover;
+pub use scroll::ScrollArea;
+pub use search::SearchInput;
+pub use section::Section;
+pub use setting_card::SettingCard;
+pub use tile::{ContextHandler, Tile, TileStatus};
+pub use toggle::Toggle;
+pub use tooltip::{Label, Tooltip};
+
+/// A component callback.
+pub type Handler = Rc<dyn Fn(&mut Window, &mut App)>;

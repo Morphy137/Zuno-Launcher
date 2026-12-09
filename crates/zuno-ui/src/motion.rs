@@ -129,7 +129,13 @@ pub fn animate_from(
 }
 
 /// [`animate_from`] starting at rest on `target`.
-pub fn animate(id: impl Into<ElementId>, target: f32, transition: Transition, window: &mut Window, cx: &mut App) -> f32 {
+pub fn animate(
+    id: impl Into<ElementId>,
+    target: f32,
+    transition: Transition,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
     animate_from(id, target, target, transition, window, cx)
 }
 

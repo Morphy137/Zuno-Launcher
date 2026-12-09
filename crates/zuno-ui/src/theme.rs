@@ -171,11 +171,7 @@ pub fn gradient_background(gradient: &Gradient) -> Background {
     };
     let from = stops.iter().take_while(|s| s.color == first.color).last().unwrap_or(first);
     // CSS `linear-gradient(top, bottom)` is 180deg: it runs from the top edge down.
-    linear_gradient(
-        180.,
-        linear_color_stop(hsla(from.color), from.at),
-        linear_color_stop(hsla(last.color), last.at),
-    )
+    linear_gradient(180., linear_color_stop(hsla(from.color), from.at), linear_color_stop(hsla(last.color), last.at))
 }
 
 #[cfg(test)]
@@ -249,11 +245,7 @@ mod tests {
         let clear = Rgba::TRANSPARENT;
         let sheen = Rgba::new(255, 255, 255, 40);
         let g = Gradient {
-            stops: vec![
-                Stop { at: 0.0, color: clear },
-                Stop { at: 0.4, color: clear },
-                Stop { at: 1.0, color: sheen },
-            ],
+            stops: vec![Stop { at: 0.0, color: clear }, Stop { at: 0.4, color: clear }, Stop { at: 1.0, color: sheen }],
         };
         let from = g.stops.iter().take_while(|s| s.color == clear).last().unwrap();
         assert_eq!(from.at, 0.4);
