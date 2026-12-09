@@ -363,7 +363,10 @@ fn open_motion<R: Runtime>(app: &AppHandle<R>, main: &WebviewWindow<R>, hwnd: is
     let drop = phys(OPEN_DROP * zoom, scale);
     *resting() = Some(at);
     set_min_size(app, main, false);
-    platform::move_window(hwnd, Rect { left: at.left, top: at.top - drop, right: at.right, bottom: at.top - drop + start_h });
+    platform::move_window(
+        hwnd,
+        Rect { left: at.left, top: at.top - drop, right: at.right, bottom: at.top - drop + start_h },
+    );
     resume(main);
     let _ = main.show();
     let _ = app.emit_to(MAIN, EVENT_MAIN_OPENING, Some(page_h));
@@ -381,7 +384,10 @@ fn open_motion<R: Runtime>(app: &AppHandle<R>, main: &WebviewWindow<R>, hwnd: is
                 let p = p.clamp(0.0, 1.0);
                 let dy = motion::lerp(-drop, 0, p);
                 let h = motion::lerp(start_h, at.height(), p);
-                platform::move_window(hwnd, Rect { left: at.left, top: at.top + dy, right: at.right, bottom: at.top + dy + h });
+                platform::move_window(
+                    hwnd,
+                    Rect { left: at.left, top: at.top + dy, right: at.right, bottom: at.top + dy + h },
+                );
             },
             move || {
                 resting().take();

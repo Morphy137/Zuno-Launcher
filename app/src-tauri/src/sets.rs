@@ -15,10 +15,10 @@ use zuno_core::{
         native,
         session::{self, Failure, Outcome, Report, Request, Stage},
     },
-    window::desktop,
+    window::{desktop, tracker::Tracker},
 };
 
-use crate::{hub, running::Tracker, state::AppState};
+use crate::{hub, state::AppState};
 
 pub const EVENT_PROGRESS: &str = "zuno://set-progress";
 
@@ -80,7 +80,7 @@ fn probes(state: &AppState, set: &Set, remembered: &HashMap<String, isize>) -> V
     let inner = state.lock();
     let lookup = Lookup::new(&inner.apps);
     let windir = placement::windows_dir();
-    set.items.iter().map(|item| placement::probe(item, &lookup, &windir, remembered.get(&item.id).copied())).collect()
+    placement::set_probes(set, &lookup, &windir, remembered)
 }
 
 /// Open app windows, freshly rescanned. Titles are read after the runtime lock is released: a
@@ -173,7 +173,7 @@ fn log(name: &str, launch: bool, reports: &[Report]) {
 pub fn running(state: &AppState) -> Vec<RunningSetView> {
     let sets = {
         let inner = state.lock();
-        if !crate::widgets::wants_running_sets(&inner.config) {
+        if !zuno_core::widgets::shows(&inner.config.widgets, zuno_core::widgets::WidgetKind::RunningSets) {
             return Vec::new();
         }
         inner.config.sets.clone()

@@ -49,6 +49,11 @@ impl Widget {
     }
 }
 
+/// The panel shows a widget of `kind` (surfaces like the dock mirror only the widgets it shows).
+pub fn shows(widgets: &[Widget], kind: WidgetKind) -> bool {
+    widgets.iter().any(|w| w.kind() == kind)
+}
+
 /// The default panel: Media, Running sets, Subscriptions.
 pub fn defaults() -> Vec<Widget> {
     WidgetKind::ALL.iter().map(|k| k.create()).collect()

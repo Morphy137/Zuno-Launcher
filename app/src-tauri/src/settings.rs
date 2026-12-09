@@ -7,7 +7,9 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, WebviewWindow};
 use zuno_core::{
     autostart,
-    config::{Appearance, Config, ConfigError, ConfigStore, ExportRecord, HiddenStyle, PathEnv, TooltipStyle, UI_SCALES},
+    config::{
+        Appearance, Config, ConfigError, ConfigStore, ExportRecord, HiddenStyle, PathEnv, TooltipStyle, UI_SCALES,
+    },
     dialog::{self, SettingsFilter},
     personalize,
     theme::{self, Material, ThemeChoice},
