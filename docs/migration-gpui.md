@@ -12,7 +12,7 @@ Strategy: **strangler**. The Tauri app (`app/`) keeps building, passing its test
 | 1 | `crates/zuno-shell`: window kinds, Win32 glue, hotkeys, tray, single instance, patched GPUI, toolchain | **Done** |
 | 2 | Typed theme tokens, i18n and icons in `zuno-core` (no CSS variables) | **Done** |
 | 3 | `crates/zuno-ui`: component library (theme bridge, motion, assets, strings, components, accessibility) | **Done** |
-| 4 | Dock: D2 shape, reveal, labels, slots, media well, shadow window; reuses the native notch | Pending |
+| 4 | Dock: D2 shape, reveal, labels, slots, media well, shadow window; reuses the native notch | **Done** (`zuno-gpui` preview) |
 | 5 | Hub: pinned grid with drag reorder, sets overlay, recent, all apps, widgets panel | Pending |
 | 6 | Desktop widgets (pinned widget windows, dragged out of the hub) | Pending |
 | 7 | Settings view in the hub | Pending |
@@ -62,7 +62,53 @@ Strategy: **strangler**. The Tauri app (`app/`) keeps building, passing its test
 - `examples/gallery.rs`: every component in a hub surface with theme (Frost, Graphite, Midnight, Adaptive
   light/dark), language and motion switchers; `--theme`, `--lang`, `--motion`, `--quit-after`.
 
-## Notes for phase 4 and later
+## Phase 4 — the GPUI dock (`crates/zuno-app`, binary `zuno-gpui`)
+
+- **App shell** (`main.rs`, `app.rs`, `state.rs`, `watch.rs`): one input loop for shell events (hotkey, tray,
+  second launch), notch events, WinEvents, media and file changes. `Store` reads the same
+  `%APPDATA%\Zuno\config.json`, catalog cache and themes as the Tauri app, **read-only** (never renames or
+  rewrites them; the active section is kept in memory; Recent is load-modify-save). Config, catalog and theme
+  files are watched (`ReadDirectoryChangesW`, 150 ms settle) and applied live (language, theme, dock settings).
+  `Modules` is where the hub (5), widgets (6) and settings (7) plug in.
+- **Side by side until phase 8**: instance name `Gpui`, dock hotkey `ctrl+alt+g`, tray "Zuno Launcher (GPUI
+  preview)". Open Zuno and `+` start the installed Tauri app (`bridge.rs`). Quit Tauri while comparing: both
+  draw a notch at the same place.
+- **Moved to `zuno-core`** (Tauri uses them too): dock view model (`dock::view`), window tracker
+  (`window::tracker`), set probes (`placement::set_probes`/`open_items`), `widgets::shows`.
+- **Dock** (`dock/`): the native notch, layered shadow window, WinEvents and media from `zuno-core` drive a
+  GPUI `Dock` surface. `shape.rs` (D2 outline, rim, slab and sheen stops), `layout.rs` (the row measured
+  analytically, no layout lag), `motion.rs` (delayed eased values, the notch ↔ dock morph), `view.rs`
+  (render + own hit-testing for the pointer gate), `tip.rs` (drip / capsule / inline labels with grace and
+  glide), `card.rs` (T5 card with DWM previews placed from the laid-out placeholders), `bake.rs` + `images.rs`
+  (radial glows, icon drop shadows and the artwork glow baked once into cached images: GPUI has no radial
+  gradients or filters).
+- **Verified on screen at 100 %** against Tauri: Frost and Midnight, collapsed hairline, expanded, drip label,
+  edge-hover reveal and collapse, live theme switch, T5 card (within ~2 px). Expanded dock: mean pixel
+  difference 3/765 (sub-pixel icon/glyph antialiasing). Comparison sheet in the phase 4 hand-over note.
+- **Numbers** (release, same machine, `docs/mvp.md` method):
+
+  | | Tauri | GPUI |
+  |---|---|---|
+  | Launch → notch pixels | 456–489 ms | 149–241 ms (in-app 114–150 ms) |
+  | Hotkey → first dock pixels (probe 30 px deep, so it includes the grow) | 50–59 ms | 50–58 ms (first frame 13–33 ms) |
+  | Private working set, dock only | 44.3 MB (zuno + WebView2) | 19.6 MB; 22.9 MB after reveals |
+  | Idle CPU over 45 s, collapsed / expanded untouched | 0 ms | 0 ms / 0 ms |
+
+- **GPUI quirks found**: the dock's client area sits 8 px right of the window rect after a plain
+  `SetWindowPos` (use `Surface::place`, which places the client area); DWM thumbnails are placed relative to
+  the window rect, not the client area; GPUI reports the pointer leaving a window only as a window hover
+  change (`Window::is_window_hovered`), never to element `on_hover`.
+
+## Notes for phase 5 and later
+
+- Not verified on screen yet: the media well with a playing session (artwork, glow, controls), 125 %+ scale,
+  motion off / Windows animations off, hidden styles other than hairline, fullscreen hide. All are
+  implemented and their math is unit-tested; check them when the hub lands.
+- The dock still lacks the 4–6 % scale of the card/capsule entrance (no transforms; capsule scales its box).
+- Hub (phase 5) plugs into `app::Modules`; tray "Open Zuno" and the dock's Open button should switch from
+  `bridge::open_hub` to it.
+
+## Notes from phase 3
 
 - **Input engine**: `SearchInput` uses `gpui-base` 0.13 (the headless core of `gpui-component` 0.13, same pin)
   for caret, selection, clipboard, undo and IME, painted with Zuno tokens via `InputEditorStyle`. The styled
