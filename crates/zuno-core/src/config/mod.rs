@@ -172,6 +172,7 @@ impl Config {
         let mut out = self.clone();
         out.backup = BackupInfo::default();
         out.main_window = None;
+        out.desktop_widgets.clear();
         out.paths_mut().for_each(|p| *p = env.contract(p));
         out
     }
@@ -435,6 +436,26 @@ mod tests {
         cfg.main_window = Some(MainWindow { x: 10, y: 20, width: 900, height: 500, scale: 1.5, maximized: false });
         assert_eq!(parse(&serde_json::to_string(&cfg).unwrap()).unwrap(), cfg);
         assert_eq!(cfg.to_portable(&PathEnv::default()).main_window, None);
+    }
+
+    #[test]
+    fn desktop_widgets_are_additive_and_stay_on_this_pc() {
+        use crate::widgets::{DesktopWidget, WidgetKind, WidgetSize};
+        let mut cfg = sample();
+        assert!(!serde_json::to_string(&cfg).unwrap().contains("desktopWidgets"), "absent until used");
+        cfg.place_on_desktop(DesktopWidget {
+            kind: WidgetKind::Subscriptions,
+            display: r"\\?\DISPLAY#1".into(),
+            x: 1200.5,
+            y: 80.0,
+            size: WidgetSize::Large,
+            locked: true,
+        });
+        let text = serde_json::to_string(&cfg).unwrap();
+        assert_eq!(parse(&text).unwrap(), cfg);
+        assert!(cfg.to_portable(&PathEnv::default()).desktop_widgets.is_empty());
+        // Same version: a build without desktop widgets still reads the file.
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&text).unwrap()["version"], CURRENT_VERSION);
     }
 
     #[test]
