@@ -19,6 +19,8 @@
   and folds back into it. All of it follows the Motion setting.
 
 ### Fixes
+- A desktop widget opened while Show desktop (Win+D) is active appears at once instead of staying hidden
+  until the desktop is toggled.
 - The main window could freeze ("Not responding") when the widgets panel was folded or expanded while
   the app catalog refreshed in the background (a lock-order deadlock between the UI thread and the
   catalog refresh).

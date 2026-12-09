@@ -179,8 +179,15 @@ Strategy: **strangler**. The Tauri app (`app/`) keeps building, passing its test
   the widget, the panel loses the card), move with horizontal snapping to another widget, Lock (no move),
   the widget menu (flips left at the screen edge), Return to panel, Subscriptions + opening the dialog in
   the hub.
-- **Not verified on screen yet**: 125 %, a playing media session. A widget opened while Show desktop is
-  active stays hidden until the desktop is toggled back.
+- **Not verified on screen yet**: 125 %, a playing media session.
+- **Show desktop fix**: a widget opened (restart, drag-out) while Win+D is active stayed invisible until the
+  desktop was toggled. Cause: the bottom-pin hook in `zuno-shell/src/win.rs` rewrote every `WM_WINDOWPOSCHANGING`
+  to `HWND_BOTTOM` and cleared `SWP_NOZORDER`, so even a plain move or resize (GPUI's and ours) became a
+  hook-injected z-order change, which the shell's Show-desktop state leaves hidden; only a z-order change
+  asked for by the caller (`SetWindowPos(HWND_BOTTOM)`) brings the window back. The hook now only redirects
+  calls that already ask for a z-order change. Verified on screen (restart with Win+D active, three
+  further toggles, widget menu in that state, idle CPU 0 ms over 45 s). Not retested: the hub drag-out ghost
+  while Win+D is active.
 - Fixed on the way: the app's input loop dropped the first input that arrived during a burst of file
   changes (a config edit's `StoreEdited` was lost behind its own file event); passive surfaces (dock,
   widgets) are restored when something minimizes them ("minimize all").

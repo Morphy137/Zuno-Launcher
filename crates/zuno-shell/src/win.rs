@@ -94,8 +94,9 @@ unsafe extern "system" fn subclass_proc(
         },
         WM_WINDOWPOSCHANGING if bottom => {
             let pos = unsafe { &mut *(lparam.0 as *mut WINDOWPOS) };
-            pos.hwndInsertAfter = HWND_BOTTOM;
-            pos.flags &= !SWP_NOZORDER;
+            if redirects_to_bottom(pos.flags) {
+                pos.hwndInsertAfter = HWND_BOTTOM;
+            }
         }
         WM_DPICHANGED => {
             // GPUI moves and resizes the window first; the region follows at the new scale.
@@ -127,6 +128,13 @@ unsafe extern "system" fn subclass_proc(
         _ => {}
     }
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
+
+/// Only a position change that asks for a z-order change is sent to the bottom. Turning a plain
+/// move or resize (`SWP_NOZORDER`) into one hides the widget while "Show desktop" (Win+D) is
+/// active, and it stays hidden until the desktop is toggled.
+fn redirects_to_bottom(flags: SET_WINDOW_POS_FLAGS) -> bool {
+    !flags.contains(SWP_NOZORDER)
 }
 
 fn update_ex_style(hwnd: HWND, add: WINDOW_EX_STYLE, remove: WINDOW_EX_STYLE) {
@@ -303,4 +311,21 @@ pub(crate) fn hide(hwnd: HWND) {
 
 pub(crate) fn is_visible(hwnd: HWND) -> bool {
     unsafe { IsWindowVisible(hwnd).as_bool() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_moves_and_resizes_keep_their_z_order() {
+        assert!(!redirects_to_bottom(SWP_NOZORDER | SWP_NOACTIVATE));
+        assert!(!redirects_to_bottom(SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER));
+    }
+
+    #[test]
+    fn z_order_requests_go_to_the_bottom() {
+        assert!(redirects_to_bottom(SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE));
+        assert!(redirects_to_bottom(SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW));
+    }
 }
