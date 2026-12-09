@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use zuno_shell::gpui::{
     self, Anchor, AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, prelude::FluentBuilder as _,
 };
 
 use super::Handler;
@@ -22,6 +22,8 @@ pub struct Popover {
     label: SharedString,
     position: Point<Pixels>,
     anchor: Anchor,
+    width: Option<f32>,
+    inset: (f32, f32),
     children: Vec<AnyElement>,
     on_close: Handler,
 }
@@ -43,9 +45,25 @@ impl Popover {
             label: label.into(),
             position,
             anchor,
+            width: None,
+            inset: (10.0, 4.0),
             children: Vec::new(),
             on_close: Rc::new(on_close),
         }
+    }
+}
+
+impl Popover {
+    /// A fixed width (logical px) instead of fitting the content.
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    /// Padding and the gap between children (logical px).
+    pub fn inset(mut self, padding: f32, gap: f32) -> Self {
+        self.inset = (padding, gap);
+        self
     }
 }
 
@@ -88,8 +106,9 @@ impl RenderOnce for Popover {
             .min_w(s(230.0))
             .flex()
             .flex_col()
-            .gap(s(4.0))
-            .p(s(10.0))
+            .gap(s(self.inset.1))
+            .p(s(self.inset.0))
+            .when_some(self.width, |el, w| el.w(s(w)))
             .rounded(theme.radius_window())
             .bg(theme.gradient(&theme.tokens().gradients.popup))
             .shadow(theme.popup_shadows(4.0, 14.0, c.shadow_popup))
