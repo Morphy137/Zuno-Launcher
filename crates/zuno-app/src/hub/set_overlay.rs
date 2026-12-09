@@ -19,7 +19,7 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     Theme,
-    components::{AppIcon, Button, Glyph, ItemKind, Tile, TileStatus},
+    components::{AppIcon, Button, ButtonVariant, Glyph, ItemKind, Tile, TileStatus},
     i18n::{t, t_with},
     motion::{Transition, animate_from, lerp},
     style::{bounds_state, focus_ring, measured, mix},
@@ -343,7 +343,11 @@ fn items(
     );
     let more_set = set.id.clone();
     let more_anchor = bounds_state(&"set-more".into(), window, cx);
-    let more = Button::icon("set-more", "more", t(cx, "set.more")).on_click(on_hub(cx, move |hub, window, cx| {
+    let more = Button::new("set-more", ButtonVariant::Secondary)
+        .glyph("more")
+        .accessible_label(t(cx, "set.more"))
+        .square()
+        .on_click(on_hub(cx, move |hub, window, cx| {
         let at = more_anchor.read(cx).map_or(window.mouse_position(), |b| b.bottom_left() + point(px(0.), px(4.)));
         hub.open_menu(at, MenuSpec::SetMore { set_id: more_set.clone() }, cx);
     }));

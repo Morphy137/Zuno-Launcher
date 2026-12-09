@@ -63,7 +63,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
     let searching = hub.searching();
 
     // ---- Search row ------------------------------------------------------------------------------
-    let search_bounds = bounds_state(&"hub-search".into(), window, cx);
+    let search_bounds = ui::bounds(&"hub-search".into(), window, cx);
     let search = measured(SearchInput::new("hub-search-field", &hub.search, t(cx, "search.placeholder")), &search_bounds)
         .flex_1()
         .min_w_0()
@@ -187,7 +187,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
     let footer = footer(hub, &config, window, cx);
     let more_menu = more_menu(hub, &config, window, cx);
 
-    div()
+    let left = div()
         .id("hub-left")
         .relative()
         .size_full()
@@ -202,8 +202,8 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         .children(recent)
         .child(div().flex_none().h(px(1.)).bg(hsla(c.stroke)))
         .child(footer)
-        .children(more_menu)
-        .into_any_element()
+        .children(more_menu);
+    measured(left, &ui::bounds(&"hub-left".into(), window, cx)).size_full().into_any_element()
 }
 
 /// The Home layer without a search: the Pinned grid (or its empty hint) and the All apps section.
@@ -255,7 +255,7 @@ fn pinned_grid(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Any
     let theme = Theme::of(cx).clone();
     let c = &theme.tokens().colors;
     let (w, h, gap) = cell(cx);
-    let grid_bounds = bounds_state(&"hub-grid".into(), window, cx);
+    let grid_bounds = ui::bounds(&"hub-grid".into(), window, cx);
     let measured_bounds = *grid_bounds.read(cx);
     let width = measured_bounds.map_or(530.0, |b| f32::from(b.size.width));
     let grid = Grid::new(width, w, h, gap);
@@ -316,8 +316,8 @@ fn pinned_grid(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Any
                 .left(offset.x)
                 .top(offset.y)
                 .id(SharedString::from(format!("cell:{key}"))).role(Role::ListItem)
-                .on_mouse_down(MouseButton::Left, move |e, window, cx| {
-                    let origin = bounds_state(&id, window, cx).read(cx).map_or(e.position, |b| b.origin);
+                .on_mouse_down(MouseButton::Left, move |e, _, cx| {
+                    let origin = ui::anchor(&id, cx).map_or(e.position, |b| b.origin);
                     let _ = view.update(cx, |hub, _| {
                         if hub.searching() {
                             return;
@@ -382,7 +382,7 @@ fn set_tile(
     let tile = id.clone();
     Tile::set(id, name.to_string(), preview.iter().map(|i| (kind(i.kind), icon(i))).collect())
         .on_open(on_hub(cx, move |hub, window, cx| {
-            let bounds = *bounds_state(&tile, window, cx).read(cx);
+            let bounds = ui::anchor(&tile, cx);
             hub.open_set(&open_id, bounds, false, window, cx);
         }))
         .on_context({
@@ -799,7 +799,7 @@ fn more_menu(
 }
 
 /// Live drag over the Pinned grid: the slot under the dragged tile's centre takes it.
-pub fn drag_pinned(hub: &mut Hub, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Hub>) {
+pub fn drag_pinned(hub: &mut Hub, position: Point<Pixels>, cx: &mut Context<Hub>) {
     let Some(drag) = hub.pin_drag.as_mut() else { return };
     let was_active = drag.active;
     if !drag.moved(position) {
@@ -808,7 +808,7 @@ pub fn drag_pinned(hub: &mut Hub, position: Point<Pixels>, window: &mut Window, 
     if !was_active {
         hub.menu = None;
     }
-    let Some(bounds) = *bounds_state(&"hub-grid".into(), window, cx).read(cx) else { return };
+    let Some(bounds) = ui::anchor(&"hub-grid".into(), cx) else { return };
     let (w, h, gap) = cell(cx);
     let grid = Grid::new(f32::from(bounds.size.width), w, h, gap);
     let Some(drag) = hub.pin_drag.as_mut() else { return };

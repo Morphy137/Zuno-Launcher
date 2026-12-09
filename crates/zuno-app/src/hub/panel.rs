@@ -56,8 +56,11 @@ fn slot_id(kind: WidgetKind) -> ElementId {
 
 /// A focus scope around one widget (card or rail icon), for Alt+Up / Alt+Down.
 pub fn widget_focus(kind: WidgetKind, window: &mut Window, cx: &mut App) -> FocusHandle {
-    let id: ElementId = SharedString::from(format!("wfocus:{}", kind_key(kind))).into();
-    window.use_keyed_state(id, cx, |_, cx| cx.focus_handle()).read(cx).clone()
+    ui::focus(&widget_focus_id(kind), window, cx)
+}
+
+pub fn widget_focus_id(kind: WidgetKind) -> ElementId {
+    SharedString::from(format!("wfocus:{}", kind_key(kind))).into()
 }
 
 pub fn render(hub: &mut Hub, collapsed: bool, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
@@ -182,8 +185,8 @@ fn layout_slots(hub: &mut Hub, items: &[WidgetView], window: &mut Window, cx: &m
 
 fn start_drag(kind: WidgetKind, index: usize, cx: &Context<Hub>) -> impl Fn(&zuno_shell::gpui::MouseDownEvent, &mut Window, &mut App) + use<> {
     let view = cx.entity().downgrade();
-    move |e, window, cx| {
-        let origin = bounds_state(&slot_id(kind), window, cx).read(cx).map_or(e.position, |b| b.origin);
+    move |e, _, cx| {
+        let origin = ui::anchor(&slot_id(kind), cx).map_or(e.position, |b| b.origin);
         let _ = view.update(cx, |hub, _| {
             let order = hub.widgets.iter().map(|w| kind_key(w.kind())).collect();
             hub.widget_drag = Some(Drag::new(kind_key(kind), index, e.position, e.position - origin, order));
@@ -239,7 +242,7 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
         let kind = widget.kind();
         let card = card(hub, widget, window, cx);
         let is_lifted = lifted.as_ref().is_some_and(|(k, _)| *k == kind_key(kind));
-        let slot_bounds = bounds_state(&slot_id(kind), window, cx);
+        let slot_bounds = ui::bounds(&slot_id(kind), window, cx);
         let height = slot_bounds.read(cx).map(|b| b.size.height);
         if is_lifted {
             // The slot stays in the list as the accent drop indicator.
@@ -290,7 +293,7 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
     }
     let list = measured(
         div().relative().flex().flex_col().gap(s(10.0)).id("widget-list").role(Role::List).children(slots).children(top_layer),
-        &bounds_state(&"widgets-list".into(), window, cx),
+        &ui::bounds(&"widgets-list".into(), window, cx),
     );
     ScrollArea::new("widgets-scroll").flex_1().min_h_0().child(div().pb(s(16.0)).child(list)).into_any_element()
 }
@@ -818,7 +821,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             .children(content)
             .when(i.ring, |el| el.child(focus_ring(&theme, s(size / 2.0), 1.0)));
         let icon = ui::measure(&id, icon, window, cx);
-        let slot_bounds = bounds_state(&slot_id(kind), window, cx);
+        let slot_bounds = ui::bounds(&slot_id(kind), window, cx);
         if is_lifted {
             slots.push(
                 measured(
@@ -861,7 +864,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             .aria_label(t(cx, "widgets.title"))
             .children(slots)
             .children(top_layer),
-        &bounds_state(&"widgets-list".into(), window, cx),
+        &ui::bounds(&"widgets-list".into(), window, cx),
     )
     .into_any_element()
 }
@@ -978,7 +981,7 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
 }
 
 /// Live drag over the panel or rail: the slot under the dragged entry's centre takes it.
-pub fn drag_widget(hub: &mut Hub, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Hub>) {
+pub fn drag_widget(hub: &mut Hub, position: Point<Pixels>, cx: &mut Context<Hub>) {
     let Some(drag) = hub.widget_drag.as_mut() else { return };
     let was_active = drag.active;
     if !drag.moved(position) {
@@ -988,11 +991,11 @@ pub fn drag_widget(hub: &mut Hub, position: Point<Pixels>, window: &mut Window, 
         hub.menu = None;
         hub.picker_open = false;
     }
-    let Some(list) = *bounds_state(&"widgets-list".into(), window, cx).read(cx) else { return };
+    let Some(list) = ui::anchor(&"widgets-list".into(), cx) else { return };
     let kinds: Vec<WidgetKind> = shown(hub).iter().map(|w| w.kind()).collect();
     let heights: Vec<f32> = kinds
         .iter()
-        .map(|k| bounds_state(&slot_id(*k), window, cx).read(cx).map_or(0.0, |b| f32::from(b.size.height)))
+        .map(|k| ui::anchor(&slot_id(*k), cx).map_or(0.0, |b| f32::from(b.size.height)))
         .collect();
     let gap = f32::from(Theme::of(cx).px(if hub.widgets_collapsed(cx) { 12.0 } else { 10.0 }));
     let Some(drag) = hub.widget_drag.as_mut() else { return };

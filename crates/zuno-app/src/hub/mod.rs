@@ -53,14 +53,13 @@ use zuno_ui::{
     components::{ContextMenu, MenuEntry, SearchInput, TitleBar},
     i18n::{t, t_with},
     motion::Transition,
-    style::{bounds_state, focus_handle},
     theme::{TextSize, hsla},
 };
 
 use self::{
     launch::SetRuntime,
     sort::{Drag, Flip},
-    ui::NavTargets,
+    ui::{Anchors, NavTargets},
 };
 use crate::{
     app::{Input, Inputs},
@@ -117,6 +116,8 @@ struct Menu {
     open: bool,
     at: Point<Pixels>,
     spec: MenuSpec,
+    /// What had focus when the menu opened; it gets it back on close.
+    return_to: Option<FocusHandle>,
 }
 
 /// Inside the set overlay: the items grid, the app picker or the layout panel.
@@ -395,6 +396,7 @@ impl Hub {
     }
 
     fn finish_hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        Anchors::clear(cx);
         platform::set_cloaked(self.hwnd, false);
         self.motion.hiding = false;
         self.motion.held_height = None;
@@ -855,7 +857,7 @@ impl Hub {
             return;
         }
         let Some(from) = platform::window_rect(self.hwnd) else { return };
-        if let Some(bounds) = *bounds_state(&"hub-left".into(), window, cx).read(cx) {
+        if let Some(bounds) = ui::anchor(&"hub-left".into(), cx) {
             self.motion.held_left = Some(f32::from(bounds.size.width));
         }
         let base = self.motion.resize_target.unwrap_or(from);
@@ -891,7 +893,7 @@ impl Hub {
         self.runtime.clear_finished(set_id);
         self.set.open = Some(set_id.to_string());
         self.set.shown = Some(set_id.to_string());
-        self.set.tile = tile.or_else(|| *bounds_state(&tile_id(&format!("set:{set_id}")), window, cx).read(cx));
+        self.set.tile = tile.or_else(|| ui::anchor(&tile_id(&format!("set:{set_id}")), cx));
         self.set.mode = SetMode::Items;
         self.set.save_note = None;
         self.set.renaming = false;
@@ -969,13 +971,18 @@ impl Hub {
         if self.pin_drag.as_ref().is_some_and(|d| d.active) || self.widget_drag.as_ref().is_some_and(|d| d.active) {
             return;
         }
-        self.menu = Some(Menu { open: true, at, spec });
+        self.menu = Some(Menu { open: true, at, spec, return_to: None });
         cx.notify();
     }
 
-    fn close_menu(&mut self, cx: &mut Context<Self>) {
+    fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(menu) = &mut self.menu {
             menu.open = false;
+            // The menu held focus; without this the hub's keys (Esc, arrows) would go nowhere.
+            match menu.return_to.take() {
+                Some(handle) => window.focus(&handle, cx),
+                None => self.focus_search(window, cx),
+            }
         }
         cx.notify();
     }
@@ -1158,7 +1165,7 @@ impl Hub {
             cx.notify();
         } else if self.more_open || self.menu.as_ref().is_some_and(|m| m.open) {
             self.more_open = false;
-            self.close_menu(cx);
+            self.close_menu(window, cx);
         } else if self.searching() {
             self.search.update(cx, |s, cx| s.set_value("", window, cx));
             self.set_query(String::new(), cx);
@@ -1182,13 +1189,13 @@ impl Hub {
         let rects: Vec<(gpui::ElementId, Bounds<Pixels>, FocusHandle)> = targets
             .into_iter()
             .filter_map(|id| {
-                let bounds = (*bounds_state(&id, window, cx).read(cx))?;
-                let focus = focus_handle(&id, window, cx);
+                let bounds = ui::anchor(&id, cx)?;
+                let focus = ui::anchor_focus(&id, cx)?;
                 Some((id, bounds, focus))
             })
             .collect();
         let from = if in_search {
-            *bounds_state(&"hub-search".into(), window, cx).read(cx)
+            ui::anchor(&"hub-search".into(), cx)
         } else {
             rects.iter().find(|(_, _, f)| f.is_focused(window)).map(|(_, b, _)| *b)
         };
@@ -1213,7 +1220,7 @@ impl Hub {
     fn move_widget_by_key(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
         let kinds: Vec<WidgetKind> = self.widgets.iter().map(|w| w.kind()).collect();
         let focused = kinds.iter().position(|kind| {
-            panel::widget_focus(*kind, window, cx).contains_focused(window, cx)
+            ui::anchor_focus(&panel::widget_focus_id(*kind), cx).is_some_and(|f| f.contains_focused(window, cx))
         });
         let Some(index) = focused else { return };
         let to = index as isize + delta;
@@ -1248,7 +1255,7 @@ impl Hub {
 
     // ---- Pointer ----------------------------------------------------------------------------------
 
-    fn on_mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_mouse_move(&mut self, event: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
         if self.motion.gate && self.motion.entered_at.is_some_and(|t| t.elapsed() > Duration::from_millis(50)) {
             self.motion.gate = false;
             cx.notify();
@@ -1257,10 +1264,10 @@ impl Hub {
             return;
         }
         if self.pin_drag.is_some() {
-            home::drag_pinned(self, event.position, window, cx);
+            home::drag_pinned(self, event.position, cx);
         }
         if self.widget_drag.is_some() {
-            panel::drag_widget(self, event.position, window, cx);
+            panel::drag_widget(self, event.position, cx);
         }
     }
 
@@ -1408,11 +1415,14 @@ impl Render for Hub {
                 None => div().flex_none().w(s(panel_width)).h_full().bg(hsla(c.panel)).child(panel),
             });
 
+        if let Some(menu) = self.menu.as_mut().filter(|m| m.open && m.return_to.is_none()) {
+            menu.return_to = window.focused(cx);
+        }
         let menu = self.menu.clone().map(|menu| {
             let entries = self.menu_entries(&menu.spec, cx);
             let view = cx.entity().downgrade();
-            ContextMenu::new("hub-menu", menu.open, menu.at, entries, move |_, cx| {
-                let _ = view.update(cx, |hub, cx| hub.close_menu(cx));
+            ContextMenu::new("hub-menu", menu.open, menu.at, entries, move |window, cx| {
+                let _ = view.update(cx, |hub, cx| hub.close_menu(window, cx));
             })
             .into_any_element()
         });
@@ -1470,7 +1480,12 @@ impl Render for Hub {
             // The window stroke and top light edge, over everything, taking no layout room.
             .child(div().absolute().inset_0().rounded(radius).shadow(stroke))
             // No hover or clicks while the window opens or closes, until the pointer moves.
-            .when(gate, |el| el.child(div().id("hub-gate").absolute().inset_0().occlude()))
+            .when(gate, |el| {
+                // The occluder hides the pointer from the root, so it reports the moves that open it.
+                el.child(
+                    div().id("hub-gate").absolute().inset_0().occlude().on_mouse_move(cx.listener(Self::on_mouse_move)),
+                )
+            })
     }
 }
 

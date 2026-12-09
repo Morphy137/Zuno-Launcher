@@ -2,12 +2,12 @@
 //! `.square`, `.link`, `.row`, `.text-btn`, `.back`): a focusable, keyboard-activatable element
 //! with hover / press state, plus the registry of focus targets the arrow keys move between.
 
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 
 use gpui_base::input::{Input, InputAccessibility, InputEditorStyle};
 
 use zuno_shell::gpui::{
-    App, Div, ElementId, Entity, Global, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role, SharedString,
+    App, Bounds, Div, ElementId, Entity, FocusHandle, Global, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role, SharedString,
     Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use zuno_ui::{
@@ -28,6 +28,46 @@ impl Global for NavTargets {}
 /// Registers `id` as an arrow-key focus target this frame (its bounds must be [`measured`]).
 pub fn nav(id: &ElementId, cx: &mut App) {
     cx.default_global::<NavTargets>().0.push(id.clone());
+}
+
+/// Bounds and focus handles recorded while rendering, for event handlers: GPUI keyed state may
+/// only be read during render, so handlers look up the last frame's values here.
+#[derive(Default)]
+pub struct Anchors {
+    bounds: HashMap<ElementId, Entity<Option<Bounds<Pixels>>>>,
+    focus: HashMap<ElementId, FocusHandle>,
+}
+
+impl Global for Anchors {}
+
+impl Anchors {
+    pub fn clear(cx: &mut App) {
+        cx.set_global(Self::default());
+    }
+}
+
+/// [`bounds_state`] for `id`, recorded so [`anchor`] can read it outside render.
+pub fn bounds(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<Option<Bounds<Pixels>>> {
+    let state = bounds_state(id, window, cx);
+    cx.default_global::<Anchors>().bounds.insert(id.clone(), state.clone());
+    state
+}
+
+/// [`focus_handle`] for `id`, recorded so [`anchor_focus`] can read it outside render.
+pub fn focus(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
+    let handle = focus_handle(id, window, cx);
+    cx.default_global::<Anchors>().focus.insert(id.clone(), handle.clone());
+    handle
+}
+
+/// Window bounds of `id` in the last frame (from event handlers).
+pub fn anchor(id: &ElementId, cx: &App) -> Option<Bounds<Pixels>> {
+    *cx.try_global::<Anchors>()?.bounds.get(id)?.read(cx)
+}
+
+/// The focus handle of `id` as of the last frame (from event handlers).
+pub fn anchor_focus(id: &ElementId, cx: &App) -> Option<FocusHandle> {
+    cx.try_global::<Anchors>()?.focus.get(id).cloned()
 }
 
 /// Hover, press and keyboard-focus state of an [`interactive`] element.
@@ -53,7 +93,7 @@ pub fn interactive(
     let id = id.into();
     let pointer_state = pointer(&id, window, cx);
     let p = *pointer_state.read(cx);
-    let focus = focus_handle(&id, window, cx);
+    let focus = focus(&id, window, cx);
     let ring = focus_visible(&focus, window);
     let enabled = on.is_some();
     let hover =
@@ -76,7 +116,7 @@ pub fn interactive(
 
 /// Wraps `el` so the arrow keys know where it is.
 pub fn measure(id: &ElementId, el: impl IntoElement, window: &mut Window, cx: &mut App) -> Div {
-    let bounds = bounds_state(id, window, cx);
+    let bounds = bounds(id, window, cx);
     measured(el, &bounds)
 }
 
