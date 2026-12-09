@@ -22,7 +22,7 @@ use zuno_ui::{
     Assets, I18n, InputState, Theme,
     components::{
         AppIcon, Button, ContextMenu, Dialog, Dropdown, Glyph, ItemKind, Label, MenuEntry, Popover, ScrollArea,
-        SearchInput, Section, SettingCard, Tile, TileStatus, Toggle, Tooltip, WidgetCard,
+        SearchInput, Section, SettingCard, Tile, TileStatus, TitleBar, Toggle, Tooltip, WidgetCard,
     },
     i18n::{plural, t},
     theme::{TextSize, hsla},
@@ -149,40 +149,7 @@ impl Render for Gallery {
         let s = |v: f32| theme.px(v);
         let text = |key: &str| t(cx, key);
 
-        // Title bar: drag area plus the native min / max / close hit-test areas.
-        let control = |id: &'static str, glyph: &'static str, area: WindowControlArea| {
-            div()
-                .id(id)
-                .w(px(46.))
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .hover(|st| st.bg(hsla(c.subtle_hover)))
-                .window_control_area(area)
-                .child(Glyph::new(glyph).size(12.0).color(hsla(c.text_secondary)))
-        };
-        let titlebar = div()
-            .h(px(34.))
-            .w_full()
-            .flex()
-            .flex_none()
-            .child(
-                div()
-                    .id("drag")
-                    .flex_1()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .pl(px(14.))
-                    .window_control_area(WindowControlArea::Drag)
-                    .child(div().size(px(14.)).rounded(px(4.)).bg(theme.gradient(&tok.gradients.mark)))
-                    .child(div().text_size(theme.text_size(TextSize::Caption)).child(text("gallery.title"))),
-            )
-            .child(control("min", "arrowDown", WindowControlArea::Min))
-            .child(control("max", "fullScreen", WindowControlArea::Max))
-            .child(control("close", "close", WindowControlArea::Close));
+        let titlebar = TitleBar::new("titlebar", text("gallery.title"), |_, cx| cx.quit());
 
         let switchers = div()
             .flex()
@@ -391,7 +358,7 @@ impl Render for Gallery {
                     .on_click(|_, _| {}),
             )
             .child(
-                SettingCard::new("card-error", "keyboard", text("settings.language"))
+                SettingCard::new("card-error", "language", text("settings.language"))
                     .description(text("gallery.error"))
                     .error(true),
             );
