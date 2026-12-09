@@ -193,14 +193,14 @@ impl AppState {
 
     /// Stores the preference and re-resolves the language. Returns the new locale.
     pub fn set_language(&self, pref: LanguagePref) -> Result<LocalePayload, ConfigError> {
-        {
+        if self.can_save {
             let mut inner = self.lock();
-            inner.config.general.language = pref;
-            inner.messages = Messages::new(i18n::resolve(pref, &self.system_languages));
-            if self.can_save {
-                self.store.save(&inner.config)?;
-            }
+            let (_, saved) = self.store.edit(&mut inner.config, |c| c.general.language = pref);
+            saved?;
+        } else {
+            self.lock().config.general.language = pref;
         }
+        self.lock().messages = Messages::new(i18n::resolve(pref, &self.system_languages));
         Ok(self.locale())
     }
 
@@ -264,15 +264,35 @@ impl AppState {
 
     /// Runs `edit` on the config and persists the result. A config written by a newer Zuno is
     /// never overwritten, so edits then only live until exit.
+    ///
+    /// The GPUI build may edit the same file meanwhile (until phase 8): the edit runs on the file's
+    /// current content (`ConfigStore::edit`), so neither app drops the other's changes.
     pub fn edit_config<R>(&self, edit: impl FnOnce(&mut Config) -> R) -> R {
         let mut inner = self.lock();
-        let result = edit(&mut inner.config);
-        if self.can_save
-            && let Err(e) = self.store.save(&inner.config)
-        {
+        if !self.can_save {
+            return edit(&mut inner.config);
+        }
+        let (result, saved) = self.store.edit(&mut inner.config, edit);
+        if let Err(e) = saved {
             eprintln!("config save failed: {e}");
         }
         result
+    }
+
+    /// Re-reads the config file (another Zuno process may have changed it). Returns true when
+    /// it changed; the language follows.
+    pub fn refresh_config(&self) -> bool {
+        let Ok(text) = std::fs::read_to_string(self.store.path()) else { return false };
+        let Ok(config) = zuno_core::config::parse(&text) else { return false };
+        let mut inner = self.lock();
+        if inner.config == config {
+            return false;
+        }
+        if inner.config.general.language != config.general.language {
+            inner.messages = Messages::new(i18n::resolve(config.general.language, &self.system_languages));
+        }
+        inner.config = config;
+        true
     }
 
     /// Resolves an item by id: pinned, inside any set, in Recent, then straight from the catalog.
@@ -293,11 +313,14 @@ impl AppState {
     }
 
     pub fn record_recent(&self, item: &Item) {
-        let mut inner = self.lock();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        inner.recent.record(item, now);
-        if let Err(e) = inner.recent.save(&self.recent_path) {
-            eprintln!("recent save failed: {e}");
+        let mut inner = self.lock();
+        match RecentList::record_in(&self.recent_path, item, now) {
+            Ok(list) => inner.recent = list,
+            Err(e) => {
+                inner.recent.record(item, now);
+                eprintln!("recent save failed: {e}");
+            }
         }
     }
 

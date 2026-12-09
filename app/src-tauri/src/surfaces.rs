@@ -285,6 +285,10 @@ fn show_now<R: Runtime>(app: &AppHandle<R>) {
         dock::watch_hub(true);
         app.state::<AppState>().set_hub_visible(true);
     }
+    // The GPUI build may have edited the config meanwhile.
+    if app.state::<AppState>().refresh_config() {
+        let _ = app.state::<AppState>().reload_theme();
+    }
     // Fresh data for the page that just woke up, and the safety net for missed notifications
     // (a suspended page may miss a theme change; it skips one it already shows).
     let themes = app.state::<AppState>().themes();

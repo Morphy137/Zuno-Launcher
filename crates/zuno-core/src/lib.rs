@@ -10,6 +10,7 @@ pub mod dialog;
 pub mod dock;
 mod fsutil;
 pub mod geometry;
+pub mod hub;
 pub mod i18n;
 pub mod icons;
 #[cfg(windows)]

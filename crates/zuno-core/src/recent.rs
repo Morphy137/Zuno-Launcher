@@ -57,6 +57,16 @@ impl RecentList {
         fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
     }
 
+    /// Records a launch in the file at `path` and returns the list: read again under the shared
+    /// file lock first, so launches another Zuno process recorded stay.
+    pub fn record_in(path: &std::path::Path, item: &Item, at: u64) -> std::io::Result<Self> {
+        let _lock = crate::fsutil::FileLock::acquire(path);
+        let mut list = Self::load(path);
+        list.record(item, at);
+        list.save(path)?;
+        Ok(list)
+    }
+
     pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
