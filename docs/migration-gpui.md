@@ -168,7 +168,16 @@ Strategy: **strangler**. The Tauri app (`app/`) keeps building, passing its test
 - **Verified on screen at 100 %**: three widgets placed (Frost and Graphite, live theme switch, size S/M/L
   live, clamped onto the screen when they grow), Show desktop keeps them, restart restores them; Tauri app
   `cargo check` and the shared config tests pass with desktop widgets present.
-- **Numbers**: see the table below.
+- **Numbers** (release, same machine, `docs/mvp.md` method, dock collapsed, hub never shown, 60 s after start):
+
+  | Desktop widgets | 0 | 1 | 3 |
+  |---|---|---|---|
+  | Private working set | 21.8 MB | 23.7 MB | 24.4 MB |
+  | Idle CPU over 45 s | 0 ms | 0 ms | 0 ms |
+
+- **Not verified on screen yet** (no input control during the run): dragging out of the hub with the ghost,
+  moving and snapping, the widget menu and lock by pointer, 125 %, a playing media session. A widget opened
+  while Show desktop is active stays hidden until the desktop is toggled back.
 
 ## Notes for phases 6 and 7
 
