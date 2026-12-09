@@ -56,6 +56,8 @@ thread_local! {
 pub enum Watcher {
     Dock = 1,
     Hub = 2,
+    /// A Running sets widget on the desktop.
+    Widgets = 4,
 }
 
 /// Installs the foreground hooks; `handler` runs on this thread.

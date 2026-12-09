@@ -1,0 +1,425 @@
+//! The desktop widgets module: one [`WidgetWindow`] per widget the config puts on the desktop,
+//! opened at start where it was left (clamped onto a visible display), kept in step with the
+//! config, the media session, window changes (Running sets) and the date (Subscriptions), and the
+//! live ghost a card becomes while it is dragged out of the hub.
+//!
+//! Nothing runs while nothing changes: data arrives as events, the date check is one timer to the
+//! next local midnight, and only while a Subscriptions widget is on the desktop.
+
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    time::Duration,
+};
+
+use zuno_core::{
+    config::Config,
+    dock::{
+        media::MediaInfo,
+        winevents::{self, Watcher, WinEvent},
+    },
+    hub::{self as model, RunningSetView},
+    placement::{
+        layout::{Display, Frame},
+        native,
+    },
+    widgets::{self, DesktopWidget, WidgetKind, WidgetSize, desktop},
+};
+use zuno_shell::{
+    Surface, SurfaceKind, SurfaceOptions,
+    gpui::{
+        App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, Global, Task, WindowHandle, point, px,
+        size,
+    },
+};
+use zuno_ui::Theme;
+
+use super::{Actions, window::WidgetWindow};
+use crate::{
+    app::{HubRequest, Input, Inputs},
+    hub::launch::SetRuntime,
+    state::Store,
+};
+
+/// Window changes come in bursts; the Running sets widget follows once they settle.
+const WINDOWS_SETTLE: Duration = Duration::from_millis(60);
+/// Card height assumed before a widget has measured itself, logical px.
+const GUESS_HEIGHT: f32 = 120.0;
+/// Gap kept from the screen edges and between widgets placed from the menu, logical px.
+const GAP: f32 = 12.0;
+
+struct Ghost {
+    kind: WidgetKind,
+    /// Card top-left, physical px.
+    at: (i32, i32),
+    shown: bool,
+    dropped: bool,
+}
+
+struct DesktopGlobal(Entity<Desktop>);
+
+impl Global for DesktopGlobal {}
+
+pub struct Desktop {
+    windows: HashMap<WidgetKind, WindowHandle<WidgetWindow>>,
+    opening: HashSet<WidgetKind>,
+    ghost: Option<Ghost>,
+    media: Option<MediaInfo>,
+    runtime: SetRuntime,
+    running: Vec<RunningSetView>,
+    windows_task: Option<Task<()>>,
+    midnight: Option<Task<()>>,
+}
+
+impl Desktop {
+    /// Opens the saved widgets and makes the module reachable from the hub ([`Desktop::get`]).
+    pub fn start(cx: &mut App) -> Entity<Desktop> {
+        let desktop = cx.new(|_| Desktop {
+            windows: HashMap::new(),
+            opening: HashSet::new(),
+            ghost: None,
+            media: None,
+            runtime: SetRuntime::default(),
+            running: Vec::new(),
+            windows_task: None,
+            midnight: None,
+        });
+        cx.set_global(DesktopGlobal(desktop.clone()));
+        desktop.update(cx, |d, cx| d.sync(cx));
+        desktop
+    }
+
+    pub fn get(cx: &App) -> Option<Entity<Desktop>> {
+        cx.try_global::<DesktopGlobal>().map(|g| g.0.clone())
+    }
+
+    // ---- Keeping in step ------------------------------------------------------------------------
+
+    /// Opens, closes and refreshes windows to match the config.
+    pub fn sync(&mut self, cx: &mut Context<Self>) {
+        let config = Store::of(cx).config.clone();
+        // A placement without its widget (a hand edit) is ignored.
+        let on_desktop: Vec<WidgetKind> =
+            config.desktop_widgets.iter().map(|w| w.kind).filter(|k| widgets::shows(&config.widgets, *k)).collect();
+        let ghost = self.ghost.as_ref().map(|g| g.kind);
+        let gone: Vec<WidgetKind> =
+            self.windows.keys().filter(|k| !on_desktop.contains(k) && Some(**k) != ghost).copied().collect();
+        for kind in gone {
+            if let Some(handle) = self.windows.remove(&kind) {
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+            }
+        }
+        let watch = on_desktop.contains(&WidgetKind::RunningSets);
+        winevents::watch_windows(Watcher::Widgets, watch);
+        self.running = if watch { self.runtime.running(&config, &Store::of(cx).apps) } else { Vec::new() };
+        let displays = native::displays();
+        for widget in config.desktop_widgets.iter().filter(|w| on_desktop.contains(&w.kind)) {
+            if !self.windows.contains_key(&widget.kind) && !self.opening.contains(&widget.kind) {
+                let at = place_of(widget, &displays, cx);
+                self.open(widget.kind, at, false, cx);
+            }
+        }
+        self.push_views(cx);
+        self.arm_midnight(on_desktop.contains(&WidgetKind::Subscriptions), cx);
+    }
+
+    fn push_views(&mut self, cx: &mut Context<Self>) {
+        let today = widgets::today();
+        let views: Vec<(WidgetKind, Option<model::WidgetView>)> = {
+            let store = Store::of(cx);
+            self.windows
+                .keys()
+                .map(|&kind| (kind, model::widget_view(&store.config, kind, &store.apps, &self.running, today)))
+                .collect()
+        };
+        for (kind, view) in views {
+            let media = (kind == WidgetKind::Media).then(|| self.media.clone()).flatten();
+            if let Some(handle) = self.windows.get(&kind) {
+                // Size, lock and settings live in the config: every window looks again.
+                let _ = handle.update(cx, |w, _, cx| {
+                    w.set_view(view, cx);
+                    w.set_media(media, cx);
+                    cx.notify();
+                });
+            }
+        }
+    }
+
+    /// Subscriptions count days: one wake at the next local midnight while that widget is out.
+    fn arm_midnight(&mut self, on: bool, cx: &mut Context<Self>) {
+        if !on {
+            self.midnight = None;
+            return;
+        }
+        if self.midnight.is_some() {
+            return;
+        }
+        let wait = until_midnight();
+        self.midnight = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |d, cx| {
+                d.midnight = None;
+                d.sync(cx);
+            });
+        }));
+    }
+
+    pub fn set_media(&mut self, info: Option<MediaInfo>, cx: &mut Context<Self>) {
+        self.media = info.clone();
+        if let Some(handle) = self.windows.get(&WidgetKind::Media) {
+            let _ = handle.update(cx, |w, _, cx| w.set_media(info, cx));
+        }
+    }
+
+    /// Window changes: the Running sets widget follows (coalesced).
+    pub fn on_win_event(&mut self, event: WinEvent, cx: &mut Context<Self>) {
+        if event != WinEvent::WindowsChanged
+            || !self.windows.contains_key(&WidgetKind::RunningSets)
+            || self.windows_task.is_some()
+        {
+            return;
+        }
+        self.windows_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(WINDOWS_SETTLE).await;
+            let _ = this.update(cx, |d, cx| {
+                d.windows_task = None;
+                let store = Store::of(cx);
+                let running = d.runtime.running(&store.config, &store.apps);
+                if running != d.running {
+                    d.running = running;
+                    d.push_views(cx);
+                }
+            });
+        }));
+    }
+
+    /// Monitors, DPI or work areas changed: every widget goes back to its saved place, clamped
+    /// onto a display that is still there.
+    pub fn displays_changed(&mut self, cx: &mut Context<Self>) {
+        let displays = native::displays();
+        let placements = Store::of(cx).config.desktop_widgets.clone();
+        for widget in placements {
+            let at = place_of(&widget, &displays, cx);
+            if let Some(handle) = self.windows.get(&widget.kind) {
+                let _ = handle.update(cx, |w, _, cx| w.move_to(at, cx));
+            }
+        }
+    }
+
+    // ---- Windows --------------------------------------------------------------------------------
+
+    fn open(&mut self, kind: WidgetKind, at: (i32, i32), ghost: bool, cx: &mut Context<Self>) {
+        self.opening.insert(kind);
+        let zoom = Theme::of(cx).tokens().ui_scale;
+        // GPUI wants logical bounds; the window places itself in physical px right away.
+        let bounds = Bounds::new(
+            point(px(at.0 as f32), px(at.1 as f32)),
+            size(px((WidgetSize::Medium.width() + 32.0) * zoom), px((GUESS_HEIGHT + 36.0) * zoom)),
+        );
+        let actions = actions(cx);
+        let task = Surface::open(cx, SurfaceOptions::new(SurfaceKind::Widget, bounds), move |surface, window, cx| {
+            WidgetWindow::new(surface, kind, at, ghost, actions, window, cx)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |d, cx| d.opened(kind, result, cx));
+        })
+        .detach();
+    }
+
+    fn opened(&mut self, kind: WidgetKind, result: anyhow::Result<WindowHandle<WidgetWindow>>, cx: &mut Context<Self>) {
+        self.opening.remove(&kind);
+        let handle = match result {
+            Ok(handle) => handle,
+            Err(e) => {
+                eprintln!("desktop widget not opened: {e:?}");
+                return;
+            }
+        };
+        let wanted = Store::of(cx).config.desktop_widget(kind).is_some();
+        let ghost = self.ghost.as_ref().filter(|g| g.kind == kind).map(|g| (g.at, g.shown, g.dropped));
+        if !wanted && ghost.is_none() {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+            return;
+        }
+        self.windows.insert(kind, handle);
+        if let Some((at, shown, dropped)) = ghost {
+            let _ = handle.update(cx, |w, _, cx| {
+                w.move_to(at, cx);
+                if !shown {
+                    w.surface().hide();
+                }
+            });
+            if dropped {
+                self.settle_ghost(cx);
+            }
+        }
+        self.push_views(cx);
+    }
+
+    /// Card rects of every widget but `except`, physical px (snapping targets).
+    pub fn card_rects(&self, except: WidgetKind, cx: &App) -> Vec<Frame> {
+        self.windows
+            .iter()
+            .filter(|(k, _)| **k != except)
+            .filter_map(|(_, h)| h.read(cx).ok().filter(|w| !w.ghost).map(|w| w.card_rect(cx)))
+            .collect()
+    }
+
+    // ---- Drag out of the hub ------------------------------------------------------------------
+
+    /// The hub's drag left its window: a live ghost of the card follows the pointer, its card
+    /// top-left at `at` (physical px).
+    pub fn drag_out(&mut self, kind: WidgetKind, at: (i32, i32), cx: &mut Context<Self>) {
+        match &mut self.ghost {
+            Some(ghost) if ghost.kind == kind => {
+                ghost.at = at;
+                ghost.shown = true;
+            }
+            _ => self.ghost = Some(Ghost { kind, at, shown: true, dropped: false }),
+        }
+        match self.windows.get(&kind) {
+            Some(handle) => {
+                let _ = handle.update(cx, |w, window, cx| {
+                    w.move_to(at, cx);
+                    if !w.surface().is_visible() {
+                        w.surface().show(window);
+                    }
+                });
+            }
+            None if !self.opening.contains(&kind) => self.open(kind, at, true, cx),
+            None => {}
+        }
+    }
+
+    /// The drag came back over the hub: the ghost hides (the card reorders in the panel again).
+    pub fn drag_back(&mut self, kind: WidgetKind, cx: &mut Context<Self>) {
+        let Some(ghost) = self.ghost.as_mut().filter(|g| g.kind == kind) else { return };
+        ghost.shown = false;
+        if let Some(handle) = self.windows.get(&kind) {
+            let _ = handle.update(cx, |w, _, _| w.surface().hide());
+        }
+    }
+
+    /// Dropped outside the hub: the ghost becomes the desktop widget, saved where it is.
+    pub fn drop_ghost(&mut self, kind: WidgetKind, cx: &mut Context<Self>) {
+        let Some(ghost) = self.ghost.as_mut().filter(|g| g.kind == kind) else { return };
+        ghost.dropped = true;
+        if self.windows.contains_key(&kind) {
+            self.settle_ghost(cx);
+        }
+    }
+
+    /// The drag ended over the hub or was abandoned: the ghost goes away.
+    pub fn cancel_ghost(&mut self, cx: &mut Context<Self>) {
+        let Some(ghost) = self.ghost.take() else { return };
+        if Store::of(cx).config.desktop_widget(ghost.kind).is_none()
+            && let Some(handle) = self.windows.remove(&ghost.kind)
+        {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        }
+    }
+
+    fn settle_ghost(&mut self, cx: &mut Context<Self>) {
+        let Some(ghost) = self.ghost.take() else { return };
+        let Some(handle) = self.windows.get(&ghost.kind).copied() else { return };
+        let Ok(rect) = handle.update(cx, |w, _, cx| {
+            w.move_to(ghost.at, cx);
+            w.settle(cx);
+            w.card_rect(cx)
+        }) else {
+            return;
+        };
+        let Some((display, x, y)) = desktop::locate(rect, &native::displays()) else { return };
+        let kind = ghost.kind;
+        edit(cx, |c| {
+            c.place_on_desktop(DesktopWidget { kind, display, x, y, size: WidgetSize::default(), locked: false })
+        });
+    }
+
+    // ---- Menu commands ------------------------------------------------------------------------
+
+    /// From the hub's widget menu: puts the widget at the top right of the primary display, under
+    /// the widgets already there.
+    pub fn place_from_panel(&mut self, kind: WidgetKind, cx: &mut Context<Self>) {
+        let displays = native::displays();
+        let Some(display) = displays.first() else { return };
+        let scale = display.dpi.max(1) as f32 / 96.0;
+        let zoom = Theme::of(cx).tokens().ui_scale;
+        let width = (WidgetSize::default().width() * zoom * scale).round() as i32;
+        let gap = (GAP * zoom * scale).round() as i32;
+        let x = display.work.x + display.work.width - gap - width;
+        let mut y = display.work.y + gap;
+        for rect in self.card_rects(kind, cx) {
+            if rect.x < x + width && x < rect.x + rect.width {
+                y = y.max(rect.y + rect.height + gap);
+            }
+        }
+        let Some((display, x, y)) = desktop::locate(Frame::new(x, y, width, gap), &displays) else { return };
+        edit(cx, |c| {
+            c.place_on_desktop(DesktopWidget { kind, display, x, y, size: WidgetSize::default(), locked: false })
+        });
+    }
+
+    pub fn save_place(&mut self, kind: WidgetKind, rect: Frame, cx: &mut Context<Self>) {
+        let Some((display, x, y)) = desktop::locate(rect, &native::displays()) else { return };
+        edit(cx, |c| {
+            c.edit_desktop_widget(kind, |w| {
+                w.display = display;
+                w.x = x;
+                w.y = y;
+            })
+        });
+    }
+
+    pub fn return_to_panel(&mut self, kind: WidgetKind, cx: &mut Context<Self>) {
+        edit(cx, |c| c.return_to_panel(kind));
+    }
+
+    pub fn toggle_lock(&mut self, kind: WidgetKind, cx: &mut Context<Self>) {
+        edit(cx, |c| c.edit_desktop_widget(kind, |w| w.locked = !w.locked));
+    }
+
+    pub fn set_size(&mut self, kind: WidgetKind, size: WidgetSize, cx: &mut Context<Self>) {
+        edit(cx, |c| c.edit_desktop_widget(kind, |w| w.size = size));
+    }
+
+    pub fn remove(&mut self, kind: WidgetKind, cx: &mut Context<Self>) {
+        edit(cx, |c| c.remove_widget(kind));
+    }
+}
+
+/// Where a saved widget goes on the current displays (card top-left, physical px).
+fn place_of(widget: &DesktopWidget, displays: &[Display], cx: &App) -> (i32, i32) {
+    let zoom = Theme::of(cx).tokens().ui_scale;
+    let scale = displays
+        .iter()
+        .find(|d| d.id == widget.display)
+        .or(displays.first())
+        .map_or(1.0, |d| d.dpi.max(1) as f32 / 96.0);
+    let size = ((widget.size.width() * zoom * scale).round() as i32, (GUESS_HEIGHT * zoom * scale).round() as i32);
+    desktop::resolve(widget, size, displays).map_or((0, 0), |(x, y, _)| (x, y))
+}
+
+/// A desktop widget's controls ask the hub, which can take focus and text input.
+fn actions(cx: &App) -> Actions {
+    let (sets, subs) = (cx.global::<Inputs>().clone(), cx.global::<Inputs>().clone());
+    Actions {
+        open_set: Rc::new(move |set_id, _, _| sets.send(Input::Hub(HubRequest::OpenSet(set_id)))),
+        edit_subscription: Rc::new(move |entry, _, _| subs.send(Input::Hub(HubRequest::EditSubscription(entry)))),
+    }
+}
+
+/// Edits the config and tells every surface (as the hub does).
+fn edit<R>(cx: &mut App, f: impl FnOnce(&mut Config) -> R) -> R {
+    let (result, changes) = cx.update_global(|store: &mut Store, _| store.edit(f));
+    cx.global::<Inputs>().send(Input::StoreEdited(changes));
+    result
+}
+
+/// Time left until the next local midnight, plus a little so the date has changed.
+fn until_midnight() -> Duration {
+    let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let elapsed = u64::from(now.wHour) * 3600 + u64::from(now.wMinute) * 60 + u64::from(now.wSecond);
+    Duration::from_secs(86_400 - elapsed.min(86_399) + 2)
+}

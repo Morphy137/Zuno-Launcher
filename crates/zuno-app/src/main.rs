@@ -18,6 +18,8 @@ mod perf;
 mod state;
 #[cfg(windows)]
 mod watch;
+#[cfg(windows)]
+mod widgets;
 
 #[cfg(windows)]
 fn main() {

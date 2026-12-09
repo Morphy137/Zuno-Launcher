@@ -7,8 +7,9 @@ use std::{collections::HashMap, rc::Rc};
 use gpui_base::input::{Input, InputAccessibility, InputEditorStyle};
 
 use zuno_shell::gpui::{
-    App, Bounds, Div, ElementId, Entity, FocusHandle, Global, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
+    App, Bounds, Context, DispatchPhase, Div, ElementId, Entity, FocusHandle, Global, InteractiveElement as _, IntoElement,
+    MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, canvas, div, prelude::FluentBuilder as _,
 };
 use zuno_ui::{
     InputState,
@@ -234,6 +235,38 @@ pub fn field(state: &Entity<InputState>, label: SharedString, height: f32, cx: &
         .shadow(vec![theme.ring(c.stroke_strong), bottom])
         .text_color(hsla(c.text_primary))
         .child(div().flex_1().min_w_0().child(Input::new(state)))
+}
+
+/// Listens to every pointer move and left release of the window, wherever the pointer is (element
+/// listeners only hear the pointer over them): drags that leave the element or the window.
+/// Render it only while dragging. A release handler runs in the capture phase, so it can stop
+/// the click that would end the drag on a control.
+pub fn window_pointer<V: 'static>(
+    view: WeakEntity<V>,
+    on_move: fn(&mut V, &MouseMoveEvent, &mut Window, &mut Context<V>),
+    on_up: Option<fn(&mut V, &MouseUpEvent, &mut Window, &mut Context<V>)>,
+) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let moves = view.clone();
+            window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Bubble {
+                    let _ = moves.update(cx, |v, cx| on_move(v, e, window, cx));
+                }
+            });
+            if let Some(on_up) = on_up {
+                let ups = view.clone();
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
+                        let _ = ups.update(cx, |v, cx| on_up(v, e, window, cx));
+                    }
+                });
+            }
+        },
+    )
+    .absolute()
+    .size_full()
 }
 
 /// `Rc` shorthand for component callbacks.

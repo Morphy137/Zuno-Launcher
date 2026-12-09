@@ -26,9 +26,9 @@ impl WidgetSize {
     /// Card width in logical px at 100 % interface size (Medium is the panel's card width).
     pub fn width(self) -> f32 {
         match self {
-            WidgetSize::Small => 220.0,
-            WidgetSize::Medium => 264.0,
-            WidgetSize::Large => 320.0,
+            WidgetSize::Small => 208.0,
+            WidgetSize::Medium => 240.0,
+            WidgetSize::Large => 300.0,
         }
     }
 }

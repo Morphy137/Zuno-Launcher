@@ -10,16 +10,15 @@
 //! and quit. Nothing runs while it is hidden: data is rebuilt on show and on changes while shown.
 
 mod home;
-mod launch;
+pub(crate) mod launch;
 mod native;
 mod panel;
 mod set_overlay;
 mod sort;
 mod subscription;
-mod ui;
+pub(crate) mod ui;
 
 use std::{
-    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -29,7 +28,7 @@ use zuno_core::{
     dialog::{self, PickKind},
     dock::{media::MediaInfo, winevents::{self, Watcher, WinEvent}},
     geometry::{Rect, phys},
-    hub::{self as model, HubModel, ItemView, RunningSetView, SearchResult, WidgetView},
+    hub::{self as model, HubModel, ItemView, RunningSetView, SearchResult, SubscriptionView, WidgetView},
     placement::{
         native as displays,
         session::{Progress, Report},
@@ -44,7 +43,7 @@ use zuno_shell::{
     gpui::{
         self, App, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle, Focusable as _,
         InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
-        ParentElement as _, Pixels, Point, Render, RenderImage, SharedString, Styled as _, Task, Window,
+        ParentElement as _, Pixels, Point, Render, SharedString, Styled as _, Task, Window,
         WindowBackgroundAppearance, WindowHandle, actions, div, prelude::FluentBuilder as _, px, size,
     },
 };
@@ -64,6 +63,7 @@ use self::{
 use crate::{
     app::{Input, Inputs},
     state::{Changes, Store},
+    widgets::Desktop,
 };
 
 /// Key context of the hub's root: its own bindings sit below every component's.
@@ -176,7 +176,7 @@ pub struct Hub {
     runtime: SetRuntime,
     media: Option<MediaInfo>,
     /// Decoded artwork of the current media session: generation and image.
-    art: Option<(u32, Arc<RenderImage>)>,
+    art: crate::widgets::Artwork,
     search: Entity<InputState>,
     query: String,
     results: Vec<SearchResult>,
@@ -194,6 +194,8 @@ pub struct Hub {
     notice_task: Option<Task<()>>,
     pin_drag: Option<Drag>,
     widget_drag: Option<Drag>,
+    /// The dragged widget is outside the hub: its ghost follows the pointer on the desktop.
+    widget_out: bool,
     pin_flip: Flip,
     widget_flip: Flip,
     /// A drag just ended: the click it ends with must not open the tile.
@@ -261,7 +263,7 @@ impl Hub {
             running: Vec::new(),
             runtime: SetRuntime::default(),
             media: None,
-            art: None,
+            art: Default::default(),
             search,
             query: String::new(),
             results: Vec::new(),
@@ -285,6 +287,7 @@ impl Hub {
             notice_task: None,
             pin_drag: None,
             widget_drag: None,
+            widget_out: false,
             pin_flip: Flip::default(),
             widget_flip: Flip::default(),
             swallow_click: false,
@@ -405,7 +408,7 @@ impl Hub {
         self.save_placement(window, cx);
         winevents::watch_windows(Watcher::Hub, false);
         self.reset_view(window, cx);
-        self.art = None;
+        self.art.clear();
         cx.notify();
     }
 
@@ -615,8 +618,25 @@ impl Hub {
         self.sub.close();
         self.pin_drag = None;
         self.widget_drag = None;
+        if std::mem::take(&mut self.widget_out)
+            && let Some(desktop) = Desktop::get(cx)
+        {
+            desktop.update(cx, |d, cx| d.cancel_ghost(cx));
+        }
         self.pin_flip.reset();
         self.widget_flip.reset();
+    }
+
+    /// A desktop Running sets widget was clicked: the hub shows with that set open.
+    pub fn show_set(&mut self, set_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(window, cx);
+        self.open_set(set_id, None, false, window, cx);
+    }
+
+    /// A desktop Subscriptions widget's + or row: the hub shows with the subscription dialog.
+    pub fn show_subscription(&mut self, entry: Option<SubscriptionView>, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(window, cx);
+        self.sub.open(entry, window, cx);
     }
 
     fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1127,6 +1147,14 @@ impl Hub {
                 );
             }
             MenuSpec::Widget(kind) => {
+                entries.push(MenuEntry::new(
+                    text("widgets.desktop.place"),
+                    on(Box::new(move |_, _, cx| {
+                        if let Some(desktop) = Desktop::get(cx) {
+                            desktop.update(cx, |d, cx| d.place_from_panel(kind, cx));
+                        }
+                    })),
+                ));
                 entries.push(
                     MenuEntry::new(
                         text("widgets.remove"),
@@ -1255,7 +1283,7 @@ impl Hub {
 
     // ---- Pointer ----------------------------------------------------------------------------------
 
-    fn on_mouse_move(&mut self, event: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.motion.gate && self.motion.entered_at.is_some_and(|t| t.elapsed() > Duration::from_millis(50)) {
             self.motion.gate = false;
             cx.notify();
@@ -1266,9 +1294,48 @@ impl Hub {
         if self.pin_drag.is_some() {
             home::drag_pinned(self, event.position, cx);
         }
-        if self.widget_drag.is_some() {
+        if self.widget_drag.is_some() && !self.drag_widget_out(event.position, window, cx) {
             panel::drag_widget(self, event.position, cx);
         }
+    }
+
+    /// Pointer moves outside the window (the root only hears moves over it).
+    fn pointer_outside(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let viewport = window.viewport_size();
+        let p = event.position;
+        if p.x < px(0.) || p.y < px(0.) || p.x >= viewport.width || p.y >= viewport.height {
+            self.on_mouse_move(event, window, cx);
+        }
+    }
+
+    /// A widget dragged past the hub's edge leaves the panel: a live ghost of its card follows the
+    /// pointer on the desktop until it is dropped there or brought back. True while outside.
+    fn drag_widget_out(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(drag) = self.widget_drag.as_ref().filter(|d| d.active) else { return false };
+        let Some(kind) = self.widgets.iter().map(|w| w.kind()).find(|k| panel::kind_key(*k) == drag.key) else {
+            return false;
+        };
+        let Some(desktop) = Desktop::get(cx) else { return false };
+        let viewport = window.viewport_size();
+        let outside = position.x < px(0.)
+            || position.y < px(0.)
+            || position.x >= viewport.width
+            || position.y >= viewport.height;
+        if !outside {
+            if std::mem::take(&mut self.widget_out) {
+                desktop.update(cx, |d, cx| d.drag_back(kind, cx));
+                cx.notify();
+            }
+            return false;
+        }
+        let Some(cursor) = platform::cursor_pos() else { return true };
+        let scale = f64::from(self.surface.scale());
+        let grab = (phys(f64::from(f32::from(drag.grab.x)), scale), phys(f64::from(f32::from(drag.grab.y)), scale));
+        if !std::mem::replace(&mut self.widget_out, true) {
+            cx.notify();
+        }
+        desktop.update(cx, |d, cx| d.drag_out(kind, (cursor.0 - grab.0, cursor.1 - grab.1), cx));
+        true
     }
 
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
@@ -1287,10 +1354,21 @@ impl Hub {
         {
             self.swallow_click = true;
             let to = drag.index();
-            if let Some(kind) = self.widgets.iter().map(|w| w.kind()).find(|k| panel::kind_key(*k) == drag.key)
-                && to != drag.from
-            {
-                edit(cx, |c| c.move_widget(kind, to));
+            let kind = self.widgets.iter().map(|w| w.kind()).find(|k| panel::kind_key(*k) == drag.key);
+            let desktop = Desktop::get(cx);
+            if std::mem::take(&mut self.widget_out) {
+                if let (Some(kind), Some(desktop)) = (kind, desktop) {
+                    desktop.update(cx, |d, cx| d.drop_ghost(kind, cx));
+                }
+            } else {
+                if let Some(desktop) = desktop {
+                    desktop.update(cx, |d, cx| d.cancel_ghost(cx));
+                }
+                if let Some(kind) = kind
+                    && to != drag.from
+                {
+                    edit(cx, |c| c.move_widget(kind, to));
+                }
             }
             cx.notify();
         }
@@ -1474,6 +1552,10 @@ impl Render for Hub {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .child(stage)
+            // A widget dragged out of the window is still followed (see `drag_widget_out`).
+            .when(self.widget_drag.is_some(), |el| {
+                el.child(ui::window_pointer(cx.entity().downgrade(), Self::pointer_outside, None))
+            })
             .children(overlay)
             .children(dialog)
             .children(menu)
