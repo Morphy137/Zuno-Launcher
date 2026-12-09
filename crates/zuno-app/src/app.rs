@@ -163,11 +163,25 @@ pub fn run(
         }
         modules.desktop = Some(cx.update(Desktop::start));
         let mut service = Some(service);
-        while let Ok(input) = rx.recv().await {
+        // An input taken while draining a burst of file changes, handled next.
+        let mut held: Option<Input> = None;
+        loop {
+            let input = match held.take() {
+                Some(input) => input,
+                None => match rx.recv().await {
+                    Ok(input) => input,
+                    Err(_) => break,
+                },
+            };
             if let Input::FilesChanged = input {
                 // Let the writer finish, then read once for the whole burst.
                 cx.background_executor().timer(FILES_SETTLE).await;
-                while let Ok(Input::FilesChanged) = rx.try_recv() {}
+                while let Ok(next) = rx.try_recv() {
+                    if !matches!(next, Input::FilesChanged) {
+                        held = Some(next);
+                        break;
+                    }
+                }
             }
             let quit = cx.update(|cx| handle(&modules, &service, input, cx));
             if quit {

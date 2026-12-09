@@ -86,6 +86,12 @@ unsafe extern "system" fn subclass_proc(
     let (no_activate, bottom) = flags.unwrap_or_default();
     match msg {
         WM_MOUSEACTIVATE if no_activate => return LRESULT(MA_NOACTIVATE as isize),
+        // Passive surfaces (dock, widgets) have no taskbar button to come back from: "minimize
+        // all" (Win+M, Win+D on some builds) must not leave them as minimized bars.
+        WM_SYSCOMMAND if no_activate && (wparam.0 & 0xFFF0) == SC_MINIMIZE as usize => return LRESULT(0),
+        WM_SIZE if no_activate && wparam.0 == SIZE_MINIMIZED as usize => unsafe {
+            let _ = ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE);
+        },
         WM_WINDOWPOSCHANGING if bottom => {
             let pos = unsafe { &mut *(lparam.0 as *mut WINDOWPOS) };
             pos.hwndInsertAfter = HWND_BOTTOM;
