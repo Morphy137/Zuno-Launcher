@@ -244,6 +244,32 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   local only, sorted by the nearest renewal and shown as Today / Tomorrow / in N days. Renewals repeat from the
   stored date with the day clamped to short months; editing without touching the date keeps that anchor. Days
   are computed in Rust when the hub state is built, so they recompute on every show; nothing ticks while hidden.
+- **Desktop widgets** (phase 6, GPUI build; owner picked v13 **A — Card**): the theme's widget card on an
+  opaque base (dark themes' see-through card tints never show the wallpaper) and a soft `0 4 12` desktop
+  shadow, the ⋯ button only on hover, no title row. Dragging a card or rail icon past the hub's edge turns it
+  into a live ghost of the card that follows the pointer over every window; dropping it outside the hub makes
+  it a desktop widget at that spot, dropping it back over the hub cancels. The hub's widget menu also has
+  "Place on desktop" (top right of the primary display, under the widgets there). One instance per kind: a
+  desktop widget is not in the panel and the add-widget picker shows it as added.
+- A desktop widget is its own window (≈1 MB, 0 ms idle): bottom of the z-order, owned by the desktop so
+  Win+D / Show desktop keeps it, no taskbar or Alt+Tab entry, never activated by a click. It shows the same
+  card and body as the panel (one module per kind in `crates/zuno-app/src/widgets/kinds`). Media buttons
+  work in place without focus; a Running sets row opens the set and Subscriptions' + or a row open the
+  subscription dialog **in the hub**, which shows and takes focus (text input needs an active window). The
+  widget menu (⋯ or right-click: Return to panel, Lock / Unlock position, the two other sizes S 208 / M 240 /
+  L 300 px, Remove) is the only thing that brings the widget window itself to the foreground; it closes when
+  the window loses it. The window is the card plus room for its shadow (a few px around the card do not
+  reach the desktop below) and grows while the menu is open.
+- Dragging a desktop widget moves it (5 px threshold, unless locked) with gentle snapping: within 16 px an
+  edge lands 12 px inside the work area or 12 px beside another widget, or lines up with its edge. The place
+  is saved on release.
+- Config (`desktopWidgets`, additive, no version bump; local to the PC, never exported): kind, display id
+  (`QueryDisplayConfig` target path), the card's top-left in logical px of that display, size and lock. The
+  widget's settings stay in `widgets`, so a build without desktop widgets (the installed Tauri app) still reads
+  the file and shows the widget in its panel; the panel views of both hosts skip desktop widgets. At start and
+  when monitors, DPI or work areas change each widget goes back to its saved place, clamped onto its display
+  or, when that display is gone, the primary one. A Subscriptions widget on the desktop recounts its days at
+  local midnight (one timer); Running sets follows window events only while it is on the desktop.
 
 ## Interface size
 - Settings › Personalization › Interface size: 50, 75, 100 (default), 125, 150 % (`appearance.uiScale`, config
