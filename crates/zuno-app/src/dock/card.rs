@@ -2,7 +2,7 @@
 //! a card under it with the name, window count and set, live window previews (DWM thumbnails
 //! registered on the dock window only while the card is open), New window / Open and Close all.
 
-use std::time::Instant;
+use std::{cell::RefCell, rc::Rc, time::Instant};
 
 use zuno_core::{
     catalog::lookup::Lookup,
@@ -14,7 +14,8 @@ use zuno_core::{
 };
 use zuno_shell::gpui::{
     AnyElement, Bounds, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, point, px, size,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, linear_color_stop,
+    linear_gradient, point, px, size,
 };
 use zuno_ui::{
     Theme,
@@ -40,7 +41,8 @@ pub struct Card {
     set: Option<SharedString>,
     opened: Instant,
     /// Window bounds of each preview slot, logical px (DWM draws the thumbnails there).
-    slots: Vec<(isize, Bounds<Pixels>)>,
+    /// Filled while painting from the placeholders' laid-out bounds.
+    slots: Rc<RefCell<Vec<(isize, Bounds<Pixels>)>>>,
     thumbnails: Thumbnails,
 }
 
@@ -85,7 +87,7 @@ impl Dock {
             windows,
             set,
             opened: Instant::now(),
-            slots: Vec::new(),
+            slots: Rc::default(),
             thumbnails: Thumbnails::default(),
         });
         // Previews appear once the card has grown (DWM draws them at once, unanimated).
@@ -110,6 +112,7 @@ impl Dock {
         let tracker = &self.tracker;
         let sources: Vec<(isize, Rect)> = card
             .slots
+            .borrow()
             .iter()
             .filter(|(hwnd, _)| tracker.tracks(*hwnd))
             .map(|(hwnd, b)| {
@@ -191,13 +194,11 @@ impl Dock {
         let p =
             if normal.is_zero() { 1.0 } else { m.enter.ease((elapsed.as_secs_f32() / normal.as_secs_f32()).min(1.0)) };
         let animating = elapsed < normal;
-        let scale = 0.94 + 0.06 * p;
-        let mut slots = Vec::new();
+        card.slots.borrow_mut().clear();
+        let slots = card.slots.clone();
         let previews = card.windows.iter().take(PREVIEWS).enumerate().map(|(i, (hwnd, title))| {
-            let x = left + PAD + i as f32 * (PREVIEW_W + 12.0);
-            let y = top + PAD + 24.0 + 10.0;
-            slots.push((*hwnd, Bounds::new(point(u(x), u(y)), size(u(PREVIEW_W), u(THUMB_H)))));
             let hwnd = *hwnd;
+            let slots = slots.clone();
             div()
                 .id(("preview", i))
                 .role(Role::Button)
@@ -206,7 +207,18 @@ impl Dock {
                 .flex()
                 .flex_col()
                 .gap(u(4.0))
-                .child(div().h(u(THUMB_H)).rounded(u(6.0)).bg(hsla(c.well)).shadow(vec![theme.ring(c.card_stroke)]))
+                .child(
+                    div()
+                        .flex_none()
+                        .h(u(THUMB_H))
+                        .rounded(u(6.0))
+                        .bg(hsla(c.well))
+                        .shadow(vec![theme.ring(c.card_stroke)])
+                        .child(
+                            canvas(move |bounds, _, _| slots.borrow_mut().push((hwnd, bounds)), |_, _, _, _| {})
+                                .size_full(),
+                        ),
+                )
                 .child(
                     div()
                         .text_size(u(10.0))
@@ -271,10 +283,9 @@ impl Dock {
             .role(Role::Dialog)
             .aria_label(SharedString::from(item.name.clone()))
             .absolute()
-            .left(u(left + width * (1.0 - scale) / 2.0))
+            .left(u(left))
             .top(u(top))
-            .w(u(width * scale))
-            .h(u(height * scale))
+            .w(u(width))
             .opacity(p)
             .p(u(PAD))
             .flex()
@@ -282,12 +293,22 @@ impl Dock {
             .gap(u(10.0))
             .rounded(u(12.0))
             .text_color(hsla(c.text_primary))
-            .bg(theme.gradient(&theme.tokens().gradients.window_solid))
+            .bg(linear_gradient(
+                180.,
+                linear_color_stop(hsla(c.surface_top), 0.0),
+                linear_color_stop(hsla(c.surface_solid), 1.0),
+            ))
             .shadow(vec![
                 theme.ring(c.card_stroke),
                 theme.shadow(&Shadow::inset(0.0, 1.0, 0.0, c.highlight)),
                 theme.shadow(&Shadow::new(0.0, 12.0, 28.0, c.shadow)),
             ])
+            // Lower-half sheen, as on the slab.
+            .child(div().absolute().left_0().top_0().size_full().rounded(u(12.0)).bg(linear_gradient(
+                180.,
+                linear_color_stop(hsla(c.sheen.with_opacity(0.0)), 0.6),
+                linear_color_stop(hsla(c.sheen), 1.0),
+            )))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if *hovered {
                     this.notch.kill_timer(super::TIMER_GRACE);
@@ -310,6 +331,7 @@ impl Dock {
                             .child(
                                 div()
                                     .text_size(u(13.0))
+                                    .line_height(u(16.0))
                                     .font_weight(theme.semibold())
                                     .truncate()
                                     .child(item.name.clone()),
@@ -338,9 +360,6 @@ impl Dock {
                     .child(new_window)
                     .children(close_all),
             );
-        if let Some(card) = &mut self.card {
-            card.slots = slots;
-        }
         let extra =
             Bounds::new(point(u(left - 24.0), px(body_h - 2.0 * z)), size(u(width + 48.0), u(GAP + height + 30.0)));
         Some((element.into_any_element(), extra, animating))
