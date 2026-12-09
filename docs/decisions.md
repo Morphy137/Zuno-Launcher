@@ -37,6 +37,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - The collapsed dock's micro notch stays the native layered window of `zuno-core` (shared with the Tauri dock)
   instead of becoming a GPUI window: it already costs nothing idle, hit-tests on its own alpha (the invisible
   edge band), hosts the dock's one-shot timers and needs no GPUI frame to appear.
+- Components live in `crates/zuno-ui`, drawn with Zuno's tokens; from `gpui-component` 0.13 only its headless
+  core (`gpui-base`: text input engine with caret, selection and IME) is used, not its styled widgets.
 - GPUI declares no DPI awareness (Zed relies on its manifest): `zuno_shell::init_process()` sets per-monitor v2
   awareness before any window; phase 8's installer embeds it in the manifest too.
 

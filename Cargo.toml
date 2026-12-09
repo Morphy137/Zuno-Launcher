@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/zuno-core", "crates/zuno-shell", "app/src-tauri"]
+members = ["crates/zuno-core", "crates/zuno-shell", "crates/zuno-ui", "app/src-tauri"]
 # Spikes are throwaway standalone crates with their own lock files; vendor/ holds patched
 # third-party crates used only through [patch.crates-io].
 exclude = ["spikes", "vendor"]
@@ -20,6 +20,9 @@ windows-core = "0.62"
 # frozen). Pre-1.0: upgrade deliberately, together with gpui-component and vendor/gpui-pre-windows.
 gpui = { package = "gpui-pre", version = "=0.3.16" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16" }
+# gpui-component 0.13's headless core on the same gpui-pre pin: the text input engine (caret, selection, IME).
+gpui-base = { version = "=0.13.0", default-features = false, features = ["gpui-pre"] }
+zuno-shell = { path = "crates/zuno-shell" }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

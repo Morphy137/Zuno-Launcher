@@ -1,0 +1,234 @@
+//! Context menu (`ContextMenu.svelte`): opens at the pointer, kept inside the window, first entry
+//! focused. Up/Down/Home/End move, Enter/Space run, Esc, Tab or a click outside close.
+
+use std::rc::Rc;
+
+use zuno_shell::gpui::{
+    self, AnyElement, App, ElementId, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Pixels, Point, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored,
+    deferred, div, prelude::FluentBuilder as _, px,
+};
+
+use super::Handler;
+use crate::{
+    actions::{Activate, Cancel, FocusNext, FocusPrev, OVERLAY, SelectFirst, SelectLast, SelectNext, SelectPrev},
+    motion::{Transition, animate, child_id},
+    style::{focus_handle, just_opened, mix, presence},
+    theme::{TextSize, Theme, hsla},
+};
+
+pub struct MenuEntry {
+    pub label: SharedString,
+    pub action: Handler,
+    pub danger: bool,
+    /// Draws a divider above this entry.
+    pub separated: bool,
+}
+
+impl MenuEntry {
+    pub fn new(label: impl Into<SharedString>, action: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self { label: label.into(), action: Rc::new(action), danger: false, separated: false }
+    }
+
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+
+    pub fn separated(mut self) -> Self {
+        self.separated = true;
+        self
+    }
+}
+
+#[derive(IntoElement)]
+pub struct ContextMenu {
+    id: ElementId,
+    open: bool,
+    position: Point<Pixels>,
+    entries: Vec<MenuEntry>,
+    on_close: Handler,
+}
+
+impl ContextMenu {
+    /// Keep rendering it while closed so it can play its exit; `position` is in window px.
+    pub fn new(
+        id: impl Into<ElementId>,
+        open: bool,
+        position: Point<Pixels>,
+        entries: Vec<MenuEntry>,
+        on_close: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self { id: id.into(), open, position, entries, on_close: Rc::new(on_close) }
+    }
+}
+
+/// Moves a highlight over `len` rows, wrapping like the Svelte menus.
+pub(crate) fn step(current: Option<usize>, len: usize, delta: isize) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    let len = len as isize;
+    Some(match current {
+        None if delta >= 0 => 0,
+        None => (len - 1) as usize,
+        Some(i) => (i as isize + delta).rem_euclid(len) as usize,
+    })
+}
+
+fn set(state: &Entity<Option<usize>>, value: Option<usize>, cx: &mut App) {
+    state.update(cx, |s, cx| {
+        if *s != value {
+            *s = value;
+            cx.notify();
+        }
+    });
+}
+
+impl RenderOnce for ContextMenu {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = self.id.clone();
+        let highlight = window.use_keyed_state(child_id(&id, "highlight"), cx, |_, _| None::<usize>);
+        let focus = focus_handle(&id, window, cx);
+        if just_opened(&id, self.open, window, cx) {
+            set(&highlight, Some(0), cx);
+            let focus = focus.clone();
+            window.defer(cx, move |window, cx| focus.focus(window, cx));
+        }
+        let Some(t) = presence(&id, self.open, window, cx) else {
+            return div().into_any_element();
+        };
+        let current = *highlight.read(cx);
+        let len = self.entries.len();
+        let item_t: Vec<(f32, f32)> = (0..len)
+            .map(|i| {
+                let on = f32::from(u8::from(current == Some(i)));
+                let item = ElementId::NamedChild(std::sync::Arc::new(id.clone()), format!("item-{i}").into());
+                (
+                    animate(child_id(&item, "bg"), on, Transition::hover(cx), window, cx),
+                    animate(child_id(&item, "slide"), on, Transition::spring(cx), window, cx),
+                )
+            })
+            .collect();
+
+        let theme = Theme::of(cx);
+        let c = &theme.tokens().colors;
+        let s = |v: f32| theme.px(v);
+        let on_close = self.on_close.clone();
+        let mut panel = div()
+            .id(id.clone())
+            .track_focus(&focus)
+            .key_context(OVERLAY)
+            .role(Role::Menu)
+            .occlude()
+            .relative()
+            .top(s(-8.0 * (1.0 - t)))
+            .opacity((t * 1.6).min(1.0))
+            .min_w(s(180.0))
+            .max_w(s(280.0))
+            .flex()
+            .flex_col()
+            .p(s(4.0))
+            .rounded(theme.radius_window())
+            .bg(theme.gradient(&theme.tokens().gradients.popup))
+            .shadow(theme.popup_shadows(4.0, 14.0, c.shadow_popup))
+            .font_family(theme.font_family())
+            .text_size(theme.text_size(TextSize::Caption));
+
+        let mut items: Vec<AnyElement> = Vec::with_capacity(len * 2);
+        let actions: Vec<Handler> = self.entries.iter().map(|e| e.action.clone()).collect();
+        for (i, entry) in self.entries.into_iter().enumerate() {
+            if entry.separated {
+                items.push(div().my(s(4.0)).h(px(1.)).bg(hsla(c.stroke)).into_any_element());
+            }
+            let (bg, slide) = item_t[i];
+            let (close, action, hover_state) = (on_close.clone(), entry.action.clone(), highlight.clone());
+            items.push(
+                div()
+                    .id(ElementId::NamedChild(std::sync::Arc::new(id.clone()), format!("item-{i}").into()))
+                    .role(Role::MenuItem)
+                    .aria_label(entry.label.clone())
+                    .when(current == Some(i), |el| el.aria_active_descendant())
+                    .relative()
+                    .left(s(2.0 * slide))
+                    .px(s(10.0))
+                    .py(s(6.0))
+                    .rounded(theme.radius_control())
+                    .bg(mix(hsla(c.card_solid).opacity(0.0), hsla(c.card_solid), bg))
+                    .text_color(hsla(if entry.danger { c.danger } else { c.text_primary }))
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(entry.label)
+                    .when(self.open, |el| {
+                        el.on_hover(move |hovered, _, cx| {
+                            if *hovered {
+                                set(&hover_state, Some(i), cx);
+                            }
+                        })
+                        .on_click(move |_, window, cx| {
+                            close(window, cx);
+                            action(window, cx);
+                        })
+                    })
+                    .into_any_element(),
+            );
+        }
+        panel = panel.children(items);
+        if self.open {
+            let close = |f: &Handler| {
+                let f = f.clone();
+                move |window: &mut Window, cx: &mut App| f(window, cx)
+            };
+            let (c1, c2, c3, c4) = (close(&on_close), close(&on_close), close(&on_close), close(&on_close));
+            let mv = |delta: isize, to_end: Option<bool>| {
+                let h = highlight.clone();
+                move |cx: &mut App| {
+                    let next = match to_end {
+                        Some(false) => (len > 0).then_some(0),
+                        Some(true) => len.checked_sub(1),
+                        None => step(*h.read(cx), len, delta),
+                    };
+                    set(&h, next, cx);
+                }
+            };
+            let (down, up, home, end) = (mv(1, None), mv(-1, None), mv(0, Some(false)), mv(0, Some(true)));
+            let run = highlight.clone();
+            let run_close = on_close.clone();
+            panel = panel
+                .on_mouse_down_out(move |_, window, cx| c1(window, cx))
+                .on_action(move |_: &Cancel, window, cx| c2(window, cx))
+                .on_action(move |_: &FocusNext, window, cx| c3(window, cx))
+                .on_action(move |_: &FocusPrev, window, cx| c4(window, cx))
+                .on_action(move |_: &SelectNext, _, cx| down(cx))
+                .on_action(move |_: &SelectPrev, _, cx| up(cx))
+                .on_action(move |_: &SelectFirst, _, cx| home(cx))
+                .on_action(move |_: &SelectLast, _, cx| end(cx))
+                .on_action(move |_: &Activate, window, cx| {
+                    if let Some(action) = run.read(cx).and_then(|i| actions.get(i).cloned()) {
+                        run_close(window, cx);
+                        action(window, cx);
+                    }
+                })
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
+        }
+        deferred(anchored().position(self.position).snap_to_window_with_margin(s(4.0)).child(panel))
+            .with_priority(2)
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::step;
+
+    #[test]
+    fn highlight_wraps_both_ways() {
+        assert_eq!(step(None, 3, 1), Some(0));
+        assert_eq!(step(None, 3, -1), Some(2));
+        assert_eq!(step(Some(2), 3, 1), Some(0));
+        assert_eq!(step(Some(0), 3, -1), Some(2));
+        assert_eq!(step(Some(1), 3, 1), Some(2));
+        assert_eq!(step(Some(0), 0, 1), None);
+    }
+}
