@@ -3,27 +3,31 @@
 //! folded, a rail of round live icons. Cards and rail icons reorder by dragging (5 px threshold,
 //! accent drop slot, spring reflow, saved on drop); Alt+Up / Alt+Down move the focused one.
 
-use std::sync::Arc;
+use std::rc::Rc;
 
 use zuno_core::{
-    dock::media::{self, MediaCommand},
-    hub::{RunningSetView, SubscriptionView, WidgetView, renewal_label},
+    hub::WidgetView,
     tokens::{DurationToken, EasingToken},
     widgets::WidgetKind,
 };
 use zuno_shell::gpui::{
     AnyElement, App, Context, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
-    MouseButton, ObjectFit, ParentElement as _, Pixels, Point, RenderImage, Role, SharedString,
+    MouseButton, ObjectFit, ParentElement as _, Pixels, Point, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, deferred, div, img, point,
     prelude::FluentBuilder as _, px,
 };
 use zuno_ui::{
     Theme,
-    components::{AppIcon, Glyph, ItemKind, ScrollArea, Tooltip, WidgetCard},
+    components::{Glyph, ScrollArea, Tooltip, WidgetCard},
     i18n::{plural, t, t_with},
     motion::{Transition, animate, child_id},
     style::{bounds_state, focus_ring, measured, mix, presence},
     theme::{TextSize, hsla},
+};
+
+use crate::widgets::{
+    self,
+    kinds::{running_sets, subscriptions},
 };
 
 use super::{
@@ -34,20 +38,11 @@ use super::{
 };
 
 pub fn kind_key(kind: WidgetKind) -> String {
-    match kind {
-        WidgetKind::Media => "media",
-        WidgetKind::RunningSets => "runningSets",
-        WidgetKind::Subscriptions => "subscriptions",
-    }
-    .to_string()
+    widgets::spec(kind).key.to_string()
 }
 
 fn label_key(kind: WidgetKind) -> &'static str {
-    match kind {
-        WidgetKind::Media => "widgets.kind.media",
-        WidgetKind::RunningSets => "widgets.kind.runningSets",
-        WidgetKind::Subscriptions => "widgets.kind.subscriptions",
-    }
+    widgets::spec(kind).label
 }
 
 fn slot_id(kind: WidgetKind) -> ElementId {
@@ -196,7 +191,8 @@ fn start_drag(kind: WidgetKind, index: usize, cx: &Context<Hub>) -> impl Fn(&zun
 
 /// The lifted entry's top while dragging, relative to the list.
 fn lifted_top(hub: &Hub, window: &mut Window, cx: &mut App) -> Option<(String, Pixels)> {
-    let drag = hub.widget_drag.as_ref().filter(|d| d.active)?;
+    // Outside the hub the card stays in its slot; its ghost follows the pointer on the desktop.
+    let drag = hub.widget_drag.as_ref().filter(|d| d.active && !hub.widget_out)?;
     let list = (*bounds_state(&"widgets-list".into(), window, cx).read(cx))?;
     Some((drag.key.clone(), drag.pointer.y - drag.grab.y - list.origin.y))
 }
@@ -298,15 +294,26 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
     ScrollArea::new("widgets-scroll").flex_1().min_h_0().child(div().pb(s(16.0)).child(list)).into_any_element()
 }
 
+/// The hub's widget bodies act in place.
+fn actions(cx: &Context<Hub>) -> widgets::Actions {
+    let (sets, subs) = (cx.entity().downgrade(), cx.entity().downgrade());
+    widgets::Actions {
+        open_set: Rc::new(move |set_id, window, cx| {
+            let _ = sets.update(cx, |hub, cx| hub.open_set(&set_id, None, false, window, cx));
+        }),
+        edit_subscription: Rc::new(move |entry, window, cx| {
+            let _ = subs.update(cx, |hub, cx| hub.sub.open(entry, window, cx));
+        }),
+    }
+}
+
 fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
     let kind = widget.kind();
     let label = t(cx, label_key(kind));
     let view = cx.entity().downgrade();
-    let body: Vec<AnyElement> = match widget {
-        WidgetView::Media => media_body(hub, window, cx),
-        WidgetView::RunningSets { sets } => running_body(sets, window, cx),
-        WidgetView::Subscriptions { entries } => subscriptions_body(entries, window, cx),
-    };
+    let actions = actions(cx);
+    let live = widgets::Live { media: hub.media.as_ref(), art: &mut hub.art, actions: &actions };
+    let body = widgets::body(widget, live, window, cx);
     let mut card = WidgetCard::new(SharedString::from(format!("wcard:{}", kind_key(kind))), label).on_menu(move |at, _, cx| {
         let _ = view.update(cx, |hub, cx| hub.open_menu(at, MenuSpec::Widget(kind), cx));
     });
@@ -314,375 +321,6 @@ fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Contex
         card = card.child(child);
     }
     card.into_any_element()
-}
-
-/// The current artwork as a `size` logical px square, decoded once per track.
-fn artwork(hub: &mut Hub, size: f32, cx: &App) -> Option<Arc<RenderImage>> {
-    let generation = hub.media.as_ref().map_or(0, |m| m.art);
-    if generation == 0 {
-        return None;
-    }
-    if let Some((g, image)) = &hub.art
-        && *g == generation
-    {
-        return Some(image.clone());
-    }
-    let device = (size * Theme::of(cx).tokens().ui_scale * 2.0).round() as u32;
-    let art = media::artwork()?;
-    let image = image::load_from_memory(&art.bytes).ok()?.into_rgba8();
-    let mut cover = crate::dock::cover(&image, device.max(1));
-    for p in cover.pixels_mut() {
-        p.0.swap(0, 2);
-    }
-    let image = Arc::new(RenderImage::new([image::Frame::new(cover)]));
-    hub.art = Some((generation, image.clone()));
-    Some(image)
-}
-
-fn command(command: MediaCommand) -> impl Fn(&mut Window, &mut App) + 'static {
-    move |_, _| {
-        std::thread::spawn(move || media::command(command));
-    }
-}
-
-fn media_body(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
-    let theme = Theme::of(cx).clone();
-    let c = &theme.tokens().colors;
-    let s = |v: f32| theme.px(v);
-    let art_box = |size: f32, radius: f32| {
-        div()
-            .flex_none()
-            .size(s(size))
-            .flex()
-            .items_center()
-            .justify_center()
-            .overflow_hidden()
-            .rounded(s(radius))
-            .bg(hsla(c.card_subtle))
-            .shadow(vec![theme.ring(c.stroke)])
-    };
-    let Some(media) = hub.media.clone() else {
-        return vec![
-            div()
-                .flex()
-                .items_center()
-                .gap(s(10.0))
-                .pr(s(24.0))
-                .child(art_box(28.0, 4.0).child(Glyph::new("music").size(16.0).color(hsla(c.glyph))))
-                .child(
-                    ui::ellipsis(t(cx, "widgets.media.idle"))
-                        .text_size(theme.text_size(TextSize::Small))
-                        .text_color(hsla(c.text_secondary)),
-                )
-                .into_any_element(),
-        ];
-    };
-    let source_icon = {
-        let store = crate::state::Store::of(cx);
-        zuno_core::window::identity::app_for_source(&store.apps, &media.source).and_then(|a| a.icon.clone())
-    };
-    let art: AnyElement = match artwork(hub, 44.0, cx) {
-        Some(image) => img(image).size_full().object_fit(ObjectFit::Cover).into_any_element(),
-        None => match source_icon {
-            Some(icon) => AppIcon::new(ItemKind::App, Some(icon.into())).size(28.0).into_any_element(),
-            None => Glyph::new("music").size(20.0).color(hsla(c.glyph)).into_any_element(),
-        },
-    };
-    let artist = if media.artist.is_empty() { t(cx, "widgets.media.unknownArtist") } else { media.artist.clone().into() };
-    let now = div()
-        .flex()
-        .items_center()
-        .gap(s(10.0))
-        .min_w_0()
-        .pr(s(24.0))
-        .child(art_box(44.0, 6.0).child(art))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(s(2.0))
-                .child(
-                    ui::ellipsis(media.title.clone())
-                        .text_size(theme.text_size(TextSize::Caption))
-                        .font_weight(theme.semibold()),
-                )
-                .child(
-                    ui::ellipsis(artist).text_size(theme.text_size(TextSize::Small)).text_color(hsla(c.text_secondary)),
-                ),
-        );
-    let control = |id: &'static str, glyph: &'static str, label: SharedString, enabled: bool, main: bool,
-                   run: Option<MediaCommand>, window: &mut Window, cx: &mut App| {
-        let id: ElementId = id.into();
-        let handler = run.filter(|_| enabled).map(|cmd| handler(command(cmd)));
-        let (el, i) = interactive(id.clone(), label, handler, window, cx);
-        let theme = Theme::of(cx);
-        let c = &theme.tokens().colors;
-        let size = if main { 34.0 } else { 30.0 };
-        let scale = if i.pressed { 0.88 } else { 1.0 + 0.08 * i.hover };
-        let el = el
-            .flex_none()
-            .size(theme.px(size))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .map(|el| {
-                if main {
-                    el.bg(theme.gradient(&theme.tokens().gradients.accent)).shadow(vec![theme.shadow(
-                        &zuno_core::tokens::Shadow::new(0.0, 0.0, 8.0, c.accent_glow),
-                    )])
-                } else {
-                    el.bg(hsla(c.subtle_hover).opacity(i.hover * hsla(c.subtle_hover).a))
-                }
-            })
-            .child(Glyph::new(glyph).size(16.0 * scale).color(hsla(if main {
-                c.text_on_accent
-            } else if enabled {
-                c.glyph
-            } else {
-                c.text_tertiary
-            })))
-            .when(i.ring, |el| el.child(focus_ring(theme, theme.px(size / 2.0), 1.0)));
-        ui::measure(&id, el, window, cx)
-    };
-    let controls = div()
-        .flex()
-        .justify_center()
-        .items_center()
-        .gap(s(12.0))
-        .child(control(
-            "media-prev",
-            "previous",
-            t(cx, "dock.media.previous"),
-            media.can_previous,
-            false,
-            Some(MediaCommand::Previous),
-            window,
-            cx,
-        ))
-        .child(control(
-            "media-play",
-            if media.playing { "pause" } else { "playFilled" },
-            t(cx, if media.playing { "dock.media.pause" } else { "dock.media.play" }),
-            true,
-            true,
-            Some(MediaCommand::TogglePlayPause),
-            window,
-            cx,
-        ))
-        .child(control(
-            "media-next",
-            "next",
-            t(cx, "dock.media.next"),
-            media.can_next,
-            false,
-            Some(MediaCommand::Next),
-            window,
-            cx,
-        ));
-    vec![now.into_any_element(), controls.into_any_element()]
-}
-
-fn dot(live: bool, size: f32, cx: &App) -> AnyElement {
-    let theme = Theme::of(cx);
-    let c = &theme.tokens().colors;
-    div()
-        .flex_none()
-        .size(theme.px(size))
-        .rounded_full()
-        .bg(hsla(if live { c.success } else { c.text_tertiary }))
-        .when(live, |el| el.shadow(theme.shadows(&theme.tokens().shadows.success)))
-        .into_any_element()
-}
-
-fn running_body(sets: &[RunningSetView], window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
-    let theme = Theme::of(cx).clone();
-    let c = &theme.tokens().colors;
-    let s = |v: f32| theme.px(v);
-    let head = |live: bool, name: SharedString, muted: bool, cx: &App| {
-        div()
-            .flex()
-            .items_center()
-            .gap(s(8.0))
-            .min_w_0()
-            .pr(s(24.0))
-            .child(dot(live, 8.0, cx))
-            .child(
-                ui::ellipsis(name)
-                    .flex_none()
-                    .text_size(theme.text_size(TextSize::Caption))
-                    .font_weight(theme.semibold())
-                    .text_color(hsla(if muted { c.text_secondary } else { c.text_primary })),
-            )
-    };
-    let detail = |text: SharedString| {
-        ui::ellipsis(text).text_size(theme.text_size(TextSize::Small)).text_color(hsla(c.text_secondary))
-    };
-    if sets.is_empty() {
-        return vec![
-            div()
-                .flex()
-                .flex_col()
-                .gap(s(6.0))
-                .child(head(false, t(cx, "widgets.running.none"), true, cx))
-                .child(detail(t(cx, "widgets.running.hint")))
-                .into_any_element(),
-        ];
-    }
-    sets.iter()
-        .map(|set| {
-            let id: ElementId = SharedString::from(format!("running:{}", set.set_id)).into();
-            let set_id = set.set_id.clone();
-            let name = t_with(cx, "widgets.running.name", &[("name", &set.name)]);
-            let (el, i) = interactive(
-                id.clone(),
-                name.clone(),
-                Some(handler(on_hub(cx, move |hub, window, cx| hub.open_set(&set_id, None, false, window, cx)))),
-                window,
-                cx,
-            );
-            let mut text = t_with(cx, "widgets.running.detail", &[("open", &set.open), ("total", &set.total)]).to_string();
-            if set.monitors > 1 {
-                text.push_str(&format!(" · {}", plural(cx, "widgets.running.monitors", set.monitors as u64, &[])));
-            }
-            let slide = ui::eased(&id, "slide", 2.0 * i.hover, window, cx);
-            let el = el
-                .flex()
-                .flex_col()
-                .gap(s(6.0))
-                .mx(s(-6.0))
-                .px(s(6.0))
-                .py(s(4.0))
-                .left(s(slide))
-                .rounded(theme.radius_control())
-                .bg(hsla(c.subtle_hover).opacity(i.hover * hsla(c.subtle_hover).a))
-                .child(head(true, name, false, cx))
-                .child(detail(text.into()))
-                .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 0.0)));
-            ui::measure(&id, el, window, cx).into_any_element()
-        })
-        .collect()
-}
-
-fn renewal(days: i64, cx: &App) -> SharedString {
-    let (key, count) = renewal_label(days);
-    plural(cx, key, count, &[])
-}
-
-fn subscriptions_body(entries: &[SubscriptionView], window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
-    let theme = Theme::of(cx).clone();
-    let c = &theme.tokens().colors;
-    let s = |v: f32| theme.px(v);
-    let add_id: ElementId = "subs-add".into();
-    let (el, i) = interactive(
-        add_id.clone(),
-        t(cx, "widgets.subscriptions.add"),
-        Some(handler(on_hub(cx, |hub, window, cx| hub.sub.open(None, window, cx)))),
-        window,
-        cx,
-    );
-    let add = el
-        .flex_none()
-        .size(s(24.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(theme.radius_control())
-        .bg(hsla(c.subtle_hover).opacity(i.hover * hsla(c.subtle_hover).a))
-        .child(Glyph::new("plus").size(14.0 * (1.0 + 0.1 * i.hover)).color(hsla(c.glyph)))
-        .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 0.0)));
-    let header = div()
-        .flex()
-        .items_center()
-        .gap(s(6.0))
-        .h(s(20.0))
-        .pr(s(28.0))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(theme.text_size(TextSize::Caption))
-                .font_weight(theme.semibold())
-                .child(t(cx, "widgets.subscriptions")),
-        )
-        .child(ui::measure(&add_id, add, window, cx));
-    let mut out = vec![header.into_any_element()];
-    if entries.is_empty() {
-        let id: ElementId = "subs-empty".into();
-        let (el, i) = interactive(
-            id.clone(),
-            t(cx, "widgets.subscriptions.empty"),
-            Some(handler(on_hub(cx, |hub, window, cx| hub.sub.open(None, window, cx)))),
-            window,
-            cx,
-        );
-        let el = el
-            .mx(s(-6.0))
-            .px(s(6.0))
-            .py(s(4.0))
-            .rounded(theme.radius_control())
-            .bg(hsla(c.subtle_hover).opacity(i.hover * hsla(c.subtle_hover).a))
-            .text_size(theme.text_size(TextSize::Small))
-            .text_color(hsla(c.text_secondary))
-            .child(t(cx, "widgets.subscriptions.empty"));
-        out.push(ui::measure(&id, el, window, cx).into_any_element());
-        return out;
-    }
-    for entry in entries {
-        let id: ElementId = SharedString::from(format!("sub:{}", entry.id)).into();
-        let editing = entry.clone();
-        let (el, i) = interactive(
-            id.clone(),
-            t_with(cx, "widgets.subscriptions.edit", &[("name", &entry.name)]),
-            Some(handler(on_hub(cx, move |hub, window, cx| hub.sub.open(Some(editing.clone()), window, cx)))),
-            window,
-            cx,
-        );
-        let lead: AnyElement = match &entry.icon {
-            Some(icon) => AppIcon::new(ItemKind::App, Some(icon.clone().into())).size(16.0).into_any_element(),
-            None => div()
-                .flex_none()
-                .size(s(16.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(s(4.0))
-                .bg(theme.gradient(&theme.tokens().gradients.accent))
-                .text_size(s(10.0))
-                .font_weight(theme.semibold())
-                .text_color(hsla(c.text_on_accent))
-                .child(entry.name.chars().next().map(|ch| ch.to_uppercase().to_string()).unwrap_or_default())
-                .into_any_element(),
-        };
-        let soon = entry.days <= 3;
-        let slide = ui::eased(&id, "slide", 2.0 * i.hover, window, cx);
-        let el = el
-            .h(s(28.0))
-            .mx(s(-6.0))
-            .px(s(6.0))
-            .left(s(slide))
-            .flex()
-            .items_center()
-            .gap(s(8.0))
-            .rounded(theme.radius_control())
-            .bg(hsla(c.subtle_hover).opacity(i.hover * hsla(c.subtle_hover).a))
-            .text_size(theme.text_size(TextSize::Caption))
-            .child(lead)
-            .child(ui::ellipsis(entry.name.clone()))
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(theme.text_size(TextSize::Small))
-                    .text_color(hsla(if soon { c.accent_glyph } else { c.text_secondary }))
-                    .when(soon, |el| el.font_weight(theme.semibold()))
-                    .child(renewal(entry.days, cx)),
-            )
-            .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 0.0)));
-        out.push(ui::measure(&id, el, window, cx).into_any_element());
-    }
-    out
 }
 
 /// One-line live hint of a widget in the rail (its tooltip).
@@ -706,7 +344,7 @@ fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
             .join("\n")
             .into(),
         WidgetView::Subscriptions { entries } => match entries.first() {
-            Some(next) => format!("{} · {}", next.name, renewal(next.days, cx)).into(),
+            Some(next) => format!("{} · {}", next.name, subscriptions::renewal(next.days, cx)).into(),
             None => t(cx, "widgets.subscriptions.none"),
         },
     }
@@ -758,7 +396,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
         let content: Vec<AnyElement> = match widget {
             WidgetView::Media => {
                 let playing = hub.media.as_ref().is_some_and(|m| m.playing);
-                let mut parts = vec![match artwork(hub, 34.0, cx) {
+                let mut parts = vec![match hub.art.get(hub.media.as_ref(), 34.0, cx) {
                     Some(image) => img(image).size_full().rounded_full().object_fit(ObjectFit::Cover).into_any_element(),
                     None => Glyph::new("music").size(16.0).on(playing).color(hsla(c.glyph)).into_any_element(),
                 }];
@@ -781,7 +419,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 parts
             }
             WidgetView::RunningSets { sets } => {
-                let mut parts = vec![dot(!sets.is_empty(), 10.0, cx)];
+                let mut parts = vec![running_sets::dot(!sets.is_empty(), 10.0, cx)];
                 if sets.len() > 1 {
                     parts.push(badge(sets.len().to_string().into(), cx).into_any_element());
                 }
@@ -876,7 +514,8 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
     let theme = Theme::of(cx).clone();
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
-    let added: Vec<WidgetKind> = hub.widgets.iter().map(|w| w.kind()).collect();
+    // Desktop widgets are not in the panel but are added all the same.
+    let added: Vec<WidgetKind> = crate::state::Store::of(cx).config.widgets.iter().map(|w| w.kind()).collect();
     let mut rows: Vec<AnyElement> = vec![
         div()
             .px(s(8.0))
@@ -888,7 +527,8 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
             .child(t(cx, "widgets.add"))
             .into_any_element(),
     ];
-    for (kind, glyph) in [(WidgetKind::Media, "music"), (WidgetKind::RunningSets, "layers"), (WidgetKind::Subscriptions, "calendar")] {
+    for kind in WidgetKind::ALL {
+        let glyph = widgets::spec(kind).glyph;
         let is_added = added.contains(&kind);
         let row_id: ElementId = SharedString::from(format!("pick-widget:{}", kind_key(kind))).into();
         let run = (!is_added).then(|| {

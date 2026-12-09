@@ -9,6 +9,9 @@
 - **Custom themes**: save the current look as a theme, duplicate, delete, import and export themes as JSON.
 - Reset personalization in one click.
 - **Widgets** reorder by dragging their cards (or the rail icons); Alt+Up / Alt+Down moves the focused one.
+- **Desktop widgets** (GPUI preview): drag a widget out of the hub onto the desktop, or use "Place on
+  desktop" in its menu. It stays under your windows, survives Win+D, snaps gently to screen edges and other
+  widgets, remembers its place per monitor, and has its own menu: return to panel, lock, size, remove.
 - **Search** lights up when focused: accent edge and glow, a brighter field and an accent magnifier.
 - **Dock labels**: hovering an app shows just its name floating under it, readable on any wallpaper.
 - **Motion**: the main window opens and closes like a Windows 11 flyout; menus, dropdowns and flyouts grow

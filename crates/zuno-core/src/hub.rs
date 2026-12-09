@@ -414,25 +414,40 @@ pub struct SubscriptionView {
     pub days: i64,
 }
 
-/// Widget views in panel order, subscriptions sorted by the nearest renewal. `running` is
-/// computed by the host (window detection), only while the Running sets widget shows.
+/// Widget views of the panel, in order (desktop widgets are not in it), subscriptions sorted by
+/// the nearest renewal. `running` is computed by the host (window detection), only while the
+/// Running sets widget shows.
 pub fn widget_views(config: &Config, apps: &[CatalogApp], running: &[RunningSetView], today: Date) -> Vec<WidgetView> {
     config
         .widgets
         .iter()
-        .map(|widget| match widget {
-            Widget::Media => WidgetView::Media,
-            Widget::RunningSets => WidgetView::RunningSets { sets: running.to_vec() },
-            Widget::Subscriptions { entries } => {
-                let mut entries: Vec<SubscriptionView> =
-                    entries.iter().map(|e| subscription_view(e, apps, today)).collect();
-                entries.sort_by(|a, b| {
-                    a.days.cmp(&b.days).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-                });
-                WidgetView::Subscriptions { entries }
-            }
-        })
+        .filter(|w| config.desktop_widget(w.kind()).is_none())
+        .map(|widget| view_of(widget, apps, running, today))
         .collect()
+}
+
+/// The view of one widget wherever it is (panel or desktop); `None` when it is not configured.
+pub fn widget_view(
+    config: &Config,
+    kind: WidgetKind,
+    apps: &[CatalogApp],
+    running: &[RunningSetView],
+    today: Date,
+) -> Option<WidgetView> {
+    config.widgets.iter().find(|w| w.kind() == kind).map(|w| view_of(w, apps, running, today))
+}
+
+fn view_of(widget: &Widget, apps: &[CatalogApp], running: &[RunningSetView], today: Date) -> WidgetView {
+    match widget {
+        Widget::Media => WidgetView::Media,
+        Widget::RunningSets => WidgetView::RunningSets { sets: running.to_vec() },
+        Widget::Subscriptions { entries } => {
+            let mut entries: Vec<SubscriptionView> =
+                entries.iter().map(|e| subscription_view(e, apps, today)).collect();
+            entries.sort_by(|a, b| a.days.cmp(&b.days).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+            WidgetView::Subscriptions { entries }
+        }
+    }
 }
 
 pub fn subscription_view(entry: &Subscription, apps: &[CatalogApp], today: Date) -> SubscriptionView {
@@ -520,6 +535,24 @@ mod tests {
         let ids: Vec<&str> = picker_candidates(&apps, &in_set, "").iter().map(|a| a.id.as_str()).collect();
         assert_eq!(ids, ["b", "a"]);
         assert_eq!(picker_candidates(&apps, &in_set, "alp").len(), 1);
+    }
+
+    #[test]
+    fn desktop_widgets_leave_the_panel_but_keep_their_view() {
+        use crate::widgets::{DesktopWidget, WidgetSize};
+        let mut cfg = Config::default();
+        cfg.place_on_desktop(DesktopWidget {
+            kind: WidgetKind::RunningSets,
+            display: String::new(),
+            x: 0.0,
+            y: 0.0,
+            size: WidgetSize::Small,
+            locked: false,
+        });
+        let today = Date::new(2026, 12, 9).unwrap();
+        let kinds: Vec<WidgetKind> = widget_views(&cfg, &[], &[], today).iter().map(WidgetView::kind).collect();
+        assert_eq!(kinds, [WidgetKind::Media, WidgetKind::Subscriptions]);
+        assert!(widget_view(&cfg, WidgetKind::RunningSets, &[], &[], today).is_some());
     }
 
     #[test]

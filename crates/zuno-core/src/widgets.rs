@@ -3,6 +3,10 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+pub mod desktop;
+
+pub use desktop::{DesktopWidget, WidgetSize};
+
 /// One widget of the panel with its settings. A kind appears at most once.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]

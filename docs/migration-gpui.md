@@ -14,7 +14,7 @@ Strategy: **strangler**. The Tauri app (`app/`) keeps building, passing its test
 | 3 | `crates/zuno-ui`: component library (theme bridge, motion, assets, strings, components, accessibility) | **Done** |
 | 4 | Dock: D2 shape, reveal, labels, slots, media well, shadow window; reuses the native notch | **Done** (`zuno-gpui` preview) |
 | 5 | Hub: pinned grid with drag reorder, sets overlay, recent, all apps, widgets panel | **Done** (`zuno-gpui` preview) |
-| 6 | Desktop widgets (pinned widget windows, dragged out of the hub) | Pending |
+| 6 | Desktop widgets (pinned widget windows, dragged out of the hub) | **Done** (`zuno-gpui` preview) |
 | 7 | Settings view in the hub | Pending |
 | 8 | Remove Tauri: drop `app/`, call `zuno-core` directly, new installer (manifest with DPI awareness), no WebView2 | Pending |
 
@@ -142,10 +142,51 @@ Strategy: **strangler**. The Tauri app (`app/`) keeps building, passing its test
   The focused search caret follows Windows' caret timeout (`GetCaretBlinkTime`, `SPI_GETCARETTIMEOUT`):
   it stops blinking after 5 s, as in every Windows text box; before that fix an open hub repainted at 2 Hz.
 
+## Phase 6 — desktop widgets (`crates/zuno-app/src/widgets`)
+
+- **Registry**: one module per kind in `widgets/kinds/` (its `Spec` and card body), dispatched by
+  `widgets::spec` / `widgets::body`. The hub's panel and the desktop windows draw the same bodies; what their
+  controls do comes from `widgets::Actions` (the hub acts in place, a desktop widget asks the hub through
+  `HubRequest::OpenSet` / `EditSubscription`). A new widget kind is a `zuno-core` variant plus one module.
+- **Model** (`zuno-core::widgets::desktop`, shared with Tauri): `Config::desktop_widgets` (additive, not
+  exported), per-display logical positions (`resolve`, `locate`, `clamp_into`), snapping (`snap`) and the
+  config edits (`place_on_desktop`, `edit_desktop_widget`, `return_to_panel`). `hub::widget_views` (both
+  hosts) skips desktop widgets; `hub::widget_view` builds one widget wherever it is.
+- **Windows** (`widgets/window.rs`, `widgets/desktop.rs`): a `Widget` surface per widget, the card plus room
+  for its shadow, grown while its menu is open; its own move with snapping (window-level pointer listener,
+  the capture-phase release swallows the click that ends a move); the module keeps windows in step with the
+  config, media, WinEvents (Running sets) and the date (one timer to midnight, only with Subscriptions out),
+  and owns the ghost a hub card becomes while dragged past the hub's edge.
+- `zuno-shell`: `Surface::{set_floating, activate, client_origin, place_exact}`; a floating widget shows
+  topmost.
+- **GPUI rules learned**: a window resized from inside a GPUI update keeps drawing at its old size (the
+  `WM_SIZE` arrives while the app is borrowed and GPUI drops the new viewport size): resize from a spawned
+  task (`Surface::place_exact`). A window resized before GPUI has finished creating it is ignored too. Element
+  `on_mouse_move` / `capture_any_mouse_up` only fire over the element: drags that leave it register
+  `Window::on_mouse_event` from a canvas (`hub::ui::window_pointer`). An element measured while painting is
+  only known after the frame: read it in `on_next_frame` through the bounds entity.
+- **Verified on screen at 100 %**: three widgets placed (Frost and Graphite, live theme switch, size S/M/L
+  live, clamped onto the screen when they grow), Show desktop keeps them, restart restores them; Tauri app
+  `cargo check` and the shared config tests pass with desktop widgets present.
+- **Numbers** (release, same machine, `docs/mvp.md` method, dock collapsed, hub never shown, 60 s after start):
+
+  | Desktop widgets | 0 | 1 | 3 |
+  |---|---|---|---|
+  | Private working set | 21.8 MB | 23.7 MB | 24.4 MB |
+  | Idle CPU over 45 s | 0 ms | 0 ms | 0 ms |
+
+- Also verified on screen with the pointer: drag out of the hub (live ghost over other windows, drop makes
+  the widget, the panel loses the card), move with horizontal snapping to another widget, Lock (no move),
+  the widget menu (flips left at the screen edge), Return to panel, Subscriptions + opening the dialog in
+  the hub.
+- **Not verified on screen yet**: 125 %, a playing media session. A widget opened while Show desktop is
+  active stays hidden until the desktop is toggled back.
+- Fixed on the way: the app's input loop dropped the first input that arrived during a burst of file
+  changes (a config edit's `StoreEdited` was lost behind its own file event); passive surfaces (dock,
+  widgets) are restored when something minimizes them ("minimize all").
+
 ## Notes for phases 6 and 7
 
-- Phase 6 (desktop widgets): `zuno-core::hub::widget_views` and the hub's widget bodies (`hub/panel.rs`) are
-  the starting point; a widget window would reuse `media_body` / `running_body` / `subscriptions_body`.
 - Phase 7 (settings in the hub): replace `bridge::open_settings`; then drop `--settings` from the Tauri app.
 - Not verified on screen yet: 125 %+ scale, motion off, maximized hub, running-set progress during a real
   launch, the subscription dialog against Tauri, the dock media well with a playing session.

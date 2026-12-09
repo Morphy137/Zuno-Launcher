@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     i18n::LanguagePref,
-    widgets::{self, Widget},
+    widgets::{self, DesktopWidget, Widget},
 };
 
 /// Bump when a change needs a migration step in [`super::migrate`].
@@ -27,6 +27,11 @@ pub struct Config {
     /// Widgets panel, in display order, each with its settings (v7).
     #[serde(deserialize_with = "widgets::lenient")]
     pub widgets: Vec<Widget>,
+    /// Widgets moved out of the panel onto the desktop, with their place (additive, no version
+    /// bump: a build without desktop widgets ignores it and shows them in the panel). Local to
+    /// this PC; never exported.
+    #[serde(deserialize_with = "widgets::desktop::lenient", skip_serializing_if = "Vec::is_empty")]
+    pub desktop_widgets: Vec<DesktopWidget>,
     /// Catalog app ids hidden from All apps and search (v7).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hidden_apps: Vec<String>,
@@ -48,6 +53,7 @@ impl Default for Config {
             pinned: Vec::new(),
             sets: Vec::new(),
             widgets: widgets::defaults(),
+            desktop_widgets: Vec::new(),
             hidden_apps: Vec::new(),
             backup: BackupInfo::default(),
             main_window: None,

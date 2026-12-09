@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, path::Path};
 use super::{Config, Item, Pinned, Set, Target, WindowLayout};
 use crate::{
     catalog::model::{AppKind, CatalogApp},
-    widgets::{Subscription, Widget, WidgetKind},
+    widgets::{DesktopWidget, Subscription, Widget, WidgetKind},
 };
 
 impl Item {
@@ -91,11 +91,50 @@ impl Config {
         true
     }
 
-    /// Removes a widget with its settings.
+    /// Removes a widget with its settings, from the panel or the desktop.
     pub fn remove_widget(&mut self, kind: WidgetKind) -> bool {
         let before = self.widgets.len();
         self.widgets.retain(|w| w.kind() != kind);
+        self.desktop_widgets.retain(|w| w.kind != kind);
         self.widgets.len() != before
+    }
+
+    /// The widget of `kind` is on the desktop.
+    pub fn desktop_widget(&self, kind: WidgetKind) -> Option<&DesktopWidget> {
+        self.desktop_widgets.iter().find(|w| w.kind == kind)
+    }
+
+    /// Puts a widget on the desktop (or moves it there), adding it when it is not in the config
+    /// yet; its settings stay in [`Config::widgets`]. False when nothing changes.
+    pub fn place_on_desktop(&mut self, placement: DesktopWidget) -> bool {
+        let added = self.add_widget(placement.kind);
+        match self.desktop_widgets.iter_mut().find(|w| w.kind == placement.kind) {
+            Some(existing) if *existing == placement => added,
+            Some(existing) => {
+                *existing = placement;
+                true
+            }
+            None => {
+                self.desktop_widgets.push(placement);
+                true
+            }
+        }
+    }
+
+    /// Changes a desktop widget in place (size, lock). False when it is not on the desktop or
+    /// nothing changes.
+    pub fn edit_desktop_widget(&mut self, kind: WidgetKind, f: impl FnOnce(&mut DesktopWidget)) -> bool {
+        let Some(widget) = self.desktop_widgets.iter_mut().find(|w| w.kind == kind) else { return false };
+        let before = widget.clone();
+        f(widget);
+        *widget != before
+    }
+
+    /// Brings a desktop widget back into the panel, where it keeps its place in the order.
+    pub fn return_to_panel(&mut self, kind: WidgetKind) -> bool {
+        let before = self.desktop_widgets.len();
+        self.desktop_widgets.retain(|w| w.kind != kind);
+        self.desktop_widgets.len() != before
     }
 
     /// Moves a widget to `to` (its index once moved, clamped to the end). False when nothing moves.
@@ -337,6 +376,36 @@ mod tests {
         assert!(!cfg.remove_widget(WidgetKind::Media));
         assert!(cfg.add_widget(WidgetKind::Media));
         assert_eq!(kinds(&cfg).last(), Some(&WidgetKind::Media));
+    }
+
+    #[test]
+    fn widgets_move_between_panel_and_desktop() {
+        use crate::widgets::WidgetSize;
+        let mut cfg = Config::default();
+        let place = |x: f32| DesktopWidget {
+            kind: WidgetKind::Media,
+            display: "d".into(),
+            x,
+            y: 5.0,
+            size: WidgetSize::Medium,
+            locked: false,
+        };
+        assert!(cfg.place_on_desktop(place(10.0)));
+        assert!(!cfg.place_on_desktop(place(10.0)));
+        assert!(cfg.place_on_desktop(place(20.0)));
+        assert_eq!(cfg.desktop_widgets.len(), 1);
+        assert_eq!(cfg.widgets.len(), 3, "settings stay in the panel list");
+        assert!(cfg.edit_desktop_widget(WidgetKind::Media, |w| w.locked = true));
+        assert!(!cfg.edit_desktop_widget(WidgetKind::Media, |w| w.locked = true));
+        assert!(cfg.desktop_widget(WidgetKind::Media).is_some_and(|w| w.locked && w.x == 20.0));
+        assert!(cfg.return_to_panel(WidgetKind::Media));
+        assert!(!cfg.return_to_panel(WidgetKind::Media));
+        // Removing a desktop widget removes it everywhere; placing a removed kind adds it back.
+        cfg.place_on_desktop(place(0.0));
+        cfg.remove_widget(WidgetKind::Media);
+        assert!(cfg.desktop_widgets.is_empty() && cfg.widgets.len() == 2);
+        assert!(cfg.place_on_desktop(place(0.0)));
+        assert_eq!(cfg.widgets.len(), 3);
     }
 
     #[test]

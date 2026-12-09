@@ -1,17 +1,18 @@
 //! The running app: one UI-thread loop that receives everything coming from outside GPUI (shell
 //! service, native notch, WinEvents, media session, file changes, set launches) and hands it to
-//! the surface modules: the dock and the hub. Desktop widgets (phase 6) and settings (phase 7)
-//! plug in next to them in [`Modules`] and get the same inputs.
+//! the surface modules: the dock, the hub and the desktop widgets. Settings (phase 7) plugs in
+//! next to them in [`Modules`] and gets the same inputs.
 
 use std::time::Duration;
 
 use zuno_core::{
     dock::{media::MediaInfo, notch::NotchEvent, winevents::WinEvent},
+    hub::SubscriptionView,
     placement::session::{Progress, Report},
 };
 use zuno_shell::{
     Accelerator, InstanceGuard, ShellEvent, ShellService, TrayIcon, TrayItem, TrayOptions,
-    gpui::{App, AppContext as _, AsyncApp, BorrowAppContext as _, Context, Global, Window, WindowHandle},
+    gpui::{App, AppContext as _, AsyncApp, BorrowAppContext as _, Context, Entity, Global, Window, WindowHandle},
 };
 use zuno_ui::{I18n, Theme, i18n::t};
 
@@ -20,6 +21,7 @@ use crate::{
     hub::{self, Hub},
     state::{Changes, Store},
     watch,
+    widgets::Desktop,
 };
 
 /// Global hotkey ids.
@@ -51,11 +53,15 @@ pub enum Input {
     SetDone(String, Vec<Report>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum HubRequest {
     /// Hide a shown hub, show a hidden or minimized one (the dock's Open button, the hotkey).
     Toggle,
     Show,
+    /// Show the hub with a set open (a desktop Running sets widget).
+    OpenSet(String),
+    /// Show the hub with the subscription dialog (a desktop Subscriptions widget).
+    EditSubscription(Option<SubscriptionView>),
 }
 
 /// Where the outside world sends [`Input`]s.
@@ -75,6 +81,7 @@ impl Inputs {
 pub struct Modules {
     pub dock: Option<WindowHandle<Dock>>,
     pub hub: Option<WindowHandle<Hub>>,
+    pub desktop: Option<Entity<Desktop>>,
 }
 
 impl Modules {
@@ -87,6 +94,12 @@ impl Modules {
     fn hub(&self, cx: &mut App, f: impl FnOnce(&mut Hub, &mut Window, &mut Context<Hub>)) {
         if let Some(hub) = &self.hub {
             let _ = hub.update(cx, f);
+        }
+    }
+
+    fn desktop(&self, cx: &mut App, f: impl FnOnce(&mut Desktop, &mut Context<Desktop>)) {
+        if let Some(desktop) = &self.desktop {
+            desktop.update(cx, f);
         }
     }
 }
@@ -148,12 +161,27 @@ pub fn run(
             Ok(hub) => modules.hub = Some(hub),
             Err(e) => eprintln!("hub not opened: {e:?}"),
         }
+        modules.desktop = Some(cx.update(Desktop::start));
         let mut service = Some(service);
-        while let Ok(input) = rx.recv().await {
+        // An input taken while draining a burst of file changes, handled next.
+        let mut held: Option<Input> = None;
+        loop {
+            let input = match held.take() {
+                Some(input) => input,
+                None => match rx.recv().await {
+                    Ok(input) => input,
+                    Err(_) => break,
+                },
+            };
             if let Input::FilesChanged = input {
                 // Let the writer finish, then read once for the whole burst.
                 cx.background_executor().timer(FILES_SETTLE).await;
-                while let Ok(Input::FilesChanged) = rx.try_recv() {}
+                while let Ok(next) = rx.try_recv() {
+                    if !matches!(next, Input::FilesChanged) {
+                        held = Some(next);
+                        break;
+                    }
+                }
             }
             let quit = cx.update(|cx| handle(&modules, &service, input, cx));
             if quit {
@@ -194,19 +222,29 @@ fn handle(modules: &Modules, service: &Option<ShellService>, input: Input, cx: &
         }
         Input::Shell(ShellEvent::TrayActivated | ShellEvent::TrayMenu(MENU_HUB) | ShellEvent::SecondInstance(_))
         | Input::Hub(HubRequest::Show) => modules.hub(cx, |h, w, cx| h.show(w, cx)),
+        Input::Hub(HubRequest::OpenSet(set_id)) => modules.hub(cx, |h, w, cx| h.show_set(&set_id, w, cx)),
+        Input::Hub(HubRequest::EditSubscription(entry)) => {
+            modules.hub(cx, |h, w, cx| h.show_subscription(entry, w, cx))
+        }
         Input::Shell(ShellEvent::TrayMenu(MENU_DOCK)) => modules.dock(cx, |d, w, cx| d.reveal_sticky(w, cx)),
         Input::Shell(ShellEvent::TrayMenu(MENU_QUIT)) => return true,
         Input::Shell(_) => {}
         Input::Notch(event) => match event {
             NotchEvent::ColorModeChanged | NotchEvent::AnimationSettingChanged => apply_themes(modules, cx),
+            NotchEvent::DisplayChanged => {
+                modules.desktop(cx, |d, cx| d.displays_changed(cx));
+                modules.dock(cx, |d, w, cx| d.on_notch(event, w, cx));
+            }
             event => modules.dock(cx, |d, w, cx| d.on_notch(event, w, cx)),
         },
         Input::Win(event) => {
             modules.dock(cx, |d, w, cx| d.on_win_event(event, w, cx));
             modules.hub(cx, |h, w, cx| h.on_win_event(event, w, cx));
+            modules.desktop(cx, |d, cx| d.on_win_event(event, cx));
         }
         Input::Media(info) => {
             modules.hub(cx, |h, w, cx| h.set_media(info.clone(), w, cx));
+            modules.desktop(cx, |d, cx| d.set_media(info.clone(), cx));
             modules.dock(cx, |d, w, cx| d.set_media(info, w, cx));
         }
         Input::FilesChanged => {
@@ -238,6 +276,9 @@ fn apply(modules: &Modules, service: &Option<ShellService>, changes: Changes, cx
     }
     modules.dock(cx, |d, w, cx| d.store_changed(changes, w, cx));
     modules.hub(cx, |h, w, cx| h.store_changed(changes, w, cx));
+    if changes.config || changes.catalog {
+        modules.desktop(cx, |d, cx| d.sync(cx));
+    }
 }
 
 /// Re-resolves both themes (theme, personalization, Windows light/dark mode and animation

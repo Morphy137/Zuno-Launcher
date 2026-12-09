@@ -86,6 +86,12 @@ unsafe extern "system" fn subclass_proc(
     let (no_activate, bottom) = flags.unwrap_or_default();
     match msg {
         WM_MOUSEACTIVATE if no_activate => return LRESULT(MA_NOACTIVATE as isize),
+        // Passive surfaces (dock, widgets) have no taskbar button to come back from: "minimize
+        // all" (Win+M, Win+D on some builds) must not leave them as minimized bars.
+        WM_SYSCOMMAND if no_activate && (wparam.0 & 0xFFF0) == SC_MINIMIZE as usize => return LRESULT(0),
+        WM_SIZE if no_activate && wparam.0 == SIZE_MINIMIZED as usize => unsafe {
+            let _ = ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE);
+        },
         WM_WINDOWPOSCHANGING if bottom => {
             let pos = unsafe { &mut *(lparam.0 as *mut WINDOWPOS) };
             pos.hwndInsertAfter = HWND_BOTTOM;
@@ -174,6 +180,35 @@ pub(crate) fn pin_to_desktop(hwnd: HWND) {
     }
 }
 
+/// A desktop widget floats over every window while it is dragged out of the hub, then goes back
+/// to the bottom of the z-order.
+pub(crate) fn set_floating(hwnd: HWND, floating: bool) {
+    with_behavior(hwnd, |b| b.bottom = !floating);
+    unsafe {
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        if floating {
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+        } else {
+            let _ = SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
+            let _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, flags);
+        }
+    }
+}
+
+/// Takes the foreground for a passive window (its own menu needs keys and a click outside to
+/// close it); `WS_EX_NOACTIVATE` only stops clicks from activating it.
+pub(crate) fn activate(hwnd: HWND) {
+    unsafe {
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+/// Client origin in physical screen px.
+pub(crate) fn client_origin(hwnd: HWND) -> (i32, i32) {
+    let (_, client) = rects(hwnd);
+    (client.x, client.y)
+}
+
 pub(crate) fn set_topmost(hwnd: HWND) {
     unsafe {
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -221,6 +256,23 @@ pub(crate) fn place_client(hwnd: HWND, x: i32, y: i32, width: i32, height: i32) 
     unsafe {
         let flags = SWP_NOZORDER | SWP_NOACTIVATE;
         let _ = SetWindowPos(hwnd, None, x - dx, y - dy, width, height, flags);
+    }
+}
+
+/// Moves and sizes the window so its client area is exactly `(x, y, width, height)` physical px,
+/// whatever invisible frame GPUI keeps around it.
+pub(crate) fn place_client_exact(hwnd: HWND, x: i32, y: i32, width: i32, height: i32) {
+    let (window, client_origin) = rects(hwnd);
+    let mut client = RECT::default();
+    unsafe {
+        let _ = GetClientRect(hwnd, &mut client);
+    }
+    let extra_w = (window.right - window.left) - (client.right - client.left);
+    let extra_h = (window.bottom - window.top) - (client.bottom - client.top);
+    let (dx, dy) = (client_origin.x - window.left, client_origin.y - window.top);
+    unsafe {
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+        let _ = SetWindowPos(hwnd, None, x - dx, y - dy, width + extra_w, height + extra_h, flags);
     }
 }
 

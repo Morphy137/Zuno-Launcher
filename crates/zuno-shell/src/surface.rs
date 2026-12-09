@@ -193,6 +193,14 @@ impl Surface {
         win::place_client(self.hwnd(), x, y, width, height);
     }
 
+    /// Like [`Surface::place`], but `width` × `height` is the client area itself (the window grows
+    /// by whatever invisible frame it has). Call it outside GPUI updates (e.g. from a spawned
+    /// task): GPUI drops a size change that arrives while the app is borrowed, and keeps
+    /// drawing at the old size.
+    pub fn place_exact(&self, x: i32, y: i32, width: i32, height: i32) {
+        win::place_client_exact(self.hwnd(), x, y, width, height);
+    }
+
     /// Shows the surface: the hub activates (its first show goes through GPUI so the window
     /// gets its requested size instead of `CW_USEDEFAULT`); every other kind shows in its
     /// z-band without taking focus.
@@ -200,7 +208,10 @@ impl Surface {
         match self.kind {
             SurfaceKind::Hub if !self.shown_once.replace(true) => window.activate_window(),
             SurfaceKind::Hub => win::show_activate(self.hwnd()),
-            SurfaceKind::Widget => win::show_no_activate(self.hwnd(), HWND_BOTTOM),
+            SurfaceKind::Widget => {
+                let floating = !win::with_behavior(self.hwnd(), |b| b.bottom);
+                win::show_no_activate(self.hwnd(), if floating { HWND_TOPMOST } else { HWND_BOTTOM });
+            }
             SurfaceKind::Dock | SurfaceKind::DockShadow => win::show_no_activate(self.hwnd(), HWND_TOPMOST),
         }
         window.refresh();
@@ -219,6 +230,25 @@ impl Surface {
 
     pub fn hide(&self) {
         win::hide(self.hwnd());
+    }
+
+    /// Widget only: floats over every window (`true`, while dragged out of the hub) or goes back
+    /// to the bottom of the z-order.
+    pub fn set_floating(&self, floating: bool) {
+        if self.kind == SurfaceKind::Widget {
+            win::set_floating(self.hwnd(), floating);
+        }
+    }
+
+    /// Brings a passive surface to the foreground on purpose (a widget's own menu); clicks
+    /// still never activate it.
+    pub fn activate(&self) {
+        win::activate(self.hwnd());
+    }
+
+    /// Client area origin in physical screen px.
+    pub fn client_origin(&self) -> (i32, i32) {
+        win::client_origin(self.hwnd())
     }
 
     pub fn is_visible(&self) -> bool {
