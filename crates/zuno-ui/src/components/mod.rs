@@ -19,6 +19,7 @@ mod search;
 mod section;
 mod setting_card;
 mod tile;
+mod titlebar;
 mod toggle;
 mod tooltip;
 
@@ -39,6 +40,7 @@ pub use search::SearchInput;
 pub use section::Section;
 pub use setting_card::SettingCard;
 pub use tile::{ContextHandler, Tile, TileStatus};
+pub use titlebar::TitleBar;
 pub use toggle::Toggle;
 pub use tooltip::{Label, Tooltip};
 
