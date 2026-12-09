@@ -123,7 +123,7 @@ fn load_icon(stem: &str, scheme: Scheme, size: u32) -> Option<RgbaImage> {
 }
 
 /// `size` × `size` cover crop of `image` (CSS `object-fit: cover`).
-fn cover(image: &RgbaImage, size: u32) -> RgbaImage {
+pub(crate) fn cover(image: &RgbaImage, size: u32) -> RgbaImage {
     let (w, h) = (image.width().max(1), image.height().max(1));
     let side = w.min(h);
     let cropped = image::imageops::crop_imm(image, (w - side) / 2, (h - side) / 2, side, side).to_image();

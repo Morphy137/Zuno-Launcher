@@ -1,0 +1,1490 @@
+//! The hub (phase 5): the Tauri main window (`app/src/Main.svelte` and its components) on GPUI.
+//! A Mica `Hub` surface with the shared title bar holds the search row, the Pinned grid (sets as
+//! folders, drag reorder), search results, the All apps view, the Recent drawer, the footer and
+//! the widgets panel (expanded or folded into a rail); the set overlay, menus and the
+//! subscription dialog sit on top.
+//!
+//! The window opens like a vertical curtain from under the dock and folds back up on close
+//! (native motion of the window rectangle, DWM shadow and Mica kept live; the content holds its
+//! resting height so nothing reflows). Its size and position are the user's and are saved on hide
+//! and quit. Nothing runs while it is hidden: data is rebuilt on show and on changes while shown.
+
+mod home;
+mod launch;
+mod native;
+mod panel;
+mod set_overlay;
+mod sort;
+mod subscription;
+mod ui;
+
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use gpui_base::input::InputEvent;
+use zuno_core::{
+    config::{Config, Item, MainWindow, SectionPrefs},
+    dialog::{self, PickKind},
+    dock::{media::MediaInfo, winevents::{self, Watcher, WinEvent}},
+    geometry::{Rect, phys},
+    hub::{self as model, HubModel, ItemView, RunningSetView, SearchResult, WidgetView},
+    placement::{
+        native as displays,
+        session::{Progress, Report},
+    },
+    platform,
+    theme::Material,
+    tokens::{DurationToken, EasingToken},
+    widgets::{self, WidgetKind},
+};
+use zuno_shell::{
+    Surface, SurfaceKind, SurfaceOptions,
+    gpui::{
+        self, App, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle, Focusable as _,
+        InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
+        ParentElement as _, Pixels, Point, Render, RenderImage, SharedString, Styled as _, Task, Window,
+        WindowBackgroundAppearance, WindowHandle, actions, div, prelude::FluentBuilder as _, px, size,
+    },
+};
+use zuno_ui::{
+    InputState, Theme,
+    components::{ContextMenu, MenuEntry, SearchInput, TitleBar},
+    i18n::{t, t_with},
+    motion::Transition,
+    style::{bounds_state, focus_handle},
+    theme::{TextSize, hsla},
+};
+
+use self::{
+    launch::SetRuntime,
+    sort::{Drag, Flip},
+    ui::NavTargets,
+};
+use crate::{
+    app::{Input, Inputs},
+    state::{Changes, Store},
+};
+
+/// Key context of the hub's root: its own bindings sit below every component's.
+const CONTEXT: &str = "ZunoHub";
+/// Native motion frame interval.
+const FRAME: Duration = Duration::from_millis(8);
+/// Longest wait for the first fresh frame after a show before revealing anyway.
+const PAINT_WAIT: Duration = Duration::from_millis(150);
+/// A launch error stays this long in the footer.
+const NOTICE: Duration = Duration::from_secs(4);
+/// Coalesces bursts of window events into one running-sets refresh.
+const WINDOWS_SETTLE: Duration = Duration::from_millis(60);
+/// Widths of the widgets panel and of the rail (logical px), and the divider before them.
+const PANEL_WIDTH: f32 = 280.0;
+const RAIL_WIDTH: f32 = 80.0;
+
+actions!(zuno_hub, [Escape, NavUp, NavDown, NavLeft, NavRight, MoveWidgetUp, MoveWidgetDown]);
+
+fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("escape", Escape, Some(CONTEXT)),
+        KeyBinding::new("up", NavUp, Some(CONTEXT)),
+        KeyBinding::new("down", NavDown, Some(CONTEXT)),
+        KeyBinding::new("left", NavLeft, Some(CONTEXT)),
+        KeyBinding::new("right", NavRight, Some(CONTEXT)),
+        KeyBinding::new("alt-up", MoveWidgetUp, Some(CONTEXT)),
+        KeyBinding::new("alt-down", MoveWidgetDown, Some(CONTEXT)),
+    ]);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Home,
+    AllApps,
+}
+
+/// What a context menu is about; its entries are built while rendering.
+#[derive(Clone, Debug)]
+pub enum MenuSpec {
+    /// An item; `pinned` is its index when the menu opens from the Pinned grid.
+    Item { item: ItemView, pinned: Option<usize> },
+    Set { set_id: String, pinned: Option<usize> },
+    SetItem { set_id: String, item: ItemView },
+    SetMore { set_id: String },
+    Widget(WidgetKind),
+}
+
+#[derive(Clone, Debug)]
+struct Menu {
+    open: bool,
+    at: Point<Pixels>,
+    spec: MenuSpec,
+}
+
+/// Inside the set overlay: the items grid, the app picker or the layout panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetMode {
+    Items,
+    Picker,
+    Layout,
+}
+
+pub struct SetUi {
+    /// The open set; `shown` keeps the last one while the overlay plays its exit.
+    pub open: Option<String>,
+    pub shown: Option<String>,
+    pub mode: SetMode,
+    pub renaming: bool,
+    pub rename: Entity<InputState>,
+    pub pick: Entity<InputState>,
+    pub save_note: Option<SharedString>,
+    /// The folder tile the overlay grows out of (window px).
+    pub tile: Option<Bounds<Pixels>>,
+}
+
+/// Window state of the open / close / width motions.
+#[derive(Default)]
+struct Motion {
+    visibility_gen: u64,
+    resize_gen: u64,
+    open_gen: u64,
+    /// The close fold is running: shown, but on its way out.
+    hiding: bool,
+    /// Where the window rests once the running open or close ends.
+    resting: Option<Rect>,
+    /// Where the running width motion ends.
+    resize_target: Option<Rect>,
+    /// The saved placement was maximized: the first show maximizes again.
+    restore_maximized: bool,
+    /// Content height held while the window grows or folds (logical px).
+    held_height: Option<f32>,
+    /// Left column width held while the window changes width (logical px).
+    held_left: Option<f32>,
+    /// The content's entrance started (titlebar, workspace and items glide in).
+    entered_at: Option<Instant>,
+    closing_at: Option<Instant>,
+    /// No hover or clicks while the window opens or closes, until the pointer moves.
+    gate: bool,
+    shown_once: bool,
+}
+
+pub struct Hub {
+    surface: Surface,
+    hwnd: isize,
+    model: HubModel,
+    widgets: Vec<WidgetView>,
+    running: Vec<RunningSetView>,
+    runtime: SetRuntime,
+    media: Option<MediaInfo>,
+    /// Decoded artwork of the current media session: generation and image.
+    art: Option<(u32, Arc<RenderImage>)>,
+    search: Entity<InputState>,
+    query: String,
+    results: Vec<SearchResult>,
+    page: Page,
+    menu: Option<Menu>,
+    /// The ⋯ flyout (New set, Pin a folder / script, optional sections).
+    more_open: bool,
+    set: SetUi,
+    /// The add-widget picker.
+    picker_open: bool,
+    /// Rail or panel as last chosen here, ahead of the config.
+    collapsed_choice: Option<bool>,
+    sub: subscription::SubscriptionUi,
+    notice: Option<SharedString>,
+    notice_task: Option<Task<()>>,
+    pin_drag: Option<Drag>,
+    widget_drag: Option<Drag>,
+    pin_flip: Flip,
+    widget_flip: Flip,
+    /// A drag just ended: the click it ends with must not open the tile.
+    swallow_click: bool,
+    motion: Motion,
+    windows_task: Option<Task<()>>,
+    root_focus: FocusHandle,
+}
+
+/// Opens the hub window hidden; it renders nothing until the first [`Hub::show`].
+pub fn open(cx: &mut App) -> Task<anyhow::Result<WindowHandle<Hub>>> {
+    bind_keys(cx);
+    let zoom = Theme::of(cx).tokens().ui_scale;
+    let width = Store::of(cx).config.hub.widgets.default_window_width() as f32 * zoom;
+    let bounds = Bounds::centered(None, size(px(width), px(native::HEIGHT * zoom)), cx);
+    let options = SurfaceOptions::new(SurfaceKind::Hub, bounds).hidden().title(t(cx, "main.title"));
+    Surface::open(cx, options, Hub::new)
+}
+
+impl Hub {
+    fn new(surface: Surface, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let this = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            let _ = this.update(cx, |hub, cx| hub.hide(window, cx));
+            false
+        });
+        let search = SearchInput::state(window, cx);
+        cx.subscribe_in(&search, window, |hub, state, event: &InputEvent, window, cx| match event {
+            InputEvent::Change => {
+                let query = state.read(cx).value().to_string();
+                hub.set_query(query, cx);
+            }
+            InputEvent::PressEnter { .. } => hub.open_first_result(window, cx),
+            _ => {}
+        })
+        .detach();
+        let rename = SearchInput::state(window, cx);
+        cx.subscribe_in(&rename, window, |hub, _, event: &InputEvent, window, cx| match event {
+            InputEvent::PressEnter { .. } | InputEvent::Blur => hub.commit_rename(window, cx),
+            _ => {}
+        })
+        .detach();
+        let pick = SearchInput::state(window, cx);
+        cx.subscribe_in(&pick, window, |_, _, event: &InputEvent, _, cx| {
+            if let InputEvent::Change = event {
+                cx.notify();
+            }
+        })
+        .detach();
+        let sub = subscription::SubscriptionUi::new(window, cx);
+        let hwnd = surface.raw_handle();
+        let restore_maximized = Store::of(cx).config.main_window.is_some_and(|m| m.maximized);
+        let mut hub = Self {
+            surface,
+            hwnd,
+            model: HubModel {
+                pinned: Vec::new(),
+                sets: Vec::new(),
+                recent: Vec::new(),
+                apps: Vec::new(),
+                hidden: Vec::new(),
+                catalog_ready: false,
+            },
+            widgets: Vec::new(),
+            running: Vec::new(),
+            runtime: SetRuntime::default(),
+            media: None,
+            art: None,
+            search,
+            query: String::new(),
+            results: Vec::new(),
+            page: Page::Home,
+            menu: None,
+            more_open: false,
+            set: SetUi {
+                open: None,
+                shown: None,
+                mode: SetMode::Items,
+                renaming: false,
+                rename,
+                pick,
+                save_note: None,
+                tile: None,
+            },
+            picker_open: false,
+            collapsed_choice: None,
+            sub,
+            notice: None,
+            notice_task: None,
+            pin_drag: None,
+            widget_drag: None,
+            pin_flip: Flip::default(),
+            widget_flip: Flip::default(),
+            swallow_click: false,
+            motion: Motion { restore_maximized, ..Motion::default() },
+            windows_task: None,
+            root_focus: cx.focus_handle(),
+        };
+        hub.apply_material(cx);
+        hub.restore_placement(window, cx);
+        hub
+    }
+
+    // ---- Visibility -----------------------------------------------------------------------------
+
+    fn is_shown(&self) -> bool {
+        self.surface.is_visible() && !self.motion.hiding
+    }
+
+    fn minimized(&self) -> bool {
+        platform::is_minimized(self.hwnd)
+    }
+
+    /// The hotkey and the dock's Open button: hide a shown hub, show a hidden or minimized one.
+    pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_shown() && !self.minimized() {
+            self.hide(window, cx);
+        } else {
+            self.show(window, cx);
+        }
+    }
+
+    pub fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::perf::mark_hub_request();
+        if self.is_shown() {
+            if self.minimized() {
+                platform::restore(self.hwnd);
+            }
+            zuno_core::window::desktop::activate(self.hwnd);
+            self.focus_search(window, cx);
+            return;
+        }
+        let was_hiding = std::mem::take(&mut self.motion.hiding);
+        self.refresh(cx);
+        winevents::watch_windows(Watcher::Hub, true);
+        self.motion.gate = true;
+        self.motion.closing_at = None;
+        if was_hiding {
+            // Interrupted close: reopen from where the window rests.
+            self.open_motion(window, cx);
+            return;
+        }
+        platform::set_cloaked(self.hwnd, true);
+        self.surface.show(window);
+        if !self.motion.shown_once {
+            self.motion.shown_once = true;
+            // The first show went through GPUI, which sized the window: put it back where it rests.
+            self.restore_placement(window, cx);
+        }
+        if std::mem::take(&mut self.motion.restore_maximized) && !window.is_maximized() {
+            window.zoom_window();
+        }
+        self.open_motion(window, cx);
+        self.focus_search(window, cx);
+    }
+
+    /// Esc with nothing left to close, the close button, the hotkey: folds the window up toward
+    /// the dock, then hides it and forgets the transient state (search, set, menus).
+    pub fn hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.surface.is_visible() || self.motion.hiding {
+            return;
+        }
+        self.motion.hiding = true;
+        self.motion.open_gen += 1;
+        self.motion.entered_at = None;
+        self.motion.closing_at = Some(Instant::now());
+        self.motion.gate = true;
+        let maximized = window.is_maximized();
+        let current = platform::window_rect(self.hwnd);
+        let at = self.motion.resting.take().or(current);
+        let (Some(at), Some(from)) = (at, current) else {
+            self.finish_hide(window, cx);
+            return;
+        };
+        if !maximized {
+            self.motion.held_height = Some(self.page_height(at, window));
+            self.motion.resting = Some(at);
+            self.surface.set_min_size(None);
+        }
+        let (zoom, scale) = (self.zoom(cx), f64::from(self.surface.scale()));
+        let folded = phys(native::FOLDED_HEIGHT * zoom, scale);
+        let tuck = phys(native::CLOSE_TUCK * zoom, scale);
+        let transition = Transition::token(cx, DurationToken::Fast, EasingToken::Exit);
+        cx.notify();
+        self.run_motion(
+            MotionChannel::Visibility,
+            transition,
+            move |p| (!maximized).then(|| native::fold(from, at, folded, tuck, p)),
+            move |hub, window, cx| {
+                hub.surface.hide();
+                if !maximized {
+                    platform::move_window(hub.hwnd, at);
+                    hub.motion.resting = None;
+                }
+                hub.finish_hide(window, cx);
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn finish_hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        platform::set_cloaked(self.hwnd, false);
+        self.motion.hiding = false;
+        self.motion.held_height = None;
+        self.motion.closing_at = None;
+        self.apply_min_size(cx);
+        self.save_placement(window, cx);
+        winevents::watch_windows(Watcher::Hub, false);
+        self.reset_view(window, cx);
+        self.art = None;
+        cx.notify();
+    }
+
+    /// Anchors the window and unfolds it from a thin strip once a fresh frame is ready.
+    fn open_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.motion.open_gen += 1;
+        let generation = self.motion.open_gen;
+        if window.is_maximized() {
+            self.motion.held_height = None;
+            self.reveal_when_painted(generation, None, window, cx);
+            return;
+        }
+        let rect = self.motion.resting.take().or_else(|| platform::window_rect(self.hwnd));
+        let Some(rect) = rect else { return };
+        let work = platform::work_area(self.hwnd);
+        let placed = Store::of(cx).config.main_window.is_some();
+        let at = if placed {
+            native::inside(rect, work)
+        } else {
+            let (left, top) = native::dock_anchor(rect.width(), self.zoom(cx));
+            native::inside(Rect { left, top, right: left + rect.width(), bottom: top + rect.height() }, work)
+        };
+        self.motion.held_height = Some(self.page_height(at, window));
+        let transition = Transition::token(cx, DurationToken::Normal, EasingToken::Enter);
+        if transition.duration.is_zero() {
+            platform::move_window(self.hwnd, at);
+            self.motion.held_height = None;
+            self.reveal_when_painted(generation, None, window, cx);
+            return;
+        }
+        let (zoom, scale) = (self.zoom(cx), f64::from(self.surface.scale()));
+        let folded = phys(native::FOLDED_HEIGHT * zoom, scale);
+        let drop = phys(native::OPEN_DROP * zoom, scale);
+        self.motion.resting = Some(at);
+        self.surface.set_min_size(None);
+        platform::move_window(self.hwnd, native::unfold(at, folded, drop, 0.0));
+        self.reveal_when_painted(generation, Some((at, folded, drop)), window, cx);
+    }
+
+    /// Uncloaks after the next frame (or [`PAINT_WAIT`] at the latest) and runs the unfold.
+    fn reveal_when_painted(
+        &mut self,
+        generation: u64,
+        unfold: Option<(Rect, i32, i32)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.notify();
+        cx.on_next_frame(window, move |hub, window, cx| hub.reveal(generation, unfold, window, cx));
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(PAINT_WAIT).await;
+            let _ = this.update_in(cx, |hub, window, cx| hub.reveal(generation, unfold, window, cx));
+        })
+        .detach();
+    }
+
+    fn reveal(&mut self, generation: u64, unfold: Option<(Rect, i32, i32)>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.motion.open_gen != generation {
+            return;
+        }
+        // Once: the other trigger finds a newer generation.
+        self.motion.open_gen += 1;
+        platform::set_cloaked(self.hwnd, false);
+        crate::perf::mark_hub_revealed();
+        self.motion.entered_at = Some(Instant::now());
+        cx.notify();
+        let Some((at, folded, drop)) = unfold else {
+            self.apply_min_size(cx);
+            return;
+        };
+        let transition = Transition::token(cx, DurationToken::Normal, EasingToken::Enter);
+        self.run_motion(
+            MotionChannel::Visibility,
+            transition,
+            move |p| Some(native::unfold(at, folded, drop, p)),
+            |hub, _, cx| {
+                hub.motion.resting = None;
+                hub.motion.held_height = None;
+                hub.apply_min_size(cx);
+                cx.notify();
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Runs a native window motion: `step(eased progress)` places the window every frame;
+    /// starting another motion on the same channel cancels this one (its `done` never runs).
+    fn run_motion(
+        &mut self,
+        channel: MotionChannel,
+        transition: Transition,
+        step: impl Fn(f64) -> Option<Rect> + 'static,
+        done: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = {
+            let counter = channel.counter(&mut self.motion);
+            *counter += 1;
+            *counter
+        };
+        let hwnd = self.hwnd;
+        if transition.duration.is_zero() {
+            if let Some(rect) = step(1.0) {
+                platform::move_window(hwnd, rect);
+            }
+            done(self, window, cx);
+            return;
+        }
+        let start = Instant::now();
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let alive = this.update(cx, |hub, _| *channel.counter(&mut hub.motion) == generation).unwrap_or(false);
+                if !alive {
+                    return;
+                }
+                let elapsed = start.elapsed();
+                if let Some(rect) = step(f64::from(transition.progress(elapsed))) {
+                    platform::move_window(hwnd, rect);
+                }
+                if elapsed >= transition.duration {
+                    break;
+                }
+                cx.background_executor().timer(FRAME).await;
+            }
+            let _ = this.update_in(cx, |hub, window, cx| {
+                if *channel.counter(&mut hub.motion) == generation {
+                    done(hub, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Client height (logical px) of the window when its outer rect is `at`.
+    fn page_height(&self, at: Rect, window: &Window) -> f32 {
+        let scale = self.surface.scale();
+        let frame = platform::window_rect(self.hwnd)
+            .map(|outer| outer.height() - phys(f64::from(f32::from(window.viewport_size().height)), f64::from(scale)))
+            .unwrap_or(0)
+            .max(0);
+        (at.height() - frame).max(1) as f32 / scale
+    }
+
+    fn zoom(&self, cx: &App) -> f64 {
+        f64::from(Theme::of(cx).tokens().ui_scale)
+    }
+
+    fn apply_min_size(&self, cx: &App) {
+        let zoom = Theme::of(cx).tokens().ui_scale;
+        self.surface.set_min_size(Some((native::MIN_WIDTH * zoom, native::MIN_HEIGHT * zoom)));
+    }
+
+    /// Puts the hidden window where it was saved (converted to the current scale, kept on screen).
+    fn restore_placement(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_min_size(cx);
+        let Some(saved) = Store::of(cx).config.main_window else { return };
+        let scale = f64::from(self.surface.scale());
+        let zoom = self.zoom(cx);
+        let (dx, dy) = self.surface.client_offset();
+        let min = (
+            phys(f64::from(native::MIN_WIDTH) * zoom, scale) + 2 * dx,
+            phys(f64::from(native::MIN_HEIGHT) * zoom, scale) + dy + dx,
+        );
+        let rect = native::restored(saved, scale, min, platform::work_area(self.hwnd));
+        platform::move_window(self.hwnd, rect);
+    }
+
+    /// Remembers where the user left the window (restore bounds when maximized).
+    fn save_placement(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(rect) = self.motion.resting.or_else(|| platform::restore_rect(self.hwnd)) else { return };
+        let placement = Some(MainWindow {
+            x: rect.left,
+            y: rect.top,
+            width: rect.width(),
+            height: rect.height(),
+            scale: f64::from(self.surface.scale()),
+            maximized: window.is_maximized(),
+        });
+        if Store::of(cx).config.main_window != placement {
+            edit(cx, |c| c.main_window = placement);
+        }
+    }
+
+    /// Saves the placement before Zuno quits.
+    pub fn before_exit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.surface.is_visible() {
+            self.save_placement(window, cx);
+        }
+    }
+
+    fn reset_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |s, cx| s.set_value("", window, cx));
+        self.query.clear();
+        self.results.clear();
+        self.page = Page::Home;
+        self.menu = None;
+        self.more_open = false;
+        self.picker_open = false;
+        if let Some(set_id) = self.set.open.take() {
+            self.runtime.clear_finished(&set_id);
+        }
+        self.set.shown = None;
+        self.set.mode = SetMode::Items;
+        self.set.renaming = false;
+        self.sub.close();
+        self.pin_drag = None;
+        self.widget_drag = None;
+        self.pin_flip.reset();
+        self.widget_flip.reset();
+    }
+
+    fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = self.search.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+    }
+
+    // ---- Theme ------------------------------------------------------------------------------------
+
+    pub fn theme_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_material(cx);
+        window.set_background_appearance(self.background(cx));
+        self.apply_min_size(cx);
+        cx.notify();
+    }
+
+    fn background(&self, cx: &App) -> WindowBackgroundAppearance {
+        match Theme::of(cx).tokens().materials.window {
+            Material::Mica => WindowBackgroundAppearance::MicaBackdrop,
+            Material::MicaAlt => WindowBackgroundAppearance::MicaAltBackdrop,
+            Material::Acrylic => WindowBackgroundAppearance::Blurred,
+            Material::Solid => WindowBackgroundAppearance::Opaque,
+        }
+    }
+
+    /// DWM side of the theme: dark frame (Mica tint), corner rounding, caption row colour.
+    fn apply_material(&self, cx: &App) {
+        let tokens = Theme::of(cx).tokens();
+        platform::set_dark_frame(self.hwnd, tokens.scheme.is_dark());
+        platform::hide_accent_border(self.hwnd);
+        platform::set_rounded_corners(self.hwnd, tokens.rounded_window);
+        let top = tokens.colors.surface_top;
+        platform::set_caption_color(self.hwnd, [top.r, top.g, top.b]);
+    }
+
+    // ---- Data -------------------------------------------------------------------------------------
+
+    /// Rebuilds the view model from the store (and the running sets when their widget shows).
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let store = Store::of(cx);
+        self.model = model::build(&store.config, &store.apps, &store.recent, &displays::displays());
+        self.running = self.runtime.running(&store.config, &store.apps);
+        self.widgets = model::widget_views(&store.config, &store.apps, &self.running, widgets::today());
+        self.results = model::search(&self.model, &self.query);
+        if self.collapsed_choice == Some(store.config.hub.widgets.collapsed) {
+            self.collapsed_choice = None;
+        }
+        // A pushed state replaces a provisional order.
+        if self.pin_drag.as_ref().is_some_and(|d| !d.active) {
+            self.pin_drag = None;
+        }
+        if self.widget_drag.as_ref().is_some_and(|d| !d.active) {
+            self.widget_drag = None;
+        }
+        if let Some(set_id) = &self.set.open
+            && !self.model.sets.iter().any(|s| &s.id == set_id)
+        {
+            self.set.open = None;
+        }
+        cx.notify();
+    }
+
+    pub fn store_changed(&mut self, _changes: Changes, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.surface.is_visible() {
+            self.refresh(cx);
+        }
+    }
+
+    pub fn set_media(&mut self, info: Option<MediaInfo>, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.media == info {
+            return;
+        }
+        self.media = info;
+        if self.surface.is_visible() {
+            cx.notify();
+        }
+    }
+
+    /// Window changes while shown: the Running sets widget follows (coalesced).
+    pub fn on_win_event(&mut self, event: WinEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event != WinEvent::WindowsChanged
+            || !self.surface.is_visible()
+            || !model::shows_running_sets(&Store::of(cx).config)
+            || self.windows_task.is_some()
+        {
+            return;
+        }
+        self.windows_task = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(WINDOWS_SETTLE).await;
+            let _ = this.update(cx, |hub, cx| {
+                hub.windows_task = None;
+                let store = Store::of(cx);
+                let running = hub.runtime.running(&store.config, &store.apps);
+                if running != hub.running {
+                    hub.refresh(cx);
+                }
+            });
+        }));
+    }
+
+    pub fn on_set_progress(&mut self, set_id: &str, progress: Progress, _window: &mut Window, cx: &mut Context<Self>) {
+        self.runtime.on_progress(set_id, progress);
+        cx.notify();
+    }
+
+    pub fn on_set_done(&mut self, set_id: &str, reports: &[Report], _window: &mut Window, cx: &mut Context<Self>) {
+        self.runtime.on_done(set_id, reports);
+        if self.surface.is_visible() {
+            self.refresh(cx);
+        }
+    }
+
+    fn set_query(&mut self, query: String, cx: &mut Context<Self>) {
+        if query == self.query {
+            return;
+        }
+        self.query = query;
+        self.results = model::search(&self.model, &self.query);
+        // Typing leaves the All apps list: results always show on the home layer.
+        if !self.query.trim().is_empty() {
+            self.page = Page::Home;
+        }
+        cx.notify();
+    }
+
+    fn searching(&self) -> bool {
+        !self.query.trim().is_empty()
+    }
+
+    fn widgets_collapsed(&self, cx: &App) -> bool {
+        self.collapsed_choice.unwrap_or(Store::of(cx).config.hub.widgets.collapsed)
+    }
+
+    // ---- Commands ---------------------------------------------------------------------------------
+
+    fn notice(&mut self, message: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.notice = Some(message);
+        self.notice_task = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(NOTICE).await;
+            let _ = this.update(cx, |hub, cx| {
+                hub.notice = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Launches an item off the UI thread and records it in Recent.
+    fn launch(&mut self, id: &str, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.swallow_click) {
+            return;
+        }
+        let Some(item) = Store::of(cx).find_item(id) else { return };
+        let name = name.to_string();
+        let task = cx.background_executor().spawn({
+            let item = item.clone();
+            async move { zuno_core::launch::launch(&item) }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |hub, window, cx| match result {
+                Ok(()) => {
+                    cx.update_global(|store: &mut Store, _| store.record_launch(&item));
+                    cx.global::<Inputs>().send(Input::StoreEdited(Changes { recent: true, ..Changes::default() }));
+                }
+                Err(e) => {
+                    eprintln!("launch {name} failed: {e}");
+                    let message = t_with(cx, "error.launch", &[("name", &name)]);
+                    hub.notice(message, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn open_first_result(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.results.first().cloned() {
+            Some(SearchResult::Set { set_id, .. }) => self.open_set(&set_id, None, false, window, cx),
+            Some(SearchResult::Item(item)) => self.launch(&item.id, &item.name, window, cx),
+            None => {}
+        }
+    }
+
+    fn pin(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(item) = Store::of(cx).find_item(id) {
+            edit(cx, |c| c.pin(item));
+        }
+    }
+
+    fn create_set(&mut self, cx: &mut Context<Self>) -> String {
+        let name = t(cx, "set.new").to_string();
+        edit(cx, |c| c.create_set(&name))
+    }
+
+    fn add_to_set(&mut self, set_id: &str, item_id: &str, cx: &mut Context<Self>) {
+        if let Some(item) = Store::of(cx).find_item(item_id) {
+            edit(cx, |c| c.add_to_set(set_id, item));
+        }
+    }
+
+    /// Asks for a folder or script with the native dialog (off the UI thread) and pins it or
+    /// adds it to a set.
+    fn add_path(&mut self, kind: PickKind, set_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let title = t(cx, if kind == PickKind::Folder { "dialog.pick.folder" } else { "dialog.pick.script" });
+        let owner = self.hwnd;
+        let task = cx.background_executor().spawn(async move { dialog::pick(kind, owner, &title) });
+        cx.spawn_in(window, async move |_, cx| {
+            let Some(path) = task.await else { return };
+            let item = if kind == PickKind::Folder { Item::folder(&path) } else { Item::script(&path) };
+            cx.update(|_, cx| {
+                edit(cx, |c| match &set_id {
+                    Some(set_id) => c.add_to_set(set_id, item),
+                    None => c.pin(item),
+                })
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn set_section(&mut self, recent: bool, f: impl FnOnce(&mut SectionPrefs), cx: &mut Context<Self>) {
+        edit(cx, |c| f(if recent { &mut c.hub.recent } else { &mut c.hub.all_apps }));
+    }
+
+    /// Expands the widgets panel or folds it into the rail: the window grows or shrinks by the
+    /// width difference only, its left edge kept; the left column holds its width meanwhile so
+    /// only the right edge travels.
+    fn set_widgets_collapsed(&mut self, collapsed: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if collapsed == self.widgets_collapsed(cx) {
+            return;
+        }
+        self.picker_open = false;
+        let zoom = self.zoom(cx);
+        let delta = f64::from(if collapsed { RAIL_WIDTH - PANEL_WIDTH } else { PANEL_WIDTH - RAIL_WIDTH }) * zoom;
+        self.collapsed_choice = Some(collapsed);
+        edit(cx, |c| c.hub.widgets.collapsed = collapsed);
+        if window.is_maximized() {
+            return;
+        }
+        let Some(from) = platform::window_rect(self.hwnd) else { return };
+        if let Some(bounds) = *bounds_state(&"hub-left".into(), window, cx).read(cx) {
+            self.motion.held_left = Some(f32::from(bounds.size.width));
+        }
+        let base = self.motion.resize_target.unwrap_or(from);
+        let to = native::widened(base, phys(delta, f64::from(self.surface.scale())), platform::work_area(self.hwnd));
+        self.motion.resize_target = Some(to);
+        let transition = Transition::token(cx, DurationToken::Fast, EasingToken::Enter);
+        cx.notify();
+        self.run_motion(
+            MotionChannel::Resize,
+            transition,
+            move |p| Some(native::lerp_rect(from, to, p)),
+            |hub, _, cx| {
+                hub.motion.resize_target = None;
+                hub.motion.held_left = None;
+                cx.notify();
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn open_set(
+        &mut self,
+        set_id: &str,
+        tile: Option<Bounds<Pixels>>,
+        rename: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if std::mem::take(&mut self.swallow_click) {
+            return;
+        }
+        self.runtime.clear_finished(set_id);
+        self.set.open = Some(set_id.to_string());
+        self.set.shown = Some(set_id.to_string());
+        self.set.tile = tile.or_else(|| *bounds_state(&tile_id(&format!("set:{set_id}")), window, cx).read(cx));
+        self.set.mode = SetMode::Items;
+        self.set.save_note = None;
+        self.set.renaming = false;
+        self.menu = None;
+        if rename {
+            self.start_rename(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn close_set(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(set_id) = self.set.open.take() {
+            self.runtime.clear_finished(&set_id);
+        }
+        self.set.renaming = false;
+        self.focus_search(window, cx);
+        cx.notify();
+    }
+
+    fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(set) = self.open_set_view() else { return };
+        let name = set.name.clone();
+        self.set.renaming = true;
+        self.set.rename.update(cx, |s, cx| {
+            s.set_value(name, window, cx);
+            s.select_all(window, cx);
+            s.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn commit_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.set.renaming) {
+            return;
+        }
+        let name = self.set.rename.read(cx).value().trim().to_string();
+        if let Some(set) = self.open_set_view()
+            && !name.is_empty()
+            && name != set.name
+        {
+            let id = set.id.clone();
+            edit(cx, |c| c.rename_set(&id, &name));
+        }
+        let _ = window;
+        cx.notify();
+    }
+
+    fn open_set_view(&self) -> Option<&model::SetView> {
+        let id = self.set.open.as_ref().or(self.set.shown.as_ref())?;
+        self.model.sets.iter().find(|s| &s.id == id)
+    }
+
+    fn launch_set(&mut self, set_id: &str, cx: &mut Context<Self>) {
+        let store = Store::of(cx);
+        let Some(set) = store.config.set(set_id).cloned() else { return };
+        let apps = store.apps.clone();
+        let inputs = cx.global::<Inputs>().clone();
+        self.runtime.launch(&set, &apps, inputs);
+        cx.notify();
+    }
+
+    fn save_layout(&mut self, set_id: &str, cx: &mut Context<Self>) {
+        let store = Store::of(cx);
+        let Some(set) = store.config.set(set_id).cloned() else { return };
+        let apps = store.apps.clone();
+        let (layout, saved) = self.runtime.capture_layout(&set, &apps);
+        let total = set.items.len();
+        edit(cx, |c| c.save_layout(&set.id, layout));
+        self.set.save_note =
+            Some(t_with(cx, "layout.savedCount", &[("saved", &saved), ("total", &total)]));
+        cx.notify();
+    }
+
+    fn open_menu(&mut self, at: Point<Pixels>, spec: MenuSpec, cx: &mut Context<Self>) {
+        if self.pin_drag.as_ref().is_some_and(|d| d.active) || self.widget_drag.as_ref().is_some_and(|d| d.active) {
+            return;
+        }
+        self.menu = Some(Menu { open: true, at, spec });
+        cx.notify();
+    }
+
+    fn close_menu(&mut self, cx: &mut Context<Self>) {
+        if let Some(menu) = &mut self.menu {
+            menu.open = false;
+        }
+        cx.notify();
+    }
+
+    /// The context menu's entries for `spec` (`Main.svelte`'s `itemMenu` / `setMenu`,
+    /// `SetDialog.svelte`'s item and ⋯ menus, the widget card menu).
+    fn menu_entries(&self, spec: &MenuSpec, cx: &mut Context<Self>) -> Vec<MenuEntry> {
+        let view = cx.entity().downgrade();
+        let on = move |f: HubAction| {
+            let view = view.clone();
+            move |window: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, |hub, cx| f(hub, window, cx));
+            }
+        };
+        let text = |key: &str| t(cx, key);
+        let mut entries = Vec::new();
+        let pinned_len = self.model.pinned.len();
+        let moves = |entries: &mut Vec<MenuEntry>, key: String, index: usize| {
+            if index > 0 {
+                let k = key.clone();
+                entries.push(
+                    MenuEntry::new(
+                        text("menu.moveLeft"),
+                        on(Box::new(move |_, _, cx| {
+                            edit(cx, |c| c.move_pinned(&k, index - 1));
+                        })),
+                    )
+                    .separated(),
+                );
+            }
+            if index + 1 < pinned_len {
+                let entry = MenuEntry::new(
+                    text("menu.moveRight"),
+                    on(Box::new(move |_, _, cx| {
+                        edit(cx, |c| c.move_pinned(&key, index + 1));
+                    })),
+                );
+                entries.push(if index == 0 { entry.separated() } else { entry });
+            }
+        };
+        match spec.clone() {
+            MenuSpec::Item { item, pinned } => {
+                let (id, name) = (item.id.clone(), item.name.clone());
+                entries.push(MenuEntry::new(
+                    text("menu.open"),
+                    on(Box::new(move |hub, window, cx| hub.launch(&id, &name, window, cx))),
+                ));
+                let is_pinned = Store::of(cx).config.is_pinned(&item.id);
+                let id = item.id.clone();
+                entries.push(if is_pinned {
+                    MenuEntry::new(
+                        text("menu.unpin"),
+                        on(Box::new(move |_, _, cx| {
+                            edit(cx, |c| c.unpin(&id));
+                        })),
+                    )
+                } else {
+                    MenuEntry::new(text("menu.pin"), on(Box::new(move |hub, _, cx| hub.pin(&id, cx))))
+                });
+                if let Some(index) = pinned {
+                    moves(&mut entries, item.id.clone(), index);
+                }
+                for (i, set) in self.model.sets.iter().enumerate() {
+                    let (set_id, item_id) = (set.id.clone(), item.id.clone());
+                    let entry = MenuEntry::new(
+                        t_with(cx, "menu.addToSet", &[("name", &set.name)]),
+                        on(Box::new(move |hub, _, cx| hub.add_to_set(&set_id, &item_id, cx))),
+                    );
+                    entries.push(if i == 0 { entry.separated() } else { entry });
+                }
+                let item_id = item.id.clone();
+                let new_set = MenuEntry::new(
+                    text("menu.addToNewSet"),
+                    on(Box::new(move |hub, _, cx| {
+                        let set_id = hub.create_set(cx);
+                        hub.add_to_set(&set_id, &item_id, cx);
+                    })),
+                );
+                entries.push(if self.model.sets.is_empty() { new_set.separated() } else { new_set });
+                // Catalog apps outside the Pinned grid can be hidden from All apps and search.
+                let in_catalog = self.model.apps.iter().any(|a| a.id == item.id);
+                if pinned.is_none() && item.kind == model::ItemKind::App && in_catalog {
+                    let id = item.id.clone();
+                    entries.push(
+                        MenuEntry::new(
+                            text("menu.hide"),
+                            on(Box::new(move |_, _, cx| {
+                                edit(cx, |c| c.hide_app(&id));
+                            })),
+                        )
+                        .separated(),
+                    );
+                }
+            }
+            MenuSpec::Set { set_id, pinned } => {
+                let id = set_id.clone();
+                entries.push(MenuEntry::new(
+                    text("menu.open"),
+                    on(Box::new(move |hub, window, cx| hub.open_set(&id, None, false, window, cx))),
+                ));
+                if let Some(index) = pinned {
+                    moves(&mut entries, format!("set:{set_id}"), index);
+                }
+                entries.push(
+                    MenuEntry::new(
+                        text("menu.deleteSet"),
+                        on(Box::new(move |_, _, cx| {
+                            edit(cx, |c| c.delete_set(&set_id));
+                        })),
+                    )
+                    .danger()
+                    .separated(),
+                );
+            }
+            MenuSpec::SetItem { set_id, item } => {
+                let (id, name) = (item.id.clone(), item.name.clone());
+                entries.push(MenuEntry::new(
+                    text("menu.open"),
+                    on(Box::new(move |hub, window, cx| hub.launch(&id, &name, window, cx))),
+                ));
+                let id = item.id.clone();
+                entries.push(
+                    MenuEntry::new(
+                        text("menu.removeFromSet"),
+                        on(Box::new(move |_, _, cx| {
+                            edit(cx, |c| c.remove_from_set(&set_id, &id));
+                        })),
+                    )
+                    .separated(),
+                );
+            }
+            MenuSpec::SetMore { set_id } => {
+                entries.push(
+                    MenuEntry::new(
+                        text("menu.deleteSet"),
+                        on(Box::new(move |hub, window, cx| {
+                            edit(cx, |c| c.delete_set(&set_id));
+                            hub.close_set(window, cx);
+                        })),
+                    )
+                    .danger(),
+                );
+            }
+            MenuSpec::Widget(kind) => {
+                entries.push(
+                    MenuEntry::new(
+                        text("widgets.remove"),
+                        on(Box::new(move |_, _, cx| {
+                            edit(cx, |c| c.remove_widget(kind));
+                        })),
+                    )
+                    .danger(),
+                );
+            }
+        }
+        entries
+    }
+
+    // ---- Keys -------------------------------------------------------------------------------------
+
+    /// Esc closes the innermost layer first (`Main.svelte`, `SetDialog.svelte`); menus,
+    /// flyouts and dialogs handle their own Esc while they hold focus.
+    fn escape(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
+        if self.set.open.is_some() {
+            if self.set.renaming {
+                self.set.renaming = false;
+                cx.notify();
+            } else if self.set.mode != SetMode::Items {
+                self.set.mode = SetMode::Items;
+                self.set.save_note = None;
+                cx.notify();
+            } else {
+                self.close_set(window, cx);
+            }
+        } else if self.sub.is_open() {
+            self.sub.close();
+            cx.notify();
+        } else if self.picker_open {
+            self.picker_open = false;
+            cx.notify();
+        } else if self.more_open || self.menu.as_ref().is_some_and(|m| m.open) {
+            self.more_open = false;
+            self.close_menu(cx);
+        } else if self.searching() {
+            self.search.update(cx, |s, cx| s.set_value("", window, cx));
+            self.set_query(String::new(), cx);
+        } else if self.page == Page::AllApps {
+            self.page = Page::Home;
+            cx.notify();
+        } else {
+            self.hide(window, cx);
+        }
+    }
+
+    /// Arrow keys move focus spatially across tiles and rows (`nav.ts`).
+    fn navigate(&mut self, direction: (f32, f32), window: &mut Window, cx: &mut Context<Self>) {
+        let targets = cx.default_global::<NavTargets>().0.clone();
+        let search = self.search.read(cx).focus_handle(cx);
+        let in_search = search.is_focused(window);
+        // In the search field only Down leaves it.
+        if in_search && direction != (0.0, 1.0) {
+            return;
+        }
+        let rects: Vec<(gpui::ElementId, Bounds<Pixels>, FocusHandle)> = targets
+            .into_iter()
+            .filter_map(|id| {
+                let bounds = (*bounds_state(&id, window, cx).read(cx))?;
+                let focus = focus_handle(&id, window, cx);
+                Some((id, bounds, focus))
+            })
+            .collect();
+        let from = if in_search {
+            *bounds_state(&"hub-search".into(), window, cx).read(cx)
+        } else {
+            rects.iter().find(|(_, _, f)| f.is_focused(window)).map(|(_, b, _)| *b)
+        };
+        let Some(from) = from else {
+            if let Some((_, _, focus)) = rects.first() {
+                window.focus(focus, cx);
+            }
+            return;
+        };
+        let candidates: Vec<(f32, f32, f32, f32)> = rects
+            .iter()
+            .map(|(_, b, _)| (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)))
+            .collect();
+        let origin =
+            (f32::from(from.origin.x), f32::from(from.origin.y), f32::from(from.size.width), f32::from(from.size.height));
+        if let Some(i) = nearest(origin, &candidates, direction) {
+            window.focus(&rects[i].2, cx);
+        }
+    }
+
+    /// Alt+Up / Alt+Down move the focused widget (the keyboard alternative to dragging).
+    fn move_widget_by_key(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let kinds: Vec<WidgetKind> = self.widgets.iter().map(|w| w.kind()).collect();
+        let focused = kinds.iter().position(|kind| {
+            panel::widget_focus(*kind, window, cx).contains_focused(window, cx)
+        });
+        let Some(index) = focused else { return };
+        let to = index as isize + delta;
+        if to < 0 || to as usize >= kinds.len() {
+            return;
+        }
+        let kind = kinds[index];
+        edit(cx, |c| c.move_widget(kind, to as usize));
+    }
+
+    /// Typing anywhere focuses the search with that character.
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let m = event.keystroke.modifiers;
+        if m.control || m.alt || m.platform || self.set.open.is_some() || self.sub.is_open() {
+            return;
+        }
+        if self.menu.as_ref().is_some_and(|m| m.open) || self.more_open || self.picker_open {
+            return;
+        }
+        let Some(text) = event.keystroke.key_char.clone() else { return };
+        if text.chars().count() != 1 || text.chars().any(char::is_control) {
+            return;
+        }
+        let search = self.search.read(cx).focus_handle(cx);
+        if search.is_focused(window) {
+            return;
+        }
+        window.focus(&search, cx);
+        self.search.update(cx, |s, cx| s.insert(text, window, cx));
+        cx.stop_propagation();
+    }
+
+    // ---- Pointer ----------------------------------------------------------------------------------
+
+    fn on_mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.motion.gate && self.motion.entered_at.is_some_and(|t| t.elapsed() > Duration::from_millis(50)) {
+            self.motion.gate = false;
+            cx.notify();
+        }
+        if event.pressed_button != Some(MouseButton::Left) {
+            return;
+        }
+        if self.pin_drag.is_some() {
+            home::drag_pinned(self, event.position, window, cx);
+        }
+        if self.widget_drag.is_some() {
+            panel::drag_widget(self, event.position, window, cx);
+        }
+    }
+
+    fn on_mouse_up(&mut self, _: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(drag) = self.pin_drag.take()
+            && drag.active
+        {
+            self.swallow_click = true;
+            let to = drag.index();
+            if to != drag.from {
+                edit(cx, |c| c.move_pinned(&drag.key, to));
+            }
+            cx.notify();
+        }
+        if let Some(drag) = self.widget_drag.take()
+            && drag.active
+        {
+            self.swallow_click = true;
+            let to = drag.index();
+            if let Some(kind) = self.widgets.iter().map(|w| w.kind()).find(|k| panel::kind_key(*k) == drag.key)
+                && to != drag.from
+            {
+                edit(cx, |c| c.move_widget(kind, to));
+            }
+            cx.notify();
+        }
+        // The click that ends a drag arrives first; the next press starts clean.
+        let view = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            let _ = view.update(cx, |hub, _| hub.swallow_click = false);
+        });
+    }
+}
+
+#[derive(Clone, Copy)]
+enum MotionChannel {
+    Visibility,
+    Resize,
+}
+
+impl MotionChannel {
+    fn counter(self, motion: &mut Motion) -> &mut u64 {
+        match self {
+            Self::Visibility => &mut motion.visibility_gen,
+            Self::Resize => &mut motion.resize_gen,
+        }
+    }
+}
+
+/// A deferred hub command (menu entries).
+type HubAction = Box<dyn Fn(&mut Hub, &mut Window, &mut Context<Hub>)>;
+
+/// Edits the config and tells every surface (see [`Store::edit`]).
+fn edit<R>(cx: &mut App, f: impl FnOnce(&mut Config) -> R) -> R {
+    let (result, changes) = cx.update_global(|store: &mut Store, _| store.edit(f));
+    cx.global::<Inputs>().send(Input::StoreEdited(changes));
+    result
+}
+
+/// Element id of the Pinned tile with `key` (an item id or `set:<id>`).
+fn tile_id(key: &str) -> gpui::ElementId {
+    gpui::ElementId::Name(SharedString::from(format!("pin:{key}")))
+}
+
+/// The nearest rect in `direction` (unit x, y) from `from` (`x, y, w, h` each): distance along
+/// the direction plus twice the sideways offset, centres compared (`nav.ts`).
+fn nearest(from: (f32, f32, f32, f32), candidates: &[(f32, f32, f32, f32)], direction: (f32, f32)) -> Option<usize> {
+    let centre = |r: &(f32, f32, f32, f32)| (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0);
+    let (fx, fy) = centre(&from);
+    candidates
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| {
+            let (cx, cy) = centre(r);
+            let (dx, dy) = (cx - fx, cy - fy);
+            let along = dx * direction.0 + dy * direction.1;
+            let side = (dx * direction.1 - dy * direction.0).abs();
+            (along > 1.0).then_some((i, along + 2.0 * side))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
+impl Render for Hub {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        cx.set_global(NavTargets::default());
+        let theme = Theme::of(cx).clone();
+        let tokens = theme.tokens();
+        let c = &tokens.colors;
+        let s = |v: f32| theme.px(v);
+        let now = Instant::now();
+
+        // Entrance (curtain-in) and exit of the content.
+        let normal = Transition::token(cx, DurationToken::Normal, EasingToken::Enter);
+        let fast = Transition::token(cx, DurationToken::Fast, EasingToken::Enter);
+        let enter = self.motion.entered_at.map(|at| now.saturating_duration_since(at));
+        let (title_t, work_t) = match enter {
+            Some(e) => (fast.progress(e), normal.progress(e)),
+            None => (1.0, 1.0),
+        };
+        let exit = Transition::token(cx, DurationToken::Fast, EasingToken::Exit);
+        let close_t = self.motion.closing_at.map_or(0.0, |at| exit.progress(now.saturating_duration_since(at)));
+        if enter.is_some_and(|e| e < normal.duration + Duration::from_millis(200)) || (close_t > 0.0 && close_t < 1.0)
+        {
+            window.request_animation_frame();
+        } else if enter.is_some() && !self.motion.gate {
+            self.motion.entered_at = None;
+        }
+        let title_opacity = (0.45 + 0.55 * title_t) * (1.0 - 0.4 * close_t);
+        let work_opacity = (0.25 + 0.75 * work_t) * (1.0 - 0.65 * close_t);
+        let work_dy = -16.0 * (1.0 - work_t) - 12.0 * close_t;
+
+        let collapsed = self.widgets_collapsed(cx);
+        let view = cx.entity().downgrade();
+        let close = move |window: &mut Window, cx: &mut App| {
+            let _ = view.update(cx, |hub, cx| hub.hide(window, cx));
+        };
+        let titlebar = div()
+            .relative()
+            .top(s(-6.0 * (1.0 - title_t)))
+            .opacity(title_opacity)
+            .child(TitleBar::new("hub-titlebar", t(cx, "main.title"), close));
+
+        let left = home::render(self, window, cx);
+        let panel_width = if collapsed { RAIL_WIDTH } else { PANEL_WIDTH };
+        let panel = panel::render(self, collapsed, window, cx);
+        let held_left = self.motion.held_left;
+        let workspace = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .overflow_hidden()
+            .top(s(work_dy))
+            .opacity(work_opacity)
+            .child(match held_left {
+                Some(width) => div().flex_none().w(px(width)).h_full().child(left),
+                None => div().flex_1().min_w_0().h_full().child(left),
+            })
+            .child(div().flex_none().w(px(1.)).h_full().bg(hsla(c.stroke)))
+            .child(match held_left {
+                // While the window changes width the slot fills what is left, so the panel is
+                // revealed or covered by the moving edge instead of reflowing.
+                Some(_) => div().flex_1().min_w_0().h_full().overflow_hidden().bg(hsla(c.panel)).child(panel),
+                None => div().flex_none().w(s(panel_width)).h_full().bg(hsla(c.panel)).child(panel),
+            });
+
+        let menu = self.menu.clone().map(|menu| {
+            let entries = self.menu_entries(&menu.spec, cx);
+            let view = cx.entity().downgrade();
+            ContextMenu::new("hub-menu", menu.open, menu.at, entries, move |_, cx| {
+                let _ = view.update(cx, |hub, cx| hub.close_menu(cx));
+            })
+            .into_any_element()
+        });
+        let overlay = set_overlay::render(self, window, cx);
+        let dialog = subscription::render(self, window, cx);
+
+        let backdrop = if tokens.materials.window == Material::Solid {
+            &tokens.gradients.window_solid
+        } else {
+            &tokens.gradients.window_backdrop
+        };
+        let maximized = window.is_maximized();
+        let radius = if maximized { px(0.) } else { theme.radius_window() };
+        let stage = div()
+            .relative()
+            .w_full()
+            .flex()
+            .flex_col()
+            .map(|el| match self.motion.held_height {
+                Some(h) => el.flex_none().h(px(h)),
+                None => el.h_full(),
+            })
+            .child(titlebar)
+            .child(workspace);
+        let mut stroke = vec![theme.ring(c.window_stroke)];
+        stroke.push(theme.shadow(&zuno_core::tokens::Shadow::inset(0.0, 1.0, 0.0, c.highlight)));
+        let gate = self.motion.gate;
+        div()
+            .id("hub-root")
+            .key_context(CONTEXT)
+            .track_focus(&self.root_focus)
+            .size_full()
+            .relative()
+            .overflow_hidden()
+            .font_family(theme.font_family())
+            .text_size(theme.text_size(TextSize::Body))
+            .text_color(hsla(c.text_primary))
+            .bg(theme.gradient(backdrop))
+            .rounded(radius)
+            .on_action(cx.listener(Self::escape))
+            .on_action(cx.listener(|hub, _: &NavUp, window, cx| hub.navigate((0.0, -1.0), window, cx)))
+            .on_action(cx.listener(|hub, _: &NavDown, window, cx| hub.navigate((0.0, 1.0), window, cx)))
+            .on_action(cx.listener(|hub, _: &NavLeft, window, cx| hub.navigate((-1.0, 0.0), window, cx)))
+            .on_action(cx.listener(|hub, _: &NavRight, window, cx| hub.navigate((1.0, 0.0), window, cx)))
+            .on_action(cx.listener(|hub, _: &MoveWidgetUp, window, cx| hub.move_widget_by_key(-1, window, cx)))
+            .on_action(cx.listener(|hub, _: &MoveWidgetDown, window, cx| hub.move_widget_by_key(1, window, cx)))
+            .on_key_down(cx.listener(Self::on_key_down))
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .child(stage)
+            .children(overlay)
+            .children(dialog)
+            .children(menu)
+            // The window stroke and top light edge, over everything, taking no layout room.
+            .child(div().absolute().inset_0().rounded(radius).shadow(stroke))
+            // No hover or clicks while the window opens or closes, until the pointer moves.
+            .when(gate, |el| el.child(div().id("hub-gate").absolute().inset_0().occlude()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::nearest;
+
+    #[test]
+    fn nearest_prefers_the_aligned_neighbour() {
+        let from = (0.0, 0.0, 100.0, 80.0);
+        let cells = [(110.0, 0.0, 100.0, 80.0), (0.0, 90.0, 100.0, 80.0), (110.0, 90.0, 100.0, 80.0)];
+        assert_eq!(nearest(from, &cells, (1.0, 0.0)), Some(0));
+        assert_eq!(nearest(from, &cells, (0.0, 1.0)), Some(1));
+        assert_eq!(nearest(from, &cells, (-1.0, 0.0)), None);
+        assert_eq!(nearest(from, &cells, (0.0, -1.0)), None);
+    }
+}

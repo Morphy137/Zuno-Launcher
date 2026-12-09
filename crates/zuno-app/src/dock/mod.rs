@@ -12,6 +12,7 @@
 mod bake;
 mod card;
 mod images;
+pub(crate) use images::cover;
 mod layout;
 mod motion;
 mod shape;
@@ -51,7 +52,7 @@ use self::{
     tip::TipState,
 };
 use crate::{
-    app::{Input, Inputs},
+    app::{HubRequest, Input, Inputs},
     perf,
     state::{Changes, Store},
 };
@@ -1065,7 +1066,8 @@ impl Dock {
         match control {
             Control::Open | Control::Add => {
                 self.hide_tooltip(cx);
-                crate::bridge::open_hub();
+                let request = if control == Control::Open { HubRequest::Toggle } else { HubRequest::Show };
+                cx.global::<Inputs>().send(Input::Hub(request));
             }
             Control::Dot(i) => self.switch_to(i, window, cx),
             Control::Item(i) => {

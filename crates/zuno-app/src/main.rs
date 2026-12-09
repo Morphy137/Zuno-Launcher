@@ -11,6 +11,8 @@ mod bridge;
 #[cfg(windows)]
 mod dock;
 #[cfg(windows)]
+mod hub;
+#[cfg(windows)]
 mod perf;
 #[cfg(windows)]
 mod state;

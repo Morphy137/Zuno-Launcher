@@ -16,6 +16,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 zuno-core.workspace = true
 zuno-shell.workspace = true
 zuno-ui = { path = "../zuno-ui" }
+gpui-base.workspace = true
 
 [target.'cfg(windows)'.dependencies.windows]
 workspace = true

@@ -8,6 +8,8 @@ use std::{
 };
 
 static START: OnceLock<Instant> = OnceLock::new();
+/// When the last hub show was asked for (hotkey, tray, dock), for "hotkey → first hub pixels".
+static HUB_REQUEST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
 static ENABLED: OnceLock<bool> = OnceLock::new();
 
 /// Call first thing in `main`.
@@ -27,5 +29,18 @@ pub fn log(line: &str) {
     let path = std::env::temp_dir().join("zuno-gpui.log");
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(file, "{:>8.1} ms\t{line}", since_start().as_secs_f64() * 1000.0);
+    }
+}
+
+pub fn mark_hub_request() {
+    if ENABLED.get().copied().unwrap_or(false) {
+        *HUB_REQUEST.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    }
+}
+
+/// The hub was uncloaked with a fresh frame: its first pixels are on screen.
+pub fn mark_hub_revealed() {
+    if let Some(at) = HUB_REQUEST.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        log(&format!("hub first pixels {:.1} ms after the request", at.elapsed().as_secs_f64() * 1000.0));
     }
 }

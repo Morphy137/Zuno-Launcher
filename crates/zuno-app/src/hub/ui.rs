@@ -1,0 +1,202 @@
+//! Small interactive pieces of the hub that `zuno-ui` has no component for (`Main.svelte`'s
+//! `.square`, `.link`, `.row`, `.text-btn`, `.back`): a focusable, keyboard-activatable element
+//! with hover / press state, plus the registry of focus targets the arrow keys move between.
+
+use std::rc::Rc;
+
+use gpui_base::input::{Input, InputAccessibility, InputEditorStyle};
+
+use zuno_shell::gpui::{
+    App, Div, ElementId, Entity, Global, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
+};
+use zuno_ui::{
+    InputState,
+    actions::{Activate, CONTEXT},
+    components::{Glyph, Handler},
+    motion::{Transition, animate, child_id},
+    style::{bounds_state, focus_handle, focus_ring, focus_visible, measured, mix, pointer, track_pointer},
+    theme::{TextSize, Theme, hsla},
+};
+
+/// Element ids the arrow keys move focus between, in render order; rebuilt every frame.
+#[derive(Default)]
+pub struct NavTargets(pub Vec<ElementId>);
+
+impl Global for NavTargets {}
+
+/// Registers `id` as an arrow-key focus target this frame (its bounds must be [`measured`]).
+pub fn nav(id: &ElementId, cx: &mut App) {
+    cx.default_global::<NavTargets>().0.push(id.clone());
+}
+
+/// Hover, press and keyboard-focus state of an [`interactive`] element.
+#[derive(Clone, Copy, Debug)]
+pub struct Interact {
+    /// Hover progress, eased.
+    pub hover: f32,
+    pub pressed: bool,
+    /// The keyboard focus ring shows.
+    pub ring: bool,
+}
+
+/// A focusable button-like element `id` named `label` for screen readers; `on` runs on click,
+/// Enter or Space. Registered as an arrow-key target and measured for it. Disabled when `on`
+/// is `None`.
+pub fn interactive(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: Option<Handler>,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Stateful<Div>, Interact) {
+    let id = id.into();
+    let pointer_state = pointer(&id, window, cx);
+    let p = *pointer_state.read(cx);
+    let focus = focus_handle(&id, window, cx);
+    let ring = focus_visible(&focus, window);
+    let enabled = on.is_some();
+    let hover =
+        animate(child_id(&id, "hover"), f32::from(u8::from(enabled && p.hovered)), Transition::hover(cx), window, cx);
+    let mut el = div()
+        .id(id.clone())
+        .relative()
+        .role(Role::Button)
+        .aria_label(label.into())
+        .when(enabled, |el| el.track_focus(&focus).key_context(CONTEXT));
+    if let Some(handler) = on {
+        nav(&id, cx);
+        let key = handler.clone();
+        el = track_pointer(el, &pointer_state)
+            .on_click(move |_, window, cx| handler(window, cx))
+            .on_action(move |_: &Activate, window, cx| key(window, cx));
+    }
+    (el, Interact { hover, pressed: enabled && p.pressed, ring })
+}
+
+/// Wraps `el` so the arrow keys know where it is.
+pub fn measure(id: &ElementId, el: impl IntoElement, window: &mut Window, cx: &mut App) -> Div {
+    let bounds = bounds_state(id, window, cx);
+    measured(el, &bounds)
+}
+
+/// Eased lift / slide for hover (spring), e.g. `-1` px up on hover and `0` at rest.
+pub fn eased(id: &ElementId, name: &'static str, target: f32, window: &mut Window, cx: &mut App) -> f32 {
+    animate(child_id(id, name), target, Transition::spring(cx), window, cx)
+}
+
+/// `.square`: a 34 px (or `size`) icon button; hover lifts it 1 px on the subtle fill, `on`
+/// raises it onto a card and lights its glyph.
+#[allow(clippy::too_many_arguments)]
+pub fn square(
+    id: impl Into<ElementId>,
+    glyph: &'static str,
+    label: impl Into<SharedString>,
+    size: f32,
+    on: bool,
+    handler: Handler,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let id: ElementId = id.into();
+    let (el, i) = interactive(id.clone(), label, Some(handler), window, cx);
+    let lift = eased(&id, "lift", if i.pressed { 0.0 } else { -i.hover }, window, cx);
+    let theme = Theme::of(cx);
+    let c = &theme.tokens().colors;
+    let radius = theme.radius_control();
+    let rest = if on { hsla(c.card) } else { hsla(c.subtle_hover).opacity(0.0) };
+    let hovered = if on { hsla(c.card) } else { hsla(c.subtle_hover) };
+    let pressed = if i.pressed { 0.93 } else { 1.0 };
+    let el = el
+        .flex_none()
+        .size(theme.px(size))
+        .top(theme.px(lift))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(radius)
+        .bg(mix(rest, hovered, i.hover))
+        .when(on, |el| {
+            let mut shadows = vec![theme.ring(c.stroke)];
+            shadows.extend(theme.shadows(&theme.tokens().shadows.card));
+            el.shadow(shadows)
+        })
+        .child(Glyph::new(glyph).size(16.0 * pressed).on(on).color(hsla(c.glyph)).animated(child_id(&id, "glyph")))
+        .when(i.ring, |el| el.child(focus_ring(theme, radius, 1.0)));
+    measure(&id, el, window, cx)
+}
+
+/// `.row`: a 36 px list row (All apps, Recent, search lists) that slides 2 px right on hover.
+pub fn row(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    height: f32,
+    handler: Handler,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Stateful<Div>, Interact, Pixels) {
+    let id: ElementId = id.into();
+    let (el, i) = interactive(id.clone(), label, Some(handler), window, cx);
+    let slide = eased(&id, "slide", if i.pressed { 0.0 } else { 2.0 * i.hover }, window, cx);
+    let theme = Theme::of(cx);
+    let c = &theme.tokens().colors;
+    let radius = theme.radius_control();
+    let el = el
+        .w_full()
+        .h(theme.px(height))
+        .flex()
+        .items_center()
+        .gap(theme.px(10.0))
+        .px(theme.px(10.0))
+        .left(theme.px(slide))
+        .rounded(radius)
+        .text_size(theme.text_size(TextSize::Control))
+        .text_color(hsla(c.text_primary))
+        .bg(hsla(c.subtle_hover).opacity(i.hover * hsla(c.subtle_hover).a))
+        .when(i.ring, |el| el.child(focus_ring(theme, radius, 1.0)));
+    (el, i, radius)
+}
+
+/// A text label that ellipsizes on one line.
+pub fn ellipsis(text: impl Into<SharedString>) -> Div {
+    div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(text.into())
+}
+
+/// A plain text box (`input` in `SetDialog.svelte` and the subscription dialog): solid card,
+/// strong stroke with an accent bottom edge, `height` px tall. `label` names it for screen
+/// readers and shows while empty.
+pub fn field(state: &Entity<InputState>, label: SharedString, height: f32, cx: &mut App) -> Div {
+    let theme = Theme::of(cx).clone();
+    let c = &theme.tokens().colors;
+    let style = InputEditorStyle {
+        foreground: hsla(c.text_primary),
+        muted_foreground: hsla(c.text_tertiary),
+        background: zuno_shell::gpui::transparent_black(),
+        border: zuno_shell::gpui::transparent_black(),
+        selection: hsla(c.accent).opacity(0.35),
+        caret: hsla(c.text_primary),
+        ..InputEditorStyle::default()
+    };
+    state.update(cx, |state, _| {
+        state.set_editor_style(style);
+        state.set_accessibility(
+            InputAccessibility::new(Some(Role::TextInput)).with_label(Some(label.clone())).with_placeholder(Some(label)),
+        );
+    });
+    let bottom = theme.shadow(&zuno_core::tokens::Shadow::inset(0.0, -1.0, 0.0, c.accent));
+    div()
+        .h(theme.px(height))
+        .flex()
+        .items_center()
+        .px(theme.px(8.0))
+        .rounded(theme.radius_control())
+        .bg(hsla(c.card_solid))
+        .shadow(vec![theme.ring(c.stroke_strong), bottom])
+        .text_color(hsla(c.text_primary))
+        .child(div().flex_1().min_w_0().child(Input::new(state)))
+}
+
+/// `Rc` shorthand for component callbacks.
+pub fn handler(f: impl Fn(&mut Window, &mut App) + 'static) -> Handler {
+    Rc::new(f)
+}

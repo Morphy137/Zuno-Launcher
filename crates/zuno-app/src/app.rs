@@ -1,11 +1,14 @@
 //! The running app: one UI-thread loop that receives everything coming from outside GPUI (shell
-//! service, native notch, WinEvents, media session, file changes) and hands it to the surface
-//! modules. Today that is the dock; the hub (phase 5), desktop widgets (phase 6) and settings
-//! (phase 7) plug in next to it in [`Modules`] and get the same inputs.
+//! service, native notch, WinEvents, media session, file changes, set launches) and hands it to
+//! the surface modules: the dock and the hub. Desktop widgets (phase 6) and settings (phase 7)
+//! plug in next to them in [`Modules`] and get the same inputs.
 
 use std::time::Duration;
 
-use zuno_core::dock::{media::MediaInfo, notch::NotchEvent, winevents::WinEvent};
+use zuno_core::{
+    dock::{media::MediaInfo, notch::NotchEvent, winevents::WinEvent},
+    placement::session::{Progress, Report},
+};
 use zuno_shell::{
     Accelerator, InstanceGuard, ShellEvent, ShellService, TrayIcon, TrayItem, TrayOptions,
     gpui::{App, AppContext as _, AsyncApp, BorrowAppContext as _, Context, Global, Window, WindowHandle},
@@ -14,18 +17,22 @@ use zuno_ui::{I18n, Theme, i18n::t};
 
 use crate::{
     dock::{self, Dock, DockTheme},
+    hub::{self, Hub},
     state::{Changes, Store},
     watch,
 };
 
 /// Global hotkey ids.
 pub const HOTKEY_DOCK: u32 = 1;
-/// Side by side with the Tauri build, which owns `dock.hotkey` (Ctrl+Alt+D by default) until
-/// phase 8 removes it.
+pub const HOTKEY_HUB: u32 = 2;
+/// Side by side with the Tauri build, which owns `dock.hotkey` (Ctrl+Alt+D by default) and
+/// `general.hotkey` (the hub's) until phase 8 removes it.
 pub const SIDE_BY_SIDE_DOCK_HOTKEY: &str = "ctrl+alt+g";
+pub const SIDE_BY_SIDE_HUB_HOTKEY: &str = "ctrl+alt+h";
 
 const MENU_DOCK: u32 = 1;
 const MENU_QUIT: u32 = 2;
+const MENU_HUB: u32 = 3;
 
 /// A burst of file events (an atomic save is several) is read once after this quiet time.
 const FILES_SETTLE: Duration = Duration::from_millis(150);
@@ -36,6 +43,19 @@ pub enum Input {
     Win(WinEvent),
     Media(Option<MediaInfo>),
     FilesChanged,
+    /// A surface edited the config or Recent: the others follow.
+    StoreEdited(Changes),
+    /// Open, close or toggle the hub (dock buttons).
+    Hub(HubRequest),
+    SetProgress(String, Progress),
+    SetDone(String, Vec<Report>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HubRequest {
+    /// Hide a shown hub, show a hidden or minimized one (the dock's Open button, the hotkey).
+    Toggle,
+    Show,
 }
 
 /// Where the outside world sends [`Input`]s.
@@ -54,12 +74,19 @@ impl Inputs {
 #[derive(Default)]
 pub struct Modules {
     pub dock: Option<WindowHandle<Dock>>,
+    pub hub: Option<WindowHandle<Hub>>,
 }
 
 impl Modules {
     fn dock(&self, cx: &mut App, f: impl FnOnce(&mut Dock, &mut Window, &mut Context<Dock>)) {
         if let Some(dock) = &self.dock {
             let _ = dock.update(cx, f);
+        }
+    }
+
+    fn hub(&self, cx: &mut App, f: impl FnOnce(&mut Hub, &mut Window, &mut Context<Hub>)) {
+        if let Some(hub) = &self.hub {
+            let _ = hub.update(cx, f);
         }
     }
 }
@@ -69,6 +96,7 @@ pub fn tray_options(cx: &App) -> TrayOptions {
         tooltip: t(cx, "tray.preview").to_string(),
         icon: TrayIcon::Application,
         menu: vec![
+            TrayItem::Action { id: MENU_HUB, label: t(cx, "tray.show").to_string() },
             TrayItem::Action { id: MENU_DOCK, label: t(cx, "tray.showDock").to_string() },
             TrayItem::Separator,
             TrayItem::Action { id: MENU_QUIT, label: t(cx, "tray.quit").to_string() },
@@ -95,15 +123,18 @@ pub fn run(
     zuno_core::dock::media::start(move |info| {
         let _ = media_tx.try_send(Input::Media(info));
     });
-    match SIDE_BY_SIDE_DOCK_HOTKEY.parse::<Accelerator>() {
-        Ok(accelerator) => {
-            if let Err(e) = service.register_hotkey(HOTKEY_DOCK, accelerator) {
-                eprintln!("dock hotkey {SIDE_BY_SIDE_DOCK_HOTKEY}: {e}");
+    for (id, hotkey) in [(HOTKEY_DOCK, SIDE_BY_SIDE_DOCK_HOTKEY), (HOTKEY_HUB, SIDE_BY_SIDE_HUB_HOTKEY)] {
+        match hotkey.parse::<Accelerator>() {
+            Ok(accelerator) => {
+                if let Err(e) = service.register_hotkey(id, accelerator) {
+                    eprintln!("hotkey {hotkey}: {e}");
+                }
             }
+            Err(e) => eprintln!("hotkey {hotkey}: {e:?}"),
         }
-        Err(e) => eprintln!("dock hotkey {SIDE_BY_SIDE_DOCK_HOTKEY}: {e:?}"),
     }
     let dock_task = dock::open(cx);
+    let hub_task = hub::open(cx);
     cx.spawn(async move |cx: &mut AsyncApp| {
         let mut modules = Modules::default();
         match dock_task.await {
@@ -112,6 +143,10 @@ pub fn run(
                 modules.dock = Some(dock);
             }
             Err(e) => eprintln!("dock not opened: {e:?}"),
+        }
+        match hub_task.await {
+            Ok(hub) => modules.hub = Some(hub),
+            Err(e) => eprintln!("hub not opened: {e:?}"),
         }
         let mut service = Some(service);
         while let Ok(input) = rx.recv().await {
@@ -122,6 +157,7 @@ pub fn run(
             }
             let quit = cx.update(|cx| handle(&modules, &service, input, cx));
             if quit {
+                cx.update(|cx| modules.hub(cx, |h, w, cx| h.before_exit(w, cx)));
                 // Removes the tray icon and the hotkeys before the process ends.
                 service.take();
                 cx.update(|cx| cx.quit());
@@ -153,21 +189,33 @@ fn forward<T: Send + 'static>(
 fn handle(modules: &Modules, service: &Option<ShellService>, input: Input, cx: &mut App) -> bool {
     match input {
         Input::Shell(ShellEvent::Hotkey(HOTKEY_DOCK)) => modules.dock(cx, |d, w, cx| d.toggle_from_hotkey(w, cx)),
-        Input::Shell(ShellEvent::TrayActivated | ShellEvent::TrayMenu(MENU_DOCK) | ShellEvent::SecondInstance(_)) => {
-            modules.dock(cx, |d, w, cx| d.reveal_sticky(w, cx))
+        Input::Shell(ShellEvent::Hotkey(HOTKEY_HUB)) | Input::Hub(HubRequest::Toggle) => {
+            modules.hub(cx, |h, w, cx| h.toggle(w, cx))
         }
+        Input::Shell(ShellEvent::TrayActivated | ShellEvent::TrayMenu(MENU_HUB) | ShellEvent::SecondInstance(_))
+        | Input::Hub(HubRequest::Show) => modules.hub(cx, |h, w, cx| h.show(w, cx)),
+        Input::Shell(ShellEvent::TrayMenu(MENU_DOCK)) => modules.dock(cx, |d, w, cx| d.reveal_sticky(w, cx)),
         Input::Shell(ShellEvent::TrayMenu(MENU_QUIT)) => return true,
         Input::Shell(_) => {}
         Input::Notch(event) => match event {
             NotchEvent::ColorModeChanged | NotchEvent::AnimationSettingChanged => apply_themes(modules, cx),
             event => modules.dock(cx, |d, w, cx| d.on_notch(event, w, cx)),
         },
-        Input::Win(event) => modules.dock(cx, |d, w, cx| d.on_win_event(event, w, cx)),
-        Input::Media(info) => modules.dock(cx, |d, w, cx| d.set_media(info, w, cx)),
+        Input::Win(event) => {
+            modules.dock(cx, |d, w, cx| d.on_win_event(event, w, cx));
+            modules.hub(cx, |h, w, cx| h.on_win_event(event, w, cx));
+        }
+        Input::Media(info) => {
+            modules.hub(cx, |h, w, cx| h.set_media(info.clone(), w, cx));
+            modules.dock(cx, |d, w, cx| d.set_media(info, w, cx));
+        }
         Input::FilesChanged => {
             let changes = cx.update_global(|store: &mut Store, _| store.reload());
             apply(modules, service, changes, cx);
         }
+        Input::StoreEdited(changes) => apply(modules, service, changes, cx),
+        Input::SetProgress(set_id, progress) => modules.hub(cx, |h, w, cx| h.on_set_progress(&set_id, progress, w, cx)),
+        Input::SetDone(set_id, reports) => modules.hub(cx, |h, w, cx| h.on_set_done(&set_id, &reports, w, cx)),
     }
     false
 }
@@ -189,6 +237,7 @@ fn apply(modules: &Modules, service: &Option<ShellService>, changes: Changes, cx
         apply_themes(modules, cx);
     }
     modules.dock(cx, |d, w, cx| d.store_changed(changes, w, cx));
+    modules.hub(cx, |h, w, cx| h.store_changed(changes, w, cx));
 }
 
 /// Re-resolves both themes (theme, personalization, Windows light/dark mode and animation
@@ -197,6 +246,7 @@ fn apply_themes(modules: &Modules, cx: &mut App) {
     let themes = Store::of(cx).themes();
     if Theme::of(cx).tokens() != &themes.window {
         Theme::set(themes.window, cx);
+        modules.hub(cx, |h, w, cx| h.theme_changed(w, cx));
     }
     if DockTheme::of(cx).tokens() != &themes.dock {
         DockTheme::set(themes.dock, cx);
