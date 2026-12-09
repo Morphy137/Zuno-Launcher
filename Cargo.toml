@@ -36,5 +36,7 @@ strip = true
 
 # Idle-CPU fix: implements `frame_waker` in GPUI's Windows backend so the vsync thread sleeps
 # without frame demand (patches/gpui-pre-windows-idle.patch, rebuilt by scripts/vendor-gpui.ps1).
+# Injected text fix: a `VK_PACKET` character with no focused text input reaches views as a
+# key-down (patches/gpui-pre-windows-unicode-input.patch).
 [patch.crates-io]
 gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
