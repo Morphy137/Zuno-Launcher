@@ -366,6 +366,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   the config.
 
 ## Distribution & config
+- Config writes (both hosts, while Tauri and GPUI run side by side): every change goes through
+  `ConfigStore::edit`, which takes a per-file named mutex, re-reads the file, applies the change to that copy and
+  writes atomically only if something changed. A missing, corrupt or newer-version file is never overwritten.
+  Recent uses the same lock (`RecentList::record_in`). The Tauri hub re-reads the config each time it is shown.
 - Config schema v4 adds a per-set `layout` (item id → window layout); v3 files migrate with empty layouts.
 - Config schema v3: `pinned` entries are tagged `item` or `set`, and `hub` stores section
   visibility/collapsed state, including `widgets` (collapsed = icon rail). v1 files migrate on load (each
