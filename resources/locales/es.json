@@ -275,6 +275,7 @@
   "settings.backup.reset": "Restablecer valores",
   "settings.backup.reset.desc": "Pide confirmación; exporta antes para guardar una copia",
   "settings.backup.reset.button": "Restablecer…",
+  "date.medium": "d MMM yyyy",
   "settings.backup.info": "Última exportación: {date} · {file} · No incluye las aplicaciones recientes.",
   "settings.backup.info.never": "Aún no se ha exportado · No incluye las aplicaciones recientes.",
   "settings.backup.imported": "Importado {file}. Las rutas apuntan ahora a este PC.",

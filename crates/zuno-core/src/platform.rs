@@ -6,9 +6,11 @@
 //! flags changes, dropping styles added here.
 
 use windows::{
+    core::HSTRING,
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
-        Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME},
+        Foundation::{FILETIME, HWND, LPARAM, LRESULT, POINT, SYSTEMTIME, WPARAM},
+        Globalization::{ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetUserPreferredUILanguages, MUI_LANGUAGE_NAME},
+        System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime},
         Graphics::Dwm::{
             DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_CLOAK, DWMWA_COLOR_NONE,
             DWMWA_NCRENDERING_POLICY, DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE,
@@ -60,6 +62,26 @@ pub fn user_ui_languages() -> Vec<String> {
         // Double-NUL-terminated list of NUL-separated names.
         buf.split(|&c| c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect()
     }
+}
+
+/// A Unix time as a local calendar date, in Windows' own month names: `format` is a
+/// `GetDateFormatEx` picture such as `MMM d, yyyy` and `locale` a tag such as `es-ES`.
+pub fn format_date(unix_seconds: u64, locale: &str, format: &str) -> Option<String> {
+    /// 1601-01-01 to 1970-01-01 in 100 ns steps.
+    const EPOCH: u64 = 116_444_736_000_000_000;
+    let ticks = unix_seconds.checked_mul(10_000_000)?.checked_add(EPOCH)?;
+    let file_time = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+    let (locale, format) = (HSTRING::from(locale), HSTRING::from(format));
+    let mut buffer = [0u16; 64];
+    // SAFETY: every pointer refers to a live local for the duration of its call.
+    let len = unsafe {
+        let (mut utc, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+        FileTimeToSystemTime(&file_time, &mut utc).ok()?;
+        SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).ok()?;
+        GetDateFormatEx(&locale, ENUM_DATE_FORMATS_FLAGS(0), Some(&local), &format, Some(&mut buffer), None)
+    };
+    // The length counts the terminating NUL.
+    (len > 1).then(|| String::from_utf16_lossy(&buffer[..len as usize - 1]))
 }
 
 #[derive(Clone, Copy, Debug)]
