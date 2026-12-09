@@ -196,6 +196,8 @@ pub struct Dock {
     presses: Vec<(Control, Instant)>,
     images: Images,
     card: Option<card::Card>,
+    /// The pointer is over the window (GPUI reports leaving only as a window hover change).
+    window_hovered: bool,
     /// Hit areas of the controls, logical px, from the last render.
     hits: Vec<(Control, Bounds<Pixels>)>,
     /// The left cluster, where the wheel switches sections.
@@ -282,6 +284,7 @@ impl Dock {
             presses: Vec::new(),
             images: Images::default(),
             card: None,
+            window_hovered: false,
             hits: Vec::new(),
             left_part: None,
             region: None,
@@ -347,8 +350,8 @@ impl Dock {
         let m = screen.rect;
         let height = phys(f64::from(window_height(Store::of(cx).config.dock.rich_card)) * zoom, screen.scale);
         let want = Rect { left: m.left, top: m.top, right: m.right, bottom: m.top + height };
-        if platform::window_rect(self.hwnd).is_none_or(|r| r != want) {
-            platform::set_topmost_bounds(self.hwnd, want);
+        if self.client_rect() != Some(want) {
+            self.surface.place(want.left, want.top, want.width(), want.height());
         }
         self.notch_key = None;
         self.shadow_cache = None;
@@ -360,8 +363,24 @@ impl Dock {
     }
 
     /// Window width in logical px.
-    fn window_width(&self, window: &Window) -> f32 {
+    pub(super) fn window_width(&self, window: &Window) -> f32 {
         f32::from(window.viewport_size().width)
+    }
+
+    /// The client area in physical screen px.
+    fn client_rect(&self) -> Option<Rect> {
+        use windows::Win32::{
+            Foundation::{HWND, POINT, RECT},
+            Graphics::Gdi::ClientToScreen,
+            UI::WindowsAndMessaging::GetClientRect,
+        };
+        let hwnd = HWND(self.hwnd as *mut _);
+        let (mut origin, mut size) = (POINT::default(), RECT::default());
+        unsafe {
+            ClientToScreen(hwnd, &mut origin).ok().ok()?;
+            GetClientRect(hwnd, &mut size).ok()?;
+        }
+        Some(Rect { left: origin.x, top: origin.y, right: origin.x + size.right, bottom: origin.y + size.bottom })
     }
 
     /// The expanded row for the current view.
@@ -789,7 +808,7 @@ impl Dock {
     }
 
     /// The pointer entered or left the dock window's region.
-    fn pointer(&mut self, inside: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn pointer(&mut self, inside: bool, window: &mut Window, cx: &mut Context<Self>) {
         if inside {
             self.notch.kill_timer(TIMER_LEAVE);
             // A hotkey reveal auto-hides like a hover reveal once the pointer has been inside.

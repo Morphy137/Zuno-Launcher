@@ -251,7 +251,7 @@ impl Dock {
                 if hi - lo < width_target { ideal.round() } else { ideal.clamp(lo, hi - width_target).round() }
             }
             Kind::Capsule => {
-                let window_w = f32::from(window.viewport_size().width);
+                let window_w = self.window_width(window);
                 let max = (window_w - width_target - TIP_MARGIN * z).max(TIP_MARGIN * z);
                 (shown.anchor_x - width_target / 2.0).clamp(TIP_MARGIN * z, max).round()
             }

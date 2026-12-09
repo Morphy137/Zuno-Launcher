@@ -212,6 +212,11 @@ impl Dock {
 
 impl Render for Dock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let hovered = window.is_window_hovered();
+        if hovered != self.window_hovered {
+            self.window_hovered = hovered;
+            self.pointer(hovered, window, cx);
+        }
         let now = Instant::now();
         let theme = DockTheme::of(cx).clone();
         let tokens = theme.tokens();
@@ -984,7 +989,6 @@ impl Render for Dock {
             .size_full()
             .relative()
             .font_family(theme.font_family())
-            .on_hover(cx.listener(|this, inside: &bool, window, cx| this.pointer(*inside, window, cx)))
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.pointer_moved(e.position, cx)))
             .on_mouse_down(
                 MouseButton::Left,

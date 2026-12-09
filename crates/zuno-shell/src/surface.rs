@@ -187,6 +187,12 @@ impl Surface {
         win::scale(self.hwnd())
     }
 
+    /// Places the client area at `(x, y)` with `width` × `height`, physical screen px (moving the
+    /// window itself would shift the client area by GPUI's border offset).
+    pub fn place(&self, x: i32, y: i32, width: i32, height: i32) {
+        win::place_client(self.hwnd(), x, y, width, height);
+    }
+
     /// Shows the surface: the hub activates (its first show goes through GPUI so the window
     /// gets its requested size instead of `CW_USEDEFAULT`); every other kind shows in its
     /// z-band without taking focus.

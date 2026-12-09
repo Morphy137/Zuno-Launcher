@@ -169,7 +169,7 @@ impl Dock {
             + 11.0
             + 26.0
             + PAD;
-        let window_w = f32::from(window.viewport_size().width) / z;
+        let window_w = self.window_width(window) / z;
         let left = (anchor_x / z - width / 2.0).clamp(12.0, (window_w - width - 12.0).max(12.0)).round();
         let top = body_h / z + GAP;
         let m = &theme.tokens().motion;
