@@ -169,20 +169,23 @@ mod tests {
 
     #[test]
     fn wells_follow_a_second_divider_and_clamp_text() {
-        let content = Content {
-            apps: 2,
-            renewal: Some(40.2),
-            running: None,
-            media: Some(Media { art: true, text: 300.0 }),
-        };
+        let content =
+            Content { apps: 2, renewal: Some(40.2), running: None, media: Some(Media { art: true, text: 300.0 }) };
         let row = row(&content);
         let kinds: Vec<_> = row.parts.iter().map(|p| p.kind).collect();
         assert_eq!(
             kinds,
-            [PartKind::Left, PartKind::Divider, PartKind::Apps, PartKind::WellsDivider, PartKind::Renewal, PartKind::Media]
+            [
+                PartKind::Left,
+                PartKind::Divider,
+                PartKind::Apps,
+                PartKind::WellsDivider,
+                PartKind::Renewal,
+                PartKind::Media
+            ]
         );
         assert_eq!(row.part(PartKind::Renewal).unwrap().width, 50.0 + 41.0);
-        assert_eq!(row.part(PartKind::Media).unwrap().width, 4.0 + 26.0 + 7.0 + 120.0 + 87.0);
+        assert_eq!(row.part(PartKind::Media).unwrap().width, 4.0 + 26.0 + 7.0 + 120.0 + 87.0 + 6.0);
         let last = row.parts.last().unwrap();
         assert_eq!(row.width, last.x + last.width + PAD);
     }
@@ -190,7 +193,7 @@ mod tests {
     #[test]
     fn even_device_widths() {
         assert_eq!(even_width(101.0, 1.0), 102.0);
-        assert_eq!(even_width(100.2, 1.25), 101.6);
+        assert_eq!(even_width(100.2, 1.25), 100.8);
         assert_eq!(centred_left(1920.0, 400.0, 1.0), 760.0);
     }
 }

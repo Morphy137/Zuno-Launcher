@@ -8921,6 +8921,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "zuno-app"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "image",
+ "windows 0.62.2",
+ "zuno-core",
+ "zuno-shell",
+ "zuno-ui",
+]
+
+[[package]]
 name = "zuno-core"
 version = "0.1.0"
 dependencies = [

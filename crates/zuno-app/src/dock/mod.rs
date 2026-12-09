@@ -10,6 +10,7 @@
 //! are requested only while something animates.
 
 mod bake;
+mod card;
 mod images;
 mod layout;
 mod motion;
@@ -38,11 +39,17 @@ use zuno_core::{
 };
 use zuno_shell::{
     Region, Shape, Surface, SurfaceKind, SurfaceOptions,
-    gpui::{App, AppContext as _, Bounds, Context, Global, Pixels, Point, Task, Window, WindowHandle, px, size},
+    gpui::{App, BorrowAppContext as _, Bounds, Context, Global, Pixels, Point, Task, Window, WindowHandle, px, size},
 };
 use zuno_ui::{Theme, i18n::t};
 
-use self::{images::Images, layout::Row, motion::Morph, shape::Outline, tip::TipState};
+use self::{
+    images::Images,
+    layout::Row,
+    motion::{Morph, MotionExt as _},
+    shape::Outline,
+    tip::TipState,
+};
 use crate::{
     app::{Input, Inputs},
     perf,
@@ -188,6 +195,11 @@ pub struct Dock {
     pressed: Option<Control>,
     presses: Vec<(Control, Instant)>,
     images: Images,
+    card: Option<card::Card>,
+    /// Hit areas of the controls, logical px, from the last render.
+    hits: Vec<(Control, Bounds<Pixels>)>,
+    /// The left cluster, where the wheel switches sections.
+    left_part: Option<Bounds<Pixels>>,
     region: Option<Region>,
     /// Page-px shape the region was built from: `(left, spec, extra)`.
     applied: Option<(f64, NotchSpec, Option<Rect>)>,
@@ -235,7 +247,7 @@ impl Dock {
         let inputs = cx.global::<Inputs>().clone();
         let notch_inputs = inputs.clone();
         let notch = Notch::create(move |event| notch_inputs.send(Input::Notch(event))).expect("dock notch window");
-        let shadow = LayeredWindow::create(windows_core::w!("ZunoGpuiDockShadow"), true, None).expect("dock shadow");
+        let shadow = LayeredWindow::create(windows::core::w!("ZunoGpuiDockShadow"), true, None).expect("dock shadow");
         winevents::install(move |event| inputs.send(Input::Win(event)));
         let hwnd = surface.raw_handle();
         let now = Instant::now();
@@ -269,6 +281,9 @@ impl Dock {
             pressed: None,
             presses: Vec::new(),
             images: Images::default(),
+            card: None,
+            hits: Vec::new(),
+            left_part: None,
             region: None,
             applied: None,
             shadow_shown: None,
@@ -516,11 +531,8 @@ impl Dock {
         let key = (spec.width.to_bits(), scale.to_bits());
         if self.shadow_cache.as_ref().is_none_or(|(k, _)| *k != key) {
             let look = &self.theme(cx).tokens().dock.body_shadow;
-            let shadow = geometry::Shadow {
-                offset_y: f64::from(look.y),
-                blur: f64::from(look.blur),
-                color: bytes(look.color),
-            };
+            let shadow =
+                geometry::Shadow { offset_y: f64::from(look.y), blur: f64::from(look.blur), color: bytes(look.color) };
             self.shadow_cache = Some((key, geometry::shadow_bitmap(spec, scale, &shadow)));
         }
         let Some((_, bmp)) = &self.shadow_cache else { return };
@@ -651,9 +663,9 @@ impl Dock {
         }
         let generation = info.as_ref().map_or(0, |m| m.art);
         if self.artwork.as_ref().map_or(0, |a| a.generation) != generation {
-            self.artwork = media::artwork().and_then(|art| image::load_from_memory(&art.bytes).ok()).map(|image| {
-                Artwork { generation, image: image.into_rgba8() }
-            });
+            self.artwork = media::artwork()
+                .and_then(|art| image::load_from_memory(&art.bytes).ok())
+                .map(|image| Artwork { generation, image: image.into_rgba8() });
             self.images.clear_artwork();
         }
         self.media = info;
@@ -744,7 +756,11 @@ impl Dock {
         self.content.go(0.0, motion::Curve::new(Duration::ZERO, faster, m.exit), now);
         // The surface stays opaque until the shape is back in the notch, then fades in half a beat.
         let half = faster / 2;
-        self.surface_alpha.go(0.0, motion::Curve::new((faster + fast).saturating_sub(half), half, m.standard.linear()), now);
+        self.surface_alpha.go(
+            0.0,
+            motion::Curve::new((faster + fast).saturating_sub(half), half, zuno_core::tokens::CubicBezier::LINEAR),
+            now,
+        );
         self.leaving = animate;
         if animate {
             self.notch.set_timer(TIMER_EXIT, ms(faster + fast) + 20);
@@ -855,6 +871,7 @@ impl Dock {
                 self.hide_tooltip(cx);
             }
             NotchEvent::Timer(TIMER_CARD) => self.card_delay_elapsed(window, cx),
+            NotchEvent::Timer(card::TIMER_PREVIEWS) => self.show_previews(window),
             NotchEvent::Timer(_) => {}
             NotchEvent::DisplayChanged => self.layout(window, cx),
             // Theme-wide: handled by the app, which then calls `theme_changed`.

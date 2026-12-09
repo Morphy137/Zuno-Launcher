@@ -2,7 +2,7 @@
 //! outer corners), morphing between the micro notch and the expanded dock, and the vertical
 //! gradients the D2 slab paints over it. Lengths are logical px of the dock window. Pure.
 
-use zuno_core::{geometry::NotchSpec, tokens::Rgba};
+use zuno_core::tokens::Rgba;
 
 /// Segments per quarter arc: smooth at 24 px radii on a 2x display.
 const ARC_SEGMENTS: usize = 12;
@@ -18,7 +18,8 @@ pub struct Outline {
 }
 
 impl Outline {
-    pub fn new(left: f32, spec: &NotchSpec) -> Self {
+    #[cfg(test)]
+    pub fn new(left: f32, spec: &zuno_core::geometry::NotchSpec) -> Self {
         Self {
             left,
             width: spec.width as f32,
@@ -73,12 +74,6 @@ impl Outline {
         arc(&mut pts, (x1 - s - c, h - c), (c - 0.5).max(0.0), 90.0, 0.0);
         arc(&mut pts, (x1, s), s + 0.5, 180.0, 270.0);
         pts
-    }
-
-    /// The axis-aligned box of the body above its rounded corners, for clipping content.
-    pub fn contains(&self, x: f32, y: f32) -> bool {
-        let (b0, b1) = self.body();
-        y >= 0.0 && y < self.height && x >= b0 && x < b1
     }
 }
 
@@ -152,7 +147,8 @@ mod tests {
         let rim = o.rim();
         // Bottom edge at 47.5, sides 0.5 px inside the body.
         assert!(rim.iter().any(|p| (p.1 - 47.5).abs() < 1e-3));
-        let left_side = rim.iter().map(|p| p.0).filter(|x| *x > 120.0).fold(f32::MAX, f32::min);
+        // Where the left shoulder ends and the side begins (y = shoulder).
+        let left_side = rim.iter().find(|p| (p.1 - 24.0).abs() < 1e-3).map_or(0.0, |p| p.0);
         assert!((left_side - 124.5).abs() < 0.01, "{left_side}");
     }
 
@@ -163,7 +159,6 @@ mod tests {
         assert_eq!(o.height, 28.0);
         assert_eq!(o.shoulder, 14.0);
         assert_eq!(Outline::lerp(&notch, &dock(), 1.0), dock());
-        assert!(o.contains(300.0, 10.0) && !o.contains(300.0, 30.0));
     }
 
     #[test]

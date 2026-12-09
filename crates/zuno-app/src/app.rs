@@ -8,7 +8,7 @@ use std::time::Duration;
 use zuno_core::dock::{media::MediaInfo, notch::NotchEvent, winevents::WinEvent};
 use zuno_shell::{
     Accelerator, InstanceGuard, ShellEvent, ShellService, TrayIcon, TrayItem, TrayOptions,
-    gpui::{App, AsyncApp, Context, Global, Window, WindowHandle},
+    gpui::{App, AppContext as _, AsyncApp, BorrowAppContext as _, Context, Global, Window, WindowHandle},
 };
 use zuno_ui::{I18n, Theme, i18n::t};
 
@@ -107,7 +107,10 @@ pub fn run(
     cx.spawn(async move |cx: &mut AsyncApp| {
         let mut modules = Modules::default();
         match dock_task.await {
-            Ok(dock) => modules.dock = Some(dock),
+            Ok(dock) => {
+                let _ = dock.update(cx, |d, window, cx| d.start(window, cx));
+                modules.dock = Some(dock);
+            }
             Err(e) => eprintln!("dock not opened: {e:?}"),
         }
         let mut service = Some(service);

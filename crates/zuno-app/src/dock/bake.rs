@@ -164,7 +164,14 @@ pub fn icon_shadow(icon: &RgbaImage, size: u32, shadows: &[Shadow], scale: f32) 
 /// of the well, blurred 18 px, saturated 1.4 and at `opacity`, clipped to the well's left part
 /// (`width` × `height` px with `radius` corners). Lengths are CSS px; `scale` turns them into
 /// image px.
-pub fn artwork_glow(art: &RgbaImage, opacity: f32, width: f32, height: f32, radius: f32, scale: f32) -> Arc<RenderImage> {
+pub fn artwork_glow(
+    art: &RgbaImage,
+    opacity: f32,
+    width: f32,
+    height: f32,
+    radius: f32,
+    scale: f32,
+) -> Arc<RenderImage> {
     let s = |v: f32| (v * scale).round() as isize;
     let (w, h) = (s(width).max(1) as usize, s(height).max(1) as usize);
     // The blur reaches about 3σ (σ = 9 px) beyond the ellipse; draw it with that room around.
@@ -235,7 +242,13 @@ fn rounded_left_coverage(x: f32, y: f32, height: f32, radius: f32) -> f32 {
     if x >= radius {
         return 1.0;
     }
-    let cy = if y < radius { radius } else if y > height - radius { height - radius } else { return 1.0 };
+    let cy = if y < radius {
+        radius
+    } else if y > height - radius {
+        height - radius
+    } else {
+        return 1.0;
+    };
     let d = ((x - radius).powi(2) + (y - cy).powi(2)).sqrt();
     (radius - d + 0.5).clamp(0.0, 1.0)
 }
