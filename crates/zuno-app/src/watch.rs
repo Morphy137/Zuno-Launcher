@@ -1,6 +1,6 @@
-//! Live reaction to files the Tauri app writes (config, user themes, catalog cache): one thread
-//! per folder blocks in `ReadDirectoryChangesW`, so nothing runs while nothing changes. Bursts
-//! (an atomic write is a create, a write and a rename) are coalesced by the receiver.
+//! Live reaction to files written outside the UI thread (config, user themes, catalog cache): one
+//! thread per folder blocks in `ReadDirectoryChangesW`, so nothing runs while nothing changes.
+//! Bursts (an atomic write is a create, a write and a rename) are coalesced by the receiver.
 
 use std::path::PathBuf;
 

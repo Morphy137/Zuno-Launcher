@@ -1,17 +1,16 @@
-//! What every surface reads: the config, the app catalog, the strings and the resolved themes,
-//! loaded from the same files as the Tauri app (`%APPDATA%\Zuno`, `%LOCALAPPDATA%\Zuno`).
+//! What every surface reads: the config, the app catalog, the strings and the resolved themes
+//! (`%APPDATA%\Zuno`, `%LOCALAPPDATA%\Zuno`).
 //!
-//! Until phase 8 both apps share those files. Reads never rename or rewrite a file this build
-//! cannot parse. Writes go through [`Store::edit`] (`ConfigStore::edit`: under a cross-process
-//! lock, the edit runs on the file's current content and is saved atomically), so neither app
-//! drops the other's changes; the file watcher brings the Tauri app's edits in. The dock's active
-//! section stays in memory here (the Tauri dock persists its own).
+//! Writes go through [`Store::edit`] (`ConfigStore::edit`: under a cross-process lock, the edit
+//! runs on the file's current content and is saved atomically). The file watcher brings outside
+//! edits in (a hand edit, the catalog helper); a reload never renames or rewrites a file it cannot
+//! parse, only the first load moves a corrupt one aside.
 
 use std::path::{Path, PathBuf};
 
 use zuno_core::{
     catalog::{CatalogApp, CatalogCache},
-    config::{self, Config, ConfigStore, Item, Pinned},
+    config::{self, Config, ConfigStore, Item, LoadStatus, Pinned},
     i18n::{self, Language},
     personalize, platform,
     recent::RecentList,
@@ -28,6 +27,8 @@ pub struct Store {
     recent_path: PathBuf,
     system_languages: Vec<String>,
     pub config: Config,
+    /// No config file existed at start: the very first run.
+    pub first_run: bool,
     pub apps: Vec<CatalogApp>,
     pub recent: RecentList,
     pub user_themes: Vec<UserTheme>,
@@ -59,9 +60,15 @@ impl Store {
         let cache_dir = CatalogCache::default_dir().unwrap_or_else(|| std::env::temp_dir().join("Zuno"));
         let cache = CatalogCache::new(cache_dir);
         let theme_store = ThemeStore::new(config_store.dir().join("themes"));
+        let loaded = config_store.load();
+        match &loaded.status {
+            LoadStatus::Loaded | LoadStatus::Missing => {}
+            status => eprintln!("config {}: {status:?}", config_store.path().display()),
+        }
         Self {
             recent_path: cache.dir().join("recent.json"),
-            config: read_config(&config_store).unwrap_or_default(),
+            first_run: loaded.status == LoadStatus::Missing,
+            config: loaded.config,
             apps: cache.load().apps,
             recent: RecentList::load(&cache.dir().join("recent.json")),
             user_themes: theme_store.list(),
@@ -76,7 +83,7 @@ impl Store {
         cx.global::<Self>()
     }
 
-    /// Folders to watch for changes made by the Tauri app (config, user themes, catalog cache).
+    /// Folders to watch for outside changes (config, user themes, catalog cache, Recent).
     pub fn watched_dirs(&self) -> Vec<PathBuf> {
         vec![self.config_store.dir().to_path_buf(), self.cache.dir().to_path_buf()]
     }
@@ -110,11 +117,10 @@ impl Store {
         &self.cache
     }
 
-    /// Re-reads every file. The dock's in-memory active section survives a config reload.
+    /// Re-reads every file.
     pub fn reload(&mut self) -> Changes {
         let mut changes = Changes::default();
-        if let Some(mut config) = read_config(&self.config_store) {
-            config.dock.active_section = self.config.dock.active_section.clone();
+        if let Some(config) = read_config(&self.config_store) {
             if config != self.config {
                 changes.themes |= config.appearance != self.config.appearance;
                 self.config = config;
@@ -143,12 +149,10 @@ impl Store {
     /// Returns `f`'s result and what changed in memory; the caller tells the surfaces.
     pub fn edit<R>(&mut self, f: impl FnOnce(&mut Config) -> R) -> (R, Changes) {
         let before = self.config.clone();
-        let active_section = self.config.dock.active_section.clone();
         let (result, saved) = self.config_store.edit(&mut self.config, f);
         if let Err(e) = saved {
             eprintln!("config {} not saved: {e}", self.config_store.path().display());
         }
-        self.config.dock.active_section = active_section;
         let changes = Changes {
             config: self.config != before,
             themes: self.config.appearance != before.appearance,
@@ -157,7 +161,7 @@ impl Store {
         (result, changes)
     }
 
-    /// Records a launch in Recent (the file is read again first, so the Tauri app's entries stay).
+    /// Records a launch in Recent (the file is read again first, so no other writer's entry is lost).
     pub fn record_launch(&mut self, item: &Item) {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         match RecentList::record_in(&self.recent_path, item, now) {
@@ -188,8 +192,8 @@ impl Store {
     }
 }
 
-/// Adds a launch to Recent from any thread. The file is read again first, so the Tauri app's
-/// entries stay; the file watcher brings the change into the [`Store`].
+/// Adds a launch to Recent from any thread. The file is read again first, so no other writer's
+/// entry is lost; the file watcher brings the change into the [`Store`].
 pub fn record_recent(path: &Path, item: &Item) {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     if let Err(e) = RecentList::record_in(path, item, now) {
@@ -197,7 +201,7 @@ pub fn record_recent(path: &Path, item: &Item) {
     }
 }
 
-/// The config as the Tauri app wrote it; `None` when it is missing or unreadable (never renamed).
+/// The config on disk; `None` when it is missing or unreadable (never renamed).
 fn read_config(store: &ConfigStore) -> Option<Config> {
     let text = std::fs::read_to_string(store.path()).ok()?;
     match config::parse(&text) {

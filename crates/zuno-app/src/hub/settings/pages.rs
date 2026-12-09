@@ -241,7 +241,7 @@ fn set_section(config: &mut zuno_core::config::Config, id: &str, on: bool) {
 }
 
 pub fn apps(hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {
-    let busy = hub.settings.catalog_busy;
+    let busy = crate::catalog::CatalogSync::busy(cx);
     let description = if busy {
         t(cx, "settings.apps.refresh.busy")
     } else {
@@ -252,8 +252,8 @@ pub fn apps(hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {
     let refresh = SettingCard::new("settings-refresh", "sync", t(cx, "settings.apps.refresh"))
         .description(description)
         .control(
-            action("settings-refresh-button", "settings.apps.refresh.button", cx, |hub, window, cx| {
-                hub.refresh_catalog(window, cx)
+            action("settings-refresh-button", "settings.apps.refresh.button", cx, |hub, _, cx| {
+                hub.refresh_catalog(cx)
             })
             .disabled(busy),
         );

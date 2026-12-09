@@ -10,27 +10,20 @@ use zuno_core::{
     placement::session::{Progress, Report},
 };
 use zuno_shell::{
-    Accelerator, InstanceGuard, ShellEvent, ShellService, TrayIcon, TrayItem, TrayOptions,
+    InstanceGuard, ShellEvent, ShellService, TrayIcon, TrayItem, TrayOptions,
     gpui::{App, AppContext as _, AsyncApp, BorrowAppContext as _, Context, Entity, Global, Window, WindowHandle},
 };
 use zuno_ui::{I18n, Theme, i18n::t};
 
 use crate::{
+    catalog,
     dock::{self, Dock, DockTheme},
-    hotkeys::{CONFIG_DOCK, CONFIG_MAIN, HotkeyCommand, Hotkeys},
+    hotkeys::{HOTKEY_DOCK, HOTKEY_MAIN, HotkeyCommand, Hotkeys},
     hub::{self, Hub},
     state::{Changes, Store},
     watch,
     widgets::Desktop,
 };
-
-/// Global hotkey ids.
-pub const HOTKEY_DOCK: u32 = 1;
-pub const HOTKEY_HUB: u32 = 2;
-/// Side by side with the Tauri build, which owns `dock.hotkey` (Ctrl+Alt+D by default) and
-/// `general.hotkey` (the hub's) until phase 8 removes it.
-pub const SIDE_BY_SIDE_DOCK_HOTKEY: &str = "ctrl+alt+g";
-pub const SIDE_BY_SIDE_HUB_HOTKEY: &str = "ctrl+alt+h";
 
 const MENU_DOCK: u32 = 1;
 const MENU_QUIT: u32 = 2;
@@ -45,6 +38,10 @@ pub enum Input {
     Win(WinEvent),
     Media(Option<MediaInfo>),
     FilesChanged,
+    /// A catalog watcher saw apps installed, updated or removed.
+    CatalogChanged,
+    /// A catalog scan started or finished.
+    CatalogBusy,
     /// A surface edited the config or Recent: the others follow.
     StoreEdited(Changes),
     /// Open, close or toggle the hub (dock buttons).
@@ -108,7 +105,7 @@ impl Modules {
 
 pub fn tray_options(cx: &App) -> TrayOptions {
     TrayOptions {
-        tooltip: t(cx, "tray.preview").to_string(),
+        tooltip: t(cx, "tray.tooltip").to_string(),
         icon: TrayIcon::Application,
         menu: vec![
             TrayItem::Action { id: MENU_HUB, label: t(cx, "tray.show").to_string() },
@@ -138,16 +135,6 @@ pub fn run(
     zuno_core::dock::media::start(move |info| {
         let _ = media_tx.try_send(Input::Media(info));
     });
-    for (id, hotkey) in [(HOTKEY_DOCK, SIDE_BY_SIDE_DOCK_HOTKEY), (HOTKEY_HUB, SIDE_BY_SIDE_HUB_HOTKEY)] {
-        match hotkey.parse::<Accelerator>() {
-            Ok(accelerator) => {
-                if let Err(e) = service.register_hotkey(id, accelerator) {
-                    eprintln!("hotkey {hotkey}: {e}");
-                }
-            }
-            Err(e) => eprintln!("hotkey {hotkey}: {e:?}"),
-        }
-    }
     let dock_task = dock::open(cx);
     let hub_task = hub::open(cx);
     cx.spawn(async move |cx: &mut AsyncApp| {
@@ -164,8 +151,16 @@ pub fn run(
             Err(e) => eprintln!("hub not opened: {e:?}"),
         }
         modules.desktop = Some(cx.update(Desktop::start));
+        cx.update(|cx| {
+            catalog::start(cx);
+            if Store::of(cx).first_run {
+                // Saved once, so the hub opens by itself only on the very first start.
+                cx.update_global(|store: &mut Store, _| store.edit(|_| ()));
+                modules.hub(cx, |h, w, cx| h.show(w, cx));
+            }
+        });
+        let mut hotkeys = cx.update(|cx| Hotkeys::start(&service, cx));
         let mut service = Some(service);
-        let mut hotkeys = Hotkeys::default();
         // An input taken while draining a burst of file changes, handled next.
         let mut held: Option<Input> = None;
         loop {
@@ -232,10 +227,8 @@ fn handle(
                 modules.hub(cx, |h, w, cx| h.hotkey_result(kind, result, w, cx));
             }
         }
-        Input::Shell(ShellEvent::Hotkey(CONFIG_MAIN)) => modules.hub(cx, |h, w, cx| h.toggle(w, cx)),
-        Input::Shell(ShellEvent::Hotkey(CONFIG_DOCK)) => modules.dock(cx, |d, w, cx| d.toggle_from_hotkey(w, cx)),
         Input::Shell(ShellEvent::Hotkey(HOTKEY_DOCK)) => modules.dock(cx, |d, w, cx| d.toggle_from_hotkey(w, cx)),
-        Input::Shell(ShellEvent::Hotkey(HOTKEY_HUB)) | Input::Hub(HubRequest::Toggle) => {
+        Input::Shell(ShellEvent::Hotkey(HOTKEY_MAIN)) | Input::Hub(HubRequest::Toggle) => {
             modules.hub(cx, |h, w, cx| h.toggle(w, cx))
         }
         Input::Shell(ShellEvent::TrayActivated | ShellEvent::TrayMenu(MENU_HUB) | ShellEvent::SecondInstance(_))
@@ -270,6 +263,8 @@ fn handle(
             apply(modules, service, changes, cx);
         }
         Input::StoreEdited(changes) => apply(modules, service, changes, cx),
+        Input::CatalogChanged => catalog::changed(cx),
+        Input::CatalogBusy => modules.hub(cx, |h, w, cx| h.catalog_busy_changed(w, cx)),
         Input::SetProgress(set_id, progress) => modules.hub(cx, |h, w, cx| h.on_set_progress(&set_id, progress, w, cx)),
         Input::SetDone(set_id, reports) => modules.hub(cx, |h, w, cx| h.on_set_done(&set_id, &reports, w, cx)),
     }

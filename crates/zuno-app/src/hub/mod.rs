@@ -338,6 +338,7 @@ impl Hub {
             return;
         }
         let was_hiding = std::mem::take(&mut self.motion.hiding);
+        crate::catalog::reconcile_if_stale(cx);
         self.refresh(cx);
         winevents::watch_windows(Watcher::Hub, true);
         self.motion.gate = true;
@@ -777,6 +778,12 @@ impl Hub {
         if self.surface.is_visible() {
             self.refresh(cx);
         }
+    }
+
+    /// A catalog scan started or finished (Settings › Apps shows it).
+    pub fn catalog_busy_changed(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.refresh(cx);
+        cx.notify();
     }
 
     pub fn set_media(&mut self, info: Option<MediaInfo>, _window: &mut Window, cx: &mut Context<Self>) {

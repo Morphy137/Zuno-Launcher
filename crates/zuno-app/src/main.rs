@@ -1,13 +1,11 @@
-//! Zuno Launcher on GPUI (`zuno-gpui`, see `docs/migration-gpui.md`): dock, hub with Settings and
-//! desktop widgets. It runs next to the installed Tauri Zuno (its own single-instance name and
-//! hotkeys, the same config) until phase 8 replaces it.
+//! Zuno Launcher: the dock, the hub with Settings and the desktop widgets on GPUI.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(windows)]
 mod app;
 #[cfg(windows)]
-mod bridge;
+mod catalog;
 #[cfg(windows)]
 mod dock;
 #[cfg(windows)]
@@ -28,8 +26,7 @@ fn main() {
     use zuno_shell::{Instance, ShellService, gpui::App, gpui_platform, instance};
     use zuno_ui::{Assets, Theme};
 
-    /// Single-instance name: not the Tauri app's, so both can run.
-    const INSTANCE: &str = "Gpui";
+    const INSTANCE: &str = "Zuno";
 
     // Settings › Apps › Refresh runs the catalog scan in a copy of this executable.
     let full_args: Vec<String> = std::env::args().collect();

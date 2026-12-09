@@ -985,7 +985,7 @@ impl Dock {
         self.close_card(cx);
         let old_row = self.row(window, cx);
         let old_full = self.full_outline(&old_row, window, cx);
-        cx.update_global(|store: &mut Store, _| store.config.dock.active_section = Some(id));
+        cx.update_global(|store: &mut Store, _| store.edit(|c| c.dock.active_section = Some(id)));
         self.tracker.rescan();
         self.rebuild_view(true, cx);
         let row = self.row(window, cx);
