@@ -200,6 +200,15 @@ pub(crate) fn align_client(hwnd: HWND, x: i32, y: i32) {
     }
 }
 
+/// Moves and sizes the window so its client area covers `(x, y, width, height)` physical px.
+pub(crate) fn place_client(hwnd: HWND, x: i32, y: i32, width: i32, height: i32) {
+    let (dx, dy) = client_offset(hwnd);
+    unsafe {
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+        let _ = SetWindowPos(hwnd, None, x - dx, y - dy, width, height, flags);
+    }
+}
+
 pub(crate) fn apply_region(hwnd: HWND, region: &Region) {
     crate::region::apply(hwnd, &region.to_physical(scale(hwnd), client_offset(hwnd)));
 }

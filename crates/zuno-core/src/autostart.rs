@@ -81,15 +81,7 @@ fn read_string(key: PCWSTR, value: PCWSTR) -> Option<String> {
     }
     let mut buf = vec![0u16; (size as usize).div_ceil(2)];
     let result = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            key,
-            value,
-            RRF_RT_REG_SZ,
-            None,
-            Some(buf.as_mut_ptr().cast()),
-            Some(&mut size),
-        )
+        RegGetValueW(HKEY_CURRENT_USER, key, value, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut size))
     };
     if result != ERROR_SUCCESS {
         return None;

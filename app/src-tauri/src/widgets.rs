@@ -86,11 +86,6 @@ fn subscription_view(entry: &Subscription, apps: &[CatalogApp], today: Date) -> 
     }
 }
 
-/// The hub shows the Running sets widget (so window events must keep it current).
-pub fn wants_running_sets(config: &Config) -> bool {
-    config.widgets.iter().any(|w| w.kind() == WidgetKind::RunningSets)
-}
-
 fn media_view(state: &AppState, info: Option<&MediaInfo>) -> Option<MediaView> {
     let info = info?;
     let icon = app_for_source(&state.lock().apps, &info.source).and_then(|a| a.icon.clone());

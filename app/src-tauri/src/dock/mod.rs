@@ -33,15 +33,14 @@ use zuno_core::{
         winevents::{self, Watcher, WinEvent},
     },
     geometry::{
-        self, Bitmap, CORNER, DEFAULT_DOCK_WIDTH, DOCK_HEIGHT, DOCK_WINDOW_HEIGHT, DOCK_WINDOW_HEIGHT_RICH, NotchSpec, Rect, SHOULDER, Shadow,
-        phys,
+        self, Bitmap, CORNER, DEFAULT_DOCK_WIDTH, DOCK_HEIGHT, DOCK_WINDOW_HEIGHT, DOCK_WINDOW_HEIGHT_RICH, NotchSpec,
+        Rect, SHOULDER, Shadow, phys,
     },
     personalize,
     platform::{self, Monitor},
-    window::{desktop, identity::AppIdentity},
+    window::{desktop, identity::AppIdentity, tracker::Tracker},
 };
 
-use crate::running::Tracker;
 use crate::{appearance, state::AppState, surfaces, webview};
 pub use view::DockView;
 
@@ -1172,10 +1171,7 @@ fn item_windows(state: &AppState, id: &str) -> Result<(zuno_core::config::Item, 
 #[tauri::command]
 pub fn dock_windows(state: tauri::State<'_, AppState>, id: String) -> Result<Vec<WindowInfo>, String> {
     let (_, windows) = item_windows(&state, &id)?;
-    Ok(windows
-        .into_iter()
-        .map(|hwnd| WindowInfo { hwnd, title: zuno_core::placement::native::title(hwnd) })
-        .collect())
+    Ok(windows.into_iter().map(|hwnd| WindowInfo { hwnd, title: zuno_core::placement::native::title(hwnd) }).collect())
 }
 
 /// Shows live previews of tracked windows at the given places (an empty list removes them).

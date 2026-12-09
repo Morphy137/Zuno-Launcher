@@ -1,0 +1,1102 @@
+//! The dock (phase 4): the Tauri dock's behaviour on GPUI. One full-width, region-clipped Dock
+//! surface on the top edge of the primary monitor draws the D2 slab and its content; the
+//! collapsed state is `zuno-core`'s native layered micro notch (also the hover hot zone and the
+//! host of the dock's one-shot timers) and the soft outer shadow is `zuno-core`'s click-through
+//! layered window, exactly as in the Tauri dock.
+//!
+//! States: hidden (notch) → expanded. A dwell on the notch, a click on it or the hotkey grows the
+//! notch into the dock; leaving it collapses in two beats. Nothing polls: the notch reports
+//! hover, WinEvents report window changes, the media session reports track changes, and frames
+//! are requested only while something animates.
+
+mod bake;
+mod card;
+mod images;
+mod layout;
+mod motion;
+mod shape;
+mod tip;
+mod view;
+
+use std::time::{Duration, Instant};
+
+use zuno_core::{
+    catalog::lookup::Lookup,
+    config::HiddenStyle,
+    dock::{
+        layered::LayeredWindow,
+        media::{self, MediaCommand, MediaInfo},
+        notch::{Notch, NotchEvent},
+        view::{self as model, DockView, Inputs as ViewInputs},
+        winevents::{self, Watcher, WinEvent},
+    },
+    geometry::{self, Bitmap, DOCK_HEIGHT, DOCK_WINDOW_HEIGHT, DOCK_WINDOW_HEIGHT_RICH, MICRO, NotchSpec, Rect, phys},
+    placement,
+    platform::{self, Monitor},
+    tokens::{ResolvedTheme, Rgba},
+    widgets,
+    window::{desktop, identity::AppIdentity, tracker::Tracker},
+};
+use zuno_shell::{
+    Region, Shape, Surface, SurfaceKind, SurfaceOptions,
+    gpui::{App, BorrowAppContext as _, Bounds, Context, Global, Pixels, Point, Task, Window, WindowHandle, px, size},
+};
+use zuno_ui::{Theme, i18n::t};
+
+use self::{
+    images::Images,
+    layout::Row,
+    motion::{Morph, MotionExt as _},
+    shape::Outline,
+    tip::TipState,
+};
+use crate::{
+    app::{Input, Inputs},
+    perf,
+    state::{Changes, Store},
+};
+
+/// The dock's own theme: Adaptive follows the system (taskbar) mode here and the app mode in
+/// windows, so the dock always matches the taskbar it grows out of.
+pub struct DockTheme(pub Theme);
+
+impl Global for DockTheme {}
+
+impl DockTheme {
+    pub fn of(cx: &App) -> &Theme {
+        &cx.global::<Self>().0
+    }
+
+    pub fn set(tokens: ResolvedTheme, cx: &mut App) {
+        let theme = Theme::new(tokens, &cx.text_system().all_font_names());
+        cx.set_global(Self(theme));
+    }
+}
+
+/// Resting on the notch this long reveals the dock: a pointer that only crosses the top edge
+/// does not open it.
+const DWELL_MS: u32 = 60;
+/// Pointer left the dock: collapse after this delay unless it came back.
+const LEAVE_DELAY_MS: u32 = 400;
+/// The micro notch fades to 40 % after this long collapsed.
+const IDLE_FADE_MS: u32 = 3000;
+const IDLE_OPACITY: f64 = 0.4;
+/// Shadow fade-in / fade-out: 8 steps of ~16 ms.
+const SHADOW_FADE_STEP_MS: u32 = 16;
+const SHADOW_FADE_STEPS: u8 = 8;
+/// Coalesces bursts of window events into one rescan.
+const RESCAN_DELAY_MS: u32 = 60;
+/// One section per wheel gesture burst.
+const WHEEL_SWITCH_GAP: Duration = Duration::from_millis(250);
+/// The region (hit-testing only) is grown by this much so it never cuts the anti-aliased edge.
+const REGION_MARGIN: f32 = 2.0;
+/// Pointer slack around the drawn shape before it counts as having left.
+const POINTER_SLACK: f64 = 4.0;
+
+const TIMER_LEAVE: usize = 1;
+const TIMER_IDLE_FADE: usize = 2;
+const TIMER_SHADOW_FADE: usize = 3;
+const TIMER_EXIT: usize = 4;
+const TIMER_RESCAN: usize = 5;
+const TIMER_DWELL: usize = 7;
+const TIMER_SETTLE: usize = 8;
+pub(crate) const TIMER_TIP: usize = 9;
+pub(crate) const TIMER_GRACE: usize = 10;
+pub(crate) const TIMER_CARD: usize = 11;
+const TIMER_SWITCH: usize = 12;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Hidden,
+    Expanded,
+}
+
+/// A control of the dock row: what the pointer is on, what a label describes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Control {
+    Open,
+    Dot(usize),
+    /// App slot by index in the active section.
+    Item(usize),
+    Add,
+    Renewal,
+    Running,
+    Track,
+    Previous,
+    PlayPause,
+    Next,
+}
+
+/// While the dock grows or shrinks no control reacts to the pointer; afterwards it stays off
+/// until the pointer really moves, so an item that slid under a still cursor does not light up.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Gate {
+    #[default]
+    Open,
+    Closed,
+    /// Animations ended: the first move records the position, a later one elsewhere opens it.
+    Armed(Option<Point<Pixels>>),
+}
+
+/// The decoded artwork of the current media session.
+pub struct Artwork {
+    pub generation: u32,
+    pub image: image::RgbaImage,
+}
+
+/// A section switch in flight: parts slide from where they were (FLIP) while the apps fade in.
+#[derive(Clone, Debug)]
+pub struct Switch {
+    pub at: Instant,
+    /// Old minus new absolute x, logical px, per sliding part.
+    pub offsets: Vec<(layout::PartKind, f32)>,
+}
+
+pub struct Dock {
+    surface: Surface,
+    hwnd: isize,
+    notch: Notch,
+    shadow: LayeredWindow,
+    /// Primary monitor, `scale` = DPI scale × interface size: the size of one page pixel, like
+    /// the Tauri dock's page.
+    monitor: Monitor,
+    /// Body height in page px: the real taskbar height.
+    body_height: f32,
+    mode: Mode,
+    /// Collapse animation running; the shape still shows.
+    leaving: bool,
+    /// Revealed by the hotkey: stays until the pointer enters and leaves, or focus moves.
+    sticky: bool,
+    /// A fullscreen app covers the monitor.
+    suppressed: bool,
+    view: DockView,
+    tracker: Tracker,
+    media: Option<MediaInfo>,
+    artwork: Option<Artwork>,
+    morph: Morph,
+    /// Content opacity: fades in after the surface started growing, leaves first.
+    content: motion::Value,
+    /// Surface opacity: drops only at the very end of a collapse.
+    surface_alpha: motion::Value,
+    /// Last reveal, for the staggered entrance of the controls.
+    revealed_at: Instant,
+    switch: Option<Switch>,
+    /// The shape is at rest: the shadow may show under it.
+    settled: bool,
+    /// A wider previous shape kept clickable while a narrower section animates in.
+    union_width: Option<f32>,
+    last_switch: Option<Instant>,
+    gate: Gate,
+    tip: TipState,
+    /// The control under the pointer now.
+    pointer_on: Option<Control>,
+    /// The control a label belongs to; outlives `pointer_on` for a short grace.
+    hovered: Option<Control>,
+    pressed: Option<Control>,
+    presses: Vec<(Control, Instant)>,
+    images: Images,
+    card: Option<card::Card>,
+    /// The pointer is over the window (GPUI reports leaving only as a window hover change).
+    window_hovered: bool,
+    /// Hit areas of the controls, logical px, from the last render.
+    hits: Vec<(Control, Bounds<Pixels>)>,
+    /// The left cluster, where the wheel switches sections.
+    left_part: Option<Bounds<Pixels>>,
+    region: Option<Region>,
+    /// Page-px shape the region was built from: `(left, spec, extra)`.
+    applied: Option<(f64, NotchSpec, Option<Rect>)>,
+    shadow_shown: Option<(f64, f64)>,
+    shadow_cache: Option<((u64, u64), Bitmap)>,
+    shadow_alpha: u8,
+    shadow_target: u8,
+    notch_key: Option<(u64, u64, HiddenStyle, [u8; 12])>,
+    notch_bitmaps: Option<(Bitmap, Bitmap)>,
+    notch_idle: bool,
+    /// Cursor position when the notch reappeared: Windows sends a synthetic mouse move to a
+    /// window that appears under a still cursor, which must not reveal the dock again.
+    parked_cursor: Option<(i32, i32)>,
+    dwelling: bool,
+    /// Hotkey or reveal time, for the "hotkey → first dock frame" mark.
+    pending_frame_mark: Option<Instant>,
+    first_paint_logged: bool,
+}
+
+/// Opens the dock window (shown, with an empty region) on the primary display.
+pub fn open(cx: &mut App) -> Task<anyhow::Result<WindowHandle<Dock>>> {
+    let Some(display) = cx.primary_display() else {
+        return Task::ready(Err(anyhow::anyhow!("no primary display")));
+    };
+    let db = display.bounds();
+    let zoom = DockTheme::of(cx).tokens().ui_scale;
+    let height = window_height(Store::of(cx).config.dock.rich_card) * zoom;
+    let bounds = Bounds::new(db.origin, size(db.size.width, px(height)));
+    let options = SurfaceOptions::new(SurfaceKind::Dock, bounds).on_display(display.id());
+    Surface::open(cx, options, Dock::new)
+}
+
+/// Window height in page px: taller only while the rich hover card is on, so the plain dock keeps
+/// its small transparent surface.
+fn window_height(rich_card: bool) -> f32 {
+    (if rich_card { DOCK_WINDOW_HEIGHT_RICH } else { DOCK_WINDOW_HEIGHT }) as f32
+}
+
+fn bytes(c: Rgba) -> [u8; 4] {
+    [c.r, c.g, c.b, c.a]
+}
+
+impl Dock {
+    fn new(surface: Surface, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let inputs = cx.global::<Inputs>().clone();
+        let notch_inputs = inputs.clone();
+        let notch = Notch::create(move |event| notch_inputs.send(Input::Notch(event))).expect("dock notch window");
+        let shadow = LayeredWindow::create(windows::core::w!("ZunoGpuiDockShadow"), true, None).expect("dock shadow");
+        winevents::install(move |event| inputs.send(Input::Win(event)));
+        let hwnd = surface.raw_handle();
+        let now = Instant::now();
+        let mut dock = Self {
+            surface,
+            hwnd,
+            notch,
+            shadow,
+            monitor: platform::primary_monitor(),
+            body_height: DOCK_HEIGHT as f32,
+            mode: Mode::Hidden,
+            leaving: false,
+            sticky: false,
+            suppressed: false,
+            view: empty_view(),
+            tracker: Tracker::default(),
+            media: None,
+            artwork: None,
+            morph: Morph::default(),
+            content: motion::Value::new(0.0),
+            surface_alpha: motion::Value::new(0.0),
+            revealed_at: now,
+            switch: None,
+            settled: false,
+            union_width: None,
+            last_switch: None,
+            gate: Gate::Open,
+            tip: TipState::default(),
+            pointer_on: None,
+            hovered: None,
+            pressed: None,
+            presses: Vec::new(),
+            images: Images::default(),
+            card: None,
+            window_hovered: false,
+            hits: Vec::new(),
+            left_part: None,
+            region: None,
+            applied: None,
+            shadow_shown: None,
+            shadow_cache: None,
+            shadow_alpha: 0,
+            shadow_target: 0,
+            notch_key: None,
+            notch_bitmaps: None,
+            notch_idle: false,
+            parked_cursor: None,
+            dwelling: false,
+            pending_frame_mark: None,
+            first_paint_logged: false,
+        };
+        dock.rebuild_view(true, cx);
+        dock.layout(window, cx);
+        dock
+    }
+
+    /// Shows the resting state once the window exists: the notch, or the dock when auto-hide is off.
+    pub fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.auto_hide(cx) {
+            self.show_notch(cx);
+        } else {
+            self.reveal(true, window, cx);
+        }
+        perf::log("dock started (notch on screen)");
+    }
+
+    // ---- Settings -------------------------------------------------------------------------------
+
+    fn theme<'a>(&self, cx: &'a App) -> &'a Theme {
+        DockTheme::of(cx)
+    }
+
+    fn zoom(&self, cx: &App) -> f32 {
+        self.theme(cx).tokens().ui_scale
+    }
+
+    fn animations(&self, cx: &App) -> bool {
+        self.theme(cx).tokens().motion.enabled
+    }
+
+    fn auto_hide(&self, cx: &App) -> bool {
+        Store::of(cx).config.dock.auto_hide
+    }
+
+    fn edge_reveal(&self, cx: &App) -> bool {
+        Store::of(cx).config.dock.edge_reveal
+    }
+
+    // ---- Geometry -------------------------------------------------------------------------------
+
+    /// Places the window on the primary monitor (height follows the interface size and the card
+    /// option), reads the taskbar height and repaints the notch for the DPI.
+    fn layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let screen = platform::primary_monitor();
+        let zoom = f64::from(self.zoom(cx));
+        self.monitor = Monitor { scale: screen.scale * zoom, ..screen };
+        self.body_height = geometry::dock_height(platform::taskbar_thickness(), screen.scale) as f32;
+        let m = screen.rect;
+        let height = phys(f64::from(window_height(Store::of(cx).config.dock.rich_card)) * zoom, screen.scale);
+        let want = Rect { left: m.left, top: m.top, right: m.right, bottom: m.top + height };
+        if self.client_rect() != Some(want) {
+            self.surface.place(want.left, want.top, want.width(), want.height());
+        }
+        self.notch_key = None;
+        self.shadow_cache = None;
+        self.shadow_shown = None;
+        self.region = None;
+        self.images.clear_scaled();
+        self.paint_notch(window, cx);
+        cx.notify();
+    }
+
+    /// Window width in logical px.
+    pub(super) fn window_width(&self, window: &Window) -> f32 {
+        f32::from(window.viewport_size().width)
+    }
+
+    /// The client area in physical screen px.
+    pub(super) fn client_rect(&self) -> Option<Rect> {
+        use windows::Win32::{
+            Foundation::{HWND, POINT, RECT},
+            Graphics::Gdi::ClientToScreen,
+            UI::WindowsAndMessaging::GetClientRect,
+        };
+        let hwnd = HWND(self.hwnd as *mut _);
+        let (mut origin, mut size) = (POINT::default(), RECT::default());
+        unsafe {
+            ClientToScreen(hwnd, &mut origin).ok().ok()?;
+            GetClientRect(hwnd, &mut size).ok()?;
+        }
+        Some(Rect { left: origin.x, top: origin.y, right: origin.x + size.right, bottom: origin.y + size.bottom })
+    }
+
+    /// The expanded row for the current view.
+    fn row(&self, window: &mut Window, cx: &App) -> Row {
+        layout::row(&view::content(&self.view, window, cx))
+    }
+
+    /// The expanded outline in logical px, centred on whole device pixels.
+    fn full_outline(&self, row: &Row, window: &Window, cx: &App) -> Outline {
+        let z = self.zoom(cx);
+        let dpr = window.scale_factor();
+        let look = &self.theme(cx).tokens().dock;
+        let shoulder = layout::snap(look.shoulder * z, dpr);
+        let corner = layout::snap(look.corner * z, dpr);
+        let width = layout::even_width(row.width * z, dpr) + 2.0 * shoulder;
+        let left = layout::centred_left(self.window_width(window), width, dpr);
+        Outline { left, width, height: self.body_height * z, shoulder, corner }
+    }
+
+    fn notch_outline(&self, window: &Window, cx: &App) -> Outline {
+        let z = self.zoom(cx);
+        let width = MICRO.width as f32 * z;
+        let left = layout::centred_left(self.window_width(window), width, window.scale_factor());
+        Outline {
+            left,
+            width,
+            height: MICRO.height as f32 * z,
+            shoulder: MICRO.shoulder as f32 * z,
+            corner: MICRO.corner as f32 * z,
+        }
+    }
+
+    // ---- Notch ----------------------------------------------------------------------------------
+
+    fn paint_notch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let row = self.row(window, cx);
+        let z = f64::from(self.zoom(cx));
+        // The band (hot zone) is as wide as the dock it reveals; page px like the Tauri dock.
+        let band = f64::from(self.full_outline(&row, window, cx).width) / z;
+        let style = Store::of(cx).config.dock.hidden_style;
+        let c = &self.theme(cx).tokens().colors;
+        let colors = [bytes(c.surface_notch), bytes(c.shadow_notch), bytes(c.notch_hairline)];
+        let flat: [u8; 12] = std::array::from_fn(|i| colors[i / 4][i % 4]);
+        let key = (band.to_bits(), self.monitor.scale.to_bits(), style, flat);
+        if self.notch_key == Some(key) {
+            return;
+        }
+        self.notch_key = Some(key);
+        let scale = self.monitor.scale;
+        let bmp = match style {
+            HiddenStyle::MicroNotch => {
+                let shadow = geometry::Shadow { offset_y: 1.0, blur: 3.0, color: colors[1] };
+                geometry::micro_notch_bitmap(scale, band, colors[0], &shadow)
+            }
+            HiddenStyle::Hairline => geometry::hairline_bitmap(scale, band, colors[2]),
+            HiddenStyle::Invisible => geometry::edge_band_bitmap(scale, band),
+        };
+        let idle = geometry::faded(&bmp, IDLE_OPACITY);
+        self.notch_bitmaps = Some((bmp, idle));
+        self.present_notch();
+    }
+
+    /// Puts the full or the idle notch bitmap on screen. The idle fade is a repaint, not a window
+    /// alpha: a window alpha would drop the invisible edge band to alpha 0 and make it
+    /// click-through.
+    fn present_notch(&self) {
+        let Some((full, idle)) = &self.notch_bitmaps else { return };
+        let bmp = if self.notch_idle { idle } else { full };
+        let m = self.monitor.rect;
+        let x = m.left + (m.width() - bmp.width) / 2;
+        if let Err(e) = self.notch.window().update(x, m.top, bmp, 255) {
+            eprintln!("dock notch paint failed: {e:?}");
+        }
+    }
+
+    fn show_notch(&mut self, _cx: &mut Context<Self>) {
+        if self.suppressed {
+            return;
+        }
+        self.parked_cursor = platform::cursor_pos();
+        if std::mem::replace(&mut self.notch_idle, false) {
+            self.present_notch();
+        }
+        self.notch.window().show(None);
+        self.notch.set_timer(TIMER_IDLE_FADE, IDLE_FADE_MS);
+    }
+
+    fn hide_notch(&mut self) {
+        self.notch.kill_timer(TIMER_IDLE_FADE);
+        self.notch.kill_timer(TIMER_DWELL);
+        self.dwelling = false;
+        self.notch.window().hide();
+    }
+
+    /// A topmost window activated later stacks above the notch and would swallow the hover.
+    fn raise_notch(&mut self) {
+        if self.mode == Mode::Hidden && !self.leaving && !self.suppressed {
+            // The z-order change sends a synthetic move to a still cursor.
+            self.parked_cursor = platform::cursor_pos();
+            self.notch.window().raise();
+        }
+    }
+
+    // ---- Region and shadow ----------------------------------------------------------------------
+
+    /// Hit-test region and shadow for what is drawn now; called after every render.
+    fn sync_natives(&mut self, full: &Outline, extra: Option<Bounds<Pixels>>, window: &Window, cx: &App) {
+        let visible = self.mode == Mode::Expanded || self.leaving;
+        let z = f64::from(self.zoom(cx));
+        let width = self.union_width.map_or(full.width, |w| w.max(full.width));
+        let left = layout::centred_left(self.window_width(window), width, window.scale_factor());
+        let region = if visible {
+            let spec = NotchSpec {
+                width: f64::from(width),
+                height: f64::from(full.height),
+                shoulder: f64::from(full.shoulder),
+                corner: f64::from(full.corner),
+            };
+            let mut shapes = vec![Shape::Notch { spec, x: left, margin: REGION_MARGIN }];
+            if let Some(b) = extra {
+                shapes.push(Shape::Rect {
+                    x: f32::from(b.origin.x),
+                    y: f32::from(b.origin.y),
+                    width: f32::from(b.size.width),
+                    height: f32::from(b.size.height),
+                });
+            }
+            Region::new(shapes)
+        } else {
+            Region::default()
+        };
+        if self.region.as_ref() != Some(&region) {
+            self.surface.set_region(region.clone());
+            self.region = Some(region);
+        }
+        // Page px, like the Tauri dock's shape reports, for pointer checks and the shadow.
+        let page = |v: f32| f64::from(v) / z;
+        let spec = NotchSpec {
+            width: page(width),
+            height: page(full.height),
+            shoulder: page(full.shoulder),
+            corner: page(full.corner),
+        };
+        let scale = self.monitor.scale;
+        let extra_rect = extra.map(|b| Rect {
+            left: phys(page(f32::from(b.origin.x)), scale),
+            top: phys(page(f32::from(b.origin.y)), scale),
+            right: phys(page(f32::from(b.origin.x + b.size.width)), scale),
+            bottom: phys(page(f32::from(b.origin.y + b.size.height)), scale),
+        });
+        self.applied = visible.then_some((page(left), spec, extra_rect));
+        let shadow = self.mode == Mode::Expanded && !self.leaving && self.settled && self.union_width.is_none();
+        match (shadow, self.shadow_shown) {
+            (true, shown) if shown != Some((page(left), spec.width)) => {
+                self.show_shadow(page(left), &spec, cx);
+            }
+            (false, Some(_)) => {
+                self.shadow_shown = None;
+                if self.animations(cx) { self.fade_out_shadow() } else { self.hide_shadow() }
+            }
+            _ => {}
+        }
+    }
+
+    fn show_shadow(&mut self, left: f64, spec: &NotchSpec, cx: &App) {
+        let scale = self.monitor.scale;
+        let key = (spec.width.to_bits(), scale.to_bits());
+        if self.shadow_cache.as_ref().is_none_or(|(k, _)| *k != key) {
+            let look = &self.theme(cx).tokens().dock.body_shadow;
+            let shadow =
+                geometry::Shadow { offset_y: f64::from(look.y), blur: f64::from(look.blur), color: bytes(look.color) };
+            self.shadow_cache = Some((key, geometry::shadow_bitmap(spec, scale, &shadow)));
+        }
+        let Some((_, bmp)) = &self.shadow_cache else { return };
+        self.shadow_target = 255;
+        let fade = self.animations(cx) && self.shadow_alpha < 255;
+        let alpha = if fade { self.shadow_alpha } else { 255 };
+        let m = self.monitor.rect;
+        if let Err(e) = self.shadow.update(m.left + phys(left, scale) + bmp.left, m.top + bmp.top, bmp, alpha) {
+            eprintln!("dock shadow paint failed: {e:?}");
+            return;
+        }
+        self.shadow.show(Some(self.hwnd));
+        self.shadow_alpha = alpha;
+        self.shadow_shown = Some((left, spec.width));
+        if fade {
+            self.notch.set_timer(TIMER_SHADOW_FADE, SHADOW_FADE_STEP_MS);
+        }
+    }
+
+    fn fade_out_shadow(&mut self) {
+        if self.shadow_alpha == 0 {
+            self.hide_shadow();
+            return;
+        }
+        self.shadow_target = 0;
+        self.notch.set_timer(TIMER_SHADOW_FADE, SHADOW_FADE_STEP_MS);
+    }
+
+    fn hide_shadow(&mut self) {
+        self.notch.kill_timer(TIMER_SHADOW_FADE);
+        self.shadow.hide();
+        self.shadow_alpha = 0;
+        self.shadow_target = 0;
+        self.shadow_shown = None;
+    }
+
+    fn step_shadow_fade(&mut self) {
+        let step = 255 / SHADOW_FADE_STEPS + 1;
+        if self.shadow_target > 0 {
+            self.shadow_alpha = self.shadow_alpha.saturating_add(step);
+            self.shadow.set_alpha(self.shadow_alpha);
+            if self.shadow_alpha < 255 {
+                self.notch.set_timer(TIMER_SHADOW_FADE, SHADOW_FADE_STEP_MS);
+            }
+        } else {
+            self.shadow_alpha = self.shadow_alpha.saturating_sub(step);
+            if self.shadow_alpha == 0 {
+                self.shadow.hide();
+            } else {
+                self.shadow.set_alpha(self.shadow_alpha);
+                self.notch.set_timer(TIMER_SHADOW_FADE, SHADOW_FADE_STEP_MS);
+            }
+        }
+    }
+
+    /// The pointer is on the shape the dock shows now (with a little slack). Geometry, not
+    /// `WindowFromPoint`: another topmost window or a region update in flight must not make a
+    /// pointer that sits on the dock count as gone.
+    fn pointer_over_dock(&self) -> bool {
+        let (Some((x, y)), Some((left, spec, extra))) = (platform::cursor_pos(), self.applied) else {
+            return false;
+        };
+        let (m, scale) = (self.monitor.rect, self.monitor.scale);
+        let slack = phys(POINTER_SLACK, scale);
+        let l = m.left + phys(left, scale) - slack;
+        let r = m.left + phys(left + spec.width, scale) + slack;
+        let bottom = m.top + phys(spec.height, scale) + slack;
+        let on_shape = x >= l && x < r && y >= m.top && y < bottom;
+        let on_extra = extra.is_some_and(|e| {
+            x >= m.left + e.left && x < m.left + e.right && y >= m.top + e.top && y < m.top + e.bottom
+        });
+        on_shape || on_extra
+    }
+
+    fn pointer_over_notch(&self) -> bool {
+        let (Some((x, y)), Some(r)) = (platform::cursor_pos(), platform::window_rect(self.notch.window().raw())) else {
+            return false;
+        };
+        x >= r.left && x < r.right && y >= r.top && y < r.bottom
+    }
+
+    // ---- View model -----------------------------------------------------------------------------
+
+    /// Rebuilds what the dock shows; only while it is visible unless `force`.
+    fn rebuild_view(&mut self, force: bool, cx: &mut Context<Self>) {
+        if !force && self.mode == Mode::Hidden && !self.leaving {
+            return;
+        }
+        let animations = self.animations(cx);
+        let store = Store::of(cx);
+        let pinned_name = t(cx, "section.pinned");
+        let windows = self.tracker.windows();
+        let lookup = Lookup::new(&store.apps);
+        let windir = placement::windows_dir();
+        let remembered = Default::default();
+        let open_in = |set: &zuno_core::config::Set| {
+            placement::open_items(set, &lookup, &windir, &remembered, &windows).iter().flatten().count()
+        };
+        let active_open = model::active_set(&store.config).map_or(0, open_in);
+        let running = model::running_set(&store.config, open_in);
+        let view = model::build(ViewInputs {
+            config: &store.config,
+            apps: &store.apps,
+            pinned_name: &pinned_name,
+            tracker: &self.tracker,
+            foreground: winevents::foreground(),
+            media: self.media.as_ref(),
+            animations,
+            active_open,
+            running,
+            today: widgets::today(),
+        });
+        if view != self.view {
+            self.view = view;
+            cx.notify();
+        }
+    }
+
+    fn schedule_rescan(&self) {
+        if self.mode != Mode::Hidden {
+            self.notch.set_timer(TIMER_RESCAN, RESCAN_DELAY_MS);
+        }
+    }
+
+    pub fn set_media(&mut self, info: Option<MediaInfo>, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.media == info {
+            return;
+        }
+        let generation = info.as_ref().map_or(0, |m| m.art);
+        if self.artwork.as_ref().map_or(0, |a| a.generation) != generation {
+            self.artwork = media::artwork()
+                .and_then(|art| image::load_from_memory(&art.bytes).ok())
+                .map(|image| Artwork { generation, image: image.into_rgba8() });
+            self.images.clear_artwork();
+        }
+        self.media = info;
+        self.rebuild_view(false, cx);
+    }
+
+    // ---- Reveal / collapse ----------------------------------------------------------------------
+
+    pub fn toggle_from_hotkey(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pending_frame_mark = Some(Instant::now());
+        if self.mode == Mode::Hidden {
+            self.reveal(true, window, cx);
+        } else {
+            self.collapse(true, window, cx);
+        }
+    }
+
+    pub fn reveal_sticky(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reveal(true, window, cx);
+    }
+
+    /// Grows the notch into the dock. `sticky` (hotkey) reveals do not auto-hide until the
+    /// pointer has been inside once.
+    fn reveal(&mut self, sticky: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.suppressed && !sticky {
+            return;
+        }
+        let was = self.mode;
+        if was == Mode::Expanded && !self.leaving {
+            return;
+        }
+        self.mode = Mode::Expanded;
+        self.sticky = sticky || (self.sticky && was != Mode::Hidden);
+        self.notch.kill_timer(TIMER_EXIT);
+        let was_leaving = std::mem::replace(&mut self.leaving, false);
+        if !was_leaving {
+            self.hide_notch();
+            winevents::watch_windows(Watcher::Dock, true);
+            self.tracker.rescan();
+            self.rebuild_view(true, cx);
+        }
+        // Also re-asserts the z-order over other topmost windows.
+        self.surface.show(window);
+        let row = self.row(window, cx);
+        let full = self.full_outline(&row, window, cx);
+        let notch = self.notch_outline(window, cx);
+        let m = &self.theme(cx).tokens().motion;
+        let now = Instant::now();
+        self.morph.start(notch, full, motion::Curve::new(Duration::ZERO, m.duration_normal(), m.bounce), now);
+        self.content.go(1.0, motion::Curve::new(m.dock_content_delay(), m.duration_fast(), m.enter), now);
+        self.surface_alpha.set(1.0);
+        self.revealed_at = now;
+        self.switch = None;
+        self.union_width = None;
+        self.settled = false;
+        self.gate = Gate::Closed;
+        self.notch.set_timer(TIMER_SETTLE, ms(m.duration_normal()) + 20);
+        self.notch.kill_timer(TIMER_DWELL);
+        if !sticky {
+            // Collapse again if the pointer never enters the dock.
+            self.notch.set_timer(TIMER_LEAVE, LEAVE_DELAY_MS);
+        }
+        self.pending_frame_mark.get_or_insert(now);
+        cx.notify();
+    }
+
+    /// Collapses in two beats: the content fades out first, then the body retracts into the
+    /// notch; the native notch comes back once the shape is in it.
+    fn collapse(&mut self, animate: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == Mode::Hidden {
+            return;
+        }
+        self.mode = Mode::Hidden;
+        self.sticky = false;
+        self.notch.kill_timer(TIMER_LEAVE);
+        self.notch.kill_timer(TIMER_DWELL);
+        self.notch.kill_timer(TIMER_SETTLE);
+        let animate = animate && self.animations(cx);
+        self.gate = Gate::Closed;
+        self.close_card(cx);
+        self.reset_hover(cx);
+        self.pressed = None;
+        let m = self.theme(cx).tokens().motion.clone();
+        let now = Instant::now();
+        let notch = self.notch_outline(window, cx);
+        let (faster, fast) = (m.duration_faster(), m.duration_fast());
+        self.morph.retarget(notch, motion::Curve::new(faster, fast, m.exit), now);
+        self.content.go(0.0, motion::Curve::new(Duration::ZERO, faster, m.exit), now);
+        // The surface stays opaque until the shape is back in the notch, then fades in half a beat.
+        let half = faster / 2;
+        self.surface_alpha.go(
+            0.0,
+            motion::Curve::new((faster + fast).saturating_sub(half), half, zuno_core::tokens::CubicBezier::LINEAR),
+            now,
+        );
+        self.leaving = animate;
+        if animate {
+            self.notch.set_timer(TIMER_EXIT, ms(faster + fast) + 20);
+            cx.notify();
+        } else {
+            self.finish_collapse(window, cx);
+        }
+    }
+
+    fn finish_collapse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode != Mode::Hidden {
+            return;
+        }
+        self.leaving = false;
+        self.notch.kill_timer(TIMER_EXIT);
+        self.surface_alpha.set(0.0);
+        self.content.set(0.0);
+        self.morph.settle_at(self.notch_outline(window, cx));
+        self.hide_shadow();
+        self.switch = None;
+        self.union_width = None;
+        self.tip = TipState::default();
+        winevents::watch_windows(Watcher::Dock, false);
+        self.show_notch(cx);
+        cx.notify();
+    }
+
+    /// The pointer entered or left the dock window's region.
+    pub(super) fn pointer(&mut self, inside: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if inside {
+            self.notch.kill_timer(TIMER_LEAVE);
+            // A hotkey reveal auto-hides like a hover reveal once the pointer has been inside.
+            self.sticky = false;
+            if self.leaving {
+                // Came back during the exit animation.
+                self.reveal(false, window, cx);
+            }
+        } else {
+            self.pointer_on = None;
+            self.reset_hover(cx);
+            if self.mode != Mode::Hidden {
+                self.notch.set_timer(TIMER_LEAVE, LEAVE_DELAY_MS);
+            }
+        }
+    }
+
+    // ---- Events ---------------------------------------------------------------------------------
+
+    pub fn on_notch(&mut self, event: NotchEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            NotchEvent::Hover => {
+                if !self.edge_reveal(cx) {
+                    return;
+                }
+                if self.parked_cursor.is_some() && self.parked_cursor == platform::cursor_pos() {
+                    return;
+                }
+                self.parked_cursor = None;
+                // Armed once per visit: further moves on the notch do not restart the dwell.
+                if self.mode == Mode::Hidden && !std::mem::replace(&mut self.dwelling, true) {
+                    self.notch.set_timer(TIMER_DWELL, DWELL_MS);
+                }
+            }
+            NotchEvent::Click => {
+                if self.mode != Mode::Expanded {
+                    self.reveal(false, window, cx);
+                }
+            }
+            NotchEvent::Timer(TIMER_DWELL) => {
+                self.dwelling = false;
+                if self.mode == Mode::Hidden && self.pointer_over_notch() {
+                    self.pending_frame_mark = Some(Instant::now());
+                    self.reveal(false, window, cx);
+                }
+            }
+            NotchEvent::Timer(TIMER_LEAVE) => {
+                if self.auto_hide(cx) && !self.pointer_over_dock() && !self.sticky {
+                    self.collapse(true, window, cx);
+                }
+            }
+            NotchEvent::Timer(TIMER_IDLE_FADE) => {
+                self.notch_idle = true;
+                self.present_notch();
+            }
+            NotchEvent::Timer(TIMER_SHADOW_FADE) => self.step_shadow_fade(),
+            NotchEvent::Timer(TIMER_EXIT) => self.finish_collapse(window, cx),
+            NotchEvent::Timer(TIMER_RESCAN) => {
+                self.tracker.rescan();
+                self.rebuild_view(false, cx);
+            }
+            NotchEvent::Timer(TIMER_SETTLE) => {
+                if self.mode == Mode::Expanded {
+                    self.settled = true;
+                    cx.notify();
+                }
+            }
+            NotchEvent::Timer(TIMER_SWITCH) => {
+                self.union_width = None;
+                self.switch = None;
+                if self.mode == Mode::Expanded {
+                    self.settled = true;
+                }
+                cx.notify();
+            }
+            NotchEvent::Timer(TIMER_TIP) => self.tip_delay_elapsed(cx),
+            NotchEvent::Timer(TIMER_GRACE) => {
+                self.hovered = None;
+                self.hide_tooltip(cx);
+            }
+            NotchEvent::Timer(TIMER_CARD) => self.card_delay_elapsed(window, cx),
+            NotchEvent::Timer(card::TIMER_PREVIEWS) => self.show_previews(window),
+            NotchEvent::Timer(_) => {}
+            NotchEvent::DisplayChanged => self.layout(window, cx),
+            // Theme-wide: handled by the app, which then calls `theme_changed`.
+            NotchEvent::AnimationSettingChanged | NotchEvent::ColorModeChanged => {}
+        }
+    }
+
+    pub fn on_win_event(&mut self, event: WinEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            WinEvent::Foreground(hwnd) => {
+                self.check_fullscreen(hwnd, window, cx);
+                self.raise_notch();
+                let ours = hwnd == self.hwnd;
+                if !ours && self.sticky && self.mode != Mode::Hidden && self.auto_hide(cx) {
+                    self.collapse(true, window, cx);
+                }
+                // The active indicator follows the foreground window.
+                self.schedule_rescan();
+            }
+            WinEvent::ForegroundMoved(hwnd) => self.check_fullscreen(hwnd, window, cx),
+            WinEvent::ForegroundGone => self.check_fullscreen(winevents::foreground(), window, cx),
+            WinEvent::WindowsChanged => self.schedule_rescan(),
+        }
+    }
+
+    fn check_fullscreen(&mut self, hwnd: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let enabled = Store::of(cx).config.dock.hide_on_fullscreen;
+        let fullscreen = enabled && winevents::covers_monitor(hwnd, self.monitor.rect);
+        if self.suppressed == fullscreen {
+            return;
+        }
+        self.suppressed = fullscreen;
+        if fullscreen {
+            self.collapse(false, window, cx);
+            self.hide_notch();
+            // Nothing of Zuno stays over a fullscreen app, not even the empty dock window.
+            self.surface.hide();
+        } else if self.mode == Mode::Hidden {
+            self.surface.show(window);
+            if self.auto_hide(cx) {
+                self.show_notch(cx);
+            } else {
+                self.reveal(true, window, cx);
+            }
+        }
+    }
+
+    /// Config, catalog or user themes changed on disk.
+    pub fn store_changed(&mut self, changes: Changes, window: &mut Window, cx: &mut Context<Self>) {
+        if changes.config {
+            self.apply_settings(window, cx);
+        }
+        if changes.config || changes.catalog {
+            self.images.clear_icons();
+            self.rebuild_view(false, cx);
+            self.paint_notch(window, cx);
+        }
+    }
+
+    /// Dock options changed: repaint the hidden state, re-check fullscreen and follow auto-hide.
+    fn apply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.layout(window, cx);
+        self.check_fullscreen(winevents::foreground(), window, cx);
+        if self.suppressed {
+            return;
+        }
+        if !self.auto_hide(cx) && self.mode == Mode::Hidden {
+            self.reveal(true, window, cx);
+        } else if self.auto_hide(cx) && self.mode != Mode::Hidden && !self.pointer_over_dock() {
+            self.collapse(true, window, cx);
+        }
+    }
+
+    /// The dock theme changed (theme, personalization, Windows mode or animation setting).
+    pub fn theme_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.images.clear();
+        self.hide_shadow();
+        self.layout(window, cx);
+        self.rebuild_view(true, cx);
+    }
+
+    // ---- Actions --------------------------------------------------------------------------------
+
+    fn switch_to(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.view.sections.get(index) else { return };
+        if index == self.view.active {
+            return;
+        }
+        let id = target.id.clone();
+        self.last_switch = Some(Instant::now());
+        self.close_card(cx);
+        let old_row = self.row(window, cx);
+        let old_full = self.full_outline(&old_row, window, cx);
+        cx.update_global(|store: &mut Store, _| store.config.dock.active_section = Some(id));
+        self.tracker.rescan();
+        self.rebuild_view(true, cx);
+        let row = self.row(window, cx);
+        let full = self.full_outline(&row, window, cx);
+        let m = self.theme(cx).tokens().motion.clone();
+        let now = Instant::now();
+        self.morph.retarget(full, motion::Curve::new(Duration::ZERO, m.duration_normal(), m.bounce), now);
+        let fast = m.duration_fast();
+        if fast.is_zero() {
+            return;
+        }
+        let z = self.zoom(cx);
+        let content_left = |o: &Outline| o.left + o.shoulder;
+        let offsets = view::FLIP_PARTS
+            .iter()
+            .filter_map(|&kind| {
+                let (a, b) = (old_row.part(kind)?, row.part(kind)?);
+                let dx = (content_left(&old_full) + a.x * z) - (content_left(&full) + b.x * z);
+                (dx.abs() > 0.01).then_some((kind, dx))
+            })
+            .collect();
+        self.switch = Some(Switch { at: now, offsets });
+        self.union_width = Some(old_full.width.max(full.width));
+        self.settled = false;
+        self.notch.set_timer(TIMER_SWITCH, ms(fast) + 20);
+        cx.notify();
+    }
+
+    fn wheel(&mut self, delta_y: f32, window: &mut Window, cx: &mut Context<Self>) {
+        if self.last_switch.is_some_and(|t| t.elapsed() < WHEEL_SWITCH_GAP) || delta_y == 0.0 {
+            return;
+        }
+        let last = self.view.sections.len().saturating_sub(1);
+        let next = if delta_y > 0.0 { (self.view.active + 1).min(last) } else { self.view.active.saturating_sub(1) };
+        self.switch_to(next, window, cx);
+    }
+
+    /// Launches an item, or focuses its window when it is already running (minimizes it when it
+    /// is already in front, like the taskbar).
+    fn activate_item(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(id) = self.view.section().and_then(|s| s.items.get(index)).map(|i| i.id.clone()) else { return };
+        let store = Store::of(cx);
+        let Some(item) = store.find_item(&id) else { return };
+        let identity = AppIdentity::of(&item, &Lookup::new(&store.apps));
+        let recent = store.recent_path();
+        self.tracker.rescan();
+        match identity.and_then(|identity| self.tracker.window_of(&identity)) {
+            Some(w) if desktop::is_window(w) => {
+                if w == winevents::foreground() {
+                    desktop::minimize(w);
+                } else {
+                    desktop::activate(w);
+                }
+            }
+            _ => {
+                // ShellExecute can block on slow shell extensions: keep the UI thread free.
+                std::thread::spawn(move || match zuno_core::launch::launch(&item) {
+                    Ok(()) => crate::state::record_recent(&recent, &item),
+                    Err(e) => eprintln!("dock launch {} failed: {e}", item.name),
+                });
+            }
+        }
+    }
+
+    fn media_command(&self, command: MediaCommand) {
+        std::thread::spawn(move || media::command(command));
+    }
+
+    fn press(&mut self, control: Control) {
+        self.presses.retain(|(c, _)| *c != control);
+        self.presses.push((control, Instant::now()));
+    }
+
+    fn click(&mut self, control: Control, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode != Mode::Expanded || self.gate != Gate::Open {
+            return;
+        }
+        match control {
+            Control::Open | Control::Add => {
+                self.hide_tooltip(cx);
+                crate::bridge::open_hub();
+            }
+            Control::Dot(i) => self.switch_to(i, window, cx),
+            Control::Item(i) => {
+                self.hide_tooltip(cx);
+                if self.animations(cx) {
+                    self.press(control);
+                }
+                self.activate_item(i, cx);
+            }
+            Control::Previous => self.media_command(MediaCommand::Previous),
+            Control::PlayPause => self.media_command(MediaCommand::TogglePlayPause),
+            Control::Next => self.media_command(MediaCommand::Next),
+            Control::Renewal | Control::Running | Control::Track => {}
+        }
+        cx.notify();
+    }
+}
+
+fn ms(d: Duration) -> u32 {
+    d.as_millis().min(u128::from(u32::MAX)) as u32
+}
+
+fn empty_view() -> DockView {
+    DockView {
+        sections: Vec::new(),
+        active: 0,
+        media: None,
+        renewal: None,
+        running_set: None,
+        animations: true,
+        tooltip: Default::default(),
+        rich_card: false,
+    }
+}

@@ -1,0 +1,1031 @@
+//! What the dock draws each frame: the D2 slab (one outline: gradient, lower-half sheen, 1 px rim
+//! light) morphing out of the notch, the content clipped to the live body, the row (Open Zuno,
+//! section dots, app slots, wells) laid out by [`super::layout`], the hover label and the card.
+//! Pointer hover is hit-tested against that same layout, so the pointer gate and the label
+//! grace work exactly like the Tauri dock.
+
+use std::time::{Duration, Instant};
+
+use zuno_core::dock::view::DockView;
+use zuno_shell::gpui::{
+    AnyElement, App, Bounds, Context, Div, Hsla, InteractiveElement as _, IntoElement, LineCap, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement as _, PathBuilder, PathStyle, Pixels, Point,
+    Render, Role, ScrollEvent, SharedString, StatefulInteractiveElement as _, StrokeOptions, Styled as _,
+    StyledImage as _, TextRun, Window, canvas, div, img, linear_color_stop, linear_gradient, point, px, size,
+};
+use zuno_ui::{
+    Theme,
+    components::{AppIcon, Glyph, ItemKind},
+    i18n::{t, t_with},
+    motion::{Transition, animate},
+    style::{mix, press_scale},
+    theme::hsla,
+};
+
+use super::{
+    Control, Dock, DockTheme, Gate, Mode,
+    layout::{self, Content, Media, PartKind},
+    motion::MotionExt as _,
+    shape::{self, Stops},
+};
+
+/// Parts that slide to their new place when the section changes (the apps fade in instead).
+pub const FLIP_PARTS: [PartKind; 6] =
+    [PartKind::Left, PartKind::Divider, PartKind::WellsDivider, PartKind::Renewal, PartKind::Running, PartKind::Media];
+
+/// Longest stagger of the controls' entrance.
+const STAGGER_MAX: Duration = Duration::from_millis(130);
+
+/// Width of `text` in CSS px at `size` px (the text system measures at the unscaled size; the
+/// interface size scales every length alike).
+pub fn text_width(text: &str, size: f32, semibold: bool, window: &Window, cx: &App) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let theme = DockTheme::of(cx);
+    let mut font = zuno_shell::gpui::font(theme.font_family());
+    font.weight = if semibold { theme.semibold() } else { theme.regular() };
+    let run = TextRun {
+        len: text.len(),
+        font,
+        color: Hsla::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window.text_system().layout_line(SharedString::from(text.to_string()), px(size), &[run], None);
+    f32::from(line.width)
+}
+
+/// "Today", "Tomorrow" or "in N days".
+pub fn renewal_label(days: i64, cx: &App) -> SharedString {
+    match days {
+        ..=0 => t(cx, "widgets.subscriptions.today"),
+        1 => t(cx, "widgets.subscriptions.tomorrow"),
+        n => t_with(cx, "widgets.subscriptions.inDays", &[("count", &n)]),
+    }
+}
+
+pub fn item_kind(kind: &str) -> ItemKind {
+    match kind {
+        "folder" => ItemKind::Folder,
+        "script" => ItemKind::Script,
+        _ => ItemKind::App,
+    }
+}
+
+/// The green "live" dot of running things.
+pub fn live_dot(theme: &Theme) -> Div {
+    let c = &theme.tokens().colors;
+    div()
+        .flex_none()
+        .size(theme.px(6.0))
+        .mr(theme.px(4.0))
+        .rounded(theme.px(3.0))
+        .bg(hsla(c.success))
+        .shadow(theme.shadows(&theme.tokens().shadows.success))
+}
+
+/// The row's content with its measured texts.
+pub fn content(view: &DockView, window: &Window, cx: &App) -> Content {
+    let w = |text: &str, size: f32, semibold: bool| text_width(text, size, semibold, window, cx);
+    Content {
+        apps: view.section().map_or(0, |s| s.items.len()),
+        renewal: view.renewal.as_ref().map(|r| w(&r.name, 11.0, true).max(w(&renewal_label(r.days, cx), 10.0, false))),
+        running: view.running_set.as_ref().map(|r| {
+            let detail = t_with(cx, "widgets.running.detail", &[("open", &r.open), ("total", &r.total)]);
+            w(&r.name, 11.0, true).max(10.0 + w(&detail, 10.0, false))
+        }),
+        media: view
+            .media
+            .as_ref()
+            .map(|m| Media { art: m.art != 0, text: w(&m.title, 11.0, true).max(w(&m.artist, 10.0, false)) }),
+    }
+}
+
+fn gradient(stops: Stops, alpha: f32) -> zuno_shell::gpui::Background {
+    linear_gradient(
+        180.,
+        linear_color_stop(hsla(stops.from.0.with_opacity(alpha)), stops.from.1),
+        linear_color_stop(hsla(stops.to.0.with_opacity(alpha)), stops.to.1),
+    )
+}
+
+fn points(pts: &[(f32, f32)]) -> Vec<Point<Pixels>> {
+    pts.iter().map(|&(x, y)| point(px(x), px(y))).collect()
+}
+
+/// Bounds in logical px.
+fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+    Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+}
+
+fn contains(b: &Bounds<Pixels>, p: Point<Pixels>) -> bool {
+    b.contains(&p)
+}
+
+impl Dock {
+    fn hot(&self, control: Control) -> bool {
+        self.pointer_on == Some(control) || self.hovered == Some(control)
+    }
+
+    fn active(&self, control: Control) -> bool {
+        self.pressed == Some(control) && self.pointer_on == Some(control)
+    }
+
+    fn hit(&self, at: Point<Pixels>) -> Option<Control> {
+        self.hits.iter().find(|(_, b)| contains(b, at)).map(|(c, _)| *c)
+    }
+
+    fn pointer_moved(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        match self.gate {
+            Gate::Closed => return,
+            Gate::Armed(previous) => {
+                self.gate = if previous.is_some_and(|p| p != at) { Gate::Open } else { Gate::Armed(Some(at)) };
+                if self.gate != Gate::Open {
+                    return;
+                }
+            }
+            Gate::Open => {}
+        }
+        if self.mode != Mode::Expanded {
+            return;
+        }
+        let hit = self.hit(at);
+        if hit == self.pointer_on {
+            return;
+        }
+        if let Some(old) = self.pointer_on.take() {
+            self.clear_tip(old, cx);
+        }
+        self.pointer_on = hit;
+        if let Some(control) = hit {
+            let anchor = self.hits.iter().find(|(c, _)| *c == control).map_or(0.0, |(_, b)| f32::from(b.center().x));
+            self.show_tip(control, anchor, cx);
+        }
+        cx.notify();
+    }
+
+    /// Entrance of a control after a reveal (`dock-item-in`): 0 → 1 on the spring curve.
+    fn entrance(&self, stagger: Duration, theme: &Theme, now: Instant) -> f32 {
+        let m = &theme.tokens().motion;
+        let normal = m.duration_normal();
+        if self.mode != Mode::Expanded || normal.is_zero() {
+            return 1.0;
+        }
+        let start = self.revealed_at + m.dock_content_delay() + stagger;
+        let Some(elapsed) = now.checked_duration_since(start) else { return 0.0 };
+        m.spring.ease((elapsed.as_secs_f32() / normal.as_secs_f32()).min(1.0))
+    }
+
+    fn entrance_running(&self, theme: &Theme, now: Instant) -> bool {
+        let m = &theme.tokens().motion;
+        self.mode == Mode::Expanded
+            && m.enabled
+            && now < self.revealed_at + m.dock_content_delay() + STAGGER_MAX + m.duration_normal()
+    }
+
+    /// FLIP offset of a part during a section switch.
+    fn flip(&self, kind: PartKind, theme: &Theme, now: Instant) -> f32 {
+        let Some(switch) = &self.switch else { return 0.0 };
+        let Some(&(_, dx)) = switch.offsets.iter().find(|(k, _)| *k == kind) else { return 0.0 };
+        let m = &theme.tokens().motion;
+        let fast = m.duration_fast();
+        if fast.is_zero() {
+            return 0.0;
+        }
+        let t = (now.saturating_duration_since(switch.at).as_secs_f32() / fast.as_secs_f32()).min(1.0);
+        dx * (1.0 - m.bounce.ease(t))
+    }
+
+    fn press_of(&self, control: Control, theme: &Theme, window: &mut Window) -> f32 {
+        let normal = theme.tokens().motion.duration_normal();
+        match self.presses.iter().find(|(c, _)| *c == control) {
+            Some((_, at)) if at.elapsed() < normal => {
+                window.request_animation_frame();
+                press_scale(at.elapsed(), normal, theme)
+            }
+            _ => 1.0,
+        }
+    }
+}
+
+impl Render for Dock {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let hovered = window.is_window_hovered();
+        if hovered != self.window_hovered {
+            self.window_hovered = hovered;
+            self.pointer(hovered, window, cx);
+        }
+        let now = Instant::now();
+        let theme = DockTheme::of(cx).clone();
+        let tokens = theme.tokens();
+        let (z, dpr) = (tokens.ui_scale, window.scale_factor());
+        let row = self.row(window, cx);
+        let full = self.full_outline(&row, window, cx);
+        let m = tokens.motion.clone();
+        if self.mode == Mode::Expanded && self.morph.target() != full {
+            // The content changed width (a widget appeared, a section switched): the surface follows.
+            let curve = super::motion::Curve::new(Duration::ZERO, m.duration_normal(), m.bounce);
+            self.morph.retarget(full, curve, now);
+        }
+        let visible = self.mode == Mode::Expanded || self.leaving;
+        let outline = self.morph.at(now);
+        let finite = self.morph.running(now)
+            || self.content.running(now)
+            || self.surface_alpha.running(now)
+            || self.entrance_running(&theme, now)
+            || self.switch.is_some();
+        if self.gate == Gate::Closed && self.mode == Mode::Expanded && !finite {
+            self.gate = Gate::Armed(None);
+        }
+        if !self.first_paint_logged {
+            self.first_paint_logged = true;
+            window.on_next_frame(|_, _| crate::perf::log("dock first frame presented"));
+        }
+        if visible && let Some(mark) = self.pending_frame_mark.take() {
+            window.on_next_frame(move |_, _| {
+                crate::perf::log(&format!("reveal → first dock frame {:.1} ms", mark.elapsed().as_secs_f64() * 1000.0))
+            });
+        }
+        if !visible {
+            self.hits.clear();
+            self.sync_natives(&full, None, window, cx);
+            return div().id("dock").size_full().into_any_element();
+        }
+
+        let c = &tokens.colors;
+        let look = &tokens.dock;
+        let content_left = full.left + full.shoulder;
+        let body_h = full.height;
+        let mut hits: Vec<(Control, Bounds<Pixels>)> = Vec::new();
+        let mut children: Vec<AnyElement> = Vec::new();
+
+        // ---- Slab ----
+        let alpha = self.surface_alpha.at(now);
+        let slab = shape::slab(c.surface_solid, c.surface_top, outline.height, full.height);
+        let sheen = shape::sheen(c.sheen, outline.height, full.height);
+        let rim = look.rim;
+        children.push(
+            canvas(
+                |_, _, _| (),
+                move |_, _, window, _| {
+                    let pts = points(&outline.points());
+                    let mut fill = PathBuilder::fill();
+                    fill.add_polygon(&pts, true);
+                    if let Ok(path) = fill.build() {
+                        window.paint_path(path, gradient(slab, alpha));
+                    }
+                    if let Some(sheen) = sheen {
+                        let mut fill = PathBuilder::fill();
+                        fill.add_polygon(&pts, true);
+                        if let Ok(path) = fill.build() {
+                            window.paint_path(path, gradient(sheen, alpha));
+                        }
+                    }
+                    let mut stroke = PathBuilder::stroke(px(1.0));
+                    stroke.add_polygon(&points(&outline.rim()), false);
+                    if let Ok(path) = stroke.build() {
+                        window.paint_path(path, hsla(rim.with_opacity(alpha)));
+                    }
+                },
+            )
+            .absolute()
+            .left_0()
+            .top_0()
+            .size_full()
+            .into_any_element(),
+        );
+
+        // ---- Content, clipped to the live body ----
+        let (b0, b1) = outline.body();
+        let u = move |v: f32| v * z;
+        let mut parts: Vec<AnyElement> = Vec::new();
+        let inline = self.inline_index();
+        let hover = Transition::hover(cx);
+        let enter_fast = Transition::enter(cx);
+        let spring_fast = Transition::spring(cx);
+        let faster_enter =
+            Transition::token(cx, zuno_core::tokens::DurationToken::Faster, zuno_core::tokens::EasingToken::Enter);
+        let glow_color = c.accent_glow;
+        let x_of = |kind: PartKind, this: &Self| -> Option<(f32, f32)> {
+            let p = row.part(kind)?;
+            Some((content_left + u(p.x) + this.flip(kind, &theme, now), u(p.width)))
+        };
+
+        // Open Zuno + section dots.
+        if let Some((x0, _)) = x_of(PartKind::Left, self) {
+            let e = self.entrance(Duration::ZERO, &theme, now);
+            let hot = self.hot(Control::Open);
+            let t_hover = animate("open-hover", f32::from(u8::from(hot)), hover, window, cx);
+            let g_scale = animate("open-scale", if hot { 1.12 } else { 1.0 }, enter_fast, window, cx);
+            let press = animate("open-press", if self.active(Control::Open) { 0.9 } else { 1.0 }, hover, window, cx);
+            let k = press * (0.84 + 0.16 * e);
+            let (cx0, cy0) = (x0 + u(16.0), body_h / 2.0 - u(6.0) * (1.0 - e));
+            let glow_size = u(36.0) * (1.0 + 0.08 * t_hover) * k;
+            let glow = self.images.glow(glow_color, (u(36.0) * dpr).round() as u32, (u(36.0) * dpr).round() as u32);
+            let side = u(32.0) * k;
+            parts.push(
+                div()
+                    .id("open")
+                    .role(Role::Button)
+                    .aria_label(t(cx, "dock.openZuno"))
+                    .absolute()
+                    .left(px(cx0 - glow_size / 2.0))
+                    .top(px(cy0 - glow_size / 2.0))
+                    .size(px(glow_size))
+                    .opacity(e)
+                    .child(img(glow).absolute().left_0().top_0().size(px(glow_size)).opacity(0.32 * t_hover))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px((glow_size - side) / 2.0))
+                            .top(px((glow_size - side) / 2.0))
+                            .size(px(side))
+                            .rounded(theme.radius_control())
+                            .bg(hsla(
+                                if self.active(Control::Open) { c.subtle_pressed } else { c.subtle_hover }
+                                    .with_opacity(t_hover),
+                            )),
+                    )
+                    .child(
+                        div().absolute().size_full().flex().items_center().justify_center().child(
+                            Glyph::new("apps")
+                                .size(20.0 * g_scale * k)
+                                .color(hsla(c.glyph))
+                                .on(self.hovered == Some(Control::Open))
+                                .animated("open-glyph"),
+                        ),
+                    )
+                    .into_any_element(),
+            );
+            hits.push((Control::Open, rect(x0, body_h / 2.0 - u(16.0), u(32.0), u(32.0))));
+            // Dots: a 4 px column, the active one 10 px tall.
+            let n = self.view.sections.len();
+            let heights: Vec<f32> = (0..n)
+                .map(|i| animate(("dot-h", i), if i == self.view.active { 10.0 } else { 4.0 }, spring_fast, window, cx))
+                .collect();
+            let total = heights.iter().sum::<f32>() + 3.0 * n.saturating_sub(1) as f32;
+            let mut y = body_h / 2.0 - u(total) / 2.0;
+            let dot_x = x0 + u(layout::DOTS_X + 2.0);
+            for (i, h) in heights.iter().enumerate() {
+                let control = Control::Dot(i);
+                let hot = self.hot(control);
+                let active = i == self.view.active;
+                let hs = animate(("dot-s", i), if hot { 1.35 } else { 1.0 }, spring_fast, window, cx);
+                let ht = animate(("dot-c", i), f32::from(u8::from(hot)), enter_fast, window, cx);
+                let color = if active { hsla(c.accent) } else { mix(hsla(c.section_dot), hsla(c.text_secondary), ht) };
+                let (w, hh) = (u(4.0) * hs, u(*h) * hs);
+                let center_y = y + u(*h) / 2.0;
+                let name = self.view.sections[i].name.clone();
+                parts.push(
+                    div()
+                        .id(("dot", i))
+                        .role(Role::Button)
+                        .aria_label(t_with(cx, "dock.section.switch", &[("name", &name)]))
+                        .absolute()
+                        .left(px(dot_x - w / 2.0))
+                        .top(px(center_y - hh / 2.0))
+                        .w(px(w))
+                        .h(px(hh))
+                        .rounded(px(u(2.0) * hs))
+                        .bg(color)
+                        .opacity(e)
+                        .when_active(active, |d| d.shadow(theme.shadows(&tokens.shadows.indicator)))
+                        .into_any_element(),
+                );
+                // A bigger hit target than the dot, without changing the layout.
+                hits.push((control, rect(dot_x - u(8.0), y - u(2.0), u(16.0), u(*h + 4.0))));
+                y += u(*h + 3.0);
+            }
+        }
+
+        // Engraved dividers.
+        for kind in [PartKind::Divider, PartKind::WellsDivider] {
+            if let Some((x, _)) = x_of(kind, self) {
+                parts.push(
+                    div()
+                        .absolute()
+                        .left(px(x))
+                        .top(px(body_h / 2.0 - u(10.0)))
+                        .w(px(u(2.0)))
+                        .h(px(u(20.0)))
+                        .flex()
+                        .child(div().w(px(u(1.0))).h_full().bg(hsla(look.divider[0])))
+                        .child(div().w(px(u(1.0))).h_full().bg(hsla(look.divider[1])))
+                        .into_any_element(),
+                );
+            }
+        }
+
+        // App slots (or the `+` of an empty section).
+        if let Some((ax, _)) = x_of(PartKind::Apps, self) {
+            let (fade, dy) = match &self.switch {
+                Some(s) if !m.duration_fast().is_zero() => {
+                    let t =
+                        (now.saturating_duration_since(s.at).as_secs_f32() / m.duration_fast().as_secs_f32()).min(1.0);
+                    (t, u(5.0) * (1.0 - t))
+                }
+                _ => (1.0, 0.0),
+            };
+            let items = self.view.section().map(|s| s.items.clone()).unwrap_or_default();
+            let scheme = tokens.scheme;
+            for (i, item) in items.iter().enumerate() {
+                let control = Control::Item(i);
+                let rel = inline.map_or(0, |at| i as isize - at as isize);
+                let push = match rel.unsigned_abs() {
+                    _ if inline.is_none() => 0.0,
+                    1 => 10.0 * rel.signum() as f32,
+                    2 => 4.0 * rel.signum() as f32,
+                    _ => 0.0,
+                };
+                let push = animate(("push", i), push, faster_enter, window, cx);
+                let sx = ax + u(i as f32 * (layout::SLOT_W + layout::SLOT_GAP) + push);
+                let sy = body_h / 2.0 - u(layout::SLOT_H / 2.0) + dy;
+                let e = self.entrance(Duration::from_millis((i as u64 * 22).min(130)), &theme, now);
+                let hot = self.hot(control);
+                let labelled = inline == Some(i);
+                let near = inline.is_some() && rel.unsigned_abs() == 1;
+                let scale_target = if inline.is_some() {
+                    if near { 0.88 } else { 1.0 }
+                } else if hot {
+                    1.12
+                } else {
+                    1.0
+                };
+                let hover_scale = animate(
+                    ("slot-scale", i),
+                    scale_target,
+                    if inline.is_some() { faster_enter } else { enter_fast },
+                    window,
+                    cx,
+                );
+                let lift = animate(("slot-lift", i), if labelled { -4.0 } else { 0.0 }, faster_enter, window, cx);
+                let dim = animate(("slot-dim", i), if near { 0.75 } else { 1.0 }, hover, window, cx);
+                let glow_t = animate(("slot-glow", i), f32::from(u8::from(hot)), hover, window, cx);
+                let glow_s = animate(("slot-glow-s", i), if hot { 1.1 } else { 1.0 }, enter_fast, window, cx);
+                let k = hover_scale * self.press_of(control, &theme, window) * (0.84 + 0.16 * e);
+                let icon = u(24.0) * k;
+                let (icx, icy) = (sx + u(19.0), sy + u(18.0) + u(lift) - u(6.0) * (1.0 - e));
+                let mut slot = div()
+                    .id(("slot", i))
+                    .role(Role::Button)
+                    .aria_label(if item.running {
+                        t_with(cx, "dock.item.running", &[("name", &item.name)])
+                    } else {
+                        item.name.clone().into()
+                    })
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .size_full()
+                    .opacity(e.min(1.0) * fade);
+                // Ambient glow behind a hovered icon.
+                let (gw, gh) = (u(42.0) * glow_s, u(44.0) * glow_s);
+                let glow = self.images.glow(glow_color, (u(42.0) * dpr).round() as u32, (u(44.0) * dpr).round() as u32);
+                slot = slot.child(
+                    img(glow)
+                        .absolute()
+                        .left(px(sx + u(19.0) - gw / 2.0))
+                        .top(px(sy + u(20.0) - gh / 2.0))
+                        .w(px(gw))
+                        .h(px(gh))
+                        .opacity(0.36 * glow_t),
+                );
+                if item.active {
+                    slot = slot.child(
+                        div()
+                            .absolute()
+                            .left(px(sx))
+                            .top(px(sy))
+                            .w(px(u(layout::SLOT_W)))
+                            .h(px(u(layout::SLOT_H)))
+                            .rounded(theme.radius_control())
+                            .bg(hsla(c.subtle_hover)),
+                    );
+                }
+                if let (Some(stem), "app") = (&item.icon, item.kind) {
+                    let device = (u(24.0) * dpr).round() as u32;
+                    let shadows = if hot { look.icon_shadow_hover } else { look.icon_shadow };
+                    if let Some((image, margin)) = self.images.icon_shadow(stem, scheme, device, hot, &shadows, z * dpr)
+                    {
+                        let side = (device + 2 * margin) as f32 / dpr * (icon / u(24.0));
+                        slot = slot.child(
+                            img(image)
+                                .absolute()
+                                .left(px(icx - side / 2.0))
+                                .top(px(icy - side / 2.0))
+                                .size(px(side))
+                                .opacity(dim),
+                        );
+                    }
+                }
+                slot = slot.child(
+                    div()
+                        .absolute()
+                        .left(px(icx - icon / 2.0))
+                        .top(px(icy - icon / 2.0))
+                        .size(px(icon))
+                        .opacity(dim)
+                        .child(AppIcon::new(item_kind(item.kind), item.icon.clone().map(Into::into)).size(24.0 * k)),
+                );
+                let ind_w = animate(("ind", i), if item.active { 14.0 } else { 6.0 }, spring_fast, window, cx);
+                let ind_alpha = animate(("ind-a", i), if labelled || near { 0.0 } else { 1.0 }, hover, window, cx);
+                if item.running || item.active {
+                    let color = if item.active { c.accent } else { c.text_tertiary };
+                    slot = slot.child(
+                        div()
+                            .absolute()
+                            .left(px(sx + u(19.0 - ind_w / 2.0)))
+                            .top(px(sy + u(33.0)))
+                            .w(px(u(ind_w)))
+                            .h(px(u(3.0)))
+                            .rounded(px(u(2.0)))
+                            .bg(hsla(color))
+                            .opacity(ind_alpha)
+                            .when_active(item.active, |d| d.shadow(theme.shadows(&tokens.shadows.indicator))),
+                    );
+                }
+                if inline.is_some() {
+                    let t_label = animate(("inline", i), f32::from(u8::from(labelled)), faster_enter, window, cx);
+                    if t_label > 0.001 {
+                        slot = slot.child(
+                            div()
+                                .absolute()
+                                .left(px(sx + u(19.0) - u(32.0)))
+                                .w(px(u(64.0)))
+                                .top(px(sy + u(27.0) + u(3.0) * (1.0 - t_label)))
+                                .flex()
+                                .justify_center()
+                                .opacity(t_label)
+                                .child(
+                                    div()
+                                        .max_w(px(u(64.0)))
+                                        .truncate()
+                                        .text_size(px(u(10.0)))
+                                        .line_height(px(u(12.0)))
+                                        .font_weight(theme.semibold())
+                                        .text_color(hsla(c.text_primary))
+                                        .child(item.name.clone()),
+                                ),
+                        );
+                    }
+                }
+                parts.push(slot.into_any_element());
+                hits.push((control, rect(sx - u(push), sy - dy, u(layout::SLOT_W), u(layout::SLOT_H))));
+            }
+            if items.is_empty() {
+                let control = Control::Add;
+                let e = self.entrance(Duration::from_millis(20), &theme, now);
+                let hot = self.hot(control);
+                let t_hover = animate("add-hover", f32::from(u8::from(hot)), hover, window, cx);
+                let g_scale = animate("add-scale", if hot { 1.12 } else { 1.0 }, enter_fast, window, cx);
+                let press = animate("add-press", if self.active(control) { 0.9 } else { 1.0 }, hover, window, cx);
+                let k = press * (0.84 + 0.16 * e);
+                let sy = body_h / 2.0 - u(20.0);
+                let glow = self.images.glow(glow_color, (u(42.0) * dpr).round() as u32, (u(44.0) * dpr).round() as u32);
+                let (gw, gh) = (u(42.0) * (1.0 + 0.08 * t_hover), u(44.0) * (1.0 + 0.08 * t_hover));
+                parts.push(
+                    div()
+                        .id("add")
+                        .role(Role::Button)
+                        .aria_label(t(cx, "dock.addApps"))
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .size_full()
+                        .opacity(e * fade)
+                        .child(
+                            img(glow)
+                                .absolute()
+                                .left(px(ax + u(19.0) - gw / 2.0))
+                                .top(px(sy + u(20.0) - gh / 2.0))
+                                .w(px(gw))
+                                .h(px(gh))
+                                .opacity(0.32 * t_hover),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(ax + u(19.0) * (1.0 - k)))
+                                .top(px(sy + u(20.0) * (1.0 - k)))
+                                .w(px(u(38.0) * k))
+                                .h(px(u(40.0) * k))
+                                .rounded(theme.radius_control())
+                                .bg(hsla(
+                                    if self.active(control) { c.subtle_pressed } else { c.subtle_hover }
+                                        .with_opacity(t_hover),
+                                ))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    Glyph::new("plus")
+                                        .size(24.0 * g_scale * k)
+                                        .color(hsla(c.glyph))
+                                        .on(self.hovered == Some(control))
+                                        .animated("add-glyph"),
+                                ),
+                        )
+                        .into_any_element(),
+                );
+                hits.push((control, rect(ax, sy, u(38.0), u(40.0))));
+            }
+        }
+
+        // Wells: carved into the slab.
+        let well_y = body_h / 2.0 - u(layout::WELL_H / 2.0);
+        let well = |x: f32, w: f32, e: f32, theme: &Theme| {
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(well_y - u(6.0) * (1.0 - e)))
+                .w(px(w))
+                .h(px(u(layout::WELL_H)))
+                .opacity(e)
+                .rounded(px(u(look.well_radius)))
+                .overflow_hidden()
+                .bg(hsla(look.well))
+                .text_color(hsla(theme.tokens().colors.text_primary))
+        };
+        // Above the artwork glow: soft shadow along the top, a light lip along the bottom.
+        let carve = || {
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .size_full()
+                .rounded(px(u(look.well_radius)))
+                .shadow(theme.shadows(&look.well_shadows))
+        };
+        let lines = |title: SharedString, sub: Div, width: f32| {
+            div()
+                .absolute()
+                .top(px(u(4.0)))
+                .w(px(u(width)))
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .h(px(u(13.0)))
+                        .text_size(px(u(11.0)))
+                        .line_height(px(u(13.0)))
+                        .font_weight(theme.semibold())
+                        .truncate()
+                        .child(title),
+                )
+                .child(
+                    sub.h(px(u(13.0)))
+                        .text_size(px(u(10.0)))
+                        .line_height(px(u(13.0)))
+                        .text_color(hsla(c.text_secondary)),
+                )
+        };
+        if let (Some(r), Some((x, w))) = (self.view.renewal.clone(), x_of(PartKind::Renewal, self)) {
+            let e = self.entrance(Duration::from_millis(60), &theme, now);
+            let text_w = layout::text_width(content(&self.view, window, cx).renewal.unwrap_or(0.0));
+            let (track, accent) = (c.track, c.accent);
+            let progress = r.progress.clamp(0.0, 1.0);
+            let ring = canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    let center = bounds.center();
+                    let (cxp, cyp) = (f32::from(center.x), f32::from(center.y));
+                    let radius = u(11.0);
+                    let circle = |from: f32, to: f32| -> Vec<Point<Pixels>> {
+                        let steps = 64;
+                        (0..=steps)
+                            .map(|i| {
+                                let a = (from + (to - from) * i as f32 / steps as f32).to_radians();
+                                point(px(cxp + radius * a.cos()), px(cyp + radius * a.sin()))
+                            })
+                            .collect()
+                    };
+                    let stroke = |cap: LineCap| {
+                        PathBuilder::fill().with_style(PathStyle::Stroke(StrokeOptions {
+                            line_width: u(2.5),
+                            line_cap: cap,
+                            ..StrokeOptions::default()
+                        }))
+                    };
+                    let mut b = stroke(LineCap::Butt);
+                    b.add_polygon(&circle(0.0, 360.0), true);
+                    if let Ok(path) = b.build() {
+                        window.paint_path(path, hsla(track));
+                    }
+                    if progress > 0.0 {
+                        let mut b = stroke(LineCap::Round);
+                        b.add_polygon(&circle(-90.0, -90.0 + 360.0 * progress), false);
+                        if let Ok(path) = b.build() {
+                            window.paint_path(path, hsla(accent));
+                        }
+                    }
+                },
+            )
+            .absolute()
+            .left_0()
+            .top_0()
+            .size_full();
+            let inner = match &r.icon {
+                Some(icon) => AppIcon::new(ItemKind::App, Some(icon.clone().into())).size(14.0).into_any_element(),
+                None => div()
+                    .text_size(px(u(10.0)))
+                    .font_weight(theme.semibold())
+                    .text_color(hsla(c.text_secondary))
+                    .child(r.name.chars().next().map(|ch| ch.to_uppercase().to_string()).unwrap_or_default())
+                    .into_any_element(),
+            };
+            let soon = r.days <= 3;
+            let sub = div()
+                .truncate()
+                .when_active(soon, |d| d.text_color(hsla(c.accent_glyph)).font_weight(theme.semibold()))
+                .child(renewal_label(r.days, cx));
+            parts.push(
+                well(x, w, e, &theme)
+                    .id("renewal")
+                    .role(Role::Group)
+                    .aria_label(SharedString::from(r.name.clone()))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(u(8.0)))
+                            .top(px(u(4.0)))
+                            .size(px(u(26.0)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(ring)
+                            .child(inner),
+                    )
+                    .child(lines(r.name.clone().into(), sub, text_w).left(px(u(41.0))))
+                    .child(carve())
+                    .into_any_element(),
+            );
+            hits.push((Control::Renewal, rect(x, well_y, w, u(layout::WELL_H))));
+        }
+        if let (Some(r), Some((x, w))) = (self.view.running_set.clone(), x_of(PartKind::Running, self)) {
+            let e = self.entrance(Duration::from_millis(70), &theme, now);
+            let text_w = layout::text_width(content(&self.view, window, cx).running.unwrap_or(0.0));
+            let detail = t_with(cx, "widgets.running.detail", &[("open", &r.open), ("total", &r.total)]);
+            let minis = r.items.iter().enumerate().map(|(i, g)| {
+                let (col, row_i) = ((i % 2) as f32, (i / 2) as f32);
+                div()
+                    .absolute()
+                    .left(px(u(3.0 + col * 11.0)))
+                    .top(px(u(3.0 + row_i * 11.0)))
+                    .child(AppIcon::new(item_kind(g.kind), g.icon.clone().map(Into::into)).size(9.0))
+            });
+            parts.push(
+                well(x, w, e, &theme)
+                    .id("running")
+                    .role(Role::Group)
+                    .aria_label(SharedString::from(r.name.clone()))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(u(8.0)))
+                            .top(px(u(6.0)))
+                            .size(px(u(22.0)))
+                            .rounded(px(u(6.0)))
+                            .bg(theme.gradient(&tokens.gradients.card))
+                            .shadow(vec![theme.ring(c.card_stroke)])
+                            .children(minis),
+                    )
+                    .child(
+                        lines(
+                            r.name.clone().into(),
+                            div().flex().items_center().child(live_dot(&theme)).child(div().truncate().child(detail)),
+                            text_w,
+                        )
+                        .left(px(u(37.0))),
+                    )
+                    .child(carve())
+                    .into_any_element(),
+            );
+            hits.push((Control::Running, rect(x, well_y, w, u(layout::WELL_H))));
+        }
+        if let (Some(media), Some((x, w))) = (self.view.media.clone(), x_of(PartKind::Media, self)) {
+            let e = self.entrance(Duration::from_millis(80), &theme, now);
+            let content_media = content(&self.view, window, cx).media.unwrap_or_default();
+            let info_w = u(layout::media_info_width(&content_media));
+            let text_w = layout::text_width(content_media.text);
+            let mut el =
+                well(x, w, e, &theme).id("media").role(Role::Group).aria_label(SharedString::from(media.title.clone()));
+            let art = self.artwork.as_ref().filter(|a| a.generation == media.art && media.art != 0);
+            if let Some(art) = art {
+                let glow_w = (w / z).min(110.0);
+                let image = self.images.artwork_glow(art, look.well_glow, glow_w, layout::WELL_H, z * dpr);
+                el = el.child(img(image).absolute().left_0().top_0().w(px(u(glow_w))).h(px(u(layout::WELL_H))));
+            }
+            let lead = if content_media.art { layout::ART } else { layout::MEDIA_ICON };
+            let lead_el = match (art, &media.icon) {
+                (Some(art), icon) => {
+                    let image = self.images.artwork(art, (u(26.0) * dpr).round() as u32);
+                    div()
+                        .absolute()
+                        .left(px(u(4.0)))
+                        .top(px(u(4.0)))
+                        .size(px(u(26.0)))
+                        .child(
+                            div()
+                                .size_full()
+                                .rounded(px(u(6.0)))
+                                .shadow(theme.shadows(&look.artwork_shadows))
+                                .child(img(image).size_full().rounded(px(u(6.0))).object_fit(ObjectFit::Cover)),
+                        )
+                        .children(icon.clone().map(|icon| {
+                            div()
+                                .absolute()
+                                .left(px(u(26.0 - 12.0 + 3.0)))
+                                .top(px(u(26.0 - 12.0 + 3.0)))
+                                .child(AppIcon::new(ItemKind::App, Some(icon.into())).size(12.0))
+                        }))
+                        .into_any_element()
+                }
+                (None, Some(icon)) => div()
+                    .absolute()
+                    .left(px(u(4.0)))
+                    .top(px(u(9.0)))
+                    .child(AppIcon::new(ItemKind::App, Some(icon.clone().into())).size(16.0))
+                    .into_any_element(),
+                (None, None) => div()
+                    .absolute()
+                    .left(px(u(4.0)))
+                    .top(px(u(9.0)))
+                    .child(Glyph::new("music").size(16.0).color(hsla(c.text_secondary)))
+                    .into_any_element(),
+            };
+            el = el.child(lead_el);
+            let track_x = u(4.0 + lead + layout::WELL_GAP);
+            let track = if media.artist.is_empty() {
+                div()
+                    .absolute()
+                    .left(px(track_x))
+                    .top(px(u(10.5)))
+                    .w(px(u(text_w)))
+                    .h(px(u(13.0)))
+                    .text_size(px(u(11.0)))
+                    .line_height(px(u(13.0)))
+                    .font_weight(theme.semibold())
+                    .truncate()
+                    .child(media.title.clone())
+            } else {
+                lines(media.title.clone().into(), div().truncate().child(media.artist.clone()), text_w)
+                    .left(px(track_x))
+            };
+            el = el.child(track);
+            hits.push((Control::Track, rect(x + u(4.0), well_y, info_w, u(layout::WELL_H))));
+            let controls = [
+                (Control::Previous, "previous", 12.0, media.can_previous, "dock.media.previous"),
+                (
+                    Control::PlayPause,
+                    if media.playing { "pause" } else { "playFilled" },
+                    14.0,
+                    true,
+                    if media.playing { "dock.media.pause" } else { "dock.media.play" },
+                ),
+                (Control::Next, "next", 12.0, media.can_next, "dock.media.next"),
+            ];
+            for (k, (control, glyph, glyph_size, enabled, key)) in controls.into_iter().enumerate() {
+                let bx = u(4.0) + info_w + u(layout::WELL_GAP) + k as f32 * u(layout::CONTROL + layout::WELL_GAP);
+                let by = u((layout::WELL_H - layout::CONTROL) / 2.0);
+                let hot = enabled && self.hot(control);
+                let t_hover = animate(("media-hover", k), f32::from(u8::from(hot)), hover, window, cx);
+                let scale = animate(("media-scale", k), if hot { 1.18 } else { 1.0 }, spring_fast, window, cx);
+                let press = animate(
+                    ("media-press", k),
+                    if enabled && self.active(control) { 0.9 } else { 1.0 },
+                    hover,
+                    window,
+                    cx,
+                );
+                let s = scale * press;
+                let side = u(layout::CONTROL) * s;
+                let center = (bx + u(layout::CONTROL / 2.0), by + u(layout::CONTROL / 2.0));
+                el = el.child(
+                    div()
+                        .id(("media-control", k))
+                        .role(Role::Button)
+                        .aria_label(t(cx, key))
+                        .absolute()
+                        .left(px(center.0 - side / 2.0))
+                        .top(px(center.1 - side / 2.0))
+                        .size(px(side))
+                        .rounded(theme.radius_control())
+                        .bg(hsla(
+                            if self.active(control) { c.subtle_pressed } else { c.subtle_hover }.with_opacity(t_hover),
+                        ))
+                        .opacity(if enabled { 1.0 } else { 0.35 })
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Glyph::new(glyph)
+                                .size(glyph_size * s)
+                                .color(hsla(c.glyph))
+                                .on(self.hovered == Some(control))
+                                .animated(("media-glyph", k)),
+                        ),
+                );
+                if enabled {
+                    hits.push((control, rect(x + bx, well_y + by, u(layout::CONTROL), u(layout::CONTROL))));
+                }
+            }
+            parts.push(el.child(carve()).into_any_element());
+        }
+
+        let content_alpha = self.content.at(now);
+        children.push(
+            div()
+                .absolute()
+                .left(px(b0))
+                .top_0()
+                .w(px((b1 - b0).max(0.0)))
+                .h(px(outline.height))
+                .overflow_hidden()
+                .opacity(content_alpha)
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(-b0))
+                        .top_0()
+                        .w(px(self.window_width(window)))
+                        .h(px(body_h))
+                        .children(parts),
+                )
+                .into_any_element(),
+        );
+
+        // ---- Label or card ----
+        let mut extra = None;
+        let mut overlay_animating = false;
+        if self.mode == Mode::Expanded && self.card.is_some() {
+            let anchor = match self.card_item() {
+                Some(i) => content_left + u(row.slot_center(i)),
+                None => content_left,
+            };
+            if let Some((el, bounds, animating)) = self.render_card(anchor, body_h, &theme, window, cx) {
+                children.push(el);
+                extra = Some(bounds);
+                overlay_animating = animating;
+            }
+        } else if let Some((el, bounds, animating)) = self.render_tip(&full, &theme, now, window, cx) {
+            children.push(el);
+            extra = Some(bounds).filter(|_| self.mode == Mode::Expanded);
+            overlay_animating = animating;
+        }
+
+        self.hits = if self.mode == Mode::Expanded { hits } else { Vec::new() };
+        self.left_part = row.part(PartKind::Left).map(|p| rect(content_left + u(p.x), 0.0, u(p.width), body_h));
+        self.sync_natives(&full, extra, window, cx);
+        if finite || overlay_animating {
+            window.request_animation_frame();
+        }
+
+        div()
+            .id("dock")
+            .role(Role::Group)
+            .aria_label(t(cx, "dock.label"))
+            .size_full()
+            .relative()
+            .font_family(theme.font_family())
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.pointer_moved(e.position, cx)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                    if this.gate == Gate::Open {
+                        this.pressed = this.hit(e.position);
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseUpEvent, window, cx| {
+                    let pressed = this.pressed.take();
+                    if pressed.is_some() && pressed == this.hit(e.position) {
+                        this.click(pressed.unwrap_or(Control::Open), window, cx);
+                    }
+                    cx.notify();
+                }),
+            )
+            .on_scroll(cx.listener(|this, e: &ScrollEvent, window, cx| {
+                if this.gate == Gate::Open && this.left_part.is_some_and(|b| contains(&b, e.position)) {
+                    // Wheel down (towards the user) goes to the next section, as in the browser.
+                    let dy = -f32::from(e.delta.pixel_delta(px(20.0)).y);
+                    this.wheel(dy, window, cx);
+                }
+            }))
+            .children(children)
+            .into_any_element()
+    }
+}
+
+/// `when` that reads better next to style chains.
+trait WhenActive: Sized {
+    fn when_active(self, on: bool, f: impl FnOnce(Self) -> Self) -> Self {
+        if on { f(self) } else { self }
+    }
+}
+
+impl<T: zuno_shell::gpui::Styled> WhenActive for T {}

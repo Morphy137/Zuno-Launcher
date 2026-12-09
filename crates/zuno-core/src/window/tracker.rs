@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use zuno_core::{
+use crate::{
     placement::{self, matching::OpenWindow},
     window::{
         desktop,

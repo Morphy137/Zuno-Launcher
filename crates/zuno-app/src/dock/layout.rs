@@ -1,0 +1,199 @@
+//! The dock row (P10 + L2) laid out in CSS px of the Tauri dock, so the shape is known before
+//! anything paints (no measuring pass, no one-frame lag on reveal): left cluster (Open Zuno +
+//! section dots), engraved divider, app slots, divider, then the wells. Text widths come from the
+//! caller (measured with the text system). Pure.
+
+/// Row padding at both ends and gap between its parts.
+pub const PAD: f32 = 10.0;
+pub const GAP: f32 = 5.0;
+/// Open Zuno (32) + gap (6) + dots (4) + right padding (2).
+pub const LEFT: f32 = 44.0;
+pub const OPEN: f32 = 32.0;
+pub const DOTS_X: f32 = OPEN + 6.0;
+pub const DIVIDER: f32 = 2.0;
+pub const SLOT_W: f32 = 38.0;
+pub const SLOT_H: f32 = 40.0;
+pub const SLOT_GAP: f32 = 6.0;
+pub const WELL_H: f32 = 34.0;
+/// Longest title or subtitle line in a well.
+pub const TEXT_MAX: f32 = 120.0;
+pub const CONTROL: f32 = 22.0;
+/// Gap inside a well.
+pub const WELL_GAP: f32 = 7.0;
+pub const ART: f32 = 26.0;
+pub const MEDIA_ICON: f32 = 16.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PartKind {
+    Left,
+    Divider,
+    Apps,
+    WellsDivider,
+    Renewal,
+    Running,
+    Media,
+}
+
+/// What the row holds; text widths are unclamped measurements.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Content {
+    /// App slots in the active section (0 shows the `+` slot).
+    pub apps: usize,
+    /// Widest text line of the renewal well.
+    pub renewal: Option<f32>,
+    pub running: Option<f32>,
+    pub media: Option<Media>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Media {
+    /// Artwork (26 px) rather than an app icon or glyph (16 px).
+    pub art: bool,
+    pub text: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Part {
+    pub kind: PartKind,
+    /// From the row's left edge.
+    pub x: f32,
+    pub width: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub parts: Vec<Part>,
+    pub width: f32,
+}
+
+/// Width of a well's text column.
+pub fn text_width(measured: f32) -> f32 {
+    measured.ceil().min(TEXT_MAX)
+}
+
+pub fn renewal_width(text: f32) -> f32 {
+    8.0 + ART + WELL_GAP + text_width(text) + 9.0
+}
+
+pub fn running_width(text: f32) -> f32 {
+    8.0 + 22.0 + WELL_GAP + text_width(text) + 9.0
+}
+
+/// The track column (artwork or icon, gap, text) of the media well.
+pub fn media_info_width(media: &Media) -> f32 {
+    (if media.art { ART } else { MEDIA_ICON }) + WELL_GAP + text_width(media.text)
+}
+
+pub fn media_width(media: &Media) -> f32 {
+    4.0 + media_info_width(media) + 3.0 * (WELL_GAP + CONTROL) + 6.0
+}
+
+pub fn apps_width(apps: usize) -> f32 {
+    let n = apps.max(1) as f32;
+    n * SLOT_W + (n - 1.0) * SLOT_GAP
+}
+
+pub fn row(content: &Content) -> Row {
+    let mut parts = Vec::new();
+    let mut x = PAD;
+    let mut push = |kind: PartKind, width: f32| {
+        if !parts.is_empty() {
+            x += GAP;
+        }
+        parts.push(Part { kind, x, width });
+        x += width;
+    };
+    push(PartKind::Left, LEFT);
+    push(PartKind::Divider, DIVIDER);
+    push(PartKind::Apps, apps_width(content.apps));
+    if content.renewal.is_some() || content.running.is_some() || content.media.is_some() {
+        push(PartKind::WellsDivider, DIVIDER);
+    }
+    if let Some(text) = content.renewal {
+        push(PartKind::Renewal, renewal_width(text));
+    }
+    if let Some(text) = content.running {
+        push(PartKind::Running, running_width(text));
+    }
+    if let Some(media) = &content.media {
+        push(PartKind::Media, media_width(media));
+    }
+    Row { width: x + PAD, parts }
+}
+
+impl Row {
+    pub fn part(&self, kind: PartKind) -> Option<Part> {
+        self.parts.iter().copied().find(|p| p.kind == kind)
+    }
+
+    /// Centre of app slot `i`, from the row's left edge.
+    pub fn slot_center(&self, i: usize) -> f32 {
+        self.part(PartKind::Apps).map_or(0.0, |p| p.x + i as f32 * (SLOT_W + SLOT_GAP) + SLOT_W / 2.0)
+    }
+}
+
+/// `width` rounded up to an even number of device pixels, so the centred shape sits on whole
+/// pixels at any scale.
+pub fn even_width(width: f32, dpr: f32) -> f32 {
+    ((width * dpr / 2.0).ceil() * 2.0) / dpr
+}
+
+/// `v` rounded to whole device pixels.
+pub fn snap(v: f32, dpr: f32) -> f32 {
+    (v * dpr).round() / dpr
+}
+
+/// Centred left edge of a shape `width` wide in a window `window` wide.
+pub fn centred_left(window: f32, width: f32, dpr: f32) -> f32 {
+    snap((window - width) / 2.0, dpr)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apps_only_row_matches_the_tauri_dock() {
+        let row = row(&Content { apps: 6, ..Content::default() });
+        // 10 + 44 + 5 + 2 + 5 + (6 × 38 + 5 × 6) + 10
+        assert_eq!(row.width, 10.0 + 44.0 + 5.0 + 2.0 + 5.0 + 258.0 + 10.0);
+        assert_eq!(row.parts.len(), 3);
+        assert_eq!(row.slot_center(0), 10.0 + 44.0 + 5.0 + 2.0 + 5.0 + 19.0);
+    }
+
+    #[test]
+    fn empty_section_keeps_one_slot() {
+        assert_eq!(apps_width(0), SLOT_W);
+        assert_eq!(apps_width(0), apps_width(1));
+    }
+
+    #[test]
+    fn wells_follow_a_second_divider_and_clamp_text() {
+        let content =
+            Content { apps: 2, renewal: Some(40.2), running: None, media: Some(Media { art: true, text: 300.0 }) };
+        let row = row(&content);
+        let kinds: Vec<_> = row.parts.iter().map(|p| p.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                PartKind::Left,
+                PartKind::Divider,
+                PartKind::Apps,
+                PartKind::WellsDivider,
+                PartKind::Renewal,
+                PartKind::Media
+            ]
+        );
+        assert_eq!(row.part(PartKind::Renewal).unwrap().width, 50.0 + 41.0);
+        assert_eq!(row.part(PartKind::Media).unwrap().width, 4.0 + 26.0 + 7.0 + 120.0 + 87.0 + 6.0);
+        let last = row.parts.last().unwrap();
+        assert_eq!(row.width, last.x + last.width + PAD);
+    }
+
+    #[test]
+    fn even_device_widths() {
+        assert_eq!(even_width(101.0, 1.0), 102.0);
+        assert_eq!(even_width(100.2, 1.25), 100.8);
+        assert_eq!(centred_left(1920.0, 400.0, 1.0), 760.0);
+    }
+}

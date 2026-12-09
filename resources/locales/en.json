@@ -3,6 +3,8 @@
   "tray.tooltip": "Zuno Launcher",
   "tray.show": "Show Zuno",
   "tray.quit": "Quit",
+  "tray.preview": "Zuno Launcher (GPUI preview)",
+  "tray.showDock": "Show dock",
   "main.title": "Zuno",
   "window.minimize": "Minimize",
   "window.maximize": "Maximize",

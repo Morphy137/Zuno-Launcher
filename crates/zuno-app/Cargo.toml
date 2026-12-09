@@ -1,0 +1,25 @@
+[package]
+name = "zuno-app"
+description = "Zuno Launcher on GPUI: the application that hosts every surface (dock now; hub, desktop widgets and settings next)."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "zuno-gpui"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+async-channel = "2"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp"] }
+zuno-core.workspace = true
+zuno-shell.workspace = true
+zuno-ui = { path = "../zuno-ui" }
+
+[target.'cfg(windows)'.dependencies.windows]
+workspace = true
+features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_UI_WindowsAndMessaging"]
+
+[lints]
+workspace = true
