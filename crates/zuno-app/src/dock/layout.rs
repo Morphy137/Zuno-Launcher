@@ -6,10 +6,11 @@
 /// Row padding at both ends and gap between its parts.
 pub const PAD: f32 = 10.0;
 pub const GAP: f32 = 5.0;
-/// Open Zuno (32) + gap (6) + dots (4) + right padding (2).
-pub const LEFT: f32 = 44.0;
+/// Open Zuno (32) + gap (6) + dots (10) + right padding (2).
+pub const DOTS_W: f32 = 10.0;
 pub const OPEN: f32 = 32.0;
 pub const DOTS_X: f32 = OPEN + 6.0;
+pub const LEFT: f32 = DOTS_X + DOTS_W + 2.0;
 pub const DIVIDER: f32 = 2.0;
 pub const SLOT_W: f32 = 38.0;
 pub const SLOT_H: f32 = 40.0;
@@ -155,10 +156,10 @@ mod tests {
     #[test]
     fn apps_only_row_matches_the_tauri_dock() {
         let row = row(&Content { apps: 6, ..Content::default() });
-        // 10 + 44 + 5 + 2 + 5 + (6 × 38 + 5 × 6) + 10
-        assert_eq!(row.width, 10.0 + 44.0 + 5.0 + 2.0 + 5.0 + 258.0 + 10.0);
+        // 10 + 50 + 5 + 2 + 5 + (6 × 38 + 5 × 6) + 10
+        assert_eq!(row.width, 10.0 + LEFT + 5.0 + 2.0 + 5.0 + 258.0 + 10.0);
         assert_eq!(row.parts.len(), 3);
-        assert_eq!(row.slot_center(0), 10.0 + 44.0 + 5.0 + 2.0 + 5.0 + 19.0);
+        assert_eq!(row.slot_center(0), 10.0 + LEFT + 5.0 + 2.0 + 5.0 + 19.0);
     }
 
     #[test]

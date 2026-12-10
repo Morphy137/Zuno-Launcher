@@ -36,6 +36,22 @@ pub const FLIP_PARTS: [PartKind; 6] =
 /// Longest stagger of the controls' entrance.
 const STAGGER_MAX: Duration = Duration::from_millis(130);
 
+const DOT_ACTIVE_DIAMETER: f32 = 6.0;
+const DOT_INACTIVE_DIAMETER: f32 = 4.5;
+const DOT_GAP: f32 = 4.5;
+const DOTS_MAX_HEIGHT: f32 = 32.0;
+
+/// Uniform circular pagination dot dimensions `(active_d, inactive_d, gap)` clamped so the column
+/// fits within `<= 32 px` even when there are many sections.
+fn section_dots_layout(count: usize) -> (f32, f32, f32) {
+    if count == 0 {
+        return (DOT_ACTIVE_DIAMETER, DOT_INACTIVE_DIAMETER, DOT_GAP);
+    }
+    let raw_total = DOT_ACTIVE_DIAMETER + (count - 1) as f32 * (DOT_INACTIVE_DIAMETER + DOT_GAP);
+    let fit = if raw_total > DOTS_MAX_HEIGHT { DOTS_MAX_HEIGHT / raw_total } else { 1.0 };
+    (DOT_ACTIVE_DIAMETER * fit, DOT_INACTIVE_DIAMETER * fit, DOT_GAP * fit)
+}
+
 /// Width of `text` in CSS px at `size` px (the text system measures at the unscaled size; the
 /// interface size scales every length alike).
 pub fn text_width(text: &str, size: f32, semibold: bool, window: &Window, cx: &App) -> f32 {
@@ -360,23 +376,28 @@ impl Render for Dock {
                     .into_any_element(),
             );
             hits.push((Control::Open, rect(x0, body_h / 2.0 - u(16.0), u(32.0), u(32.0))));
-            // Dots: a 4 px column, the active one 10 px tall.
+            // Pagination dots: uniform circles centered horizontally in the 10 px column.
             let n = self.view.sections.len();
-            let heights: Vec<f32> = (0..n)
-                .map(|i| animate(("dot-h", i), if i == self.view.active { 10.0 } else { 4.0 }, spring_fast, window, cx))
+            let (active_d, inactive_d, gap) = section_dots_layout(n);
+            let diameters: Vec<f32> = (0..n)
+                .map(|i| {
+                    let target = if i == self.view.active { active_d } else { inactive_d };
+                    animate(("dot-d", i), target, spring_fast, window, cx)
+                })
                 .collect();
-            let total = heights.iter().sum::<f32>() + 3.0 * n.saturating_sub(1) as f32;
+            let total = diameters.iter().sum::<f32>() + gap * n.saturating_sub(1) as f32;
             let mut y = body_h / 2.0 - u(total) / 2.0;
-            let dot_x = x0 + u(layout::DOTS_X + 2.0);
-            for (i, h) in heights.iter().enumerate() {
+            let dot_x = x0 + u(layout::DOTS_X + layout::DOTS_W / 2.0);
+            let hit_pad = (gap / 2.0).min(2.25);
+            for (i, &d) in diameters.iter().enumerate() {
                 let control = Control::Dot(i);
                 let hot = self.hot(control);
                 let active = i == self.view.active;
                 let hs = animate(("dot-s", i), if hot { 1.35 } else { 1.0 }, spring_fast, window, cx);
                 let ht = animate(("dot-c", i), f32::from(u8::from(hot)), enter_fast, window, cx);
                 let color = if active { hsla(c.accent) } else { mix(hsla(c.section_dot), hsla(c.text_secondary), ht) };
-                let (w, hh) = (u(4.0) * hs, u(*h) * hs);
-                let center_y = y + u(*h) / 2.0;
+                let side = u(d) * hs;
+                let center_y = y + u(d) / 2.0;
                 let name = self.view.sections[i].name.clone();
                 parts.push(
                     div()
@@ -384,19 +405,19 @@ impl Render for Dock {
                         .role(Role::Button)
                         .aria_label(t_with(cx, "dock.section.switch", &[("name", &name)]))
                         .absolute()
-                        .left(px(dot_x - w / 2.0))
-                        .top(px(center_y - hh / 2.0))
-                        .w(px(w))
-                        .h(px(hh))
-                        .rounded(px(u(2.0) * hs))
+                        .left(px(dot_x - side / 2.0))
+                        .top(px(center_y - side / 2.0))
+                        .w(px(side))
+                        .h(px(side))
+                        .rounded(px(side / 2.0))
                         .bg(color)
                         .opacity(e)
                         .when_active(active, |d| d.shadow(theme.shadows(&tokens.shadows.indicator)))
                         .into_any_element(),
                 );
                 // A bigger hit target than the dot, without changing the layout.
-                hits.push((control, rect(dot_x - u(8.0), y - u(2.0), u(16.0), u(*h + 4.0))));
-                y += u(*h + 3.0);
+                hits.push((control, rect(dot_x - u(8.0), y - u(hit_pad), u(16.0), u(d + 2.0 * hit_pad))));
+                y += u(d + gap);
             }
         }
 
@@ -1029,3 +1050,30 @@ trait WhenActive: Sized {
 }
 
 impl<T: zuno_shell::gpui::Styled> WhenActive for T {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pagination_dots_keep_exact_sizes_up_to_three_sections() {
+        for n in 1..=3 {
+            let (active, inactive, gap) = section_dots_layout(n);
+            assert_eq!(active, 6.0);
+            assert_eq!(inactive, 4.5);
+            assert_eq!(gap, 4.5);
+            let total = active + (n - 1) as f32 * (inactive + gap);
+            assert!(total <= DOTS_MAX_HEIGHT);
+        }
+    }
+
+    #[test]
+    fn pagination_dots_clamp_to_row_height_for_many_sections() {
+        for n in 4..=12 {
+            let (active, inactive, gap) = section_dots_layout(n);
+            assert!(active > inactive && inactive > 0.0 && gap > 0.0);
+            let total = active + (n - 1) as f32 * (inactive + gap);
+            assert!(total <= DOTS_MAX_HEIGHT + 1e-4, "n={n} total={total}");
+        }
+    }
+}
