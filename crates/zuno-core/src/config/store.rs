@@ -189,14 +189,14 @@ mod tests {
         theirs.hidden_apps.push("Other.App".into());
         store.save(&theirs).unwrap();
         let (_, saved) = store.edit(&mut ours, |c| c.create_set("Work"));
-        assert_eq!(saved.unwrap(), true);
+        assert!(saved.unwrap());
         let on_disk = store.load().config;
         assert_eq!(on_disk.hidden_apps, vec!["Other.App".to_string()]);
         assert_eq!(on_disk.sets.len(), 1);
         assert_eq!(ours, on_disk);
         // Nothing changed: nothing written.
         let (_, saved) = store.edit(&mut ours, |_| ());
-        assert_eq!(saved.unwrap(), false);
+        assert!(!saved.unwrap());
     }
 
     #[test]

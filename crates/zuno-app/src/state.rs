@@ -120,12 +120,12 @@ impl Store {
     /// Re-reads every file.
     pub fn reload(&mut self) -> Changes {
         let mut changes = Changes::default();
-        if let Some(config) = read_config(&self.config_store) {
-            if config != self.config {
-                changes.themes |= config.appearance != self.config.appearance;
-                self.config = config;
-                changes.config = true;
-            }
+        if let Some(config) = read_config(&self.config_store)
+            && config != self.config
+        {
+            changes.themes |= config.appearance != self.config.appearance;
+            self.config = config;
+            changes.config = true;
         }
         let apps = self.cache.load().apps;
         if apps != self.apps {

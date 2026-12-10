@@ -239,6 +239,8 @@ pub fn field(state: &Entity<InputState>, label: SharedString, height: f32, cx: &
         .child(div().flex_1().min_w_0().child(Input::new(state)))
 }
 
+type PointerUp<V> = fn(&mut V, &MouseUpEvent, &mut Window, &mut Context<V>);
+
 /// Listens to every pointer move and left release of the window, wherever the pointer is (element
 /// listeners only hear the pointer over them): drags that leave the element or the window.
 /// Render it only while dragging. A release handler runs in the capture phase, so it can stop
@@ -246,7 +248,7 @@ pub fn field(state: &Entity<InputState>, label: SharedString, height: f32, cx: &
 pub fn window_pointer<V: 'static>(
     view: WeakEntity<V>,
     on_move: fn(&mut V, &MouseMoveEvent, &mut Window, &mut Context<V>),
-    on_up: Option<fn(&mut V, &MouseUpEvent, &mut Window, &mut Context<V>)>,
+    on_up: Option<PointerUp<V>>,
 ) -> impl IntoElement {
     canvas(
         |_, _, _| {},

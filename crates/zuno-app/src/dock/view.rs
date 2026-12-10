@@ -971,7 +971,7 @@ impl Render for Dock {
             }
         } else if let Some((el, bounds, animating)) = self.render_tip(&full, &theme, now, window, cx) {
             children.push(el);
-            extra = Some(bounds).filter(|_| self.mode == Mode::Expanded);
+            extra = (self.mode == Mode::Expanded).then_some(bounds);
             overlay_animating = animating;
         }
 

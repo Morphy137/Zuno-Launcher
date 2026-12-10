@@ -13,11 +13,14 @@ use zuno_shell::gpui::RenderImage;
 
 use super::{Artwork, bake};
 
+/// A baked drop shadow and its margin in device px.
+type BakedShadow = (Arc<RenderImage>, u32);
+
 #[derive(Default)]
 pub struct Images {
     glows: HashMap<([u8; 4], u32, u32), Arc<RenderImage>>,
     /// Per icon stem, device size and hover: the shadow image and its margin in device px.
-    shadows: HashMap<(String, u32, bool), Option<(Arc<RenderImage>, u32)>>,
+    shadows: HashMap<(String, u32, bool), Option<BakedShadow>>,
     art: Option<((u32, u32), Arc<RenderImage>)>,
     art_glow: Option<((u32, u32, u32), Arc<RenderImage>)>,
 }
