@@ -214,10 +214,14 @@ mod tests {
         assert_eq!(en.plural("dock.card.windows", 1, &[]), "1 window");
         assert_eq!(en.plural("dock.card.windows", 3, &[]), "3 windows");
         assert_eq!(es.plural("dock.card.windows", 3, &[]), "3 ventanas");
-        // `set.items` has `.one` and a base text instead of `.other`.
+        // `set.items` and `section.items` have `.one` and a base text instead of `.other`.
         assert_eq!(en.plural("set.items", 1, &[]), "1 item");
         assert_eq!(en.plural("set.items", 0, &[]), "0 items");
         assert_eq!(es.plural("set.items", 7, &[]), "7 elementos");
+        assert_eq!(en.plural("section.items", 1, &[]), "1 item");
+        assert_eq!(en.plural("section.items", 2, &[]), "2 items");
+        assert_eq!(es.plural("section.items", 1, &[]), "1 elemento");
+        assert_eq!(es.plural("section.items", 2, &[]), "2 elementos");
         assert_eq!(en.plural("set.layout.saved", 2, &[]), "layout saved for 2 monitors");
         // A key with neither form is shown as is.
         assert_eq!(en.plural("no.such.key", 2, &[]), "no.such.key");
