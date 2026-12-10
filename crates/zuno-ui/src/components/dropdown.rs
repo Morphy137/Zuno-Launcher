@@ -179,7 +179,6 @@ impl RenderOnce for Dropdown {
                 .key_context(OVERLAY)
                 .role(Role::ListBox)
                 .aria_label(self.name.clone())
-                .occlude()
                 .w(b.size.width)
                 .flex()
                 .flex_col()
@@ -262,6 +261,7 @@ impl RenderOnce for Dropdown {
                 let [a, b2, c2, d] = <[Rc<Ctl>; 4]>::try_from(closers).ok().expect("four");
                 let (choose_ctl, on_change, selected) = (ctl.clone(), self.on_change.clone(), self.selected);
                 list = list
+                    .occlude()
                     .on_action(move |_: &SelectNext, w, cx| down(w, cx))
                     .on_action(move |_: &SelectPrev, w, cx| up(w, cx))
                     .on_action(move |_: &SelectFirst, w, cx| home(w, cx))

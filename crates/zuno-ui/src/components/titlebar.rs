@@ -39,8 +39,8 @@ pub struct TitleBar {
 }
 
 impl TitleBar {
-    /// `on_close` runs for the keyboard close (the mouse goes through the native close, i.e. the
-    /// window's should-close handler); make both do the same.
+    /// `on_close` runs for both the close button click and keyboard close; make both match the
+    /// window's should-close handler.
     pub fn new(
         id: impl Into<ElementId>,
         title: impl Into<SharedString>,
@@ -82,6 +82,7 @@ fn caption_button(
     };
     let bg = if p.pressed { pressed_bg } else { mix(hover_bg.opacity(0.0), hover_bg, hover) };
     let ink = mix(hsla(c.text_secondary), hover_ink, hover);
+    let on_click_close = on_close.clone();
     let el = div()
         .id(id.clone())
         .relative()
@@ -98,6 +99,14 @@ fn caption_button(
         .aria_label(label)
         .child(svg().data(glyph).size(theme.px(10.0)).text_color(ink))
         .when(ring, |el| el.child(focus_ring(theme, gpui::px(0.), -2.0)))
+        .on_click(move |_, window, cx| {
+            match kind {
+                Caption::Minimize => window.minimize_window(),
+                Caption::Maximize => window.zoom_window(),
+                Caption::Close => on_click_close(window, cx),
+            }
+            cx.stop_propagation();
+        })
         .on_action(move |_: &Activate, window, cx| match kind {
             Caption::Minimize => window.minimize_window(),
             Caption::Maximize => window.zoom_window(),

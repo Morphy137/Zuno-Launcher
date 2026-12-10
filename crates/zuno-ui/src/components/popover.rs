@@ -100,7 +100,6 @@ impl RenderOnce for Popover {
             .key_context(OVERLAY)
             .role(Role::Dialog)
             .aria_label(self.label.clone())
-            .occlude()
             .relative()
             .top(s(slide))
             .opacity((t * 1.6).min(1.0))
@@ -118,6 +117,7 @@ impl RenderOnce for Popover {
         if self.open {
             let (a, b) = (self.on_close.clone(), self.on_close.clone());
             panel = panel
+                .occlude()
                 .on_action(move |_: &Cancel, window, cx| a(window, cx))
                 .on_mouse_down_out(move |_, window, cx| b(window, cx));
         }
