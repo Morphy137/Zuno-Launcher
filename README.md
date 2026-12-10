@@ -3,9 +3,12 @@
 A fast, premium-feeling app hub and widget layer for Windows.
 
 - **Hub** — an improved Start menu: group apps, folders and scripts into folders and sets.
-- **Docks** — floating, auto-hiding docks that show any set; snap to an edge or place anywhere.
+- **Dock** — one auto-hiding dock on the top edge. It collapses to a micro notch, reveals on hover or with its
+  hotkey, and shows the apps of the active set section. Multiple, vertical or floating docks and a drag-to-edit
+  mode are planned (see [`docs/mvp.md`](docs/mvp.md) › Out of scope).
 - **Set launch** — open a whole set at once, each window in a pre-defined position across monitors.
-- **Widgets** — extensible modules (AI agents, subscription quotas, messages…) shown on screen edges, the taskbar area or on triggers.
+- **Widgets** — media, running sets and subscriptions, in the hub's widgets panel or on the desktop. More widgets
+  (AI quotas, messages, weather) are planned.
 
 > Status: 0.1.0 (MVP) shipped; since the GPUI migration (`docs/migration-gpui.md`) Zuno is a native Rust app.
 > Scope and milestones: [`docs/mvp.md`](docs/mvp.md);
