@@ -25,6 +25,9 @@ use crate::{
     widgets::Desktop,
 };
 
+/// `zuno.exe --quit` asks a running Zuno to quit as from its tray (the installer uses it).
+pub const QUIT_ARG: &str = "--quit";
+
 const MENU_DOCK: u32 = 1;
 const MENU_QUIT: u32 = 2;
 const MENU_HUB: u32 = 3;
@@ -231,6 +234,7 @@ fn handle(
         Input::Shell(ShellEvent::Hotkey(HOTKEY_MAIN)) | Input::Hub(HubRequest::Toggle) => {
             modules.hub(cx, |h, w, cx| h.toggle(w, cx))
         }
+        Input::Shell(ShellEvent::SecondInstance(args)) if args.iter().any(|a| a == QUIT_ARG) => return true,
         Input::Shell(ShellEvent::TrayActivated | ShellEvent::TrayMenu(MENU_HUB) | ShellEvent::SecondInstance(_))
         | Input::Hub(HubRequest::Show) => modules.hub(cx, |h, w, cx| h.show(w, cx)),
         Input::Hub(HubRequest::OpenSet(set_id)) => modules.hub(cx, |h, w, cx| h.show_set(&set_id, w, cx)),

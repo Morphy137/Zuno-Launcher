@@ -42,6 +42,8 @@ fn main() {
     zuno_shell::init_process();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let guard = match instance::acquire(instance_name) {
+        // Nothing to quit.
+        Ok(Instance::Primary(_)) if args.iter().any(|a| a == app::QUIT_ARG) => return,
         Ok(Instance::Primary(guard)) => guard,
         Ok(Instance::Secondary) => {
             instance::activate_running(instance_name, &args);
