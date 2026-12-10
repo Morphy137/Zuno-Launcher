@@ -443,7 +443,11 @@ impl Hub {
             return;
         }
         let rect = self.motion.resting.take().or_else(|| platform::window_rect(self.hwnd));
-        let Some(rect) = rect else { return };
+        let Some(rect) = rect else {
+            self.motion.held_height = None;
+            self.reveal(generation, None, window, cx);
+            return;
+        };
         let work = platform::work_area(self.hwnd);
         let placed = Store::of(cx).config.main_window.is_some();
         let at = if placed {
@@ -1736,9 +1740,14 @@ impl Render for Hub {
             .child(div().absolute().inset_0().rounded(radius).shadow(stroke))
             // No hover or clicks while the window opens or closes, until the pointer moves.
             .when(gate, |el| {
-                // The occluder hides the pointer from the root, so it reports the moves that open it.
+                // Keep scroll wheel working once revealed, while still gating hover and clicks.
                 el.child(
-                    div().id("hub-gate").absolute().inset_0().occlude().on_mouse_move(cx.listener(Self::on_mouse_move)),
+                    div()
+                        .id("hub-gate")
+                        .absolute()
+                        .inset_0()
+                        .block_mouse_except_scroll()
+                        .on_mouse_move(cx.listener(Self::on_mouse_move)),
                 )
             })
     }
