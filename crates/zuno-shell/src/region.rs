@@ -153,6 +153,24 @@ mod tests {
     }
 
     #[test]
+    fn floating_island_region_offsets_by_top_gap_and_stays_non_negative() {
+        let spec =
+            NotchSpec { width: 200.0, height: 48.0, shoulder: 0.0, corner: 16.0, top_gap: 6.0, top_corner: 16.0 };
+        for scale in [1.0_f32, 1.25, 1.5] {
+            let unpadded = Region::new([Shape::Notch { spec, x: 100.0, margin: 0.0 }]).to_physical(scale, (0, 0));
+            let PhysicalShape::Rect(first) = unpadded.first().unwrap() else { panic!() };
+            let PhysicalShape::Rect(last) = unpadded.last().unwrap() else { panic!() };
+            assert_eq!(first.top, dpi::to_physical(6.0, scale));
+            assert_eq!(last.bottom, dpi::to_physical(6.0, scale) + (48.0 * f64::from(scale)).ceil() as i32);
+
+            let dilated = Region::new([Shape::Notch { spec, x: 100.0, margin: 2.0 }]).to_physical(scale, (0, 0));
+            let PhysicalShape::Rect(d_first) = dilated.first().unwrap() else { panic!() };
+            assert!(d_first.top >= 0);
+            assert!(d_first.top < first.top);
+        }
+    }
+
+    #[test]
     fn empty_region_clips_everything() {
         assert!(Region::default().to_physical(1.0, (0, 0)).is_empty());
     }

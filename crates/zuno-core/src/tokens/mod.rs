@@ -23,7 +23,7 @@ pub use shadow::{Shadow, Shadows};
 
 use crate::{
     config::{Appearance, Density, IconStyle, TileSize},
-    personalize,
+    personalize::{self, DockGeometry},
     theme::{DEFAULT_THEME_ID, Material, Materials, Theme},
 };
 
@@ -369,9 +369,11 @@ pub struct Gradients {
 /// The dock's D2 look (glass slab, recessed wells) as values; shapes in logical px.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DockLook {
-    /// Concave shoulder and outer corner radius of the expanded dock (follows the window radius).
+    /// Concave shoulder, bottom corner, top gap and top outer corner radius of the expanded dock.
     pub shoulder: f32,
     pub corner: f32,
+    pub top_gap: f32,
+    pub top_corner: f32,
     /// One vertical gradient over the full dock height, shoulders included: `surfaceSolid` at the
     /// screen edge to `surfaceTop`.
     pub slab: Gradient,
@@ -402,13 +404,15 @@ pub struct DockLook {
 }
 
 impl DockLook {
-    fn new(colors: &Colors, (shoulder, corner): (f64, f64)) -> Self {
+    fn new(colors: &Colors, geometry: DockGeometry) -> Self {
         let c = colors;
         let well_shadows =
             Shadows(vec![Shadow::inset(0.0, 2.0, 4.0, c.well_shadow), Shadow::inset(0.0, -1.0, 0.0, c.highlight)]);
         Self {
-            shoulder: shoulder as f32,
-            corner: corner as f32,
+            shoulder: geometry.shoulder as f32,
+            corner: geometry.corner as f32,
+            top_gap: geometry.top_gap as f32,
+            top_corner: geometry.top_corner as f32,
             slab: Gradient::vertical(c.surface_solid, c.surface_top),
             sheen: Gradient {
                 stops: vec![
@@ -487,7 +491,7 @@ impl ResolvedTheme {
             radii,
             shadows: ShadowTokens::read(&src),
             gradients,
-            dock: DockLook::new(&colors, personalize::dock_shape(theme)),
+            dock: DockLook::new(&colors, personalize::dock_geometry(prefs.dock_shape)),
             motion: Motion::read(&src, animations),
             layout: Layout::new(prefs),
             icons: prefs.icons,

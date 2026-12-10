@@ -300,7 +300,7 @@ impl Render for Dock {
                         }
                     }
                     let mut stroke = PathBuilder::stroke(px(1.0));
-                    stroke.add_polygon(&points(&outline.rim()), false);
+                    stroke.add_polygon(&points(&outline.rim()), outline.rim_closed());
                     if let Ok(path) = stroke.build() {
                         window.paint_path(path, hsla(rim.with_opacity(alpha)));
                     }
@@ -960,7 +960,7 @@ impl Render for Dock {
             div()
                 .absolute()
                 .left(px(b0))
-                .top_0()
+                .top(px(outline.top))
                 .w(px((b1 - b0).max(0.0)))
                 .h(px(outline.height))
                 .overflow_hidden()
@@ -985,7 +985,7 @@ impl Render for Dock {
                 Some(i) => content_left + u(row.slot_center(i)),
                 None => content_left,
             };
-            if let Some((el, bounds, animating)) = self.render_card(anchor, body_h, &theme, window, cx) {
+            if let Some((el, bounds, animating)) = self.render_card(anchor, full.bottom(), &theme, window, cx) {
                 children.push(el);
                 extra = Some(bounds);
                 overlay_animating = animating;
@@ -996,8 +996,15 @@ impl Render for Dock {
             overlay_animating = animating;
         }
 
-        self.hits = if self.mode == Mode::Expanded { hits } else { Vec::new() };
-        self.left_part = row.part(PartKind::Left).map(|p| rect(content_left + u(p.x), 0.0, u(p.width), body_h));
+        if self.mode == Mode::Expanded {
+            for (_, bounds) in &mut hits {
+                bounds.origin.y += px(full.top);
+            }
+            self.hits = hits;
+        } else {
+            self.hits = Vec::new();
+        }
+        self.left_part = row.part(PartKind::Left).map(|p| rect(content_left + u(p.x), full.top, u(p.width), body_h));
         self.sync_natives(&full, extra, window, cx);
         if finite || overlay_animating {
             window.request_animation_frame();

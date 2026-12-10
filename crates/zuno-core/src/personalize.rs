@@ -4,7 +4,7 @@
 //! theme. The defaults leave a theme untouched.
 
 use crate::{
-    config::{Appearance, Corners, MaterialPref, MotionPref},
+    config::{Appearance, Corners, DockShape, MaterialPref, MotionPref},
     theme::{Material, Theme},
 };
 
@@ -197,15 +197,20 @@ pub fn radii(corners: Corners) -> (f64, f64) {
     }
 }
 
-/// `(shoulder, corner)` of the expanded dock, logical px, from the theme's window radius: the
-/// default 8 px gives the v6 shape (24, 12); square windows give tight shoulders, rounder ones a
-/// rounder outer corner. Every pair leaves a straight side on the lowest taskbar body (40 px).
-pub fn dock_shape(theme: &Theme) -> (f64, f64) {
-    let window =
-        theme.radius.get("window").and_then(|r| r.trim().strip_suffix("px")?.trim().parse::<f64>().ok()).unwrap_or(8.0);
-    let shoulder = if window < 4.0 { 8.0 } else { crate::geometry::SHOULDER };
-    let corner = (window * 1.5).round().clamp(4.0, 15.0);
-    (shoulder, corner)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DockGeometry {
+    pub shoulder: f64,
+    pub corner: f64,
+    pub top_gap: f64,
+    pub top_corner: f64,
+}
+
+pub fn dock_geometry(shape: DockShape) -> DockGeometry {
+    match shape {
+        DockShape::TightNotch => DockGeometry { shoulder: 10.0, corner: 10.0, top_gap: 0.0, top_corner: 0.0 },
+        DockShape::FloatingIsland => DockGeometry { shoulder: 0.0, corner: 16.0, top_gap: 6.0, top_corner: 16.0 },
+        DockShape::FlushTab => DockGeometry { shoulder: 0.0, corner: 16.0, top_gap: 0.0, top_corner: 0.0 },
+    }
 }
 
 /// Windows 11 rounds the window's corners unless the theme's window radius is 0.
@@ -396,16 +401,30 @@ mod tests {
     }
 
     #[test]
-    fn dock_shapes_follow_the_corners_and_fit_the_taskbar_body() {
-        let shape =
-            |corners| dock_shape(&apply(&theme("frost"), &Appearance { corners, ..Appearance::default() }, true));
-        assert_eq!(shape(Corners::Default), (24.0, 12.0));
-        assert_eq!(shape(Corners::Sharp), (8.0, 4.0));
-        assert_eq!(shape(Corners::Rounded), (24.0, 15.0));
-        for corners in [Corners::Sharp, Corners::Default, Corners::Rounded] {
-            let (s, c) = shape(corners);
-            let spec = crate::geometry::NotchSpec { width: 200.0, height: 40.0, shoulder: s, corner: c };
-            assert!(spec.is_sane() && s + c < 40.0, "{corners:?}");
+    fn dock_geometry_matches_each_shape_and_fits_the_taskbar_body() {
+        assert_eq!(
+            dock_geometry(DockShape::TightNotch),
+            DockGeometry { shoulder: 10.0, corner: 10.0, top_gap: 0.0, top_corner: 0.0 }
+        );
+        assert_eq!(
+            dock_geometry(DockShape::FloatingIsland),
+            DockGeometry { shoulder: 0.0, corner: 16.0, top_gap: 6.0, top_corner: 16.0 }
+        );
+        assert_eq!(
+            dock_geometry(DockShape::FlushTab),
+            DockGeometry { shoulder: 0.0, corner: 16.0, top_gap: 0.0, top_corner: 0.0 }
+        );
+        for shape in [DockShape::TightNotch, DockShape::FloatingIsland, DockShape::FlushTab] {
+            let g = dock_geometry(shape);
+            let spec = crate::geometry::NotchSpec {
+                width: 200.0,
+                height: 40.0,
+                shoulder: g.shoulder,
+                corner: g.corner,
+                top_gap: g.top_gap,
+                top_corner: g.top_corner,
+            };
+            assert!(spec.is_sane() && g.shoulder + g.corner < 40.0, "{shape:?}");
         }
         let sharp = apply(&theme("frost"), &Appearance { corners: Corners::Sharp, ..Appearance::default() }, true);
         assert!(!rounded_window(&sharp) && rounded_window(&theme("frost")));

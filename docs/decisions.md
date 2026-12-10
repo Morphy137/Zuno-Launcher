@@ -92,8 +92,11 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Docked look: notch-style shape with concave "shoulders" where it meets the edge (top, bottom,
   left, right). Bottom dock grows out of the taskbar. Floating look: regular rounded flyout.
 - Auto-hide collapses the dock into a small notch on its edge (or fully invisible, configurable).
-- Shape (v6): concave shoulders 24 px where it meets the edge, outer corners 12 px (kept at the v9
-  48 px height: 24 + 12 leaves a 12 px straight side).
+- Shape (v6, updated for E1/E5/E6): default **E1 Tight notch** (`tightNotch`: concave shoulders 10 px, outer
+  bottom corners 10 px, 0 px top gap); alternatives **E5 Floating island** (`floatingIsland`: detached pill
+  6 px below the screen edge, 0 px shoulders, 16 px corners on all four sides) and **E6 Flush tab**
+  (`flushTab`: 0 px shoulders dropping 90° from the screen edge, 16 px bottom corners). All fit cleanly at the
+  40–72 px taskbar height.
 - Hidden state must be subtle: default **micro notch** (~56×8 px); alternatives hairline or
   invisible hot zone. Reveal (v9): hidden → expanded, with no intermediate peek stage.
 - v9 height: the dock body is as tall as the Windows 11 taskbar (48 px at 100 %). The real taskbar
@@ -364,10 +367,11 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     (dark themes, a few % of white or black), which keep their alpha: raising them turned Graphite cards
     near-white under light text (owner feedback round 4). The slider is disabled for a solid window, which has
     no material behind it.
-  - **Shape**: corners Sharp / Default / Rounded set the radius tokens (window 0 / 8 / 12 px, controls 2 / 4 /
-    8 px); a 0 px window radius also turns off the Windows 11 corner rounding. The dock shape follows the
-    theme's window radius (shoulder, corner: 8/4, 24/12, 24/15 px), still one clip path with snapped edges, so
-    it stays seamless and the notch region and shadow follow.
+  - **Shape**: corners Sharp / Default / Rounded set the radius tokens for windows and cards (window 0 / 8 /
+    12 px, controls 2 / 4 / 8 px); a 0 px window radius also turns off the Windows 11 corner rounding.
+    `appearance.dockShape` (`tightNotch` E1 default `10/10`, `floatingIsland` E5 `gap 6 / r16`, `flushTab` E6
+    `0/16`) is selectable in Settings › Personalization › Shape and updates the GPUI outline, hit-test region,
+    and shadow live with snapped edges.
   - **Layout**: hub tile size Small / Medium / Large (100×72 / 126×84 / 150×104 px, icons 24 / 32 / 44), app
     names on or off (square tiles without them; the name stays in the tooltip) and density Compact /
     Comfortable (tile and list-row spacing). Interface size moved into this group. Set overlay tiles keep

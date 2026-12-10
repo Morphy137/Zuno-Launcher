@@ -206,8 +206,8 @@ pub struct Dock {
     region: Option<Region>,
     /// Page-px shape the region was built from: `(left, spec, extra)`.
     applied: Option<(f64, NotchSpec, Option<Rect>)>,
-    shadow_shown: Option<(f64, f64)>,
-    shadow_cache: Option<((u64, u64), Bitmap)>,
+    shadow_shown: Option<(f64, NotchSpec)>,
+    shadow_cache: Option<([u64; 7], Bitmap)>,
     shadow_alpha: u8,
     shadow_target: u8,
     notch_key: Option<(u64, u64, HiddenStyle, [u8; 12])>,
@@ -396,21 +396,27 @@ impl Dock {
         let look = &self.theme(cx).tokens().dock;
         let shoulder = layout::snap(look.shoulder * z, dpr);
         let corner = layout::snap(look.corner * z, dpr);
+        let top = layout::snap(look.top_gap * z, dpr);
+        let top_corner = layout::snap(look.top_corner * z, dpr);
         let width = layout::even_width(row.width * z, dpr) + 2.0 * shoulder;
         let left = layout::centred_left(self.window_width(window), width, dpr);
-        Outline { left, width, height: self.body_height * z, shoulder, corner }
+        Outline { left, width, height: self.body_height * z, shoulder, corner, top, top_corner }
     }
 
     fn notch_outline(&self, window: &Window, cx: &App) -> Outline {
         let z = self.zoom(cx);
         let width = MICRO.width as f32 * z;
         let left = layout::centred_left(self.window_width(window), width, window.scale_factor());
+        let detached = self.theme(cx).tokens().dock.top_corner > 0.0;
+        let corner = MICRO.corner as f32 * z;
         Outline {
             left,
             width,
             height: MICRO.height as f32 * z,
-            shoulder: MICRO.shoulder as f32 * z,
-            corner: MICRO.corner as f32 * z,
+            shoulder: if detached { 0.0 } else { MICRO.shoulder as f32 * z },
+            corner,
+            top: 0.0,
+            top_corner: if detached { corner } else { 0.0 },
         }
     }
 
@@ -499,6 +505,8 @@ impl Dock {
                 height: f64::from(full.height),
                 shoulder: f64::from(full.shoulder),
                 corner: f64::from(full.corner),
+                top_gap: f64::from(full.top),
+                top_corner: f64::from(full.top_corner),
             };
             let mut shapes = vec![Shape::Notch { spec, x: left, margin: REGION_MARGIN }];
             if let Some(b) = extra {
@@ -524,6 +532,8 @@ impl Dock {
             height: page(full.height),
             shoulder: page(full.shoulder),
             corner: page(full.corner),
+            top_gap: page(full.top),
+            top_corner: page(full.top_corner),
         };
         let scale = self.monitor.scale;
         let extra_rect = extra.map(|b| Rect {
@@ -535,7 +545,7 @@ impl Dock {
         self.applied = visible.then_some((page(left), spec, extra_rect));
         let shadow = self.mode == Mode::Expanded && !self.leaving && self.settled && self.union_width.is_none();
         match (shadow, self.shadow_shown) {
-            (true, shown) if shown != Some((page(left), spec.width)) => {
+            (true, shown) if shown != Some((page(left), spec)) => {
                 self.show_shadow(page(left), &spec, cx);
             }
             (false, Some(_)) => {
@@ -548,7 +558,15 @@ impl Dock {
 
     fn show_shadow(&mut self, left: f64, spec: &NotchSpec, cx: &App) {
         let scale = self.monitor.scale;
-        let key = (spec.width.to_bits(), scale.to_bits());
+        let key = [
+            spec.width.to_bits(),
+            spec.height.to_bits(),
+            spec.shoulder.to_bits(),
+            spec.corner.to_bits(),
+            spec.top_gap.to_bits(),
+            spec.top_corner.to_bits(),
+            scale.to_bits(),
+        ];
         if self.shadow_cache.as_ref().is_none_or(|(k, _)| *k != key) {
             let look = &self.theme(cx).tokens().dock.body_shadow;
             let shadow =
@@ -566,7 +584,7 @@ impl Dock {
         }
         self.shadow.show(Some(self.hwnd));
         self.shadow_alpha = alpha;
-        self.shadow_shown = Some((left, spec.width));
+        self.shadow_shown = Some((left, *spec));
         if fade {
             self.notch.set_timer(TIMER_SHADOW_FADE, SHADOW_FADE_STEP_MS);
         }
@@ -619,7 +637,7 @@ impl Dock {
         let slack = phys(POINTER_SLACK, scale);
         let l = m.left + phys(left, scale) - slack;
         let r = m.left + phys(left + spec.width, scale) + slack;
-        let bottom = m.top + phys(spec.height, scale) + slack;
+        let bottom = m.top + phys(spec.top_gap + spec.height, scale) + slack;
         let on_shape = x >= l && x < r && y >= m.top && y < bottom;
         let on_extra = extra.is_some_and(|e| {
             x >= m.left + e.left && x < m.left + e.right && y >= m.top + e.top && y < m.top + e.bottom

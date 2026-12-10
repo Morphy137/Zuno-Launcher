@@ -404,13 +404,16 @@ mod tests {
     fn unusable_personalization_values_fall_back_to_the_defaults() {
         let cfg = parse(
             r##"{ "version": 9, "appearance": { "theme": "frost", "accent": "#12345", "material": "glass",
-                "transparency": 250, "corners": "rounded", "tileSize": 3, "labels": "no", "density": "compact",
+                "transparency": 250, "corners": "rounded", "dockShape": "floatingIsland", "tileSize": 3, "labels": "no", "density": "compact",
                 "icons": "mono", "motion": "off" } }"##,
         )
         .unwrap();
         let a = &cfg.appearance;
         assert_eq!((a.accent.clone(), a.material, a.transparency), (None, MaterialPref::Theme, Some(100)));
-        assert_eq!((a.corners, a.tile_size, a.labels), (Corners::Rounded, TileSize::Medium, true));
+        assert_eq!(
+            (a.corners, a.dock_shape, a.tile_size, a.labels),
+            (Corners::Rounded, DockShape::FloatingIsland, TileSize::Medium, true)
+        );
         assert_eq!((a.density, a.icons, a.motion), (Density::Compact, IconStyle::Mono, MotionPref::Off));
         let mut reset = a.clone();
         reset.reset_personalization();
@@ -421,10 +424,18 @@ mod tests {
     fn appearance_patches_change_only_known_options() {
         let patch = |json: &str| serde_json::from_str::<AppearancePatch>(json).unwrap();
         let base = Appearance { theme: "midnight".into(), accent: Some("#112233".into()), ..Appearance::default() };
-        let next = patch(r#"{ "accent": null, "corners": "sharp", "labels": false }"#).apply(&base).unwrap();
+        let next = patch(r#"{ "accent": null, "corners": "sharp", "dockShape": "flushTab", "labels": false }"#)
+            .apply(&base)
+            .unwrap();
         assert_eq!(
             next,
-            Appearance { theme: "midnight".into(), corners: Corners::Sharp, labels: false, ..Appearance::default() }
+            Appearance {
+                theme: "midnight".into(),
+                corners: Corners::Sharp,
+                dock_shape: DockShape::FlushTab,
+                labels: false,
+                ..Appearance::default()
+            }
         );
         assert!(patch(r#"{ "theme": "frost" }"#).apply(&base).is_err());
         assert!(patch(r#"{ "accent": "blue" }"#).apply(&base).is_err());
