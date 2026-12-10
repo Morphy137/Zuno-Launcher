@@ -36,8 +36,12 @@ const CARD_DELAY_MS: u32 = 900;
 /// Concave fillet where the drip meets the dock body, and its rounded lower corners.
 const DRIP_FILLET: f32 = 10.0;
 const DRIP_ROUND: f32 = 13.0;
-const DRIP_PAD: f32 = DRIP_FILLET + 12.0;
+const DRIP_INNER_PAD: f32 = 12.0;
+const DRIP_INNER_PAD_MIN: f32 = 5.0;
+const DRIP_PAD: f32 = DRIP_FILLET + DRIP_INNER_PAD;
+const DRIP_PAD_MIN: f32 = DRIP_FILLET + DRIP_INNER_PAD_MIN;
 const CAPSULE_PAD: f32 = 14.0;
+const TIP_GAP: f32 = 6.0;
 const TIP_HEIGHT: f32 = 30.0;
 const TIP_MARGIN: f32 = 12.0;
 
@@ -60,6 +64,8 @@ pub(super) struct TipLayout {
     pub kind: Kind,
     pub left_target: f32,
     pub width_target: f32,
+    pub pad: f32,
+    pub show_sub: bool,
     pub truncated: bool,
     /// Horizontal bounds `(min_x, max_x)` enforced for animated `(left, width)`.
     pub bounds: (f32, f32),
@@ -138,47 +144,87 @@ pub fn text(dock: &Dock, control: Control, cx: &App) -> (SharedString, Option<Sh
     }
 }
 
-/// Resolves whether a tooltip can hang as a `Drip` inside `full`'s straight bottom edge `[lo, hi]`
-/// or must fall back to a detached `Capsule` clamped within the dock window.
+/// Resolves tooltip geometry: `Kind::Drip` always remains an attached drip tab clamped inside
+/// `full`'s straight bottom edge `[lo, hi]` (dropping secondary detail, tightening padding, and
+/// truncating only as needed); `Kind::Capsule` stays clamped within the dock window.
 pub(super) fn resolve_tip_layout(
     configured: Kind,
     full: &Outline,
     window_w: f32,
     anchor_x: f32,
-    text_w: f32,
+    label_w: f32,
+    sub_w: Option<f32>,
     z: f32,
 ) -> TipLayout {
     let z = if z.is_finite() && z > 0.0 { z } else { 1.0 };
     let window_w = if window_w.is_finite() && window_w > 0.0 { window_w } else { 0.0 };
-    let text_w = if text_w.is_finite() && text_w > 0.0 { text_w } else { 0.0 };
+    let label_w = if label_w.is_finite() && label_w > 0.0 { label_w } else { 0.0 };
+    let sub_w = sub_w.filter(|w| w.is_finite() && *w > 0.0);
     let anchor_x = if anchor_x.is_finite() { anchor_x } else { window_w * 0.5 };
 
-    let margin = TIP_MARGIN * z;
-    let (win_lo, win_hi) = if window_w >= 2.0 * margin { (margin, window_w - margin) } else { (0.0, window_w) };
-    let max_capsule_w = (win_hi - win_lo).max(0.0);
+    if configured == Kind::Drip {
+        let body_lo = full.left + full.shoulder + full.corner;
+        let body_hi = full.right() - full.shoulder - full.corner;
+        let lo = if body_lo.is_finite() { body_lo.max(0.0) } else { 0.0 };
+        let hi = if body_hi.is_finite() { body_hi.min(window_w) } else { window_w };
+        let flat_w = (hi - lo).max(0.0);
 
-    let body_lo = full.left + full.shoulder + full.corner;
-    let body_hi = full.right() - full.shoulder - full.corner;
-    let lo = if body_lo.is_finite() { body_lo.max(0.0) } else { 0.0 };
-    let hi = if body_hi.is_finite() { body_hi.min(window_w) } else { window_w };
-    let flat_w = (hi - lo).max(0.0);
+        let (show_sub, used_text_w) = match sub_w {
+            Some(sw) => {
+                let full_w = label_w + TIP_GAP + sw;
+                let min_full_w = (full_w.ceil() + 2.0 * DRIP_PAD_MIN) * z;
+                if min_full_w <= flat_w { (true, full_w) } else { (false, label_w) }
+            }
+            None => (false, label_w),
+        };
 
-    let min_drip_w = 2.0 * (DRIP_FILLET + DRIP_ROUND) * z;
-    let drip_w = ((text_w.ceil() + 2.0 * DRIP_PAD) * z).max(min_drip_w);
-
-    if configured == Kind::Drip && flat_w > 0.0 && drip_w <= flat_w {
-        let width_target = drip_w;
+        let min_drip_w = (2.0 * (DRIP_FILLET + DRIP_ROUND) * z).min(flat_w);
+        let ideal_w = ((used_text_w.ceil() + 2.0 * DRIP_PAD) * z).max(min_drip_w);
+        let tight_w = ((used_text_w.ceil() + 2.0 * DRIP_PAD_MIN) * z).max(min_drip_w);
+        let (width_target, pad, truncated) = if ideal_w <= flat_w {
+            (ideal_w, DRIP_PAD, false)
+        } else if tight_w <= flat_w {
+            let computed_pad = ((flat_w / z - used_text_w.ceil()) / 2.0).clamp(DRIP_PAD_MIN, DRIP_PAD);
+            (flat_w, computed_pad, false)
+        } else {
+            (flat_w, DRIP_PAD_MIN, true)
+        };
         let max_left = (hi - width_target).max(lo);
         let left_target = (anchor_x - width_target / 2.0).round().clamp(lo, max_left);
-        TipLayout { kind: Kind::Drip, left_target, width_target, truncated: false, bounds: (lo, hi) }
+        TipLayout { kind: Kind::Drip, left_target, width_target, pad, show_sub, truncated, bounds: (lo, hi) }
     } else {
-        let raw_w = (text_w.ceil() + 2.0 * CAPSULE_PAD) * z;
+        let margin = TIP_MARGIN * z;
+        let (win_lo, win_hi) = if window_w >= 2.0 * margin { (margin, window_w - margin) } else { (0.0, window_w) };
+        let max_capsule_w = (win_hi - win_lo).max(0.0);
+        let full_w = label_w + sub_w.map_or(0.0, |sw| TIP_GAP + sw);
+        let raw_w = (full_w.ceil() + 2.0 * CAPSULE_PAD) * z;
         let width_target = raw_w.min(max_capsule_w);
         let truncated = raw_w > max_capsule_w;
         let max_left = (win_hi - width_target).max(win_lo);
         let left_target = (anchor_x - width_target / 2.0).round().clamp(win_lo, max_left);
-        TipLayout { kind: Kind::Capsule, left_target, width_target, truncated, bounds: (win_lo, win_hi) }
+        TipLayout {
+            kind: Kind::Capsule,
+            left_target,
+            width_target,
+            pad: CAPSULE_PAD,
+            show_sub: sub_w.is_some(),
+            truncated,
+            bounds: (win_lo, win_hi),
+        }
     }
+}
+
+/// Builds a Drip outline whose concave shoulders and lower corners scale down cleanly on narrow
+/// widths so `2 * (shoulder + corner) <= width` and the path never self-intersects.
+pub(super) fn drip_outline(width: f32, height: f32, z: f32) -> Outline {
+    let width = if width.is_finite() && width > 0.0 { width } else { 0.0 };
+    let height = if height.is_finite() && height > 0.0 { height } else { 0.0 };
+    let z = if z.is_finite() && z > 0.0 { z } else { 1.0 };
+    let raw_shoulder = DRIP_FILLET * z;
+    let raw_corner = DRIP_ROUND * z;
+    let min_span = 2.0 * (raw_shoulder + raw_corner);
+    let k = if min_span > 0.0 && width < min_span { (width / min_span).clamp(0.0, 1.0) } else { 1.0 };
+    Outline { left: 0.0, width, height, shoulder: raw_shoulder * k, corner: raw_corner * k }
 }
 
 /// Clamps animated `(left, width)` to `layout.bounds` so mid-glide frames never overhang.
@@ -360,9 +406,9 @@ impl Dock {
             let (label, sub) = text(self, target_tip.control, cx);
             let item = matches!(target_tip.control, Control::Item(_));
             let sub = sub.filter(|_| !item);
-            let text_w = view::text_width(&label, 12.0, true, window, cx)
-                + sub.as_ref().map_or(0.0, |s| 6.0 + view::text_width(s, 12.0, false, window, cx));
-            let layout = resolve_tip_layout(configured, full, window_w, target_tip.anchor_x, text_w, z);
+            let label_w = view::text_width(&label, 12.0, true, window, cx);
+            let sub_w = sub.as_ref().map(|s| view::text_width(s, 12.0, false, window, cx));
+            let layout = resolve_tip_layout(configured, full, window_w, target_tip.anchor_x, label_w, sub_w, z);
             (label, sub, Some(layout))
         } else {
             (SharedString::default(), None, None)
@@ -376,11 +422,12 @@ impl Dock {
         };
         let frame = self.tip.advance(floating, self.tip.tip, layout, &motion, now)?;
         let (p, left, width, animating) = (frame.presence, frame.left, frame.width, frame.animating);
+        let sub = if frame.layout.show_sub { sub } else { None };
         let c = &theme.tokens().colors;
         let body_h = full.height;
         let h = TIP_HEIGHT * z;
-        let pad = if frame.layout.kind == Kind::Drip { DRIP_PAD } else { CAPSULE_PAD };
-        let inner_w = (width - 2.0 * pad * z).max(0.0);
+        let pad_px = (frame.layout.pad * z).min(width * 0.5);
+        let inner_w = (width - 2.0 * pad_px).max(0.0);
 
         let mut label_el = div().font_weight(theme.semibold()).child(label);
         if frame.layout.truncated {
@@ -400,12 +447,12 @@ impl Dock {
             .top_0()
             .w(px(width))
             .h(px(h))
-            .px(px(pad * z))
+            .px(px(pad_px))
             .overflow_hidden()
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(6.0 * z))
+            .gap(px(TIP_GAP * z))
             .whitespace_nowrap()
             .text_size(px(12.0 * z))
             .text_color(hsla(c.text_primary))
@@ -417,8 +464,7 @@ impl Dock {
                 let look = &theme.tokens().dock;
                 let (joint, surface_top, rim) = (look.drip_joint, c.surface_top, look.rim);
                 let blend = (look.drip_blend / TIP_HEIGHT).clamp(0.0, 1.0);
-                let outline =
-                    Outline { left: 0.0, width, height: h, shoulder: DRIP_FILLET * z, corner: DRIP_ROUND * z };
+                let outline = drip_outline(width, h, z);
                 let shadow = box_shadow(&Shadow { ..look.drip_shadow }, z);
                 let body = div()
                     .absolute()
@@ -559,30 +605,46 @@ mod tests {
     }
 
     #[test]
-    fn narrow_dock_falls_back_to_capsule_and_stays_within_window() {
+    fn narrow_dock_keeps_drip_clamped_and_drops_detail_before_truncating() {
         let window_w = 1920.0;
         let full = narrow_one_app_outline(window_w);
-        // "AgentSync" text width ~60 px -> Drip width ~104 px > 90 px flat bottom edge.
-        let agent_sync = resolve_tip_layout(Kind::Drip, &full, window_w, window_w / 2.0, 60.0, 1.0);
-        assert_eq!(agent_sync.kind, Kind::Capsule);
-        assert!(!agent_sync.truncated);
-        assert!(agent_sync.left_target >= TIP_MARGIN);
-        assert!(agent_sync.left_target + agent_sync.width_target <= window_w - TIP_MARGIN);
+        let (lo, hi) = (full.left + full.shoulder + full.corner, full.right() - full.shoulder - full.corner);
+        assert_eq!(hi - lo, 90.0);
 
-        // "New set 1 of 2 · scroll to switch" text width ~202 px -> Drip width ~246 px > 90 px.
-        let section_dot = resolve_tip_layout(Kind::Drip, &full, window_w, full.left + 40.0, 202.0, 1.0);
-        assert_eq!(section_dot.kind, Kind::Capsule);
+        // "AgentSync" (60 px) needs 104 px with standard pad, but tightens pad to fit 90 px without truncating.
+        let agent_sync = resolve_tip_layout(Kind::Drip, &full, window_w, window_w / 2.0, 60.0, None, 1.0);
+        assert_eq!(agent_sync.kind, Kind::Drip);
+        assert!(!agent_sync.truncated);
+        assert!(!agent_sync.show_sub);
+        assert_eq!(agent_sync.width_target, 90.0);
+        assert_eq!(agent_sync.pad, 15.0);
+        assert!(agent_sync.left_target >= lo && agent_sync.left_target + agent_sync.width_target <= hi);
+
+        // "New set" + "1 of 2 · scroll to switch" drops secondary detail first so "New set" fits untruncated.
+        let section_dot = resolve_tip_layout(Kind::Drip, &full, window_w, full.left + 40.0, 46.0, Some(150.0), 1.0);
+        assert_eq!(section_dot.kind, Kind::Drip);
+        assert!(!section_dot.show_sub);
         assert!(!section_dot.truncated);
-        assert!(section_dot.left_target >= TIP_MARGIN);
-        assert!(section_dot.left_target + section_dot.width_target <= window_w - TIP_MARGIN);
+        assert!(section_dot.width_target <= 90.0);
+        assert!(section_dot.left_target >= lo && section_dot.left_target + section_dot.width_target <= hi);
+
+        // Ultra-long label stays Drip, clamped to [lo, hi], with minimum inner pad and truncation enabled.
+        let very_long = resolve_tip_layout(Kind::Drip, &full, window_w, full.left + 40.0, 160.0, None, 1.0);
+        assert_eq!(very_long.kind, Kind::Drip);
+        assert!(very_long.truncated);
+        assert!(!very_long.show_sub);
+        assert_eq!(very_long.width_target, 90.0);
+        assert_eq!(very_long.pad, DRIP_PAD_MIN);
+        assert_eq!(very_long.left_target, lo);
     }
 
     #[test]
-    fn capsule_caps_width_and_marks_truncated_when_window_is_narrower_than_label() {
+    fn capsule_setting_caps_width_and_marks_truncated_when_window_is_narrower_than_label() {
         let window_w = 180.0;
         let full = narrow_one_app_outline(window_w);
-        let layout = resolve_tip_layout(Kind::Drip, &full, window_w, 90.0, 202.0, 1.0);
+        let layout = resolve_tip_layout(Kind::Capsule, &full, window_w, 90.0, 46.0, Some(150.0), 1.0);
         assert_eq!(layout.kind, Kind::Capsule);
+        assert!(layout.show_sub);
         assert!(layout.truncated);
         assert_eq!(layout.width_target, window_w - 2.0 * TIP_MARGIN);
         assert_eq!(layout.left_target, TIP_MARGIN);
@@ -590,33 +652,36 @@ mod tests {
     }
 
     #[test]
-    fn wide_dock_keeps_drip_and_clamps_strictly_to_flat_edge_including_mid_glide() {
+    fn wide_dock_keeps_drip_with_detail_and_clamps_mid_glide() {
         let window_w = 1920.0;
         let full = wide_outline(window_w);
         let (lo, hi) = (full.left + full.shoulder + full.corner, full.right() - full.shoulder - full.corner);
 
-        // Near the right corner with a wider label: target clamps strictly inside [lo, hi].
-        let short_left = resolve_tip_layout(Kind::Drip, &full, window_w, lo + 5.0, 40.0, 1.0);
-        let wide_right = resolve_tip_layout(Kind::Drip, &full, window_w, hi - 5.0, 120.0, 1.0);
+        // Near the right corner with detail: keeps show_sub and clamps strictly inside [lo, hi].
+        let short_left = resolve_tip_layout(Kind::Drip, &full, window_w, lo + 5.0, 40.0, None, 1.0);
+        let detail_right = resolve_tip_layout(Kind::Drip, &full, window_w, hi - 5.0, 50.0, Some(100.0), 1.0);
         assert_eq!(short_left.kind, Kind::Drip);
-        assert_eq!(wide_right.kind, Kind::Drip);
+        assert_eq!(detail_right.kind, Kind::Drip);
+        assert!(detail_right.show_sub);
+        assert!(!detail_right.truncated);
         assert!(short_left.left_target >= lo);
-        assert!(wide_right.left_target + wide_right.width_target <= hi);
+        assert!(detail_right.left_target + detail_right.width_target <= hi);
 
         let mut state = TipState::default();
         let m = motion();
         let t0 = Instant::now();
         let tip_a = Tip { control: Control::Item(0), anchor_x: lo + 5.0 };
-        let tip_b = Tip { control: Control::Item(4), anchor_x: hi - 5.0 };
+        let tip_b = Tip { control: Control::Dot(0), anchor_x: hi - 5.0 };
 
         let f0 = state.advance(true, Some(tip_a), Some(short_left), &m, t0).unwrap();
         assert!(f0.left >= lo && f0.left + f0.width <= hi);
 
         // Retarget mid-glide and sample every 15 ms across the transition.
         let t1 = t0 + Duration::from_millis(30);
-        let _ = state.advance(true, Some(tip_b), Some(wide_right), &m, t1).unwrap();
-        let tip_c = Tip { control: Control::Item(3), anchor_x: hi - 15.0 };
-        let wide_mid = resolve_tip_layout(Kind::Drip, &full, window_w, hi - 15.0, 180.0, 1.0);
+        let _ = state.advance(true, Some(tip_b), Some(detail_right), &m, t1).unwrap();
+        let tip_c = Tip { control: Control::Running, anchor_x: hi - 15.0 };
+        let wide_mid = resolve_tip_layout(Kind::Drip, &full, window_w, hi - 15.0, 80.0, Some(110.0), 1.0);
+        assert!(wide_mid.show_sub);
         let t2 = t1 + Duration::from_millis(45);
         for ms in (0..=220).step_by(15) {
             let f = state.advance(true, Some(tip_c), Some(wide_mid), &m, t2 + Duration::from_millis(ms)).unwrap();
@@ -628,14 +693,14 @@ mod tests {
     }
 
     #[test]
-    fn drip_and_capsule_transitions_produce_clean_finite_geometry() {
+    fn style_switch_drip_to_capsule_and_retract_stay_finite() {
         let window_w = 1920.0;
-        // 2-app dock: flat bottom edge ~134 px (fits "Code" ~72 px as Drip, not "New set 1 of 2 · scroll to switch" ~246 px).
         let full = Outline { left: (window_w - 206.0) / 2.0, width: 206.0, height: 48.0, shoulder: 24.0, corner: 12.0 };
         let (lo, hi) = (full.left + full.shoulder + full.corner, full.right() - full.shoulder - full.corner);
 
-        let drip_layout = resolve_tip_layout(Kind::Drip, &full, window_w, full.left + 120.0, 28.0, 1.0);
-        let capsule_layout = resolve_tip_layout(Kind::Drip, &full, window_w, full.left + 40.0, 202.0, 1.0);
+        let drip_layout = resolve_tip_layout(Kind::Drip, &full, window_w, full.left + 120.0, 28.0, None, 1.0);
+        let capsule_layout =
+            resolve_tip_layout(Kind::Capsule, &full, window_w, full.left + 40.0, 46.0, Some(150.0), 1.0);
         assert_eq!(drip_layout.kind, Kind::Drip);
         assert_eq!(capsule_layout.kind, Kind::Capsule);
 
@@ -654,7 +719,7 @@ mod tests {
         assert_eq!(f_drip.layout.kind, Kind::Drip);
         assert!(f_drip.left >= lo && f_drip.left + f_drip.width <= hi);
 
-        // Switch Drip -> Capsule: enters cleanly at Capsule geometry without dragging Drip bounds.
+        // Live style switch Drip -> Capsule: enters cleanly at Capsule geometry.
         let t1 = t0 + Duration::from_millis(80);
         let f_cap = state
             .advance(
@@ -671,7 +736,7 @@ mod tests {
         assert_eq!(f_cap.left, capsule_layout.left_target);
         assert!(f_cap.presence <= 0.01);
 
-        // Switch back Capsule -> Drip: enters cleanly inside [lo, hi].
+        // Live style switch Capsule -> Drip: enters cleanly inside [lo, hi].
         let t2 = t1 + Duration::from_millis(80);
         let f_back = state
             .advance(
@@ -694,9 +759,18 @@ mod tests {
     }
 
     #[test]
+    fn drip_outline_never_self_intersects_on_narrow_widths() {
+        for width in [10.0, 30.0, 46.0, 90.0] {
+            let o = drip_outline(width, TIP_HEIGHT, 1.0);
+            assert_eq!(o.width, width);
+            assert!(2.0 * (o.shoulder + o.corner) <= o.width + 1e-4, "width={width}");
+        }
+    }
+
+    #[test]
     fn non_finite_inputs_never_produce_nans() {
         let full = Outline { left: 100.0, width: 162.0, height: 48.0, shoulder: 24.0, corner: 12.0 };
-        let layout = resolve_tip_layout(Kind::Drip, &full, f32::NAN, f32::INFINITY, f32::NAN, f32::NAN);
+        let layout = resolve_tip_layout(Kind::Drip, &full, f32::NAN, f32::INFINITY, f32::NAN, Some(f32::NAN), f32::NAN);
         assert!(layout.left_target.is_finite() && layout.width_target.is_finite());
         let (l, w) = clamp_animated(f32::NAN, f32::NEG_INFINITY, &layout);
         assert!(l.is_finite() && w.is_finite());
