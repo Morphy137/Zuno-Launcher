@@ -273,8 +273,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   is saved on release.
 - Config (`desktopWidgets`, additive, no version bump; local to the PC, never exported): kind, display id
   (`QueryDisplayConfig` target path), the card's top-left in logical px of that display, size and lock. The
-  widget's settings stay in `widgets`, so a build without desktop widgets (the installed Tauri app) still reads
-  the file and shows the widget in its panel; the panel views of both hosts skip desktop widgets. At start and
+  widget's settings stay in `widgets`, so a build without desktop widgets (such as the 0.1.0 Tauri release) still
+  reads the file and shows the widget in its panel; the hub's panel skips desktop widgets. At start and
   when monitors, DPI or work areas change each widget goes back to its saved place, clamped onto its display
   or, when that display is gone, the primary one. A Subscriptions widget on the desktop recounts its days at
   local midnight (one timer); Running sets follows window events only while it is on the desktop.

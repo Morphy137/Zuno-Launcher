@@ -3,9 +3,10 @@
 Approved scope for the first usable version. Decisions behind it live in `decisions.md`.
 
 ## In scope
-- **Dock** (top edge, one dock): P10 slots with the L2 left cluster (mark + section dots), apps of the
-  active section with running indicators, one media widget (Windows media session / SMTC), actions.
-  Auto-hide to the micro notch, reveal on edge hover, global hotkey.
+- **Dock** (top edge, one dock): P10 slots with the L2 left cluster (an `apps` glyph button and a column of
+  circular section pagination dots), apps of the active section with running indicators, one media widget
+  (Windows media session / SMTC). No right-hand actions (see `decisions.md` › Docks). Auto-hide to the micro
+  notch, reveal on edge hover, global hotkey.
 - **Main window**: v6 design V1 (Pinned, Recent, Running sets, collapsible sections, widgets panel)
   and V2 (set opens on top, Win11 folder style). Pinned tiles reorder by drag; apps can be hidden.
 - **Widgets**: registry with an add-widget picker and per-card menu; Media (SMTC with artwork), Running sets
@@ -31,6 +32,10 @@ other widgets (AI quotas, messages, weather), several widgets of one kind, visua
 - Dock reveal: < 100 ms from hover; cold start to dock visible: < 1 s.
 
 ## Milestones
+
+> Historical (Tauri era). M1–M5 below describe the original Tauri plan. The GPUI phases that replaced it, and
+> their numbers, are in [`migration-gpui.md`](migration-gpui.md).
+
 - **M0 — Spikes** (below): de-risk before building.
 - **M1 — Scaffold**: Tauri 2 + Svelte app, Rust workspace (`core` crate + app), config, i18n,
   theme tokens.
@@ -40,6 +45,10 @@ other widgets (AI quotas, messages, weather), several widgets of one kind, visua
 - **M5 — Polish**: perf budget check, settings, export/import.
 
 ## M0 spikes
+
+> Historical (Tauri era). The spikes' findings are in `spikes/*/FINDINGS.md`; the current app is described in
+> [`migration-gpui.md`](migration-gpui.md).
+
 Each spike is a throwaway, standalone crate under `spikes/<name>/` (not part of any workspace) with
 a short `FINDINGS.md`: what works, what does not, recommended approach, measured numbers.
 
@@ -53,6 +62,12 @@ a short `FINDINGS.md`: what works, what does not, recommended approach, measured
   CPU and memory.
 - **S3 — App catalog**: enumerate Start menu apps (Win32 shortcuts + Store/UWP via the AppsFolder /
   PackageManager), resolve launch targets, extract icons to PNG at 32/64 px, and time a full scan.
+
+## Measurements (Tauri era)
+
+> Historical. The sections from here to the end of this file were measured on the Tauri app. The method is
+> still the one [`migration-gpui.md`](migration-gpui.md) uses: release build, 1920×1080 at 100 %, private working
+> set 60 s after start, idle CPU over 45 s with the dock collapsed and the hub hidden. The GPUI numbers are there.
 
 ## M5 performance check (release build, isolated instance, 1920×1080 @ 100 %)
 - Cold start to dock (micro notch visible): 456–489 ms. Dock reveal from an edge hover to the dock window

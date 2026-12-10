@@ -42,6 +42,18 @@
 - The main window flashed one opaque, sometimes stale frame before its fade-in.
 - Opening and closing the main window in quick succession no longer creeps it upward.
 - Scrolling past the end of a list no longer drags the whole window content up or down.
+- Scrollbars: the thumb can be dragged, a click on the track scrolls, and a drag ends when the mouse is released
+  outside the window.
+- The mouse wheel scrolls over the theme card menu button and over the set overlay rows.
+- Counts read "1 item" in the singular, and the Spanish settings labels now consistently say "ajustes".
+- The app icon is the Zuno brand mark instead of a placeholder.
+- Widget cards show a hover state, keep their width within bounds and scale with the widget size.
+- Desktop widget menus open above the widget and track the pointer correctly; the widgets panel no longer clips
+  its cards.
+- The dock's section indicator is a column of small circular dots instead of a pill.
+- Dock labels stay inside the dock's edge; on narrow docks they fall back to a capsule.
+- Closing an overlay no longer blocks clicks behind it, and the title bar buttons respond to clicks reliably.
+- Arrow-key navigation in the hub, hover highlights in overlays, and the dialog and settings layouts were fixed.
 
 ## 0.1.0 — MVP
 

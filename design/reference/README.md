@@ -18,3 +18,7 @@ The `.fig` file stays the source of truth: re-export when a frame changes.
 | `settings-sa2-dock` | Settings · Dock page (auto-hide, hidden style, edge reveal, fullscreen, sections) |
 | `settings-sa3-backup` | Settings · Backup page (export, import, reset) |
 | `settings-sc-quick-flyout` | Quick settings flyout above the gear (links to the full settings view) |
+
+> Note: the shipped dock uses the `apps` glyph button and circular pagination dots in the left cluster, not the
+> mark + section dots shown in `dock-expanded-l2`, and has no right-hand actions. This export predates that
+> change; see [`docs/decisions.md`](../../docs/decisions.md) › Docks.
