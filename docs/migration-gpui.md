@@ -259,9 +259,14 @@ UI (git history before phase 8). GPUI is only used through `crates/zuno-shell`
   | Processes | zuno.exe + 7 WebView2 | zuno.exe (plus the short-lived catalog helper) |
   | Installed size | 4.6 MB exe + WebView2 runtime | 10.1 MB exe |
 
-- **Not verified** (no screen access in this session): the dock, hub, settings and desktop widgets on screen
-  after the install, the tray menu, a hotkey press opening the hub, the finish page and passive (`/P`) UI, and
-  uninstall (not run: the owner's config is backed up, but reinstalling was not needed to prove the upgrade).
+- **Checked on screen after the install** (100 %, owner's config): a second launch opens the hub (pinned sets,
+  widgets panel, search); the gear's quick flyout; "Start with Windows" on writes `"%LOCALAPPDATA%\Zuno\zuno.exe"`
+  to the `Run` key and off removes it (left off, as the owner had it); All settings › General (shortcuts
+  Ctrl+Alt+Z / Ctrl+Alt+D) and Apps (195 apps; Refresh shows "Scanning your apps…", then "just now");
+  `Ctrl+Alt+D` reveals and collapses the dock, `Ctrl+Alt+Z` shows and hides the hub.
+- **Not verified**: the tray menu by hand (its service window exists; Explorer was not granted), desktop widgets
+  after the install (the owner has none placed; phase 6 covered them), the installer's finish page and passive
+  (`/P`) UI, and uninstall (not run; the owner's pre-update state is backed up).
 
 ## Notes for phases 6 and 7
 
