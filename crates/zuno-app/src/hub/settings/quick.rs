@@ -118,7 +118,7 @@ fn row(
         .left(s(slide))
         .rounded(radius)
         .text_size(theme.text_size(TextSize::Control))
-        .bg(hsla(c.subtle).opacity(highlight * hsla(c.subtle).a))
+        .bg(hsla(c.subtle).opacity(highlight))
         .child(lead)
         .child(ui::ellipsis(label))
         .children(trailing)
@@ -241,14 +241,14 @@ fn rows(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement
 
 /// The flyout, anchored above the gear.
 pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<AnyElement> {
-    let gear = ui::anchor(&"hub-settings".into(), cx)?;
+    let gear = ui::anchor_bounds(&"hub-settings".into(), window, cx)?;
     let open = hub.settings.quick.open;
     let zoom_gap = Theme::of(cx).px(8.0);
     let at = point(gear.right(), gear.top() - zoom_gap);
     let view = cx.entity().downgrade();
     let close = move |window: &mut Window, cx: &mut App| {
         // A press on the gear is left to the gear, which toggles.
-        if ui::anchor(&"hub-settings".into(), cx).is_some_and(|b| b.contains(&window.mouse_position())) {
+        if ui::anchor_bounds(&"hub-settings".into(), window, cx).is_some_and(|b| b.contains(&window.mouse_position())) {
             return;
         }
         let _ = view.update(cx, |hub, cx| hub.dismiss_quick_settings(window, cx));

@@ -617,6 +617,16 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
     // A page glides up as it appears; its scroll starts at the top.
     let key = format!("settings-page:{}:{sections}", page.title_key());
     let enter = animate_from(SharedString::from(key.clone()), 0.0, 1.0, Transition::bounce(cx), window, cx);
+    let c = &theme.tokens().colors;
+    let header = div()
+        .flex_none()
+        .pt(s(18.0))
+        .pl(s(8.0))
+        .pr(s(24.0))
+        .pb(s(12.0))
+        .border_b_1()
+        .border_color(hsla(c.stroke))
+        .child(heading(hub, window, cx));
     let content = div()
         .relative()
         .top(s(10.0 * (1.0 - enter)))
@@ -624,12 +634,10 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         .flex()
         .flex_col()
         .gap(s(4.0))
-        .pt(s(18.0))
+        .pt(s(16.0))
         .pl(s(8.0))
         .pr(s(24.0))
         .pb(s(16.0))
-        .child(heading(hub, window, cx))
-        .child(gap(8.0, cx))
         .children(body);
     let nav = nav(hub, window, cx);
     div()
@@ -643,17 +651,20 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
                 .flex_1()
                 .min_w_0()
                 .h_full()
-                .child(ScrollArea::new(SharedString::from(format!("{key}:scroll"))).size_full().child(content)),
+                .flex()
+                .flex_col()
+                .child(header)
+                .child(ScrollArea::new(SharedString::from(format!("{key}:scroll"))).flex_1().min_h_0().child(content)),
         )
         .into_any_element()
 }
 
 /// Dialogs and menus, children of the hub's root so they cover the whole window.
-pub fn overlays(hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {
+pub fn overlays(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
     if !hub.settings.open {
         return Vec::new();
     }
-    let mut overlays = personalization::overlays(hub, cx);
+    let mut overlays = personalization::overlays(hub, window, cx);
     overlays.extend(pages::reset_dialog(hub, cx));
     overlays
 }

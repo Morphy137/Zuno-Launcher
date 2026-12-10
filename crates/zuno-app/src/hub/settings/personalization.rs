@@ -241,7 +241,8 @@ fn colors(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
             }))
             .into_any_element(),
     );
-    let field = ui::field(&field_state, t(cx, "settings.accent.hex"), 28.0, cx).w(s(84.0)).font_family("Consolas");
+    let field =
+        ui::field(&field_state, t(cx, "settings.accent.hex"), 28.0, window, cx).w(s(84.0)).font_family("Consolas");
 
     let mut shadows = vec![theme.ring(c.card_stroke)];
     shadows.extend(theme.shadows(&theme.tokens().shadows.card));
@@ -478,14 +479,15 @@ fn ui_scale(current: u32, cx: &mut Context<Hub>) -> AnyElement {
         .into_any_element()
 }
 
-pub fn overlays(hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {
+pub fn overlays(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
     let mut overlays = Vec::new();
     let close = || |hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>| hub.close_theme_dialog(window, cx);
     match hub.settings.theme_dialog.clone() {
         Some(ThemeDialog::Save) => {
             let empty = hub.settings.theme_name.read(cx).value().trim().is_empty();
-            let field = ui::field(&hub.settings.theme_name, t(cx, "settings.theme.saveDialog.placeholder"), 32.0, cx)
-                .mt(Theme::of(cx).px(14.0));
+            let field =
+                ui::field(&hub.settings.theme_name, t(cx, "settings.theme.saveDialog.placeholder"), 32.0, window, cx)
+                    .mt(Theme::of(cx).px(14.0));
             overlays.push(
                 Dialog::new(
                     "settings-theme-save-dialog",

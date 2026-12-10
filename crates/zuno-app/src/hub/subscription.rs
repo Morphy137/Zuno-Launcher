@@ -130,12 +130,8 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
             .text_color(hsla(c.text_secondary))
             .child(text)
     };
-    let lead: AnyElement = match &app {
-        Some(app) => {
-            AppIcon::new(ItemKind::App, app.icon.clone().map(SharedString::from)).size(16.0).into_any_element()
-        }
-        None => Glyph::new("calendar").size(16.0).color(hsla(c.glyph)).into_any_element(),
-    };
+    let app_icon =
+        app.as_ref().map(|app| AppIcon::new(ItemKind::App, app.icon.clone().map(SharedString::from)).size(16.0));
     let clear = app.as_ref().map(|_| {
         ui::square(
             "sub-app-clear",
@@ -151,9 +147,9 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
             cx,
         )
     });
-    let name_field = ui::field(&sub.name, t(cx, "widgets.subscriptions.name.placeholder"), 34.0, cx)
+    let name_field = ui::field(&sub.name, t(cx, "widgets.subscriptions.name.placeholder"), 34.0, window, cx)
         .gap(s(8.0))
-        .child(lead)
+        .children(app_icon)
         .children(clear);
     // App suggestions while typing, so the entry can borrow an installed app's icon.
     let suggestions: Vec<AnyElement> = if app.is_some() || needle.chars().count() < 2 {
@@ -194,7 +190,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
                     .gap(s(8.0))
                     .px(s(8.0))
                     .rounded(theme.radius_control())
-                    .bg(hsla(c.subtle_hover).opacity(i.hover * hsla(c.subtle_hover).a))
+                    .bg(hsla(c.subtle_hover).opacity(i.hover))
                     .text_size(theme.text_size(TextSize::Caption))
                     .child(AppIcon::new(ItemKind::App, choice.icon.clone().map(SharedString::from)).size(16.0))
                     .child(ui::ellipsis(choice.name.clone()))
@@ -253,13 +249,11 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
         .flex()
         .gap(s(12.0))
         .child(
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .gap(s(6.0))
-                .child(label(t(cx, "widgets.subscriptions.date")))
-                .child(ui::field(&sub.date, SharedString::from("YYYY-MM-DD"), 34.0, cx)),
+            div().flex_1().flex().flex_col().gap(s(6.0)).child(label(t(cx, "widgets.subscriptions.date"))).child(
+                ui::field(&sub.date, SharedString::from("YYYY-MM-DD"), 34.0, window, cx)
+                    .gap(s(8.0))
+                    .child(Glyph::new("calendar").size(14.0).color(hsla(c.text_secondary))),
+            ),
         )
         .child(
             div().flex().flex_col().gap(s(6.0)).child(label(t(cx, "widgets.subscriptions.repeat"))).child(

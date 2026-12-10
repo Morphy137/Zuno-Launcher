@@ -120,7 +120,6 @@ impl RenderOnce for ContextMenu {
             .track_focus(&focus)
             .key_context(OVERLAY)
             .role(Role::Menu)
-            .occlude()
             .relative()
             .top(s(-8.0 * (1.0 - t)))
             .opacity((t * 1.6).min(1.0))
@@ -198,6 +197,7 @@ impl RenderOnce for ContextMenu {
             let run = highlight.clone();
             let run_close = on_close.clone();
             panel = panel
+                .occlude()
                 .on_mouse_down_out(move |_, window, cx| c1(window, cx))
                 .on_action(move |_: &Cancel, window, cx| c2(window, cx))
                 .on_action(move |_: &FocusNext, window, cx| c3(window, cx))

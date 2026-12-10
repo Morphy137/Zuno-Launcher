@@ -12,7 +12,7 @@ use super::{Glyph, Handler};
 use crate::{
     actions::{Activate, CONTEXT},
     motion::{Transition, animate, child_id},
-    style::{focus_handle, focus_ring, focus_visible, mix, pointer, track_pointer},
+    style::{bounds_state, focus_handle, focus_ring, focus_visible, measured_anchor, mix, pointer, track_pointer},
     theme::{TextSize, Theme, hsla},
 };
 
@@ -148,6 +148,7 @@ impl RenderOnce for Button {
         let pointer_state = pointer(&id, window, cx);
         let p = *pointer_state.read(cx);
         let focus = focus_handle(&id, window, cx);
+        let bounds = bounds_state(&id, window, cx);
         let ring = focus_visible(&focus, window);
         let active = !self.disabled;
         let hover = animate(
@@ -256,17 +257,22 @@ impl RenderOnce for Button {
         if ring {
             el = el.child(focus_ring(theme, radius, if self.variant == ButtonVariant::Icon { 1.0 } else { 2.0 }));
         }
-        if !active {
-            return el;
-        }
-        el = track_pointer(el, &pointer_state);
-        match self.on_click {
-            Some(handler) => {
-                let on_key = handler.clone();
-                el.on_click(move |_, window, cx| handler(window, cx))
-                    .on_action(move |_: &Activate, window, cx| on_key(window, cx))
+        let el = if active {
+            let el = track_pointer(el, &pointer_state);
+            match self.on_click {
+                Some(handler) => {
+                    let on_key = handler.clone();
+                    el.on_click(move |_, window, cx| handler(window, cx))
+                        .on_action(move |_: &Activate, window, cx| on_key(window, cx))
+                }
+                None => el,
             }
-            None => el,
-        }
+        } else {
+            el
+        };
+        measured_anchor(&id, el, &bounds, window)
+            .flex()
+            .when(self.wide, |el| el.flex_1())
+            .when(!self.wide, |el| el.flex_none())
     }
 }

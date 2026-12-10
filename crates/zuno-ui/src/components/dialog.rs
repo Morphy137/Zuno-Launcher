@@ -131,7 +131,6 @@ impl RenderOnce for Dialog {
             .key_context(OVERLAY)
             .role(Role::Dialog)
             .aria_label(self.title.clone())
-            .occlude()
             .relative()
             .top(s(6.0 * (1.0 - t)))
             .w(s(self.width))
@@ -141,12 +140,13 @@ impl RenderOnce for Dialog {
             .shadow(theme.popup_shadows(6.0, 18.0, c.shadow_popup))
             .text_color(hsla(c.text_primary))
             .child(body)
-            .children(footer)
-            // A click inside must not reach the scrim.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+            .children(footer);
         if self.open {
             let (esc, trap_next, trap_prev) = (self.on_close.clone(), focus.clone(), focus.clone());
             panel = panel
+                .occlude()
+                // A click inside must not reach the scrim.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_action(move |_: &Cancel, window, cx| esc(window, cx))
                 .on_action(move |_: &FocusNext, window, cx| {
                     for _ in 0..MAX_TAB_STOPS {
@@ -171,14 +171,15 @@ impl RenderOnce for Dialog {
                 .id(crate::motion::child_id(&id, "scrim"))
                 .absolute()
                 .inset_0()
-                .occlude()
                 .flex()
                 .items_center()
                 .justify_center()
                 .font_family(theme.font_family())
                 .child(div().absolute().inset_0().rounded(theme.radius_window()).bg(hsla(c.scrim)).opacity(t))
                 .child(panel.opacity(t))
-                .when(self.open, |el| el.on_mouse_down(MouseButton::Left, move |_, window, cx| close(window, cx))),
+                .when(self.open, |el| {
+                    el.occlude().on_mouse_down(MouseButton::Left, move |_, window, cx| close(window, cx))
+                }),
         )
         .with_priority(1)
         .into_any_element()

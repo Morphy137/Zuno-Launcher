@@ -1,11 +1,14 @@
 //! Building blocks shared by the components: pointer state per element, keyed focus handles,
 //! the keyboard focus ring and colour helpers.
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use zuno_shell::gpui::{
-    App, Bounds, Div, ElementId, Entity, FocusHandle, Hsla, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
+    App, Bounds, Div, ElementId, Entity, FocusHandle, Global, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Pixels, Stateful, StatefulInteractiveElement as _, Styled as _, Window, WindowId, div,
 };
 
 use crate::{
@@ -49,9 +52,49 @@ pub fn track_pointer(el: Stateful<Div>, state: &Entity<Pointer>) -> Stateful<Div
     .on_mouse_up_out(MouseButton::Left, move |_, _, cx| set(&up_out, cx, &|p| p.pressed = false))
 }
 
+#[derive(Clone, Default)]
+struct AnchorEntry {
+    bounds: Option<Bounds<Pixels>>,
+    focus: Option<FocusHandle>,
+}
+
+/// Window bounds and focus handles of elements keyed by `(WindowId, ElementId)`.
+/// Recorded during render/prepaint so event handlers and spatial navigation can read them.
+#[derive(Default)]
+pub struct ElementAnchors {
+    entries: HashMap<(WindowId, ElementId), AnchorEntry>,
+}
+
+impl Global for ElementAnchors {}
+
+impl ElementAnchors {
+    fn set_focus(&mut self, window_id: WindowId, id: ElementId, focus: FocusHandle) {
+        self.entries.entry((window_id, id)).or_default().focus = Some(focus);
+    }
+
+    fn set_bounds(&mut self, window_id: WindowId, id: ElementId, bounds: Bounds<Pixels>) {
+        self.entries.entry((window_id, id)).or_default().bounds = Some(bounds);
+    }
+
+    fn bounds(&self, window_id: WindowId, id: &ElementId) -> Option<Bounds<Pixels>> {
+        self.entries.get(&(window_id, id.clone()))?.bounds
+    }
+
+    fn focus(&self, window_id: WindowId, id: &ElementId) -> Option<FocusHandle> {
+        self.entries.get(&(window_id, id.clone()))?.focus.clone()
+    }
+
+    fn clear_window(&mut self, window_id: WindowId) {
+        self.entries.retain(|(wid, _), _| *wid != window_id);
+    }
+}
+
 /// A focus handle that lives as long as the element `id` is rendered.
 pub fn focus_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
-    window.use_keyed_state(child_id(id, "focus"), cx, |_, cx| cx.focus_handle().tab_stop(true)).read(cx).clone()
+    let handle =
+        window.use_keyed_state(child_id(id, "focus"), cx, |_, cx| cx.focus_handle().tab_stop(true)).read(cx).clone();
+    cx.default_global::<ElementAnchors>().set_focus(window.window_handle().window_id(), id.clone(), handle.clone());
+    handle
 }
 
 /// Focused through the keyboard: when the focus ring shows (CSS `:focus-visible`).
@@ -89,6 +132,41 @@ pub fn measured(child: impl IntoElement, state: &Entity<Option<Bounds<Pixels>>>)
             }
         })
         .child(child)
+}
+
+/// Wraps `child` so its window bounds land in `state` and [`ElementAnchors`] every frame.
+pub fn measured_anchor(
+    id: &ElementId,
+    child: impl IntoElement,
+    state: &Entity<Option<Bounds<Pixels>>>,
+    window: &Window,
+) -> Div {
+    let state = state.clone();
+    let window_id = window.window_handle().window_id();
+    let id = id.clone();
+    div()
+        .on_children_prepainted(move |bounds, _, cx| {
+            if let Some(b) = bounds.first().copied() {
+                state.update(cx, |s, _| *s = Some(b));
+                cx.default_global::<ElementAnchors>().set_bounds(window_id, id.clone(), b);
+            }
+        })
+        .child(child)
+}
+
+/// Window bounds of `id` in `window` from the last painted frame.
+pub fn anchor_bounds(id: &ElementId, window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
+    cx.try_global::<ElementAnchors>()?.bounds(window.window_handle().window_id(), id)
+}
+
+/// Focus handle of `id` in `window` as of the last rendered frame.
+pub fn anchor_focus(id: &ElementId, window: &Window, cx: &App) -> Option<FocusHandle> {
+    cx.try_global::<ElementAnchors>()?.focus(window.window_handle().window_id(), id)
+}
+
+/// Drops all recorded anchors for `window_id`.
+pub fn clear_anchors(window_id: WindowId, cx: &mut App) {
+    cx.default_global::<ElementAnchors>().clear_window(window_id);
 }
 
 /// Open/close progress of an overlay keyed by `id`: fades in fast on the enter curve and out
@@ -178,5 +256,31 @@ mod tests {
         let mid = mix(black, white, 0.5).to_rgb();
         assert!((mid.r - 0.5).abs() < 1e-3 && (mid.a - 1.0).abs() < 1e-3);
         assert_eq!(mix(black, white, 0.0).to_rgb().r, 0.0);
+    }
+
+    #[test]
+    fn element_anchors_isolate_by_window_and_clear() {
+        let w1 = WindowId::from(1u64);
+        let w2 = WindowId::from(2u64);
+        let id: ElementId = "tile-a".into();
+        let b1 = Bounds::new(
+            zuno_shell::gpui::point(zuno_shell::gpui::px(10.0), zuno_shell::gpui::px(20.0)),
+            zuno_shell::gpui::size(zuno_shell::gpui::px(100.0), zuno_shell::gpui::px(80.0)),
+        );
+        let b2 = Bounds::new(
+            zuno_shell::gpui::point(zuno_shell::gpui::px(30.0), zuno_shell::gpui::px(40.0)),
+            zuno_shell::gpui::size(zuno_shell::gpui::px(120.0), zuno_shell::gpui::px(90.0)),
+        );
+
+        let mut anchors = ElementAnchors::default();
+        anchors.set_bounds(w1, id.clone(), b1);
+        anchors.set_bounds(w2, id.clone(), b2);
+        assert_eq!(anchors.bounds(w1, &id), Some(b1));
+        assert_eq!(anchors.bounds(w2, &id), Some(b2));
+        assert_eq!(anchors.bounds(w1, &"missing".into()), None);
+
+        anchors.clear_window(w1);
+        assert_eq!(anchors.bounds(w1, &id), None);
+        assert_eq!(anchors.bounds(w2, &id), Some(b2));
     }
 }

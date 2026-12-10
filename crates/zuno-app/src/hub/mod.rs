@@ -60,7 +60,7 @@ use zuno_ui::{
 use self::{
     launch::SetRuntime,
     sort::{Drag, Flip},
-    ui::{Anchors, NavTargets},
+    ui::NavTargets,
 };
 use crate::{
     app::{Input, Inputs},
@@ -420,7 +420,7 @@ impl Hub {
     }
 
     fn finish_hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        Anchors::clear(cx);
+        ui::clear_anchors(window, cx);
         platform::set_cloaked(self.hwnd, false);
         self.motion.hiding = false;
         self.motion.held_height = None;
@@ -973,7 +973,7 @@ impl Hub {
         self.collapsed_choice = Some(collapsed);
         edit(cx, |c| c.hub.widgets.collapsed = collapsed);
         if !window.is_maximized()
-            && let Some(bounds) = ui::anchor(&"hub-left".into(), cx)
+            && let Some(bounds) = ui::anchor_bounds(&"hub-left".into(), window, cx)
         {
             self.motion.held_left = Some(f32::from(bounds.size.width));
         }
@@ -994,13 +994,15 @@ impl Hub {
         self.runtime.clear_finished(set_id);
         self.set.open = Some(set_id.to_string());
         self.set.shown = Some(set_id.to_string());
-        self.set.tile = tile.or_else(|| ui::anchor(&tile_id(&format!("set:{set_id}")), cx));
+        self.set.tile = tile.or_else(|| ui::anchor_bounds(&tile_id(&format!("set:{set_id}")), window, cx));
         self.set.mode = SetMode::Items;
         self.set.save_note = None;
         self.set.renaming = false;
         self.menu = None;
         if rename {
             self.start_rename(window, cx);
+        } else {
+            window.focus(&self.root_focus, cx);
         }
         cx.notify();
     }
@@ -1009,7 +1011,11 @@ impl Hub {
         if let Some(set_id) = self.set.open.take() {
             self.runtime.clear_finished(&set_id);
         }
+        self.set.mode = SetMode::Items;
+        self.set.save_note = None;
         self.set.renaming = false;
+        self.pin_drag = None;
+        self.swallow_click = false;
         self.focus_search(window, cx);
         cx.notify();
     }
@@ -1038,7 +1044,7 @@ impl Hub {
             let id = set.id.clone();
             edit(cx, |c| c.rename_set(&id, &name));
         }
-        let _ = window;
+        window.focus(&self.root_focus, cx);
         cx.notify();
     }
 
@@ -1257,10 +1263,12 @@ impl Hub {
         if self.set.open.is_some() {
             if self.set.renaming {
                 self.set.renaming = false;
+                window.focus(&self.root_focus, cx);
                 cx.notify();
             } else if self.set.mode != SetMode::Items {
                 self.set.mode = SetMode::Items;
                 self.set.save_note = None;
+                window.focus(&self.root_focus, cx);
                 cx.notify();
             } else {
                 self.close_set(window, cx);
@@ -1304,7 +1312,7 @@ impl Hub {
         }
         let targets = cx.default_global::<NavTargets>().0.clone();
         let search = self.search.read(cx).focus_handle(cx);
-        let in_search = search.is_focused(window);
+        let in_search = search.contains_focused(window, cx);
         // In the search field only Down leaves it.
         if in_search && direction != (0.0, 1.0) {
             return;
@@ -1312,36 +1320,60 @@ impl Hub {
         let rects: Vec<(gpui::ElementId, Bounds<Pixels>, FocusHandle)> = targets
             .into_iter()
             .filter_map(|id| {
-                let bounds = ui::anchor(&id, cx)?;
-                let focus = ui::anchor_focus(&id, cx)?;
+                let bounds = ui::anchor_bounds(&id, window, cx)?;
+                let focus = ui::anchor_focus(&id, window, cx)?;
                 Some((id, bounds, focus))
             })
             .collect();
+        let search_bounds = ui::anchor_bounds(&"hub-search".into(), window, cx);
         let from = if in_search {
-            ui::anchor(&"hub-search".into(), cx)
+            search_bounds
         } else {
             rects.iter().find(|(_, _, f)| f.is_focused(window)).map(|(_, b, _)| *b)
         };
         let Some(from) = from else {
             if let Some((_, _, focus)) = rects.first() {
                 window.focus(focus, cx);
+                cx.notify();
             }
             return;
         };
-        let candidates: Vec<(f32, f32, f32, f32)> = rects
-            .iter()
-            .map(|(_, b, _)| {
-                (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height))
-            })
-            .collect();
-        let origin = (
-            f32::from(from.origin.x),
-            f32::from(from.origin.y),
-            f32::from(from.size.width),
-            f32::from(from.size.height),
-        );
-        if let Some(i) = nearest(origin, &candidates, direction) {
+        let candidates: Vec<(f32, f32, f32, f32)> = rects.iter().map(|(_, b, _)| rect_tuple(*b)).collect();
+        let mut origin = rect_tuple(from);
+        if in_search {
+            // Anchor from the left side of the search bar so Down picks the first tile/row below it.
+            origin.2 = origin.2.min(origin.3);
+        }
+        let no_overlay = self.set.open.is_none()
+            && !self.sub.is_open()
+            && !self.settings.quick.open
+            && !self.more_open
+            && !self.picker_open
+            && !self.menu.as_ref().is_some_and(|m| m.open);
+        if direction == (0.0, -1.0)
+            && !in_search
+            && no_overlay
+            && let Some(sb) = search_bounds
+            && origin.1 >= f32::from(sb.bottom()) - 1.0
+        {
+            let sb_rect = rect_tuple(sb);
+            let below_header: Vec<(f32, f32, f32, f32)> =
+                candidates.iter().copied().filter(|r| r.1 + r.3 > sb_rect.1 + sb_rect.3 + 1.0).collect();
+            let fx = origin.0 + origin.2 / 2.0;
+            if pick(origin, &below_header, direction).is_none()
+                && (fx <= sb_rect.0 + sb_rect.2 + 1.0 || pick(origin, &candidates, direction).is_none())
+            {
+                window.focus(&search, cx);
+                cx.notify();
+                return;
+            }
+        }
+        if let Some(i) = pick(origin, &candidates, direction) {
             window.focus(&rects[i].2, cx);
+            cx.notify();
+        } else if direction == (0.0, -1.0) && !in_search && no_overlay {
+            window.focus(&search, cx);
+            cx.notify();
         }
     }
 
@@ -1349,7 +1381,7 @@ impl Hub {
     fn move_widget_by_key(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
         let kinds: Vec<WidgetKind> = self.widgets.iter().map(|w| w.kind()).collect();
         let focused = kinds.iter().position(|kind| {
-            ui::anchor_focus(&panel::widget_focus_id(*kind), cx).is_some_and(|f| f.contains_focused(window, cx))
+            ui::anchor_focus(&panel::widget_focus_id(*kind), window, cx).is_some_and(|f| f.contains_focused(window, cx))
         });
         let Some(index) = focused else { return };
         let to = index as isize + delta;
@@ -1512,9 +1544,13 @@ fn tile_id(key: &str) -> gpui::ElementId {
     gpui::ElementId::Name(SharedString::from(format!("pin:{key}")))
 }
 
+fn rect_tuple(b: Bounds<Pixels>) -> (f32, f32, f32, f32) {
+    (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height))
+}
+
 /// The nearest rect in `direction` (unit x, y) from `from` (`x, y, w, h` each): distance along
 /// the direction plus twice the sideways offset, centres compared (`nav.ts`).
-fn nearest(from: (f32, f32, f32, f32), candidates: &[(f32, f32, f32, f32)], direction: (f32, f32)) -> Option<usize> {
+fn pick(from: (f32, f32, f32, f32), candidates: &[(f32, f32, f32, f32)], direction: (f32, f32)) -> Option<usize> {
     let centre = |r: &(f32, f32, f32, f32)| (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0);
     let (fx, fy) = centre(&from);
     candidates
@@ -1640,7 +1676,7 @@ impl Render for Hub {
         let overlay = set_overlay::render(self, window, cx);
         let dialog = subscription::render(self, window, cx);
         let quick = settings::render_quick(self, window, cx);
-        let settings_overlays = settings::overlays(self, cx);
+        let settings_overlays = settings::overlays(self, window, cx);
 
         let backdrop = if tokens.materials.window == Material::Solid {
             &tokens.gradients.window_solid
@@ -1710,15 +1746,28 @@ impl Render for Hub {
 
 #[cfg(test)]
 mod tests {
-    use super::nearest;
+    use super::pick;
 
     #[test]
-    fn nearest_prefers_the_aligned_neighbour() {
+    fn pick_prefers_the_aligned_neighbour() {
         let from = (0.0, 0.0, 100.0, 80.0);
         let cells = [(110.0, 0.0, 100.0, 80.0), (0.0, 90.0, 100.0, 80.0), (110.0, 90.0, 100.0, 80.0)];
-        assert_eq!(nearest(from, &cells, (1.0, 0.0)), Some(0));
-        assert_eq!(nearest(from, &cells, (0.0, 1.0)), Some(1));
-        assert_eq!(nearest(from, &cells, (-1.0, 0.0)), None);
-        assert_eq!(nearest(from, &cells, (0.0, -1.0)), None);
+        assert_eq!(pick(from, &cells, (1.0, 0.0)), Some(0));
+        assert_eq!(pick(from, &cells, (0.0, 1.0)), Some(1));
+        assert_eq!(pick(from, &cells, (-1.0, 0.0)), None);
+        assert_eq!(pick(from, &cells, (0.0, -1.0)), None);
+    }
+
+    #[test]
+    fn pick_from_search_bar_selects_first_tile_below() {
+        let search = (24.0, 46.0, 34.0, 34.0);
+        let targets = [
+            (482.0, 46.0, 70.0, 34.0),  // All apps button (same row)
+            (24.0, 92.0, 126.0, 84.0),  // First tile
+            (158.0, 92.0, 126.0, 84.0), // Second tile
+            (292.0, 92.0, 126.0, 84.0), // Third tile
+        ];
+        assert_eq!(pick(search, &targets, (0.0, 1.0)), Some(1));
+        assert_eq!(pick(targets[1], &targets[1..], (0.0, -1.0)), None);
     }
 }

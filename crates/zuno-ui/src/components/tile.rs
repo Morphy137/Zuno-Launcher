@@ -18,7 +18,7 @@ use crate::{
     i18n::t,
     motion::{Transition, animate, child_id},
     style::{
-        bounds_state, focus_handle, focus_ring, focus_visible, measured, mix, pointer, press, press_bounce,
+        bounds_state, focus_handle, focus_ring, focus_visible, measured_anchor, mix, pointer, press, press_bounce,
         press_clock, track_pointer,
     },
     theme::{TextSize, Theme, hsla},
@@ -223,7 +223,7 @@ impl RenderOnce for Tile {
                     key(at, window, cx)
                 });
         }
-        measured(tile, &bounds)
+        measured_anchor(&id, tile, &bounds, window)
     }
 }
 
