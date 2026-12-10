@@ -26,7 +26,12 @@ fn main() {
     use zuno_shell::{Instance, ShellService, gpui::App, gpui_platform, instance};
     use zuno_ui::{Assets, Theme};
 
-    const INSTANCE: &str = "Zuno";
+    // Dev only: `ZUNO_ISOLATED=1` runs a second Zuno next to the user's own (see README).
+    let instance_name = match std::env::var_os("ZUNO_ISOLATED").is_some_and(|v| v == "1") {
+        true => format!("Isolated.{}", std::process::id()),
+        false => "Zuno".to_string(),
+    };
+    let instance_name = instance_name.as_str();
 
     // Settings › Apps › Refresh runs the catalog scan in a copy of this executable.
     let full_args: Vec<String> = std::env::args().collect();
@@ -36,10 +41,10 @@ fn main() {
     perf::mark_start();
     zuno_shell::init_process();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let guard = match instance::acquire(INSTANCE) {
+    let guard = match instance::acquire(instance_name) {
         Ok(Instance::Primary(guard)) => guard,
         Ok(Instance::Secondary) => {
-            instance::activate_running(INSTANCE, &args);
+            instance::activate_running(instance_name, &args);
             return;
         }
         Err(e) => {
