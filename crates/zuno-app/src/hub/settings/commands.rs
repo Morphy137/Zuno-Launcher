@@ -1,11 +1,9 @@
-//! What the settings buttons do (`settings.rs` and `appearance.rs` of the Tauri app): start with
-//! Windows, backup, themes, the colour picker, the app scan and the About links. Dialogs and
-//! scans run off the UI thread.
+//! What the settings buttons do: start with Windows, backup, themes, the colour picker, the app
+//! scan and the About links. Dialogs and scans run off the UI thread.
 
 use std::path::Path;
 
 use zuno_core::{
-    catalog::helper,
     config::{Config, ConfigError, ConfigStore, ExportRecord, Item, PathEnv},
     dialog::{self, SettingsFilter},
     personalize, platform,
@@ -18,7 +16,6 @@ use zuno_ui::i18n::{t, t_with};
 use super::{Hub, Notice, edit};
 use crate::{
     app::{Input, Inputs},
-    bridge,
     hotkeys::HotkeyCommand,
     state::{Changes, Store},
 };
@@ -39,7 +36,7 @@ fn themes_changed(cx: &mut Context<Hub>) {
 
 impl Hub {
     pub(super) fn set_startup(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        match bridge::set_autostart(enabled) {
+        match zuno_core::autostart::set_enabled(enabled) {
             Ok(()) => {
                 self.settings.startup_failed = false;
                 edit(cx, |c| c.general.start_with_windows = enabled);
@@ -99,9 +96,7 @@ impl Hub {
                     hub.settings.backup_notice = Some(Notice { text, error: true });
                     return;
                 }
-                let at = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_secs());
+                let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                 edit(cx, |c| c.backup.last_export = Some(ExportRecord { at, file: file_name(&path) }));
                 // The info bar shows the new last export.
                 hub.settings.backup_notice = None;
@@ -153,12 +148,11 @@ impl Hub {
         config.backup = current.backup.clone();
         config.main_window = current.main_window;
         let delta = (config.hub.widgets.width() - current.hub.widgets.width()) * self.zoom(cx);
-        let before = [current.general.hotkey.clone(), current.dock.hotkey.clone()];
-        if let Err(e) = bridge::set_autostart(config.general.start_with_windows) {
+        if let Err(e) = zuno_core::autostart::set_enabled(config.general.start_with_windows) {
             eprintln!("start with Windows not applied: {e}");
         }
         edit(cx, |c| *c = config);
-        cx.global::<Inputs>().send(Input::Hotkey(HotkeyCommand::Reload { before }));
+        cx.global::<Inputs>().send(Input::Hotkey(HotkeyCommand::Reload));
         self.collapsed_choice = None;
         if delta != 0.0 {
             self.widen(delta, window, cx);
@@ -304,31 +298,9 @@ impl Hub {
 
     // ---- Apps and About -------------------------------------------------------------------------
 
-    /// Scans the installed apps again in a helper process.
-    pub(super) fn refresh_catalog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.settings.catalog_busy, true) {
-            return;
-        }
-        cx.notify();
-        let cache_dir = Store::of(cx).cache().dir().to_path_buf();
-        let scan = cx.background_executor().spawn(async move {
-            let exe = std::env::current_exe()?;
-            helper::spawn(&exe, &cache_dir)?.wait()
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            match scan.await {
-                Ok(status) if status.success() => {}
-                Ok(status) => eprintln!("catalog helper exited with {status}"),
-                Err(e) => eprintln!("catalog helper not run: {e}"),
-            }
-            let _ = this.update(cx, |hub, cx| {
-                hub.settings.catalog_busy = false;
-                cx.global::<Inputs>().send(Input::FilesChanged);
-                hub.settings.refresh(cx);
-                cx.notify();
-            });
-        })
-        .detach();
+    /// Scans the installed apps again (in a helper process).
+    pub(super) fn refresh_catalog(&mut self, cx: &mut Context<Self>) {
+        crate::catalog::reconcile(cx, "requested in Settings");
     }
 
     pub(super) fn open_project_page(&self) {

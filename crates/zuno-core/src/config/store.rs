@@ -100,8 +100,8 @@ impl ConfigStore {
         Ok(write_atomic(&self.path(), &serde_json::to_vec_pretty(config)?)?)
     }
 
-    /// Read-modify-write, safe while another Zuno process (the Tauri app and the GPUI build
-    /// until phase 8) edits the same file: under a cross-process lock, `config` is first
+    /// Read-modify-write, safe while another process (a second Zuno, the user's editor) edits
+    /// the same file: under a cross-process lock, `config` is first
     /// refreshed from the file (kept as is when the file is missing or unreadable), then `f`
     /// runs on it and the result is written atomically if it changed. A file written by a newer
     /// Zuno is never overwritten: the change then only lives in memory.
@@ -189,14 +189,14 @@ mod tests {
         theirs.hidden_apps.push("Other.App".into());
         store.save(&theirs).unwrap();
         let (_, saved) = store.edit(&mut ours, |c| c.create_set("Work"));
-        assert_eq!(saved.unwrap(), true);
+        assert!(saved.unwrap());
         let on_disk = store.load().config;
         assert_eq!(on_disk.hidden_apps, vec!["Other.App".to_string()]);
         assert_eq!(on_disk.sets.len(), 1);
         assert_eq!(ours, on_disk);
         // Nothing changed: nothing written.
         let (_, saved) = store.edit(&mut ours, |_| ());
-        assert_eq!(saved.unwrap(), false);
+        assert!(!saved.unwrap());
     }
 
     #[test]

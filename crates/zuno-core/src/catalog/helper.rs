@@ -6,7 +6,7 @@
 //! locate or ship. The helper talks to the app only through the cache folder and its exit code.
 
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     process::{Child, Command},
     time::Instant,
 };
@@ -71,9 +71,4 @@ pub fn reconcile_cache(cache: &CatalogCache) -> Result<Snapshot, String> {
         started.elapsed()
     );
     Ok(snapshot)
-}
-
-/// Where the helper writes: used by tests and tools that run it by hand.
-pub fn default_cache() -> Option<PathBuf> {
-    CatalogCache::default_dir()
 }

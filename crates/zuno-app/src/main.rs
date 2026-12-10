@@ -1,13 +1,11 @@
-//! Zuno Launcher on GPUI (`zuno-gpui`, see `docs/migration-gpui.md`): dock, hub with Settings and
-//! desktop widgets. It runs next to the installed Tauri Zuno (its own single-instance name and
-//! hotkeys, the same config) until phase 8 replaces it.
+//! Zuno Launcher: the dock, the hub with Settings and the desktop widgets on GPUI.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(windows)]
 mod app;
 #[cfg(windows)]
-mod bridge;
+mod catalog;
 #[cfg(windows)]
 mod dock;
 #[cfg(windows)]
@@ -28,8 +26,12 @@ fn main() {
     use zuno_shell::{Instance, ShellService, gpui::App, gpui_platform, instance};
     use zuno_ui::{Assets, Theme};
 
-    /// Single-instance name: not the Tauri app's, so both can run.
-    const INSTANCE: &str = "Gpui";
+    // Dev only: `ZUNO_ISOLATED=1` runs a second Zuno next to the user's own (see README).
+    let instance_name = match std::env::var_os("ZUNO_ISOLATED").is_some_and(|v| v == "1") {
+        true => format!("Isolated.{}", std::process::id()),
+        false => "Zuno".to_string(),
+    };
+    let instance_name = instance_name.as_str();
 
     // Settings › Apps › Refresh runs the catalog scan in a copy of this executable.
     let full_args: Vec<String> = std::env::args().collect();
@@ -39,10 +41,12 @@ fn main() {
     perf::mark_start();
     zuno_shell::init_process();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let guard = match instance::acquire(INSTANCE) {
+    let guard = match instance::acquire(instance_name) {
+        // Nothing to quit.
+        Ok(Instance::Primary(_)) if args.iter().any(|a| a == app::QUIT_ARG) => return,
         Ok(Instance::Primary(guard)) => guard,
         Ok(Instance::Secondary) => {
-            instance::activate_running(INSTANCE, &args);
+            instance::activate_running(instance_name, &args);
             return;
         }
         Err(e) => {

@@ -151,7 +151,6 @@ pub struct SettingsUi {
     transparency_draft: Option<u8>,
     recording: Option<Recording>,
     hotkey_failure: [Option<HotkeyFailure>; 2],
-    catalog_busy: bool,
     pub quick: quick::QuickUi,
     data: Data,
     focus: FocusHandle,
@@ -196,7 +195,6 @@ impl SettingsUi {
             transparency_draft: None,
             recording: None,
             hotkey_failure: [None, None],
-            catalog_busy: false,
             quick: quick::QuickUi::new(cx.focus_handle()),
             data: Data::default(),
             focus: cx.focus_handle(),
@@ -215,8 +213,11 @@ impl SettingsUi {
         let resolved = ThemeChoice::parse(&prefs.theme, users).resolve(dark, users);
         self.data = Data {
             themes: theme_options(users),
-            theme_accent: resolved.color.get("accent").and_then(|a| personalize::parse_rgb(a)).map(|[r, g, b]| {
-                Rgba { r, g, b, a: 255 }
+            theme_accent: resolved.color.get("accent").and_then(|a| personalize::parse_rgb(a)).map(|[r, g, b]| Rgba {
+                r,
+                g,
+                b,
+                a: 255,
             }),
             solid_window: personalize::apply(&resolved, prefs, true).material.window == Material::Solid,
             start_with_windows: zuno_core::autostart::is_enabled(),
@@ -525,15 +526,9 @@ fn nav(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Div {
                     el.bg(mix(hsla(c.subtle_hover).opacity(0.0), hsla(c.subtle_hover), i.hover))
                 }
             })
-            .child(
-                div().flex_none().w(s(3.0)).h(s(16.0)).flex().items_center().child(
-                    div()
-                        .w(s(3.0))
-                        .h(s((16.0 * pill).max(0.0)))
-                        .rounded(s(2.0))
-                        .when(selected, |el| el.bg(hsla(c.accent))),
-                ),
-            )
+            .child(div().flex_none().w(s(3.0)).h(s(16.0)).flex().items_center().child(
+                div().w(s(3.0)).h(s((16.0 * pill).max(0.0))).rounded(s(2.0)).when(selected, |el| el.bg(hsla(c.accent))),
+            ))
             .child(Glyph::new(page.glyph()).size(16.0).on(selected).color(hsla(c.glyph_muted)))
             .child(ui::ellipsis(t(cx, page.title_key())))
             .when(i.ring, |el| el.child(focus_ring(&theme, radius, 1.0)));

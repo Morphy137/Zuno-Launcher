@@ -1,0 +1,33 @@
+// Windows resources of zuno.exe: the icon (id 1, also the tray icon) and version info. The
+// application manifest (per-monitor v2 DPI awareness, Windows 10/11, common controls v6, asInvoker)
+// comes from GPUI's `windows-manifest` feature, which gpui-pre-platform always enables; a second
+// manifest would clash with it. crates/zuno-app/build.rs fills in the @…@ placeholders.
+1 ICON "@ICON@"
+
+1 VERSIONINFO
+FILEVERSION @VERSION_COMMAS@, 0
+PRODUCTVERSION @VERSION_COMMAS@, 0
+FILEFLAGSMASK 0x3F
+FILEFLAGS 0
+FILEOS 0x40004 // VOS_NT_WINDOWS32
+FILETYPE 0x1 // VFT_APP
+FILESUBTYPE 0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "Zuno"
+      VALUE "FileDescription", "Zuno"
+      VALUE "FileVersion", "@VERSION@"
+      VALUE "InternalName", "zuno"
+      VALUE "OriginalFilename", "zuno.exe"
+      VALUE "ProductName", "Zuno"
+      VALUE "ProductVersion", "@VERSION@"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END

@@ -8,8 +8,8 @@ use crate::{
     user_themes::UserTheme,
 };
 
-/// The CSS variables exactly as `Theme::css_variables` built them from the string maps before the
-/// typed layer existed: the oracle the typed output must match byte for byte.
+/// The variables built straight from the palette's string maps: the oracle the typed output,
+/// written back, must match byte for byte.
 fn legacy_css_variables(theme: &Theme) -> Vec<(String, String)> {
     [
         ("font", &theme.font),
@@ -19,7 +19,9 @@ fn legacy_css_variables(theme: &Theme) -> Vec<(String, String)> {
         ("motion", &theme.motion),
     ]
     .into_iter()
-    .flat_map(|(group, tokens)| tokens.iter().map(move |(k, v)| (format!("--zuno-{group}-{}", kebab(k)), v.clone())))
+    .flat_map(|(group, tokens)| {
+        tokens.iter().map(move |(k, v)| (format!("--zuno-{group}-{}", crate::theme::kebab(k)), v.clone()))
+    })
     .collect()
 }
 
@@ -92,7 +94,12 @@ fn css_variables_match_for_user_themes_and_the_palette_helper() {
         ThemeChoice::parse("user-ember", std::slice::from_ref(&user)).resolve(false, std::slice::from_ref(&user));
     assert_eq!(ResolvedTheme::of_palette(&theme).css_variables(), legacy_css_variables(&theme));
     for palette in palettes() {
-        assert_eq!(palette.css_variables(), legacy_css_variables(&palette), "{}", palette.id);
+        assert_eq!(
+            ResolvedTheme::of_palette(&palette).css_variables(),
+            legacy_css_variables(&palette),
+            "{}",
+            palette.id
+        );
     }
 }
 

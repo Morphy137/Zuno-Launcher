@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use zuno_shell::gpui::{
     self, Anchor, AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, prelude::FluentBuilder as _,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div,
+    prelude::FluentBuilder as _,
 };
 
 use super::Handler;

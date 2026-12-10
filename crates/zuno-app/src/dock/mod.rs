@@ -1,4 +1,4 @@
-//! The dock (phase 4): the Tauri dock's behaviour on GPUI. One full-width, region-clipped Dock
+//! The dock (ported from the former Tauri dock). One full-width, region-clipped Dock
 //! surface on the top edge of the primary monitor draws the D2 slab and its content; the
 //! collapsed state is `zuno-core`'s native layered micro notch (also the hover hot zone and the
 //! host of the dock's one-shot timers) and the soft outer shadow is `zuno-core`'s click-through
@@ -250,7 +250,7 @@ impl Dock {
         let inputs = cx.global::<Inputs>().clone();
         let notch_inputs = inputs.clone();
         let notch = Notch::create(move |event| notch_inputs.send(Input::Notch(event))).expect("dock notch window");
-        let shadow = LayeredWindow::create(windows::core::w!("ZunoGpuiDockShadow"), true, None).expect("dock shadow");
+        let shadow = LayeredWindow::create(windows::core::w!("ZunoDockShadow"), true, None).expect("dock shadow");
         winevents::install(move |event| inputs.send(Input::Win(event)));
         let hwnd = surface.raw_handle();
         let now = Instant::now();
@@ -985,7 +985,7 @@ impl Dock {
         self.close_card(cx);
         let old_row = self.row(window, cx);
         let old_full = self.full_outline(&old_row, window, cx);
-        cx.update_global(|store: &mut Store, _| store.config.dock.active_section = Some(id));
+        cx.update_global(|store: &mut Store, _| store.edit(|c| c.dock.active_section = Some(id)));
         self.tracker.rescan();
         self.rebuild_view(true, cx);
         let row = self.row(window, cx);

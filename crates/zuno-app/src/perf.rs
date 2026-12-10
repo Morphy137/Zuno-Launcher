@@ -1,4 +1,4 @@
-//! Timing marks for the `docs/mvp.md` measurements, written to `%TEMP%\zuno-gpui.log` only when
+//! Timing marks for the `docs/mvp.md` measurements, written to `%TEMP%\zuno-perf.log` only when
 //! `ZUNO_PERF=1`, so normal runs write nothing.
 
 use std::{
@@ -26,7 +26,7 @@ pub fn log(line: &str) {
     if !ENABLED.get().copied().unwrap_or(false) {
         return;
     }
-    let path = std::env::temp_dir().join("zuno-gpui.log");
+    let path = std::env::temp_dir().join("zuno-perf.log");
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(file, "{:>8.1} ms\t{line}", since_start().as_secs_f64() * 1000.0);
     }

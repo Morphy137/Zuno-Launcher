@@ -1,4 +1,4 @@
-//! The hub (phase 5): the Tauri main window (`app/src/Main.svelte` and its components) on GPUI.
+//! The hub, Zuno's main window (ported from the former `Main.svelte` and its components).
 //! A Mica `Hub` surface with the shared title bar holds the search row, the Pinned grid (sets as
 //! folders, drag reorder), search results, the All apps view, the Recent drawer, the footer and
 //! the widgets panel (expanded or folded into a rail); the set overlay, menus and the
@@ -19,15 +19,16 @@ mod sort;
 mod subscription;
 pub(crate) mod ui;
 
-use std::{
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use gpui_base::input::InputEvent;
 use zuno_core::{
     config::{Config, Item, MainWindow, SectionPrefs},
     dialog::{self, PickKind},
-    dock::{media::MediaInfo, winevents::{self, Watcher, WinEvent}},
+    dock::{
+        media::MediaInfo,
+        winevents::{self, Watcher, WinEvent},
+    },
     geometry::{Rect, phys},
     hub::{self as model, HubModel, ItemView, RunningSetView, SearchResult, SubscriptionView, WidgetView},
     placement::{
@@ -44,8 +45,8 @@ use zuno_shell::{
     gpui::{
         self, App, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle, Focusable as _,
         InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
-        ParentElement as _, Pixels, Point, Render, SharedString, Styled as _, Task, Window,
-        WindowBackgroundAppearance, WindowHandle, actions, div, prelude::FluentBuilder as _, px, size,
+        ParentElement as _, Pixels, Point, Render, SharedString, Styled as _, Task, Window, WindowBackgroundAppearance,
+        WindowHandle, actions, div, prelude::FluentBuilder as _, px, size,
     },
 };
 use zuno_ui::{
@@ -105,10 +106,21 @@ pub enum Page {
 #[derive(Clone, Debug)]
 pub enum MenuSpec {
     /// An item; `pinned` is its index when the menu opens from the Pinned grid.
-    Item { item: ItemView, pinned: Option<usize> },
-    Set { set_id: String, pinned: Option<usize> },
-    SetItem { set_id: String, item: ItemView },
-    SetMore { set_id: String },
+    Item {
+        item: ItemView,
+        pinned: Option<usize>,
+    },
+    Set {
+        set_id: String,
+        pinned: Option<usize>,
+    },
+    SetItem {
+        set_id: String,
+        item: ItemView,
+    },
+    SetMore {
+        set_id: String,
+    },
     Widget(WidgetKind),
 }
 
@@ -338,6 +350,7 @@ impl Hub {
             return;
         }
         let was_hiding = std::mem::take(&mut self.motion.hiding);
+        crate::catalog::reconcile_if_stale(cx);
         self.refresh(cx);
         winevents::watch_windows(Watcher::Hub, true);
         self.motion.gate = true;
@@ -473,7 +486,13 @@ impl Hub {
         .detach();
     }
 
-    fn reveal(&mut self, generation: u64, unfold: Option<(Rect, i32, i32)>, window: &mut Window, cx: &mut Context<Self>) {
+    fn reveal(
+        &mut self,
+        generation: u64,
+        unfold: Option<(Rect, i32, i32)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.motion.open_gen != generation {
             return;
         }
@@ -779,6 +798,12 @@ impl Hub {
         }
     }
 
+    /// A catalog scan started or finished (Settings › Apps shows it).
+    pub fn catalog_busy_changed(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.refresh(cx);
+        cx.notify();
+    }
+
     pub fn set_media(&mut self, info: Option<MediaInfo>, _window: &mut Window, cx: &mut Context<Self>) {
         if self.media == info {
             return;
@@ -1038,8 +1063,7 @@ impl Hub {
         let (layout, saved) = self.runtime.capture_layout(&set, &apps);
         let total = set.items.len();
         edit(cx, |c| c.save_layout(&set.id, layout));
-        self.set.save_note =
-            Some(t_with(cx, "layout.savedCount", &[("saved", &saved), ("total", &total)]));
+        self.set.save_note = Some(t_with(cx, "layout.savedCount", &[("saved", &saved), ("total", &total)]));
         cx.notify();
     }
 
@@ -1306,10 +1330,16 @@ impl Hub {
         };
         let candidates: Vec<(f32, f32, f32, f32)> = rects
             .iter()
-            .map(|(_, b, _)| (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)))
+            .map(|(_, b, _)| {
+                (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height))
+            })
             .collect();
-        let origin =
-            (f32::from(from.origin.x), f32::from(from.origin.y), f32::from(from.size.width), f32::from(from.size.height));
+        let origin = (
+            f32::from(from.origin.x),
+            f32::from(from.origin.y),
+            f32::from(from.size.width),
+            f32::from(from.size.height),
+        );
         if let Some(i) = nearest(origin, &candidates, direction) {
             window.focus(&rects[i].2, cx);
         }
@@ -1391,10 +1421,8 @@ impl Hub {
         };
         let Some(desktop) = Desktop::get(cx) else { return false };
         let viewport = window.viewport_size();
-        let outside = position.x < px(0.)
-            || position.y < px(0.)
-            || position.x >= viewport.width
-            || position.y >= viewport.height;
+        let outside =
+            position.x < px(0.) || position.y < px(0.) || position.x >= viewport.width || position.y >= viewport.height;
         if !outside {
             if std::mem::take(&mut self.widget_out) {
                 desktop.update(cx, |d, cx| d.drag_back(kind, cx));
@@ -1522,8 +1550,7 @@ impl Render for Hub {
         };
         let exit = Transition::token(cx, DurationToken::Fast, EasingToken::Exit);
         let close_t = self.motion.closing_at.map_or(0.0, |at| exit.progress(now.saturating_duration_since(at)));
-        if enter.is_some_and(|e| e < normal.duration + Duration::from_millis(200)) || (close_t > 0.0 && close_t < 1.0)
-        {
+        if enter.is_some_and(|e| e < normal.duration + Duration::from_millis(200)) || (close_t > 0.0 && close_t < 1.0) {
             window.request_animation_frame();
         } else if enter.is_some() && !self.motion.gate {
             self.motion.entered_at = None;
@@ -1537,11 +1564,11 @@ impl Render for Hub {
         let close = move |window: &mut Window, cx: &mut App| {
             let _ = view.update(cx, |hub, cx| hub.hide(window, cx));
         };
-        let titlebar = div()
-            .relative()
-            .top(s(-6.0 * (1.0 - title_t)))
-            .opacity(title_opacity)
-            .child(TitleBar::new("hub-titlebar", t(cx, "main.title"), close));
+        let titlebar = div().relative().top(s(-6.0 * (1.0 - title_t))).opacity(title_opacity).child(TitleBar::new(
+            "hub-titlebar",
+            t(cx, "main.title"),
+            close,
+        ));
 
         // Settings slides in from the right over the hub, which drifts left and fades out.
         let settings_open = self.settings.open;
@@ -1550,7 +1577,8 @@ impl Render for Hub {
         } else {
             Transition::token(cx, DurationToken::Fast, EasingToken::Exit)
         };
-        let shown = zuno_ui::motion::animate("hub-settings-layer", f32::from(u8::from(settings_open)), slide, window, cx);
+        let shown =
+            zuno_ui::motion::animate("hub-settings-layer", f32::from(u8::from(settings_open)), slide, window, cx);
         let covered = settings_open && (shown - 1.0).abs() < 0.001;
         let settings_layer = (settings_open || shown > 0.001).then(|| {
             div()
@@ -1569,24 +1597,24 @@ impl Render for Hub {
             let panel = panel::render(self, collapsed, window, cx);
             let held_left = self.motion.held_left;
             div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .w_full()
-            .left(s(-24.0 * shown))
-            .opacity((1.0 - shown).clamp(0.0, 1.0))
-            .flex()
-            .child(match held_left {
-                Some(width) => div().flex_none().w(px(width)).h_full().child(left),
-                None => div().flex_1().min_w_0().h_full().child(left),
-            })
-            .child(div().flex_none().w(px(1.)).h_full().bg(hsla(c.stroke)))
-            .child(match held_left {
-                // While the window changes width the slot fills what is left, so the panel is
-                // revealed or covered by the moving edge instead of reflowing.
-                Some(_) => div().flex_1().min_w_0().h_full().overflow_hidden().bg(hsla(c.panel)).child(panel),
-                None => div().flex_none().w(s(panel_width)).h_full().bg(hsla(c.panel)).child(panel),
-            })
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w_full()
+                .left(s(-24.0 * shown))
+                .opacity((1.0 - shown).clamp(0.0, 1.0))
+                .flex()
+                .child(match held_left {
+                    Some(width) => div().flex_none().w(px(width)).h_full().child(left),
+                    None => div().flex_1().min_w_0().h_full().child(left),
+                })
+                .child(div().flex_none().w(px(1.)).h_full().bg(hsla(c.stroke)))
+                .child(match held_left {
+                    // While the window changes width the slot fills what is left, so the panel is
+                    // revealed or covered by the moving edge instead of reflowing.
+                    Some(_) => div().flex_1().min_w_0().h_full().overflow_hidden().bg(hsla(c.panel)).child(panel),
+                    None => div().flex_none().w(s(panel_width)).h_full().bg(hsla(c.panel)).child(panel),
+                })
         });
         let workspace = div()
             .relative()

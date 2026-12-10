@@ -1,5 +1,4 @@
-//! The hub's view model, shared by the Tauri page (serialized as `HubState`) and the GPUI hub:
-//! pinned grid with sets as folders, sets with their saved layout, Recent, All apps, hidden apps,
+//! The hub's view model: pinned grid with sets as folders, sets with their saved layout, Recent, All apps, hidden apps,
 //! the widgets panel, the search ranking and the set picker's ranking.
 
 use std::{collections::HashSet, path::Path};

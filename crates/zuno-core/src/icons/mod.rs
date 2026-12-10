@@ -1,8 +1,7 @@
 //! The UI glyph set as embedded SVG, for any Rust UI.
 //!
-//! `app/scripts/gen-icons.mjs` is the single source: it writes the inline bodies the Svelte UI
-//! bundles (`app/src/lib/icons.ts`), the standalone files in `resources/icons/<set>/<name>.svg`
-//! and the generated `table.rs` this module embeds. Paths served by [`asset`] and [`list`] are
+//! The standalone files in `resources/icons/<set>/<name>.svg` are the source; `table.rs` embeds
+//! them (a new glyph is a new file plus its line there). Paths served by [`asset`] and [`list`] are
 //! relative to `resources/` (`icons/solar/search.svg`), which is what a GPUI `AssetSource`
 //! expects: `load` calls [`asset`] and `list` calls [`list`].
 //!

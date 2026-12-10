@@ -28,6 +28,15 @@ pub fn is_enabled() -> bool {
     registered && !disabled_in_task_manager()
 }
 
+/// Registers the running executable (`true`) or removes (`false`) the sign-in entry.
+pub fn set_enabled(enabled: bool) -> Result<(), String> {
+    if !enabled {
+        return set(None);
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    set(Some(&exe.to_string_lossy()))
+}
+
 /// Registers (`Some(exe)`) or removes (`None`) the sign-in entry.
 pub fn set(exe: Option<&str>) -> Result<(), String> {
     match exe {

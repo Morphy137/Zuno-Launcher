@@ -1,14 +1,13 @@
 //! Typed design tokens: the resolved theme as values instead of CSS strings.
 //!
-//! [`ResolvedTheme`] is built from the same inputs the Tauri app already uses (a palette that
-//! [`personalize::apply`] has personalized, the appearance options and the animations switch) and
-//! is the only source of the `--zuno-*` CSS custom properties pushed to the webviews
-//! ([`ResolvedTheme::css_variables`]), so the CSS and any other UI (GPUI) can never disagree. It
-//! has no UI-framework dependency; converting to a framework's types is the UI crate's job.
+//! [`ResolvedTheme`] is built from a palette that [`personalize::apply`] has personalized, the
+//! appearance options and the animations switch. It has no UI-framework dependency; converting to
+//! a framework's types is the UI crate's job.
 //!
-//! Values that only the stylesheets or `app/src/lib/*.ts` used to compute are ported here:
-//! the hub tile metrics, row sizes, easing curves, the dock gradients and shadows, and the
-//! `color-mix` of the drip label. `docs/theme-tokens.md` has the inventory.
+//! The theme files keep their CSS-like value syntax (`12px`, `#RRGGBBAA`, `cubic-bezier(…)`,
+//! `box-shadow` lists). The tests write every typed token back to that syntax
+//! (`ResolvedTheme::css_variables`) and compare it with the string pipeline, so no value is lost
+//! or misread. `docs/theme-tokens.md` has the inventory.
 
 pub mod color;
 mod colors;
@@ -25,7 +24,7 @@ pub use shadow::{Shadow, Shadows};
 use crate::{
     config::{Appearance, Density, IconStyle, TileSize},
     personalize,
-    theme::{DEFAULT_THEME_ID, Material, Materials, Theme, kebab},
+    theme::{DEFAULT_THEME_ID, Material, Materials, Theme},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,6 +125,7 @@ fn parse_px(value: &str) -> Option<f32> {
     value.trim().strip_suffix("px")?.trim().parse().ok()
 }
 
+#[cfg(test)]
 fn css_px(value: f32) -> String {
     format!("{value}px")
 }
@@ -145,6 +145,7 @@ fn parse_families(value: &str) -> Vec<String> {
     names.into_iter().map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect()
 }
 
+#[cfg(test)]
 fn css_families(names: &[String]) -> String {
     names
         .iter()
@@ -182,6 +183,7 @@ impl Fonts {
         }
     }
 
+    #[cfg(test)]
     fn write(&self, out: &mut BTreeMap<&'static str, String>) {
         out.insert("family", css_families(&self.families));
         out.insert("sizeCaption", css_px(self.size_caption));
@@ -206,6 +208,7 @@ impl Radii {
         Self { window: src.px(|t| &t.radius, "window"), control: src.px(|t| &t.radius, "control") }
     }
 
+    #[cfg(test)]
     fn write(&self, out: &mut BTreeMap<&'static str, String>) {
         out.insert("window", css_px(self.window));
         out.insert("control", css_px(self.control));
@@ -225,6 +228,7 @@ macro_rules! shadow_tokens {
                 Self { $($field: src.shadow($key),)* }
             }
 
+            #[cfg(test)]
             fn write(&self, out: &mut BTreeMap<&'static str, String>) {
                 $(out.insert($key, self.$field.css());)*
             }
@@ -262,6 +266,7 @@ impl Motion {
         }
     }
 
+    #[cfg(test)]
     fn write(&self, out: &mut BTreeMap<&'static str, String>) {
         out.insert("durationFaster", motion::css_ms(self.faster));
         out.insert("durationFast", motion::css_ms(self.fast));
@@ -508,8 +513,9 @@ impl ResolvedTheme {
         if dock { self.materials.dock } else { self.materials.window }
     }
 
-    /// `(--zuno-<group>-<kebab-key>, value)` pairs, e.g. `--zuno-color-text-primary`, in the order
-    /// the pages have always received them (group, then key).
+    /// `(--zuno-<group>-<kebab-key>, value)` pairs, e.g. `--zuno-color-text-primary`, group then
+    /// key: every token written back to the theme files' syntax (the tests' round-trip oracle).
+    #[cfg(test)]
     pub fn css_variables(&self) -> Vec<(String, String)> {
         let tokens = || BTreeMap::<&'static str, String>::new();
         let (mut font, mut radius, mut color, mut shadow, mut motion) =
@@ -523,7 +529,7 @@ impl ResolvedTheme {
         groups
             .into_iter()
             .flat_map(|(group, tokens)| {
-                tokens.into_iter().map(move |(k, v)| (format!("--zuno-{group}-{}", kebab(k)), v))
+                tokens.into_iter().map(move |(k, v)| (format!("--zuno-{group}-{}", crate::theme::kebab(k)), v))
             })
             .collect()
     }

@@ -1,13 +1,16 @@
 [package]
 name = "zuno-app"
-description = "Zuno Launcher on GPUI: the application that hosts every surface (dock now; hub, desktop widgets and settings next)."
+description = "Zuno Launcher: the application (dock, hub with settings, desktop widgets) on GPUI."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "zuno-gpui"
+name = "zuno"
 path = "src/main.rs"
+
+[build-dependencies]
+embed-resource = "3"
 
 [dependencies]
 anyhow = "1"

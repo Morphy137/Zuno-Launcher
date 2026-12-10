@@ -116,7 +116,8 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let sub = &hub.sub;
-    let title = t(cx, if sub.initial.is_some() { "widgets.subscriptions.editTitle" } else { "widgets.subscriptions.addTitle" });
+    let title =
+        t(cx, if sub.initial.is_some() { "widgets.subscriptions.editTitle" } else { "widgets.subscriptions.addTitle" });
     let name = sub.name.read(cx).value().to_string();
     let needle = name.trim().to_lowercase();
     let app = sub.app.as_ref().and_then(|id| hub.model.apps.iter().find(|a| &a.id == id)).cloned();
@@ -130,7 +131,9 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
             .child(text)
     };
     let lead: AnyElement = match &app {
-        Some(app) => AppIcon::new(ItemKind::App, app.icon.clone().map(SharedString::from)).size(16.0).into_any_element(),
+        Some(app) => {
+            AppIcon::new(ItemKind::App, app.icon.clone().map(SharedString::from)).size(16.0).into_any_element()
+        }
         None => Glyph::new("calendar").size(16.0).color(hsla(c.glyph)).into_any_element(),
     };
     let clear = app.as_ref().map(|_| {
@@ -207,44 +210,45 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
             })
             .collect()
     };
-    let segments: Vec<AnyElement> = [(Repeat::Monthly, "widgets.subscriptions.repeat.monthly"), (Repeat::Yearly, "widgets.subscriptions.repeat.yearly")]
-        .into_iter()
-        .map(|(option, key)| {
-            let on = sub.repeat == option;
-            let id: ElementId = SharedString::from(format!("sub-repeat:{key}")).into();
-            let (el, i) = interactive(
-                id.clone(),
-                t(cx, key),
-                Some(handler(on_hub(cx, move |hub, _, cx| {
-                    hub.sub.repeat = option;
-                    cx.notify();
-                }))),
-                window,
-                cx,
-            );
-            let el = el
-                .role(Role::RadioButton)
-                .aria_toggled(if on { Toggled::True } else { Toggled::False })
-                .h(s(28.0))
-                .px(s(10.0))
-                .flex()
-                .items_center()
-                .rounded(theme.radius_control())
-                .text_size(theme.text_size(TextSize::Caption))
-                .map(|el| {
-                    if on {
-                        el.bg(hsla(c.card_solid))
-                            .shadow(vec![theme.ring(c.stroke)])
-                            .font_weight(theme.semibold())
-                    } else {
-                        el.text_color(mix(hsla(c.text_secondary), hsla(c.text_primary), i.hover))
-                    }
-                })
-                .child(t(cx, key))
-                .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 1.0)));
-            ui::measure(&id, el, window, cx).into_any_element()
-        })
-        .collect();
+    let segments: Vec<AnyElement> = [
+        (Repeat::Monthly, "widgets.subscriptions.repeat.monthly"),
+        (Repeat::Yearly, "widgets.subscriptions.repeat.yearly"),
+    ]
+    .into_iter()
+    .map(|(option, key)| {
+        let on = sub.repeat == option;
+        let id: ElementId = SharedString::from(format!("sub-repeat:{key}")).into();
+        let (el, i) = interactive(
+            id.clone(),
+            t(cx, key),
+            Some(handler(on_hub(cx, move |hub, _, cx| {
+                hub.sub.repeat = option;
+                cx.notify();
+            }))),
+            window,
+            cx,
+        );
+        let el = el
+            .role(Role::RadioButton)
+            .aria_toggled(if on { Toggled::True } else { Toggled::False })
+            .h(s(28.0))
+            .px(s(10.0))
+            .flex()
+            .items_center()
+            .rounded(theme.radius_control())
+            .text_size(theme.text_size(TextSize::Caption))
+            .map(|el| {
+                if on {
+                    el.bg(hsla(c.card_solid)).shadow(vec![theme.ring(c.stroke)]).font_weight(theme.semibold())
+                } else {
+                    el.text_color(mix(hsla(c.text_secondary), hsla(c.text_primary), i.hover))
+                }
+            })
+            .child(t(cx, key))
+            .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 1.0)));
+        ui::measure(&id, el, window, cx).into_any_element()
+    })
+    .collect();
     let date_row = div()
         .flex()
         .gap(s(12.0))
@@ -267,7 +271,8 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
                     .gap(s(2.0))
                     .rounded(theme.radius_control())
                     .bg(hsla(c.subtle))
-                    .id("sub-repeat").role(Role::RadioGroup)
+                    .id("sub-repeat")
+                    .role(Role::RadioGroup)
                     .children(segments),
             ),
         );
@@ -283,7 +288,8 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
                     .mt(s(-6.0))
                     .flex()
                     .flex_col()
-                    .id("sub-suggestions").role(Role::ListBox)
+                    .id("sub-suggestions")
+                    .role(Role::ListBox)
                     .aria_label(t(cx, "widgets.subscriptions.app"))
                     .children(suggestions),
             )
@@ -292,7 +298,8 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
         .when(sub.failed, |el| {
             el.child(
                 div()
-                    .id("sub-error").role(Role::Alert)
+                    .id("sub-error")
+                    .role(Role::Alert)
                     .text_size(theme.text_size(TextSize::Caption))
                     .text_color(hsla(c.danger))
                     .child(t(cx, "widgets.subscriptions.saveFailed")),

@@ -39,6 +39,7 @@ impl Rgba {
     }
 
     /// The `#RRGGBB` or (when translucent) `#RRGGBBAA` form the theme files use.
+    #[cfg(test)]
     pub fn css(self) -> String {
         let Self { r, g, b, a } = self;
         if a == 255 { format!("#{r:02X}{g:02X}{b:02X}") } else { format!("#{r:02X}{g:02X}{b:02X}{a:02X}") }

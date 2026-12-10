@@ -1,5 +1,7 @@
 # M2 — App catalog + main window: notes
 
+> Historical (Tauri era). `app/` was removed in phase 8; the catalog parts in `zuno-core` still apply.
+
 ## Architecture
 - `zuno-core::catalog`
   - `model` — pure rules: ids, classification, filtering, dedupe, fingerprints (unit-tested).

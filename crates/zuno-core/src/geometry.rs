@@ -23,8 +23,6 @@ pub const CORNER: f64 = 12.0;
 pub const DOCK_HEIGHT: f64 = 48.0;
 /// Taskbar heights outside this range (logical px) are not a plausible Windows 11 taskbar.
 const DOCK_HEIGHT_RANGE: (f64, f64) = (40.0, 72.0);
-/// Expanded width before the page has measured its content (v6 S0 frame).
-pub const DEFAULT_DOCK_WIDTH: f64 = 468.0;
 
 /// Hairline hidden state (H2): a 44 × 3 line, 3 px below the edge.
 pub const HAIRLINE_WIDTH: f64 = 44.0;

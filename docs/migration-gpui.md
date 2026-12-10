@@ -2,8 +2,9 @@
 
 Decision and rationale: `decisions.md` › UI framework. Spike: `spikes/gpui/FINDINGS.md`.
 
-Strategy: **strangler**. The Tauri app (`app/`) keeps building, passing its tests and shipping until phase 8.
-`crates/zuno-core` stays UI-agnostic and is used by both hosts. GPUI is only used through `crates/zuno-shell`
+Strategy: **strangler**. The Tauri app (`app/`) kept building, passing its tests and shipping until phase 8
+removed it. `crates/zuno-core` stays UI-agnostic. Names of Svelte files in code comments refer to that former
+UI (git history before phase 8). GPUI is only used through `crates/zuno-shell`
 (it re-exports `gpui`), so a GPUI upgrade or a Windows-backend quirk is fixed in one crate.
 
 | Phase | Scope | Status |
@@ -12,11 +13,11 @@ Strategy: **strangler**. The Tauri app (`app/`) keeps building, passing its test
 | 1 | `crates/zuno-shell`: window kinds, Win32 glue, hotkeys, tray, single instance, patched GPUI, toolchain | **Done** |
 | 2 | Typed theme tokens, i18n and icons in `zuno-core` (no CSS variables) | **Done** |
 | 3 | `crates/zuno-ui`: component library (theme bridge, motion, assets, strings, components, accessibility) | **Done** |
-| 4 | Dock: D2 shape, reveal, labels, slots, media well, shadow window; reuses the native notch | **Done** (`zuno-gpui` preview) |
-| 5 | Hub: pinned grid with drag reorder, sets overlay, recent, all apps, widgets panel | **Done** (`zuno-gpui` preview) |
-| 6 | Desktop widgets (pinned widget windows, dragged out of the hub) | **Done** (`zuno-gpui` preview) |
-| 7 | Settings view in the hub | **Done** (`zuno-gpui` preview) |
-| 8 | Remove Tauri: drop `app/`, call `zuno-core` directly, new installer (manifest with DPI awareness), no WebView2 | Pending |
+| 4 | Dock: D2 shape, reveal, labels, slots, media well, shadow window; reuses the native notch | **Done** |
+| 5 | Hub: pinned grid with drag reorder, sets overlay, recent, all apps, widgets panel | **Done** |
+| 6 | Desktop widgets (pinned widget windows, dragged out of the hub) | **Done** |
+| 7 | Settings view in the hub | **Done** |
+| 8 | Remove Tauri: drop `app/`, call `zuno-core` directly, new installer (manifest with DPI awareness), no WebView2 | **Done** (`zuno.exe`) |
 
 ## Phase 1 — what `zuno-shell` provides
 
@@ -62,7 +63,7 @@ Strategy: **strangler**. The Tauri app (`app/`) keeps building, passing its test
 - `examples/gallery.rs`: every component in a hub surface with theme (Frost, Graphite, Midnight, Adaptive
   light/dark), language and motion switchers; `--theme`, `--lang`, `--motion`, `--quit-after`.
 
-## Phase 4 — the GPUI dock (`crates/zuno-app`, binary `zuno-gpui`)
+## Phase 4 — the GPUI dock (`crates/zuno-app`, binary `zuno-gpui` until phase 8)
 
 - **App shell** (`main.rs`, `app.rs`, `state.rs`, `watch.rs`): one input loop for shell events (hotkey, tray,
   second launch), notch events, WinEvents, media and file changes. `Store` reads the same
@@ -222,11 +223,45 @@ Strategy: **strangler**. The Tauri app (`app/`) keeps building, passing its test
   | Settings open, untouched | 28.0 MB | 0 ms |
   | Settings and hub closed: right after / 1 min later | 27.8 / 27.6 MB | 0 ms |
 
-## Notes for phase 8
+## Phase 8 — GPUI is the app, Tauri is gone
 
-- Register the configured shortcuts at start (today only after a change) and drop the preview chords.
-- Point "Start with Windows" at the new executable (the preview registers the installed `zuno.exe`).
-- The GPUI host has no catalog watchers or startup reconcile yet: only the manual refresh.
+- **Identity**: binary `zuno.exe` (crate `zuno-app`), single-instance name `Zuno`, the configured shortcuts
+  registered at start (no preview chords), tray tooltip "Zuno Launcher", "Start with Windows" registers the
+  running executable. Icon and version info come from `resources/windows/zuno.rc` (`crates/zuno-app/build.rs`);
+  the manifest is GPUI's (`windows-manifest`, always on through `gpui-pre-platform`): per-monitor v2, Windows
+  10/11, common controls v6, `asInvoker`. Release builds are windows-subsystem.
+- **Parity with the Tauri host**: catalog watchers (Start Menu folders, package events), the start-up scan, the
+  8 s settle pass and the 30 min stale rescan on hub show (`zuno-app/src/catalog.rs`; Settings › Apps shares the
+  same coalescing scan); a missing config is the first run (saved once, the hub opens); a corrupt one is moved
+  aside; the dock persists its active section. `zuno.exe --quit` quits a running Zuno; `ZUNO_ISOLATED=1` runs a
+  second instance.
+- **Removed**: `app/` (Svelte, the `zuno` Tauri crate, npm tooling and the icon generator), the Tauri global
+  shortcut / single-instance / tray plugins, and from `zuno-core` what only the webview host used (dock window
+  and region helpers, window alpha, the default dock width, `Theme::css_variables`; the CSS write-back of the
+  tokens is now a test oracle). The app icon moved to `resources/windows/zuno.ico`, the installer strings to
+  `installer/l10n`.
+- **Installer** (`installer/`, `decisions.md` › Releases): own NSIS script, per-user, unsigned, en/es, no WebView2
+  bootstrapper; same folder, uninstall key and app key as the Tauri install, so it upgrades it in place.
+- **Verified** (release, same machine, 100 %): `scripts/update-local.ps1` over the installed Tauri 0.1.0 (owner's
+  install, running): Tauri closed, GPUI started from `%LOCALAPPDATA%\Zuno\zuno.exe` in ~9 s end to end; config
+  byte-identical (SHA-256); uninstall entry, app key, Start menu and desktop shortcuts point at the new exe;
+  Tauri's `MainBinaryName` and `dev.zuno.launcher\EBWebView` removed; catalog cache kept and rescanned at start;
+  an existing `Run` entry kept and pointed at `zuno.exe`; `Ctrl+Alt+Z` and `Ctrl+Alt+D` owned by Zuno at start
+  (released after `--quit`); `--quit` with no Zuno running is a no-op; `cargo clippy --workspace --all-targets
+  -D warnings`, `cargo test` and a workspace release build pass. A second update over the GPUI install closed it
+  through `--quit` and restarted it (config unchanged, hotkeys registered again).
+- **Numbers** (`docs/mvp.md` method, installed build, owner's config, dock collapsed, hub never shown):
+
+  | | Tauri 0.1.0 (phase 4/5 baseline) | GPUI `zuno.exe` |
+  |---|---|---|
+  | Private working set, 60 s after start | 43.9–44.3 MB (zuno + WebView2) | 22.2 MB |
+  | Idle CPU over 45 s | 0 ms zuno.exe, 16–62 ms in WebView2 | 0 ms |
+  | Processes | zuno.exe + 7 WebView2 | zuno.exe (plus the short-lived catalog helper) |
+  | Installed size | 4.6 MB exe + WebView2 runtime | 10.1 MB exe |
+
+- **Not verified** (no screen access in this session): the dock, hub, settings and desktop widgets on screen
+  after the install, the tray menu, a hotkey press opening the hub, the finish page and passive (`/P`) UI, and
+  uninstall (not run: the owner's config is backed up, but reinstalling was not needed to prove the upgrade).
 
 ## Notes for phases 6 and 7
 
@@ -252,10 +287,9 @@ Strategy: **strangler**. The Tauri app (`app/`) keeps building, passing its test
 
 ## Notes for later phases
 
-- **Kept in `zuno-core`, used by both hosts**: notch window (`dock::notch`), layered windows, notch geometry and
-  region spans, taskbar thickness, monitors, fullscreen detection (`dock::winevents::covers_monitor`), WinEvents.
-- **Duplicated until phase 8**: the Tauri app keeps `tauri-plugin-global-shortcut`, `tauri-plugin-single-instance`
-  and Tauri's tray; `zuno-shell` has its own implementations. Delete the Tauri ones with `app/`.
-- Single-instance names differ (`Zuno.Instance.<name>`), so the GPUI build and the Tauri build can run side by side.
+- **Kept in `zuno-core`**: notch window (`dock::notch`), layered windows, notch geometry and region spans,
+  taskbar thickness, monitors, fullscreen detection (`dock::winevents::covers_monitor`), WinEvents.
+- The Tauri plugins (global shortcut, single instance, tray) were deleted with `app/` in phase 8; `zuno-shell`
+  has the only implementations.
 - DPI: the math is unit-tested at 100/125/150 %, but on screen only 100 % has been checked so far.
 - Accessibility roles and text input are done in `zuno-ui` (phase 3); new components must keep setting both.

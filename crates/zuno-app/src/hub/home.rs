@@ -27,7 +27,7 @@ use super::{
     tile_id,
     ui::{self, handler, interactive, nav},
 };
-use crate::{state::Store};
+use crate::state::Store;
 
 /// Recent shows about four rows; the rest scrolls.
 const RECENT_MAX: f32 = 164.0;
@@ -64,10 +64,11 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
 
     // ---- Search row ------------------------------------------------------------------------------
     let search_bounds = ui::bounds(&"hub-search".into(), window, cx);
-    let search = measured(SearchInput::new("hub-search-field", &hub.search, t(cx, "search.placeholder")), &search_bounds)
-        .flex_1()
-        .min_w_0()
-        .flex();
+    let search =
+        measured(SearchInput::new("hub-search-field", &hub.search, t(cx, "search.placeholder")), &search_bounds)
+            .flex_1()
+            .min_w_0()
+            .flex();
     let all_apps = {
         let id: ElementId = "hub-all-apps".into();
         let (el, i) = interactive(
@@ -89,7 +90,11 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
             .items_center()
             .rounded(theme.radius_control())
             .text_size(theme.text_size(TextSize::Caption))
-            .text_color(zuno_ui::style::mix(hsla(c.text_secondary), hsla(c.text_primary), if on { 1.0 } else { i.hover }))
+            .text_color(zuno_ui::style::mix(
+                hsla(c.text_secondary),
+                hsla(c.text_primary),
+                if on { 1.0 } else { i.hover },
+            ))
             .child(t(cx, "section.allApps.link"))
             .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 1.0)));
         ui::measure(&id, el, window, cx)
@@ -207,7 +212,12 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
 }
 
 /// The Home layer without a search: the Pinned grid (or its empty hint) and the All apps section.
-fn home(hub: &mut Hub, config: &zuno_core::config::HubConfig, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
+fn home(
+    hub: &mut Hub,
+    config: &zuno_core::config::HubConfig,
+    window: &mut Window,
+    cx: &mut Context<Hub>,
+) -> AnyElement {
     let theme = Theme::of(cx).clone();
     let s = |v: f32| theme.px(v);
     let mut content = div().flex().flex_col().gap(s(12.0));
@@ -219,10 +229,8 @@ fn home(hub: &mut Hub, config: &zuno_core::config::HubConfig, window: &mut Windo
     if config.all_apps.visible {
         let collapsed = config.all_apps.collapsed;
         let count = hub.model.apps.len() as u64;
-        let mut section = Section::new("hub-all-apps-section", t(cx, "section.allApps"), collapsed).on_toggle(on_hub(
-            cx,
-            move |hub, _, cx| hub.set_section(false, |p| p.collapsed = !collapsed, cx),
-        ));
+        let mut section = Section::new("hub-all-apps-section", t(cx, "section.allApps"), collapsed)
+            .on_toggle(on_hub(cx, move |hub, _, cx| hub.set_section(false, |p| p.collapsed = !collapsed, cx)));
         if count > 0 {
             section = section.hint(plural(cx, "section.items", count, &[]));
         }
@@ -315,7 +323,8 @@ fn pinned_grid(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Any
                 .flex_none()
                 .left(offset.x)
                 .top(offset.y)
-                .id(SharedString::from(format!("cell:{key}"))).role(Role::ListItem)
+                .id(SharedString::from(format!("cell:{key}")))
+                .role(Role::ListItem)
                 .on_mouse_down(MouseButton::Left, move |e, _, cx| {
                     let origin = ui::anchor(&id, cx).map_or(e.position, |b| b.origin);
                     let _ = view.update(cx, |hub, _| {
@@ -337,7 +346,8 @@ fn pinned_grid(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Any
         .flex_wrap()
         .content_start()
         .gap(px(gap))
-        .id("pinned-grid").role(Role::List)
+        .id("pinned-grid")
+        .role(Role::List)
         .aria_label(t(cx, "section.pinned"))
         .children(cells)
         .children(lifted);
@@ -364,7 +374,9 @@ fn pinned_tile(pin: &PinnedView, index: usize, cx: &mut Context<Hub>) -> AnyElem
                 })
                 .into_any_element()
         }
-        PinnedView::Set { set_id, name, preview, .. } => set_tile(tile_id(&key), set_id, name, preview, Some(index), cx),
+        PinnedView::Set { set_id, name, preview, .. } => {
+            set_tile(tile_id(&key), set_id, name, preview, Some(index), cx)
+        }
     }
 }
 
@@ -542,7 +554,8 @@ fn recent_drawer(hub: &mut Hub, open: bool, window: &mut Window, cx: &mut Contex
             .flex()
             .flex_col()
             .gap(px(row_gap))
-            .id("results").role(Role::List)
+            .id("results")
+            .role(Role::List)
             .aria_label(t(cx, "section.recent"))
             .children(rows)
             .into_any_element()
@@ -612,9 +625,7 @@ fn footer(
             .aria_expanded(open)
             // Points up while closed: the list opens upward.
             .child(Glyph::new("chevronDown").size(12.0).color(hsla(c.glyph)).rotated(180.0 * (1.0 - chevron)))
-            .child(
-                div().font_weight(theme.semibold()).text_color(hsla(c.text_primary)).child(t(cx, "section.recent")),
-            )
+            .child(div().font_weight(theme.semibold()).text_color(hsla(c.text_primary)).child(t(cx, "section.recent")))
             .when(count > 0, |el| {
                 el.child(
                     div()
@@ -635,7 +646,8 @@ fn footer(
             .text_right()
             .text_size(theme.text_size(TextSize::Caption))
             .text_color(hsla(c.danger))
-            .id("hub-notice").role(Role::Status)
+            .id("hub-notice")
+            .role(Role::Status)
             .child(notice)
     });
     let gear = ui::square(

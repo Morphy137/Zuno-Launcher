@@ -42,9 +42,12 @@ pub struct Card {
     opened: Instant,
     /// Window bounds of each preview slot, logical px (DWM draws the thumbnails there).
     /// Filled while painting from the placeholders' laid-out bounds.
-    slots: Rc<RefCell<Vec<(isize, Bounds<Pixels>)>>>,
+    slots: Slots,
     thumbnails: Thumbnails,
 }
+
+/// Each window's preview slot, shared with the paint callbacks.
+type Slots = Rc<RefCell<Vec<(isize, Bounds<Pixels>)>>>;
 
 impl Dock {
     pub(super) fn card_item(&self) -> Option<usize> {

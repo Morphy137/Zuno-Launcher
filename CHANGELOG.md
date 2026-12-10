@@ -2,16 +2,24 @@
 
 ## Unreleased
 
+### Highlights
+- **Native app**: Zuno is now a single native Rust app (GPUI) instead of Tauri + WebView2. It uses about half
+  the memory (22 MB instead of 44 MB with the hub never shown), runs as one process, starts faster and stays at
+  0 ms idle CPU. No WebView2 runtime is needed.
+- **New installer**: per-user, English and Spanish, no WebView2 download. It updates an existing Zuno in place
+  (closes it, keeps your settings, sets, shortcuts and "Start with Windows", starts it again) and removes the
+  old WebView2 data. The uninstaller can optionally delete your settings and app cache.
+
 ### Features
 - **Personalization**: accent color (theme default, 8 presets or any color), window material (Mica, Mica
   Alt, Acrylic, Solid) and panel transparency, corner style (the dock follows), hub tile size, app names and
   density, icon style and motion (follow Windows, full, reduced, off), all applied live.
 - **Custom themes**: save the current look as a theme, duplicate, delete, import and export themes as JSON.
 - Reset personalization in one click.
-- **Settings** (GPUI preview): the gear opens quick settings (start with Windows, auto-hide, language) and
+- **Settings**: the gear opens quick settings (start with Windows, auto-hide, language) and
   "All settings", a view inside the main window with General, Personalization, Dock, Apps, Backup and About.
 - **Widgets** reorder by dragging their cards (or the rail icons); Alt+Up / Alt+Down moves the focused one.
-- **Desktop widgets** (GPUI preview): drag a widget out of the hub onto the desktop, or use "Place on
+- **Desktop widgets**: drag a widget out of the hub onto the desktop, or use "Place on
   desktop" in its menu. It stays under your windows, survives Win+D, snaps gently to screen edges and other
   widgets, remembers its place per monitor, and has its own menu: return to panel, lock, size, remove.
 - **Search** lights up when focused: accent edge and glow, a brighter field and an accent magnifier.
