@@ -11,7 +11,7 @@ use std::rc::Rc;
 use zuno_core::{
     dock::media::MediaInfo,
     hub::{SubscriptionView, WidgetView},
-    widgets::WidgetKind,
+    widgets::{WidgetKind, WidgetSize},
 };
 use zuno_shell::gpui::{AnyElement, App, Window};
 
@@ -57,10 +57,10 @@ pub struct Live<'a> {
 }
 
 /// The inside of a widget card.
-pub fn body(view: &WidgetView, live: Live, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     match view {
-        WidgetView::Media => kinds::media::body(live.media, live.art, window, cx),
-        WidgetView::RunningSets { sets } => kinds::running_sets::body(sets, live.actions, window, cx),
-        WidgetView::Subscriptions { entries } => kinds::subscriptions::body(entries, live.actions, window, cx),
+        WidgetView::Media => kinds::media::body(live.media, size, live.art, window, cx),
+        WidgetView::RunningSets { sets } => kinds::running_sets::body(sets, size, live.actions, window, cx),
+        WidgetView::Subscriptions { entries } => kinds::subscriptions::body(entries, size, live.actions, window, cx),
     }
 }
