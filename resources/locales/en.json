@@ -28,6 +28,7 @@
   "section.allApps": "All apps",
   "section.allApps.link": "All apps ›",
   "section.items": "{count} items",
+  "section.items.one": "1 item",
   "section.collapse": "Collapse {name}",
   "section.expand": "Expand {name}",
   "pinned.empty": "Pin apps from All apps, or create a set with the ⋯ menu.",
