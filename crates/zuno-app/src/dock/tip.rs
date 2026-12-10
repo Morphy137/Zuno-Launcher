@@ -36,6 +36,8 @@ const CARD_DELAY_MS: u32 = 900;
 /// Concave fillet where the drip meets the dock body, and its rounded lower corners.
 const DRIP_FILLET: f32 = 10.0;
 const DRIP_ROUND: f32 = 13.0;
+const DRIP_PAD: f32 = DRIP_FILLET + 12.0;
+const CAPSULE_PAD: f32 = 14.0;
 const TIP_HEIGHT: f32 = 30.0;
 const TIP_MARGIN: f32 = 12.0;
 
@@ -52,6 +54,32 @@ pub enum Kind {
     Capsule,
 }
 
+/// Resolved target geometry and effective kind for a tooltip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct TipLayout {
+    pub kind: Kind,
+    pub left_target: f32,
+    pub width_target: f32,
+    pub truncated: bool,
+    /// Horizontal bounds `(min_x, max_x)` enforced for animated `(left, width)`.
+    pub bounds: (f32, f32),
+}
+
+pub(super) struct TipMotion {
+    pub enter_fast: Curve,
+    pub exit_fast: Curve,
+    pub spring_fast: Curve,
+    pub animations_enabled: bool,
+}
+
+pub(super) struct TipFrame {
+    pub layout: TipLayout,
+    pub presence: f32,
+    pub left: f32,
+    pub width: f32,
+    pub animating: bool,
+}
+
 #[derive(Default)]
 pub struct TipState {
     /// The control the pointer is on (or was on, during the grace).
@@ -59,6 +87,7 @@ pub struct TipState {
     pub visible: bool,
     /// What is drawn; kept while the label retracts after the pointer left.
     shown: Option<Tip>,
+    shown_kind: Option<Kind>,
     presence: Value,
     left: Value,
     width: Value,
@@ -106,6 +135,112 @@ pub fn text(dock: &Dock, control: Control, cx: &App) -> (SharedString, Option<Sh
             let playing = view.media.as_ref().is_some_and(|m| m.playing);
             (t(cx, if playing { "dock.media.pause" } else { "dock.media.play" }), None)
         }
+    }
+}
+
+/// Resolves whether a tooltip can hang as a `Drip` inside `full`'s straight bottom edge `[lo, hi]`
+/// or must fall back to a detached `Capsule` clamped within the dock window.
+pub(super) fn resolve_tip_layout(
+    configured: Kind,
+    full: &Outline,
+    window_w: f32,
+    anchor_x: f32,
+    text_w: f32,
+    z: f32,
+) -> TipLayout {
+    let z = if z.is_finite() && z > 0.0 { z } else { 1.0 };
+    let window_w = if window_w.is_finite() && window_w > 0.0 { window_w } else { 0.0 };
+    let text_w = if text_w.is_finite() && text_w > 0.0 { text_w } else { 0.0 };
+    let anchor_x = if anchor_x.is_finite() { anchor_x } else { window_w * 0.5 };
+
+    let margin = TIP_MARGIN * z;
+    let (win_lo, win_hi) = if window_w >= 2.0 * margin { (margin, window_w - margin) } else { (0.0, window_w) };
+    let max_capsule_w = (win_hi - win_lo).max(0.0);
+
+    let body_lo = full.left + full.shoulder + full.corner;
+    let body_hi = full.right() - full.shoulder - full.corner;
+    let lo = if body_lo.is_finite() { body_lo.max(0.0) } else { 0.0 };
+    let hi = if body_hi.is_finite() { body_hi.min(window_w) } else { window_w };
+    let flat_w = (hi - lo).max(0.0);
+
+    let min_drip_w = 2.0 * (DRIP_FILLET + DRIP_ROUND) * z;
+    let drip_w = ((text_w.ceil() + 2.0 * DRIP_PAD) * z).max(min_drip_w);
+
+    if configured == Kind::Drip && flat_w > 0.0 && drip_w <= flat_w {
+        let width_target = drip_w;
+        let max_left = (hi - width_target).max(lo);
+        let left_target = (anchor_x - width_target / 2.0).round().clamp(lo, max_left);
+        TipLayout { kind: Kind::Drip, left_target, width_target, truncated: false, bounds: (lo, hi) }
+    } else {
+        let raw_w = (text_w.ceil() + 2.0 * CAPSULE_PAD) * z;
+        let width_target = raw_w.min(max_capsule_w);
+        let truncated = raw_w > max_capsule_w;
+        let max_left = (win_hi - width_target).max(win_lo);
+        let left_target = (anchor_x - width_target / 2.0).round().clamp(win_lo, max_left);
+        TipLayout { kind: Kind::Capsule, left_target, width_target, truncated, bounds: (win_lo, win_hi) }
+    }
+}
+
+/// Clamps animated `(left, width)` to `layout.bounds` so mid-glide frames never overhang.
+pub(super) fn clamp_animated(left: f32, width: f32, layout: &TipLayout) -> (f32, f32) {
+    let (lo, hi) = layout.bounds;
+    let span = (hi - lo).max(0.0);
+    let w = if width.is_finite() { width } else { layout.width_target }.clamp(0.0, span);
+    let max_left = (hi - w).max(lo);
+    let l = if left.is_finite() { left } else { layout.left_target }.clamp(lo, max_left);
+    (l, w)
+}
+
+impl TipState {
+    pub(super) fn advance(
+        &mut self,
+        floating: bool,
+        tip: Option<Tip>,
+        layout: Option<TipLayout>,
+        motion: &TipMotion,
+        now: Instant,
+    ) -> Option<TipFrame> {
+        if !floating {
+            self.shown?;
+            self.presence.go(0.0, motion.exit_fast, now);
+            let p = self.presence.at(now);
+            if p <= 0.001 || !motion.animations_enabled {
+                self.shown = None;
+                self.shown_kind = None;
+                return None;
+            }
+            let layout = layout?;
+            let (left, width) = clamp_animated(self.left.at(now), self.width.at(now), &layout);
+            let animating = self.presence.running(now) || self.left.running(now) || self.width.running(now);
+            return Some(TipFrame { layout, presence: p, left, width, animating });
+        }
+
+        let tip = tip?;
+        let layout = layout?;
+        let was_shown = self.shown.is_some() && self.presence.at(now) > 0.001;
+        let kind_changed = self.shown_kind.is_some_and(|k| k != layout.kind);
+        let enter_curve = match layout.kind {
+            Kind::Drip => motion.enter_fast,
+            Kind::Capsule => motion.spring_fast,
+        };
+        if kind_changed {
+            // Reset presence when switching between Drip and Capsule so the new shape enters cleanly.
+            self.presence.set(0.0);
+        }
+        self.presence.go(1.0, enter_curve, now);
+        if was_shown && !kind_changed {
+            self.left.go(layout.left_target, motion.enter_fast, now);
+            self.width.go(layout.width_target, motion.enter_fast, now);
+        } else {
+            self.left.set(layout.left_target);
+            self.width.set(layout.width_target);
+        }
+        self.shown = Some(tip);
+        self.shown_kind = Some(layout.kind);
+        let p = self.presence.at(now);
+        let (left, width) = clamp_animated(self.left.at(now), self.width.at(now), &layout);
+        let animating = self.presence.running(now) || self.left.running(now) || self.width.running(now);
+        Some(TipFrame { layout, presence: p, left, width, animating })
     }
 }
 
@@ -214,66 +349,59 @@ impl Dock {
         window: &mut Window,
         cx: &App,
     ) -> Option<(AnyElement, Bounds<zuno_shell::gpui::Pixels>, bool)> {
-        let kind = self.tip_kind();
+        let configured = self.tip_kind();
         let m = &theme.tokens().motion;
         let floating = self.floating();
-        let was_shown = self.tip.shown.is_some() && self.tip.presence.at(now) > 0.001;
-        if floating {
-            self.tip.shown = self.tip.tip;
-        }
-        let curve = match (floating, kind) {
-            (true, Kind::Drip) => Curve::new(Duration::ZERO, m.duration_fast(), m.enter),
-            (true, Kind::Capsule) => Curve::new(Duration::ZERO, m.duration_fast(), m.spring),
-            (false, _) => Curve::new(Duration::ZERO, m.duration_fast(), m.exit),
-        };
-        self.tip.presence.go(if floating { 1.0 } else { 0.0 }, curve, now);
-        let p = self.tip.presence.at(now);
-        if !floating && (p <= 0.001 || !m.enabled) {
-            self.tip.shown = None;
-            return None;
-        }
-        let shown = self.tip.shown?;
+        let active_tip = if floating { self.tip.tip } else { self.tip.shown };
         let z = theme.tokens().ui_scale;
-        let c = &theme.tokens().colors;
-        let (label, sub) = text(self, shown.control, cx);
-        let item = matches!(shown.control, Control::Item(_));
-        let sub = sub.filter(|_| !item);
-        let pad = if kind == Kind::Drip { DRIP_FILLET + 12.0 } else { 14.0 };
-        let text_w = view::text_width(&label, 12.0, true, window, cx)
-            + sub.as_ref().map_or(0.0, |s| 6.0 + view::text_width(s, 12.0, false, window, cx));
-        let width_target = (text_w.ceil() + 2.0 * pad) * z;
-        let left_target = match kind {
-            Kind::Drip => {
-                // The drip hangs from the straight bottom edge of the body, never from its corners.
-                let lo = full.left + full.shoulder + full.corner;
-                let hi = full.right() - full.shoulder - full.corner;
-                let ideal = shown.anchor_x - width_target / 2.0;
-                if hi - lo < width_target { ideal.round() } else { ideal.clamp(lo, hi - width_target).round() }
-            }
-            Kind::Capsule => {
-                let window_w = self.window_width(window);
-                let max = (window_w - width_target - TIP_MARGIN * z).max(TIP_MARGIN * z);
-                (shown.anchor_x - width_target / 2.0).clamp(TIP_MARGIN * z, max).round()
-            }
+        let window_w = self.window_width(window);
+
+        let (label, sub, layout) = if let Some(target_tip) = active_tip {
+            let (label, sub) = text(self, target_tip.control, cx);
+            let item = matches!(target_tip.control, Control::Item(_));
+            let sub = sub.filter(|_| !item);
+            let text_w = view::text_width(&label, 12.0, true, window, cx)
+                + sub.as_ref().map_or(0.0, |s| 6.0 + view::text_width(s, 12.0, false, window, cx));
+            let layout = resolve_tip_layout(configured, full, window_w, target_tip.anchor_x, text_w, z);
+            (label, sub, Some(layout))
+        } else {
+            (SharedString::default(), None, None)
         };
-        let glide = Curve::new(Duration::ZERO, m.duration_fast(), m.enter);
-        if was_shown && floating {
-            self.tip.left.go(left_target, glide, now);
-            self.tip.width.go(width_target, glide, now);
-        } else if floating {
-            self.tip.left.set(left_target);
-            self.tip.width.set(width_target);
-        }
-        let (left, width) = (self.tip.left.at(now), self.tip.width.at(now));
-        let animating = self.tip.presence.running(now) || self.tip.left.running(now) || self.tip.width.running(now);
+
+        let motion = TipMotion {
+            enter_fast: Curve::new(Duration::ZERO, m.duration_fast(), m.enter),
+            exit_fast: Curve::new(Duration::ZERO, m.duration_fast(), m.exit),
+            spring_fast: Curve::new(Duration::ZERO, m.duration_fast(), m.spring),
+            animations_enabled: m.enabled,
+        };
+        let frame = self.tip.advance(floating, self.tip.tip, layout, &motion, now)?;
+        let (p, left, width, animating) = (frame.presence, frame.left, frame.width, frame.animating);
+        let c = &theme.tokens().colors;
         let body_h = full.height;
         let h = TIP_HEIGHT * z;
+        let pad = if frame.layout.kind == Kind::Drip { DRIP_PAD } else { CAPSULE_PAD };
+        let inner_w = (width - 2.0 * pad * z).max(0.0);
+
+        let mut label_el = div().font_weight(theme.semibold()).child(label);
+        if frame.layout.truncated {
+            label_el = label_el.min_w_0().max_w(px(inner_w)).truncate();
+        }
+        let sub_el = sub.map(|s| {
+            let mut el = div().font_weight(FontWeight::NORMAL).text_color(hsla(c.text_secondary)).child(s);
+            if frame.layout.truncated {
+                el = el.min_w_0().truncate();
+            }
+            el
+        });
+
         let text = div()
             .absolute()
             .left_0()
             .top_0()
             .w(px(width))
             .h(px(h))
+            .px(px(pad * z))
+            .overflow_hidden()
             .flex()
             .items_center()
             .justify_center()
@@ -281,9 +409,9 @@ impl Dock {
             .whitespace_nowrap()
             .text_size(px(12.0 * z))
             .text_color(hsla(c.text_primary))
-            .child(div().font_weight(theme.semibold()).child(label))
-            .children(sub.map(|s| div().font_weight(FontWeight::NORMAL).text_color(hsla(c.text_secondary)).child(s)));
-        let (element, top) = match kind {
+            .child(label_el)
+            .children(sub_el);
+        let (element, top) = match frame.layout.kind {
             Kind::Drip => {
                 let top = body_h - z;
                 let look = &theme.tokens().dock;
@@ -365,6 +493,7 @@ impl Dock {
                     .top(px(top + dy))
                     .w(px(w))
                     .h(px(hh))
+                    .overflow_hidden()
                     .opacity(p.clamp(0.0, 1.0))
                     .rounded(px(15.0 * z * scale))
                     .bg(theme.gradient(&gradients.window_solid))
@@ -387,9 +516,11 @@ impl Dock {
         if animating {
             window.request_animation_frame();
         }
+        let extra_left = (left - 24.0 * z).max(0.0);
+        let extra_right = (left + width + 24.0 * z).min(window_w);
         let extra = Bounds::new(
-            point(px(left - 24.0 * z), px(top - 6.0 * z)),
-            size(px(width + 48.0 * z), px(top - body_h + h + 22.0 * z)),
+            point(px(extra_left), px(top - 6.0 * z)),
+            size(px((extra_right - extra_left).max(0.0)), px(top - body_h + h + 22.0 * z)),
         );
         Some((element, extra, animating))
     }
@@ -398,5 +529,176 @@ impl Dock {
 
     pub(super) fn card_open(&self) -> bool {
         self.card.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zuno_core::tokens::CubicBezier;
+
+    fn motion() -> TipMotion {
+        let fast = Duration::from_millis(190);
+        TipMotion {
+            enter_fast: Curve::new(Duration::ZERO, fast, CubicBezier::new(0.22, 0.9, 0.32, 1.0)),
+            exit_fast: Curve::new(Duration::ZERO, fast, CubicBezier::new(0.55, 0.0, 0.8, 0.4)),
+            spring_fast: Curve::new(Duration::ZERO, fast, CubicBezier::new(0.34, 1.56, 0.64, 1.0)),
+            animations_enabled: true,
+        }
+    }
+
+    fn narrow_one_app_outline(window_w: f32) -> Outline {
+        // Straight bottom edge [lo, hi] is 90 px wide (total outline 162 px with 24 px shoulder, 12 px corner).
+        let width = 162.0;
+        Outline { left: (window_w - width) / 2.0, width, height: 48.0, shoulder: 24.0, corner: 12.0 }
+    }
+
+    fn wide_outline(window_w: f32) -> Outline {
+        let width = 420.0;
+        Outline { left: (window_w - width) / 2.0, width, height: 48.0, shoulder: 24.0, corner: 12.0 }
+    }
+
+    #[test]
+    fn narrow_dock_falls_back_to_capsule_and_stays_within_window() {
+        let window_w = 1920.0;
+        let full = narrow_one_app_outline(window_w);
+        // "AgentSync" text width ~60 px -> Drip width ~104 px > 90 px flat bottom edge.
+        let agent_sync = resolve_tip_layout(Kind::Drip, &full, window_w, window_w / 2.0, 60.0, 1.0);
+        assert_eq!(agent_sync.kind, Kind::Capsule);
+        assert!(!agent_sync.truncated);
+        assert!(agent_sync.left_target >= TIP_MARGIN);
+        assert!(agent_sync.left_target + agent_sync.width_target <= window_w - TIP_MARGIN);
+
+        // "New set 1 of 2 · scroll to switch" text width ~202 px -> Drip width ~246 px > 90 px.
+        let section_dot = resolve_tip_layout(Kind::Drip, &full, window_w, full.left + 40.0, 202.0, 1.0);
+        assert_eq!(section_dot.kind, Kind::Capsule);
+        assert!(!section_dot.truncated);
+        assert!(section_dot.left_target >= TIP_MARGIN);
+        assert!(section_dot.left_target + section_dot.width_target <= window_w - TIP_MARGIN);
+    }
+
+    #[test]
+    fn capsule_caps_width_and_marks_truncated_when_window_is_narrower_than_label() {
+        let window_w = 180.0;
+        let full = narrow_one_app_outline(window_w);
+        let layout = resolve_tip_layout(Kind::Drip, &full, window_w, 90.0, 202.0, 1.0);
+        assert_eq!(layout.kind, Kind::Capsule);
+        assert!(layout.truncated);
+        assert_eq!(layout.width_target, window_w - 2.0 * TIP_MARGIN);
+        assert_eq!(layout.left_target, TIP_MARGIN);
+        assert!(layout.left_target + layout.width_target <= window_w - TIP_MARGIN);
+    }
+
+    #[test]
+    fn wide_dock_keeps_drip_and_clamps_strictly_to_flat_edge_including_mid_glide() {
+        let window_w = 1920.0;
+        let full = wide_outline(window_w);
+        let (lo, hi) = (full.left + full.shoulder + full.corner, full.right() - full.shoulder - full.corner);
+
+        // Near the right corner with a wider label: target clamps strictly inside [lo, hi].
+        let short_left = resolve_tip_layout(Kind::Drip, &full, window_w, lo + 5.0, 40.0, 1.0);
+        let wide_right = resolve_tip_layout(Kind::Drip, &full, window_w, hi - 5.0, 120.0, 1.0);
+        assert_eq!(short_left.kind, Kind::Drip);
+        assert_eq!(wide_right.kind, Kind::Drip);
+        assert!(short_left.left_target >= lo);
+        assert!(wide_right.left_target + wide_right.width_target <= hi);
+
+        let mut state = TipState::default();
+        let m = motion();
+        let t0 = Instant::now();
+        let tip_a = Tip { control: Control::Item(0), anchor_x: lo + 5.0 };
+        let tip_b = Tip { control: Control::Item(4), anchor_x: hi - 5.0 };
+
+        let f0 = state.advance(true, Some(tip_a), Some(short_left), &m, t0).unwrap();
+        assert!(f0.left >= lo && f0.left + f0.width <= hi);
+
+        // Retarget mid-glide and sample every 15 ms across the transition.
+        let t1 = t0 + Duration::from_millis(30);
+        let _ = state.advance(true, Some(tip_b), Some(wide_right), &m, t1).unwrap();
+        let tip_c = Tip { control: Control::Item(3), anchor_x: hi - 15.0 };
+        let wide_mid = resolve_tip_layout(Kind::Drip, &full, window_w, hi - 15.0, 180.0, 1.0);
+        let t2 = t1 + Duration::from_millis(45);
+        for ms in (0..=220).step_by(15) {
+            let f = state.advance(true, Some(tip_c), Some(wide_mid), &m, t2 + Duration::from_millis(ms)).unwrap();
+            assert_eq!(f.layout.kind, Kind::Drip);
+            assert!(f.left.is_finite() && f.width.is_finite());
+            assert!(f.left >= lo - 1e-4, "left {} < lo {}", f.left, lo);
+            assert!(f.left + f.width <= hi + 1e-4, "right {} > hi {}", f.left + f.width, hi);
+        }
+    }
+
+    #[test]
+    fn drip_and_capsule_transitions_produce_clean_finite_geometry() {
+        let window_w = 1920.0;
+        // 2-app dock: flat bottom edge ~134 px (fits "Code" ~72 px as Drip, not "New set 1 of 2 · scroll to switch" ~246 px).
+        let full = Outline { left: (window_w - 206.0) / 2.0, width: 206.0, height: 48.0, shoulder: 24.0, corner: 12.0 };
+        let (lo, hi) = (full.left + full.shoulder + full.corner, full.right() - full.shoulder - full.corner);
+
+        let drip_layout = resolve_tip_layout(Kind::Drip, &full, window_w, full.left + 120.0, 28.0, 1.0);
+        let capsule_layout = resolve_tip_layout(Kind::Drip, &full, window_w, full.left + 40.0, 202.0, 1.0);
+        assert_eq!(drip_layout.kind, Kind::Drip);
+        assert_eq!(capsule_layout.kind, Kind::Capsule);
+
+        let mut state = TipState::default();
+        let m = motion();
+        let t0 = Instant::now();
+        let f_drip = state
+            .advance(
+                true,
+                Some(Tip { control: Control::Item(0), anchor_x: full.left + 120.0 }),
+                Some(drip_layout),
+                &m,
+                t0,
+            )
+            .unwrap();
+        assert_eq!(f_drip.layout.kind, Kind::Drip);
+        assert!(f_drip.left >= lo && f_drip.left + f_drip.width <= hi);
+
+        // Switch Drip -> Capsule: enters cleanly at Capsule geometry without dragging Drip bounds.
+        let t1 = t0 + Duration::from_millis(80);
+        let f_cap = state
+            .advance(
+                true,
+                Some(Tip { control: Control::Dot(0), anchor_x: full.left + 40.0 }),
+                Some(capsule_layout),
+                &m,
+                t1,
+            )
+            .unwrap();
+        assert_eq!(f_cap.layout.kind, Kind::Capsule);
+        assert!(f_cap.left.is_finite() && f_cap.width.is_finite());
+        assert_eq!(f_cap.width, capsule_layout.width_target);
+        assert_eq!(f_cap.left, capsule_layout.left_target);
+        assert!(f_cap.presence <= 0.01);
+
+        // Switch back Capsule -> Drip: enters cleanly inside [lo, hi].
+        let t2 = t1 + Duration::from_millis(80);
+        let f_back = state
+            .advance(
+                true,
+                Some(Tip { control: Control::Item(0), anchor_x: full.left + 120.0 }),
+                Some(drip_layout),
+                &m,
+                t2,
+            )
+            .unwrap();
+        assert_eq!(f_back.layout.kind, Kind::Drip);
+        assert!(f_back.left >= lo && f_back.left + f_back.width <= hi);
+        assert!(f_back.presence <= 0.01);
+
+        // Retract after leaving: finishes cleanly and returns None.
+        let t3 = t2 + Duration::from_millis(100);
+        let _ = state.advance(false, None, Some(drip_layout), &m, t3);
+        let end = state.advance(false, None, Some(drip_layout), &m, t3 + Duration::from_millis(250));
+        assert!(end.is_none());
+    }
+
+    #[test]
+    fn non_finite_inputs_never_produce_nans() {
+        let full = Outline { left: 100.0, width: 162.0, height: 48.0, shoulder: 24.0, corner: 12.0 };
+        let layout = resolve_tip_layout(Kind::Drip, &full, f32::NAN, f32::INFINITY, f32::NAN, f32::NAN);
+        assert!(layout.left_target.is_finite() && layout.width_target.is_finite());
+        let (l, w) = clamp_animated(f32::NAN, f32::NEG_INFINITY, &layout);
+        assert!(l.is_finite() && w.is_finite());
     }
 }
