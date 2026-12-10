@@ -224,7 +224,7 @@ pub(super) fn drip_outline(width: f32, height: f32, z: f32) -> Outline {
     let raw_corner = DRIP_ROUND * z;
     let min_span = 2.0 * (raw_shoulder + raw_corner);
     let k = if min_span > 0.0 && width < min_span { (width / min_span).clamp(0.0, 1.0) } else { 1.0 };
-    Outline { left: 0.0, width, height, shoulder: raw_shoulder * k, corner: raw_corner * k }
+    Outline { left: 0.0, width, height, shoulder: raw_shoulder * k, corner: raw_corner * k, top: 0.0, top_corner: 0.0 }
 }
 
 /// Clamps animated `(left, width)` to `layout.bounds` so mid-glide frames never overhang.
@@ -424,7 +424,7 @@ impl Dock {
         let (p, left, width, animating) = (frame.presence, frame.left, frame.width, frame.animating);
         let sub = if frame.layout.show_sub { sub } else { None };
         let c = &theme.tokens().colors;
-        let body_h = full.height;
+        let body_bottom = full.bottom();
         let h = TIP_HEIGHT * z;
         let pad_px = (frame.layout.pad * z).min(width * 0.5);
         let inner_w = (width - 2.0 * pad_px).max(0.0);
@@ -460,7 +460,7 @@ impl Dock {
             .children(sub_el);
         let (element, top) = match frame.layout.kind {
             Kind::Drip => {
-                let top = body_h - z;
+                let top = body_bottom - z;
                 let look = &theme.tokens().dock;
                 let (joint, surface_top, rim) = (look.drip_joint, c.surface_top, look.rim);
                 let blend = (look.drip_blend / TIP_HEIGHT).clamp(0.0, 1.0);
@@ -528,7 +528,7 @@ impl Dock {
                 (frame.into_any_element(), top)
             }
             Kind::Capsule => {
-                let top = body_h + 10.0 * z;
+                let top = body_bottom + 10.0 * z;
                 let entering = self.tip.presence.target() > 0.5;
                 let (scale, dy) = if entering { (0.6 + 0.4 * p, 0.0) } else { (0.9 + 0.1 * p, -(1.0 - p) * 6.0 * z) };
                 let (w, hh) = (width * scale, h * scale);
@@ -566,7 +566,7 @@ impl Dock {
         let extra_right = (left + width + 24.0 * z).min(window_w);
         let extra = Bounds::new(
             point(px(extra_left), px(top - 6.0 * z)),
-            size(px((extra_right - extra_left).max(0.0)), px(top - body_h + h + 22.0 * z)),
+            size(px((extra_right - extra_left).max(0.0)), px(top - body_bottom + h + 22.0 * z)),
         );
         Some((element, extra, animating))
     }
@@ -596,12 +596,28 @@ mod tests {
     fn narrow_one_app_outline(window_w: f32) -> Outline {
         // Straight bottom edge [lo, hi] is 90 px wide (total outline 162 px with 24 px shoulder, 12 px corner).
         let width = 162.0;
-        Outline { left: (window_w - width) / 2.0, width, height: 48.0, shoulder: 24.0, corner: 12.0 }
+        Outline {
+            left: (window_w - width) / 2.0,
+            width,
+            height: 48.0,
+            shoulder: 24.0,
+            corner: 12.0,
+            top: 0.0,
+            top_corner: 0.0,
+        }
     }
 
     fn wide_outline(window_w: f32) -> Outline {
         let width = 420.0;
-        Outline { left: (window_w - width) / 2.0, width, height: 48.0, shoulder: 24.0, corner: 12.0 }
+        Outline {
+            left: (window_w - width) / 2.0,
+            width,
+            height: 48.0,
+            shoulder: 24.0,
+            corner: 12.0,
+            top: 0.0,
+            top_corner: 0.0,
+        }
     }
 
     #[test]
@@ -695,7 +711,15 @@ mod tests {
     #[test]
     fn style_switch_drip_to_capsule_and_retract_stay_finite() {
         let window_w = 1920.0;
-        let full = Outline { left: (window_w - 206.0) / 2.0, width: 206.0, height: 48.0, shoulder: 24.0, corner: 12.0 };
+        let full = Outline {
+            left: (window_w - 206.0) / 2.0,
+            width: 206.0,
+            height: 48.0,
+            shoulder: 24.0,
+            corner: 12.0,
+            top: 0.0,
+            top_corner: 0.0,
+        };
         let (lo, hi) = (full.left + full.shoulder + full.corner, full.right() - full.shoulder - full.corner);
 
         let drip_layout = resolve_tip_layout(Kind::Drip, &full, window_w, full.left + 120.0, 28.0, None, 1.0);
@@ -768,8 +792,53 @@ mod tests {
     }
 
     #[test]
+    fn drip_layout_respects_e1_e5_e6_flat_bottom_edges() {
+        let window_w = 1920.0;
+        let shapes = [
+            // E1: 10 px shoulder, 10 px bottom corner -> [left + 20, right - 20].
+            Outline {
+                left: 760.0,
+                width: 400.0,
+                height: 48.0,
+                shoulder: 10.0,
+                corner: 10.0,
+                top: 0.0,
+                top_corner: 0.0,
+            },
+            // E5: 0 px shoulder, 16 px corners, 6 px top gap -> [left + 16, right - 16].
+            Outline {
+                left: 760.0,
+                width: 400.0,
+                height: 48.0,
+                shoulder: 0.0,
+                corner: 16.0,
+                top: 6.0,
+                top_corner: 16.0,
+            },
+            // E6: 0 px shoulder, 16 px bottom corners -> [left + 16, right - 16].
+            Outline { left: 760.0, width: 400.0, height: 48.0, shoulder: 0.0, corner: 16.0, top: 0.0, top_corner: 0.0 },
+        ];
+        for full in shapes {
+            let lo = full.left + full.shoulder + full.corner;
+            let hi = full.right() - full.shoulder - full.corner;
+            let layout = resolve_tip_layout(Kind::Drip, &full, window_w, hi, 80.0, None, 1.0);
+            assert_eq!(layout.kind, Kind::Drip);
+            assert_eq!(layout.bounds, (lo, hi));
+            assert!(layout.left_target >= lo && layout.left_target + layout.width_target <= hi);
+        }
+    }
+
+    #[test]
     fn non_finite_inputs_never_produce_nans() {
-        let full = Outline { left: 100.0, width: 162.0, height: 48.0, shoulder: 24.0, corner: 12.0 };
+        let full = Outline {
+            left: 100.0,
+            width: 162.0,
+            height: 48.0,
+            shoulder: 24.0,
+            corner: 12.0,
+            top: 0.0,
+            top_corner: 0.0,
+        };
         let layout = resolve_tip_layout(Kind::Drip, &full, f32::NAN, f32::INFINITY, f32::NAN, Some(f32::NAN), f32::NAN);
         assert!(layout.left_target.is_finite() && layout.width_target.is_finite());
         let (l, w) = clamp_animated(f32::NAN, f32::NEG_INFINITY, &layout);

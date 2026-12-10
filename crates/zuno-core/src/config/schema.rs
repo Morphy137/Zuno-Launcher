@@ -176,6 +176,8 @@ pub struct Appearance {
     #[serde(deserialize_with = "lenient")]
     pub corners: Corners,
     #[serde(deserialize_with = "lenient")]
+    pub dock_shape: DockShape,
+    #[serde(deserialize_with = "lenient")]
     pub tile_size: TileSize,
     /// App names under the hub tiles.
     #[serde(deserialize_with = "lenient_true")]
@@ -224,6 +226,18 @@ pub enum Corners {
     #[default]
     Default,
     Rounded,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DockShape {
+    /// E1: compact concave shoulders (10 px) and 10 px bottom corners.
+    #[default]
+    TightNotch,
+    /// E5: detached floating pill (6 px below screen edge, 16 px corners, no shoulders).
+    FloatingIsland,
+    /// E6: flush 90° vertical drop from the top edge (0 px shoulders, 16 px bottom corners).
+    FlushTab,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -292,8 +306,18 @@ impl Appearance {
 pub struct AppearancePatch(serde_json::Map<String, serde_json::Value>);
 
 impl AppearancePatch {
-    const KEYS: [&'static str; 9] =
-        ["accent", "material", "transparency", "corners", "tileSize", "labels", "density", "icons", "motion"];
+    const KEYS: [&'static str; 10] = [
+        "accent",
+        "material",
+        "transparency",
+        "corners",
+        "dockShape",
+        "tileSize",
+        "labels",
+        "density",
+        "icons",
+        "motion",
+    ];
 
     /// `appearance` with the patch applied; unknown keys and unusable accents are refused.
     pub fn apply(&self, appearance: &Appearance) -> Result<Appearance, String> {
@@ -324,6 +348,7 @@ impl Default for Appearance {
             material: MaterialPref::Theme,
             transparency: None,
             corners: Corners::Default,
+            dock_shape: DockShape::TightNotch,
             tile_size: TileSize::Medium,
             labels: true,
             density: Density::Comfortable,

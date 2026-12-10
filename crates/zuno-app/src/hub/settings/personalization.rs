@@ -2,7 +2,7 @@
 //! transparency, shape, layout, icons and motion.
 
 use zuno_core::{
-    config::{Corners, Density, IconStyle, MaterialPref, MotionPref, TileSize, UI_SCALES},
+    config::{Corners, Density, DockShape, IconStyle, MaterialPref, MotionPref, TileSize, UI_SCALES},
     personalize,
     tokens::Rgba,
 };
@@ -38,6 +38,11 @@ const CORNERS: [(Corners, &str); 3] = [
     (Corners::Sharp, "settings.corners.sharp"),
     (Corners::Default, "settings.corners.default"),
     (Corners::Rounded, "settings.corners.rounded"),
+];
+const DOCK_SHAPES: [(DockShape, &str); 3] = [
+    (DockShape::TightNotch, "settings.dockShape.tightNotch"),
+    (DockShape::FloatingIsland, "settings.dockShape.floatingIsland"),
+    (DockShape::FlushTab, "settings.dockShape.flushTab"),
 ];
 const TILE_SIZES: [(TileSize, &str); 3] = [
     (TileSize::Small, "settings.tileSize.small"),
@@ -332,6 +337,18 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
                 &CORNERS,
                 appearance.corners,
                 |c, v| c.appearance.corners = v,
+                cx,
+            ))
+            .into_any_element(),
+    );
+    items.push(
+        card("settings-dock-shape", "dock", "settings.dockShape", "settings.dockShape.desc", cx)
+            .control(config_dropdown(
+                "settings-dock-shape-list",
+                "settings.dockShape",
+                &DOCK_SHAPES,
+                appearance.dock_shape,
+                |c, v| c.appearance.dock_shape = v,
                 cx,
             ))
             .into_any_element(),

@@ -15,6 +15,10 @@ pub struct Outline {
     pub height: f32,
     pub shoulder: f32,
     pub corner: f32,
+    /// Vertical gap from the screen edge (E5 floating island).
+    pub top: f32,
+    /// Top outer corner radius when detached from the edge (E5 floating island).
+    pub top_corner: f32,
 }
 
 impl Outline {
@@ -26,6 +30,8 @@ impl Outline {
             height: spec.height as f32,
             shoulder: spec.shoulder as f32,
             corner: spec.corner as f32,
+            top: spec.top_gap as f32,
+            top_corner: spec.top_corner as f32,
         }
     }
 
@@ -38,11 +44,21 @@ impl Outline {
             height: l(a.height, b.height).max(0.0),
             shoulder: l(a.shoulder, b.shoulder).max(0.0),
             corner: l(a.corner, b.corner).max(0.0),
+            top: l(a.top, b.top).max(0.0),
+            top_corner: l(a.top_corner, b.top_corner).max(0.0),
         }
     }
 
     pub fn right(&self) -> f32 {
         self.left + self.width
+    }
+
+    pub fn bottom(&self) -> f32 {
+        self.top + self.height
+    }
+
+    pub fn rim_closed(&self) -> bool {
+        self.top_corner > 0.0
     }
 
     /// Left and right edges of the body (between the shoulders).
@@ -52,27 +68,63 @@ impl Outline {
 
     /// Closed outline, clockwise from the top-left end of the left shoulder.
     pub fn points(&self) -> Vec<(f32, f32)> {
-        let (s, c, h) = (self.shoulder, self.corner, self.height);
+        let (s, h) = (self.shoulder, self.height);
         let (x0, x1) = (self.left, self.right());
+        let (y0, y1) = (self.top, self.bottom());
+        let half_w = ((x1 - x0 - 2.0 * s) * 0.5).max(0.0);
         let mut pts = Vec::with_capacity(4 * (ARC_SEGMENTS + 1));
-        // Right shoulder: concave, centred on the screen edge beside the body.
-        arc(&mut pts, (x1, s), s, 270.0, 180.0);
-        arc(&mut pts, (x1 - s - c, h - c), c, 0.0, 90.0);
-        arc(&mut pts, (x0 + s + c, h - c), c, 90.0, 180.0);
-        arc(&mut pts, (x0, s), s, 0.0, -90.0);
+        if self.top_corner > 0.0 {
+            let tc = self.top_corner.min(h * 0.5).min(half_w);
+            let c = self.corner.min((h - tc).max(0.0)).min(half_w);
+            arc(&mut pts, (x1 - s - tc, y0 + tc), tc, 270.0, 360.0);
+            arc(&mut pts, (x1 - s - c, y1 - c), c, 0.0, 90.0);
+            arc(&mut pts, (x0 + s + c, y1 - c), c, 90.0, 180.0);
+            arc(&mut pts, (x0 + s + tc, y0 + tc), tc, 180.0, 270.0);
+        } else if s <= 0.0 {
+            let c = self.corner.min(h).min(half_w);
+            pts.push((x1, y0));
+            arc(&mut pts, (x1 - c, y1 - c), c, 0.0, 90.0);
+            arc(&mut pts, (x0 + c, y1 - c), c, 90.0, 180.0);
+            pts.push((x0, y0));
+        } else {
+            let c = self.corner;
+            // Right shoulder: concave, centred on the screen edge beside the body.
+            arc(&mut pts, (x1, y0 + s), s, 270.0, 180.0);
+            arc(&mut pts, (x1 - s - c, y1 - c), c, 0.0, 90.0);
+            arc(&mut pts, (x0 + s + c, y1 - c), c, 90.0, 180.0);
+            arc(&mut pts, (x0, y0 + s), s, 0.0, -90.0);
+        }
         pts
     }
 
-    /// The 1 px rim light along the outline (not along the screen edge): an open line 0.5 px
-    /// inside the shape, to be stroked 1 px wide.
+    /// The 1 px rim light along the outline (closed for detached shapes, open along the screen edge
+    /// for docked ones), 0.5 px inside the shape, to be stroked 1 px wide.
     pub fn rim(&self) -> Vec<(f32, f32)> {
-        let (s, c, h) = (self.shoulder, self.corner, self.height);
+        let (s, h) = (self.shoulder, self.height);
         let (x0, x1) = (self.left, self.right());
+        let (y0, y1) = (self.top, self.bottom());
+        let half_w = ((x1 - x0 - 2.0 * s) * 0.5).max(0.0);
         let mut pts = Vec::with_capacity(4 * (ARC_SEGMENTS + 1));
-        arc(&mut pts, (x0, s), s + 0.5, -90.0, 0.0);
-        arc(&mut pts, (x0 + s + c, h - c), (c - 0.5).max(0.0), 180.0, 90.0);
-        arc(&mut pts, (x1 - s - c, h - c), (c - 0.5).max(0.0), 90.0, 0.0);
-        arc(&mut pts, (x1, s), s + 0.5, 180.0, 270.0);
+        if self.top_corner > 0.0 {
+            let tc = self.top_corner.min(h * 0.5).min(half_w);
+            let c = self.corner.min((h - tc).max(0.0)).min(half_w);
+            arc(&mut pts, (x0 + s + tc, y0 + tc), (tc - 0.5).max(0.0), 270.0, 180.0);
+            arc(&mut pts, (x0 + s + c, y1 - c), (c - 0.5).max(0.0), 180.0, 90.0);
+            arc(&mut pts, (x1 - s - c, y1 - c), (c - 0.5).max(0.0), 90.0, 0.0);
+            arc(&mut pts, (x1 - s - tc, y0 + tc), (tc - 0.5).max(0.0), 0.0, -90.0);
+        } else if s <= 0.0 {
+            let c = self.corner.min(h).min(half_w);
+            pts.push((x0 + 0.5, y0));
+            arc(&mut pts, (x0 + c, y1 - c), (c - 0.5).max(0.0), 180.0, 90.0);
+            arc(&mut pts, (x1 - c, y1 - c), (c - 0.5).max(0.0), 90.0, 0.0);
+            pts.push((x1 - 0.5, y0));
+        } else {
+            let c = self.corner;
+            arc(&mut pts, (x0, y0 + s), s + 0.5, -90.0, 0.0);
+            arc(&mut pts, (x0 + s + c, y1 - c), (c - 0.5).max(0.0), 180.0, 90.0);
+            arc(&mut pts, (x1 - s - c, y1 - c), (c - 0.5).max(0.0), 90.0, 0.0);
+            arc(&mut pts, (x1, y0 + s), s + 0.5, 180.0, 270.0);
+        }
         pts
     }
 }
@@ -123,7 +175,15 @@ mod tests {
     use zuno_core::geometry::MICRO;
 
     fn dock() -> Outline {
-        Outline { left: 100.0, width: 400.0, height: 48.0, shoulder: 24.0, corner: 12.0 }
+        Outline { left: 100.0, width: 400.0, height: 48.0, shoulder: 10.0, corner: 10.0, top: 0.0, top_corner: 0.0 }
+    }
+
+    fn island() -> Outline {
+        Outline { left: 100.0, width: 400.0, height: 48.0, shoulder: 0.0, corner: 16.0, top: 6.0, top_corner: 16.0 }
+    }
+
+    fn flush() -> Outline {
+        Outline { left: 100.0, width: 400.0, height: 48.0, shoulder: 0.0, corner: 16.0, top: 0.0, top_corner: 0.0 }
     }
 
     #[test]
@@ -138,7 +198,8 @@ mod tests {
         assert!((pts[0].0 - 500.0).abs() < 1e-3 && pts[0].1.abs() < 1e-3);
         let last = pts.last().unwrap();
         assert!((last.0 - 100.0).abs() < 1e-3 && last.1.abs() < 1e-3);
-        assert_eq!(o.body(), (124.0, 476.0));
+        assert_eq!(o.body(), (110.0, 490.0));
+        assert!(!o.rim_closed());
     }
 
     #[test]
@@ -148,8 +209,34 @@ mod tests {
         // Bottom edge at 47.5, sides 0.5 px inside the body.
         assert!(rim.iter().any(|p| (p.1 - 47.5).abs() < 1e-3));
         // Where the left shoulder ends and the side begins (y = shoulder).
-        let left_side = rim.iter().find(|p| (p.1 - 24.0).abs() < 1e-3).map_or(0.0, |p| p.0);
-        assert!((left_side - 124.5).abs() < 0.01, "{left_side}");
+        let left_side = rim.iter().find(|p| (p.1 - 10.0).abs() < 1e-3).map_or(0.0, |p| p.0);
+        assert!((left_side - 110.5).abs() < 0.01, "{left_side}");
+    }
+
+    #[test]
+    fn floating_island_and_flush_tab_geometry_and_rim() {
+        let e5 = island();
+        assert!(e5.rim_closed());
+        assert_eq!(e5.bottom(), 54.0);
+        assert_eq!(e5.body(), (100.0, 500.0));
+        let pts = e5.points();
+        let min_y = pts.iter().map(|p| p.1).fold(f32::MAX, f32::min);
+        let max_y = pts.iter().map(|p| p.1).fold(f32::MIN, f32::max);
+        assert!((min_y - 6.0).abs() < 1e-3 && (max_y - 54.0).abs() < 1e-3);
+        let rim = e5.rim();
+        let rim_min_y = rim.iter().map(|p| p.1).fold(f32::MAX, f32::min);
+        let rim_max_y = rim.iter().map(|p| p.1).fold(f32::MIN, f32::max);
+        assert!((rim_min_y - 6.5).abs() < 1e-3 && (rim_max_y - 53.5).abs() < 1e-3);
+
+        let e6 = flush();
+        assert!(!e6.rim_closed());
+        assert_eq!(e6.body(), (100.0, 500.0));
+        let f_pts = e6.points();
+        assert_eq!(f_pts.first().copied(), Some((500.0, 0.0)));
+        assert_eq!(f_pts.last().copied(), Some((100.0, 0.0)));
+        let f_rim = e6.rim();
+        assert_eq!(f_rim.first().copied(), Some((100.5, 0.0)));
+        assert_eq!(f_rim.last().copied(), Some((499.5, 0.0)));
     }
 
     #[test]
@@ -157,8 +244,14 @@ mod tests {
         let notch = Outline::new(272.0, &MICRO);
         let o = Outline::lerp(&notch, &dock(), 0.5);
         assert_eq!(o.height, 28.0);
-        assert_eq!(o.shoulder, 14.0);
+        assert_eq!(o.shoulder, 7.0);
         assert_eq!(Outline::lerp(&notch, &dock(), 1.0), dock());
+
+        let detached = Outline::lerp(&dock(), &island(), 0.5);
+        assert_eq!(detached.top, 3.0);
+        assert_eq!(detached.top_corner, 8.0);
+        assert_eq!(detached.shoulder, 5.0);
+        assert_eq!(detached.corner, 13.0);
     }
 
     #[test]

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::{
-    config::{Corners, MaterialPref, MotionPref},
+    config::{Corners, DockShape, MaterialPref, MotionPref},
     personalize::{ACCENT_PRESETS, animations_on, apply},
     theme::{ADAPTIVE_ID, CHOICES, ThemeChoice},
     user_themes::UserTheme,
@@ -149,7 +149,7 @@ fn midnight_dock_look_uses_its_own_tokens() {
     assert_eq!(t.dock.well_glow, 0.6);
     assert_eq!(t.dock.slab.top(), t.colors.surface_solid);
     assert_eq!(t.dock.slab.bottom(), t.colors.surface_top);
-    assert_eq!((t.dock.shoulder, t.dock.corner), (24.0, 12.0));
+    assert_eq!((t.dock.shoulder, t.dock.corner, t.dock.top_gap, t.dock.top_corner), (10.0, 10.0, 0.0, 0.0));
     assert_eq!(t.dock.well_shadows.layers()[0], Shadow::inset(0.0, 2.0, 4.0, t.colors.well_shadow));
     assert_eq!((t.dock.well_radius, t.dock.well_height), (8.0, 34.0));
 }
@@ -245,6 +245,7 @@ fn personalization_lands_in_the_typed_values() {
     let prefs = Appearance {
         accent: Some("#D9367A".into()),
         corners: Corners::Rounded,
+        dock_shape: DockShape::FloatingIsland,
         ui_scale: 125,
         icons: IconStyle::Color,
         ..Default::default()
@@ -252,15 +253,18 @@ fn personalization_lands_in_the_typed_values() {
     let t = ResolvedTheme::resolve(&Theme::resolve("graphite"), &prefs, true);
     assert_eq!(Some(t.colors.accent), Rgba::parse(&apply(&Theme::resolve("graphite"), &prefs, true).color["accent"]));
     assert_eq!((t.radii.window, t.radii.control), (12.0, 8.0));
-    assert_eq!((t.dock.shoulder, t.dock.corner), (24.0, 15.0));
+    assert_eq!((t.dock.shoulder, t.dock.corner, t.dock.top_gap, t.dock.top_corner), (0.0, 16.0, 6.0, 16.0));
     assert_eq!((t.ui_scale, t.icons), (1.25, IconStyle::Color));
     let sharp = ResolvedTheme::resolve(
         &Theme::resolve("frost"),
-        &Appearance { corners: Corners::Sharp, ..Default::default() },
+        &Appearance { corners: Corners::Sharp, dock_shape: DockShape::FlushTab, ..Default::default() },
         true,
     );
     assert!(!sharp.rounded_window);
-    assert_eq!((sharp.dock.shoulder, sharp.dock.corner), (8.0, 4.0));
+    assert_eq!(
+        (sharp.dock.shoulder, sharp.dock.corner, sharp.dock.top_gap, sharp.dock.top_corner),
+        (0.0, 16.0, 0.0, 0.0)
+    );
     let solid = ResolvedTheme::resolve(
         &Theme::resolve("frost"),
         &Appearance { material: MaterialPref::Acrylic, ..Default::default() },
