@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use zuno_core::widgets::WidgetSize;
 use zuno_shell::gpui::{
     self, AnyElement, App, ElementId, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
     RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, point,
@@ -22,6 +23,8 @@ use crate::{
 pub struct WidgetCard {
     id: ElementId,
     label: SharedString,
+    size: WidgetSize,
+    hovered: bool,
     children: Vec<AnyElement>,
     on_menu: Option<ContextHandler>,
 }
@@ -29,7 +32,26 @@ pub struct WidgetCard {
 impl WidgetCard {
     /// `label` names the widget (and its menu) for screen readers.
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), label: label.into(), children: Vec::new(), on_menu: None }
+        Self {
+            id: id.into(),
+            label: label.into(),
+            size: WidgetSize::Medium,
+            hovered: false,
+            children: Vec::new(),
+            on_menu: None,
+        }
+    }
+
+    /// Card density and scale preset (defaults to [`WidgetSize::Medium`]).
+    pub fn size(mut self, size: WidgetSize) -> Self {
+        self.size = size;
+        self
+    }
+
+    /// Forces the menu button visible (e.g. from window-level hover tracking).
+    pub fn hovered(mut self, hovered: bool) -> Self {
+        self.hovered = hovered;
+        self
     }
 
     /// Opens the widget menu at a window position.
@@ -54,7 +76,8 @@ impl RenderOnce for WidgetCard {
         let (cp, mp) = (*card_pointer.read(cx), *menu_pointer.read(cx));
         let menu_focus = focus_handle(&menu_id, window, cx);
         let ring = focus_visible(&menu_focus, window);
-        let shown = cp.hovered || menu_focus.is_focused(window);
+        let shown =
+            self.hovered || ((cp.hovered || mp.hovered) && window.is_window_hovered()) || menu_focus.is_focused(window);
         let show = animate(child_id(&id, "show"), f32::from(u8::from(shown)), Transition::hover(cx), window, cx);
         let pop = animate(
             child_id(&id, "pop"),
@@ -72,13 +95,18 @@ impl RenderOnce for WidgetCard {
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
         let radius = theme.radius_control();
+        let (pad, gap, btn_inset) = match self.size {
+            WidgetSize::Small => (10.0, 6.0, 6.0),
+            WidgetSize::Medium => (12.0, 8.0, 7.0),
+            WidgetSize::Large => (16.0, 12.0, 10.0),
+        };
         // `scale(0.9)` at rest: the 24 px button is drawn 21.6 px around its centre.
-        let size = 24.0 * (0.9 + 0.1 * pop);
-        let inset = 7.0 + (24.0 - size) / 2.0;
+        let btn_size = 24.0 * (0.9 + 0.1 * pop);
+        let inset = btn_inset + (24.0 - btn_size) / 2.0;
         let mut button = div()
             .id(menu_id.clone())
             .relative()
-            .size(s(size))
+            .size(s(btn_size))
             .flex()
             .items_center()
             .justify_center()
@@ -99,10 +127,12 @@ impl RenderOnce for WidgetCard {
         let mut card = div()
             .id(id.clone())
             .relative()
+            .w_full()
+            .min_w_0()
             .flex()
             .flex_col()
-            .gap(s(8.0))
-            .p(s(12.0))
+            .gap(s(gap))
+            .p(s(pad))
             .rounded(s(8.0))
             .bg(theme.gradient(&theme.tokens().gradients.card))
             .shadow(shadows)
