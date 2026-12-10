@@ -302,6 +302,7 @@ fn items(
     );
     let grow = ui::eased(&add_id, "grow", if i.hover > 0.5 { 1.08 } else { 1.0 }, window, cx);
     let add = el
+        .flex_none()
         .w(s(ITEM_TILE.width))
         .h(s(ITEM_TILE.height))
         .flex()
@@ -514,6 +515,7 @@ fn layout(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hu
                 ui::measure(&id, el, window, cx)
             });
             div()
+                .flex_none()
                 .min_h(s(32.0))
                 .flex()
                 .items_center()

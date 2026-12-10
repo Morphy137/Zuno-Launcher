@@ -261,7 +261,7 @@ impl RenderOnce for ThemeCard {
                 .flex()
                 .items_center()
                 .justify_center()
-                .occlude()
+                .block_mouse_except_scroll()
                 .rounded(theme.radius_control())
                 .bg(mix(hsla(c.subtle_hover).opacity(0.0), hsla(c.subtle_hover), more_hover))
                 .track_focus(&more_focus)

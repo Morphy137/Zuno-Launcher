@@ -11,5 +11,8 @@ gpui-base.workspace = true
 zuno-core.workspace = true
 zuno-shell.workspace = true
 
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true
