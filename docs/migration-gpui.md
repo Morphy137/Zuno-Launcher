@@ -264,14 +264,27 @@ UI (git history before phase 8). GPUI is only used through `crates/zuno-shell`
   to the `Run` key and off removes it (left off, as the owner had it); All settings › General (shortcuts
   Ctrl+Alt+Z / Ctrl+Alt+D) and Apps (195 apps; Refresh shows "Scanning your apps…", then "just now");
   `Ctrl+Alt+D` reveals and collapses the dock, `Ctrl+Alt+Z` shows and hides the hub.
-- **Not verified**: the tray menu by hand (its service window exists; Explorer was not granted), desktop widgets
-  after the install (the owner has none placed; phase 6 covered them), the installer's finish page and passive
-  (`/P`) UI, and uninstall (not run; the owner's pre-update state is backed up).
+- **Not verified**: the tray menu by hand (its service window exists; Explorer was not granted), the
+  installer's finish page and passive (`/P`) UI, and uninstall (not run; the owner's pre-update state is backed
+  up). Desktop widgets after the install and the tray tooltip were checked on 2026-12-10 (see below).
+
+## After phase 8 — on-screen check and fixes (2026-12-10)
+
+- **Verified on screen at 100 %** on the installed build: hub (search and Tab focus, sets overlay and layout
+  panel, All apps and its context menu, the `…` menu, Recent, the widgets panel: add, remove, collapse), the
+  subscription dialog, Place on desktop / move / size / Return to panel, Settings in Frost, Graphite and Spanish,
+  the maximized hub, the dock with drip labels, and the tray tooltip "Zuno Launcher".
+- **Fixed in the same round** (user-facing list in `CHANGELOG.md` › Unreleased): singular counts and Spanish
+  settings copy, the brand-mark app icon, widget card hover and size scaling, desktop widget menu z-order and
+  hover, dock circular section dots and drip-label clamping, overlay close, caption clicks, arrow navigation,
+  hover alpha and dialog/settings layout, and scrollbar thumb dragging, track clicks and wheel fixes.
+- **Still not verified**: Windows scale 125 %+, a real IME, Win+. emoji, the tray right-click menu, Win+D on the
+  installed build, uninstall and the installer `/P` UI.
 
 ## Notes for phases 6 and 7
 
-- Not verified on screen yet: 125 %+ Windows scale, maximized hub, running-set progress during a real
-  launch, the subscription dialog against Tauri, the dock media well with a playing session.
+- Not verified on screen yet: 125 %+ Windows scale, running-set progress during a real launch, the dock media
+  well with a playing session. (The maximized hub and the subscription dialog were checked on 2026-12-10.)
 - Tauri bug, not fixed (Tauri goes away in phase 8): after Win+D, Tauri windows come back as minimized bars.
 - The installed Tauri build only re-reads the config on restart; builds from this phase re-read it on show.
 
@@ -287,8 +300,8 @@ UI (git history before phase 8). GPUI is only used through `crates/zuno-shell`
   set folder, toggle knob, widget menu button) and `translate` by relative offsets; SVG glyphs use
   `Transformation`. Flyouts and dialogs fade and slide (8 px / 6 px) but skip their 4–6 % scale, and there is no
   `filter` (no drop-shadow on hovered icons, primary hover brightness is a white overlay).
-- Not done: dragging the scrollbar thumb (wheel and keyboard scroll work), a spinning busy badge (static ring),
-  the dock's three-stop sheen beyond the two-stop approximation.
+- Not done: a spinning busy badge (static ring), the dock's three-stop sheen beyond the two-stop approximation.
+  Scrollbar thumb dragging was added after phase 8 (see [After phase 8](#after-phase-8--on-screen-check-and-fixes-2026-12-10)).
 
 ## Notes for later phases
 
