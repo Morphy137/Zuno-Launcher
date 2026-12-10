@@ -106,6 +106,7 @@ pub struct WidgetWindow {
     /// Last `place` call (x, y, w, h) and the scale it used.
     placed: Option<((i32, i32, i32, i32), f32)>,
     card_bounds: Option<Entity<Option<Bounds<Pixels>>>>,
+    card_hovered: bool,
     drag: Option<Move>,
     menu: Option<Menu>,
     menu_task: Option<Task<()>>,
@@ -146,6 +147,7 @@ impl WidgetWindow {
             inset: (MARGIN.left, MARGIN.top),
             placed: None,
             card_bounds: None,
+            card_hovered: false,
             drag: None,
             menu: None,
             menu_task: None,
@@ -201,6 +203,21 @@ impl WidgetWindow {
 
     fn card_width(&self, cx: &App) -> f32 {
         self.size(cx).width() * Theme::of(cx).tokens().ui_scale
+    }
+
+    fn point_on_card(&self, pos: Point<Pixels>, cx: &App) -> bool {
+        if let Some(bounds) = self.card_bounds.as_ref().and_then(|b| *b.read(cx)) {
+            return bounds.contains(&pos);
+        }
+        in_card_rect(pos, self.inset, self.card_width(cx), self.card_height)
+    }
+
+    fn hover_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let hovered = window.is_window_hovered() && self.point_on_card(event.position, cx);
+        if hovered != self.card_hovered {
+            self.card_hovered = hovered;
+            cx.notify();
+        }
     }
 
     /// Places the window around the card (size, scale, menu and place changes).
@@ -305,6 +322,7 @@ impl WidgetWindow {
         self.menu = Some(Menu { open: true, at: (x, y), size });
         self.menu_task = None;
         self.relayout(cx);
+        self.surface.set_floating(true);
         self.surface.activate();
     }
 
@@ -314,11 +332,23 @@ impl WidgetWindow {
         cx.notify();
         // Shrink back once the menu's exit has played.
         let exit = Theme::of(cx).tokens().motion.fast;
+        if exit.is_zero() {
+            self.menu = None;
+            self.menu_task = None;
+            if !self.ghost {
+                self.surface.set_floating(false);
+            }
+            self.relayout(cx);
+            return;
+        }
         self.menu_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(exit).await;
             let _ = this.update(cx, |this, cx| {
                 if this.menu.as_ref().is_some_and(|m| !m.open) {
                     this.menu = None;
+                    if !this.ghost {
+                        this.surface.set_floating(false);
+                    }
                     this.relayout(cx);
                 }
             });
@@ -403,20 +433,24 @@ impl Render for WidgetWindow {
             cx.defer_in(window, |this, _, cx| this.relayout(cx));
         }
 
+        self.card_hovered =
+            if window.is_window_hovered() { self.point_on_card(window.mouse_position(), cx) } else { false };
         let label = t(cx, spec(self.kind).label);
+        let widget_size = self.size(cx);
         let body: Vec<AnyElement> = match &self.view {
             Some(view) => {
                 let live = Live { media: self.media.as_ref(), art: &mut self.art, actions: &self.actions };
-                body(view, live, window, cx)
+                body(view, widget_size, live, window, cx)
             }
             None => Vec::new(),
         };
         let view = cx.entity().downgrade();
-        let mut card = WidgetCard::new(SharedString::from(format!("desktop:{}", spec(self.kind).key)), label).on_menu(
-            move |at, _, cx| {
+        let mut card = WidgetCard::new(SharedString::from(format!("desktop:{}", spec(self.kind).key)), label)
+            .size(widget_size)
+            .hovered(self.card_hovered || self.menu.as_ref().is_some_and(|m| m.open))
+            .on_menu(move |at, _, cx| {
                 let _ = view.update(cx, |this, cx| this.open_menu(at, cx));
-            },
-        );
+            });
         for child in body {
             card = card.child(child);
         }
@@ -432,7 +466,7 @@ impl Render for WidgetWindow {
             .shadow(vec![shadow])
             .when(self.ghost, |el| el.opacity(0.9))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
-            .child(measured(card, &card_bounds).id("desktop-card"));
+            .child(measured(card, &card_bounds).id("desktop-card").w_full().min_w_0());
 
         let menu = self.menu.as_ref().map(|menu| {
             let at = point(px(self.inset.0 + menu.at.0), px(self.inset.1 + menu.at.1));
@@ -453,12 +487,18 @@ impl Render for WidgetWindow {
             .font_family(theme.font_family())
             .text_size(theme.text_size(TextSize::Body))
             .text_color(hsla(c.text_primary))
+            .on_mouse_move(cx.listener(Self::hover_move))
             .child(card)
             .children(menu)
             .when(self.drag.is_some(), |el| {
                 el.child(window_pointer(cx.entity().downgrade(), Self::pointer_move, Some(Self::release)))
             })
     }
+}
+
+fn in_card_rect(pos: Point<Pixels>, inset: (f32, f32), width: f32, height: f32) -> bool {
+    let (x, y) = (f32::from(pos.x), f32::from(pos.y));
+    (inset.0..inset.0 + width).contains(&x) && (inset.1..inset.1 + height).contains(&y)
 }
 
 #[cfg(test)]
@@ -476,5 +516,17 @@ mod tests {
         // Flipped above and left of the card.
         let flipped = pad(card, Some((-100.0, -60.0, 216.0, 160.0)), 1.0);
         assert_eq!((flipped.left, flipped.top), (100.0, 60.0));
+    }
+
+    #[test]
+    fn hover_rect_tracks_the_card_inside_shadow_margins() {
+        let inset = (16.0, 12.0);
+        let (w, h) = (240.0, 120.0);
+        assert!(in_card_rect(point(px(16.0), px(12.0)), inset, w, h));
+        assert!(in_card_rect(point(px(255.9), px(131.9)), inset, w, h));
+        assert!(!in_card_rect(point(px(15.9), px(12.0)), inset, w, h));
+        assert!(!in_card_rect(point(px(16.0), px(11.9)), inset, w, h));
+        assert!(!in_card_rect(point(px(256.0), px(131.0)), inset, w, h));
+        assert!(!in_card_rect(point(px(255.0), px(132.0)), inset, w, h));
     }
 }

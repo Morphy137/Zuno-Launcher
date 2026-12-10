@@ -2,7 +2,10 @@
 
 use std::sync::Arc;
 
-use zuno_core::dock::media::{self, MediaCommand, MediaInfo};
+use zuno_core::{
+    dock::media::{self, MediaCommand, MediaInfo},
+    widgets::WidgetSize,
+};
 use zuno_shell::gpui::{
     AnyElement, App, ElementId, IntoElement, ObjectFit, ParentElement as _, RenderImage, SharedString, Styled as _,
     StyledImage as _, Window, div, img, prelude::FluentBuilder as _,
@@ -23,7 +26,7 @@ pub const SPEC: Spec = Spec { key: "media", label: "widgets.kind.media", glyph: 
 /// The current session's artwork, decoded once per track (per media-properties change).
 #[derive(Default)]
 pub struct Artwork {
-    cached: Option<(u32, Arc<RenderImage>)>,
+    cached: Option<(u32, u32, Arc<RenderImage>)>,
 }
 
 impl Artwork {
@@ -33,20 +36,21 @@ impl Artwork {
         if generation == 0 {
             return None;
         }
-        if let Some((g, image)) = &self.cached
+        let device = (size * Theme::of(cx).tokens().ui_scale * 2.0).round().max(1.0) as u32;
+        if let Some((g, d, image)) = &self.cached
             && *g == generation
+            && *d == device
         {
             return Some(image.clone());
         }
-        let device = (size * Theme::of(cx).tokens().ui_scale * 2.0).round() as u32;
         let art = media::artwork()?;
         let image = image::load_from_memory(&art.bytes).ok()?.into_rgba8();
-        let mut cover = crate::dock::cover(&image, device.max(1));
+        let mut cover = crate::dock::cover(&image, device);
         for p in cover.pixels_mut() {
             p.0.swap(0, 2);
         }
         let image = Arc::new(RenderImage::new([image::Frame::new(cover)]));
-        self.cached = Some((generation, image.clone()));
+        self.cached = Some((generation, device, image.clone()));
         Some(image)
     }
 
@@ -62,14 +66,109 @@ fn command(command: MediaCommand) -> impl Fn(&mut Window, &mut App) + 'static {
     }
 }
 
-pub fn body(media: Option<&MediaInfo>, art: &mut Artwork, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+struct MediaMetrics {
+    art: f32,
+    art_radius: f32,
+    fallback_icon: f32,
+    fallback_glyph: f32,
+    idle_box: f32,
+    idle_glyph: f32,
+    row_gap: f32,
+    text_gap: f32,
+    menu_clear: f32,
+    title_px: Option<f32>,
+    title_token: TextSize,
+    artist_token: TextSize,
+    artist_px: Option<f32>,
+    btn_side: f32,
+    btn_main: f32,
+    glyph_side: f32,
+    glyph_main: f32,
+    controls_gap: f32,
+}
+
+impl MediaMetrics {
+    fn of(size: WidgetSize) -> Self {
+        match size {
+            WidgetSize::Small => Self {
+                art: 36.0,
+                art_radius: 5.0,
+                fallback_icon: 24.0,
+                fallback_glyph: 16.0,
+                idle_box: 24.0,
+                idle_glyph: 14.0,
+                row_gap: 8.0,
+                text_gap: 1.0,
+                menu_clear: 22.0,
+                title_px: None,
+                title_token: TextSize::Small,
+                artist_token: TextSize::Small,
+                artist_px: Some(10.0),
+                btn_side: 26.0,
+                btn_main: 30.0,
+                glyph_side: 13.0,
+                glyph_main: 14.0,
+                controls_gap: 10.0,
+            },
+            WidgetSize::Medium => Self {
+                art: 44.0,
+                art_radius: 6.0,
+                fallback_icon: 28.0,
+                fallback_glyph: 20.0,
+                idle_box: 28.0,
+                idle_glyph: 16.0,
+                row_gap: 10.0,
+                text_gap: 2.0,
+                menu_clear: 24.0,
+                title_px: None,
+                title_token: TextSize::Caption,
+                artist_token: TextSize::Small,
+                artist_px: None,
+                btn_side: 28.0,
+                btn_main: 34.0,
+                glyph_side: 15.0,
+                glyph_main: 16.0,
+                controls_gap: 12.0,
+            },
+            WidgetSize::Large => Self {
+                art: 64.0,
+                art_radius: 8.0,
+                fallback_icon: 40.0,
+                fallback_glyph: 28.0,
+                idle_box: 36.0,
+                idle_glyph: 20.0,
+                row_gap: 14.0,
+                text_gap: 3.0,
+                menu_clear: 28.0,
+                title_px: Some(16.0),
+                title_token: TextSize::Body,
+                artist_token: TextSize::Control,
+                artist_px: None,
+                btn_side: 34.0,
+                btn_main: 40.0,
+                glyph_side: 18.0,
+                glyph_main: 20.0,
+                controls_gap: 16.0,
+            },
+        }
+    }
+}
+
+pub fn body(
+    media: Option<&MediaInfo>,
+    size: WidgetSize,
+    art: &mut Artwork,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<AnyElement> {
+    let m = MediaMetrics::of(size);
     let theme = Theme::of(cx).clone();
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
-    let art_box = |size: f32, radius: f32| {
+    let art_box = |box_size: f32, radius: f32| {
         div()
             .flex_none()
-            .size(s(size))
+            .size(s(box_size))
             .flex()
             .items_center()
             .justify_center()
@@ -79,17 +178,20 @@ pub fn body(media: Option<&MediaInfo>, art: &mut Artwork, window: &mut Window, c
             .shadow(vec![theme.ring(c.stroke)])
     };
     let Some(media) = media.cloned() else {
+        let idle_text = if size == WidgetSize::Large {
+            theme.text_size(TextSize::Control)
+        } else {
+            theme.text_size(TextSize::Small)
+        };
         return vec![
             div()
                 .flex()
                 .items_center()
-                .gap(s(10.0))
-                .pr(s(24.0))
-                .child(art_box(28.0, 4.0).child(Glyph::new("music").size(16.0).color(hsla(c.glyph))))
+                .gap(s(m.row_gap))
+                .pr(s(m.menu_clear))
+                .child(art_box(m.idle_box, 4.0).child(Glyph::new("music").size(m.idle_glyph).color(hsla(c.glyph))))
                 .child(
-                    ui::ellipsis(t(cx, "widgets.media.idle"))
-                        .text_size(theme.text_size(TextSize::Small))
-                        .text_color(hsla(c.text_secondary)),
+                    ui::ellipsis(t(cx, "widgets.media.idle")).text_size(idle_text).text_color(hsla(c.text_secondary)),
                 )
                 .into_any_element(),
         ];
@@ -98,31 +200,33 @@ pub fn body(media: Option<&MediaInfo>, art: &mut Artwork, window: &mut Window, c
         let store = crate::state::Store::of(cx);
         zuno_core::window::identity::app_for_source(&store.apps, &media.source).and_then(|a| a.icon.clone())
     };
-    let art: AnyElement = match art.get(Some(&media), 44.0, cx) {
+    let art: AnyElement = match art.get(Some(&media), m.art, cx) {
         Some(image) => img(image).size_full().object_fit(ObjectFit::Cover).into_any_element(),
         None => match source_icon {
-            Some(icon) => AppIcon::new(ItemKind::App, Some(icon.into())).size(28.0).into_any_element(),
-            None => Glyph::new("music").size(20.0).color(hsla(c.glyph)).into_any_element(),
+            Some(icon) => AppIcon::new(ItemKind::App, Some(icon.into())).size(m.fallback_icon).into_any_element(),
+            None => Glyph::new("music").size(m.fallback_glyph).color(hsla(c.glyph)).into_any_element(),
         },
     };
     let artist =
         if media.artist.is_empty() { t(cx, "widgets.media.unknownArtist") } else { media.artist.clone().into() };
-    let now =
-        div().flex().items_center().gap(s(10.0)).min_w_0().pr(s(24.0)).child(art_box(44.0, 6.0).child(art)).child(
+    let title_size = m.title_px.map(&s).unwrap_or_else(|| theme.text_size(m.title_token));
+    let artist_size = m.artist_px.map(&s).unwrap_or_else(|| theme.text_size(m.artist_token));
+    let now = div()
+        .flex()
+        .items_center()
+        .gap(s(m.row_gap))
+        .min_w_0()
+        .pr(s(m.menu_clear))
+        .child(art_box(m.art, m.art_radius).child(art))
+        .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(s(2.0))
-                .child(
-                    ui::ellipsis(media.title.clone())
-                        .text_size(theme.text_size(TextSize::Caption))
-                        .font_weight(theme.semibold()),
-                )
-                .child(
-                    ui::ellipsis(artist).text_size(theme.text_size(TextSize::Small)).text_color(hsla(c.text_secondary)),
-                ),
+                .gap(s(m.text_gap))
+                .child(ui::ellipsis(media.title.clone()).text_size(title_size).font_weight(theme.semibold()))
+                .child(ui::ellipsis(artist).text_size(artist_size).text_color(hsla(c.text_secondary))),
         );
     let control = |id: &'static str,
                    glyph: &'static str,
@@ -137,11 +241,12 @@ pub fn body(media: Option<&MediaInfo>, art: &mut Artwork, window: &mut Window, c
         let (el, i) = interactive(id.clone(), label, handler, window, cx);
         let theme = Theme::of(cx);
         let c = &theme.tokens().colors;
-        let size = if main { 34.0 } else { 30.0 };
+        let btn_size = if main { m.btn_main } else { m.btn_side };
+        let glyph_size = if main { m.glyph_main } else { m.glyph_side };
         let scale = if i.pressed { 0.88 } else { 1.0 + 0.08 * i.hover };
         let el = el
             .flex_none()
-            .size(theme.px(size))
+            .size(theme.px(btn_size))
             .flex()
             .items_center()
             .justify_center()
@@ -151,24 +256,24 @@ pub fn body(media: Option<&MediaInfo>, art: &mut Artwork, window: &mut Window, c
                     el.bg(theme.gradient(&theme.tokens().gradients.accent))
                         .shadow(vec![theme.shadow(&zuno_core::tokens::Shadow::new(0.0, 0.0, 8.0, c.accent_glow))])
                 } else {
-                    el.bg(hsla(c.subtle_hover).opacity(i.hover * hsla(c.subtle_hover).a))
+                    el.bg(hsla(c.subtle_hover).opacity(i.hover))
                 }
             })
-            .child(Glyph::new(glyph).size(16.0 * scale).color(hsla(if main {
+            .child(Glyph::new(glyph).size(glyph_size * scale).color(hsla(if main {
                 c.text_on_accent
             } else if enabled {
                 c.glyph
             } else {
                 c.text_tertiary
             })))
-            .when(i.ring, |el| el.child(focus_ring(theme, theme.px(size / 2.0), 1.0)));
+            .when(i.ring, |el| el.child(focus_ring(theme, theme.px(btn_size / 2.0), 1.0)));
         ui::measure(&id, el, window, cx)
     };
     let controls = div()
         .flex()
         .justify_center()
         .items_center()
-        .gap(s(12.0))
+        .gap(s(m.controls_gap))
         .child(control(
             "media-prev",
             "previous",

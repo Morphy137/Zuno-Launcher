@@ -1,6 +1,6 @@
 //! Running sets: one row per set with open windows; a click opens the set in the hub.
 
-use zuno_core::hub::RunningSetView;
+use zuno_core::{hub::RunningSetView, widgets::WidgetSize};
 use zuno_shell::gpui::{
     AnyElement, App, ElementId, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
     prelude::FluentBuilder as _,
@@ -29,28 +29,91 @@ pub fn dot(live: bool, size: f32, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-pub fn body(sets: &[RunningSetView], actions: &Actions, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+struct RunningMetrics {
+    dot: f32,
+    head_gap: f32,
+    row_gap: f32,
+    pad_x: f32,
+    pad_y: f32,
+    menu_clear: f32,
+    title_px: Option<f32>,
+    title_token: TextSize,
+    detail_px: Option<f32>,
+    detail_token: TextSize,
+}
+
+impl RunningMetrics {
+    fn of(size: WidgetSize) -> Self {
+        match size {
+            WidgetSize::Small => Self {
+                dot: 6.0,
+                head_gap: 6.0,
+                row_gap: 4.0,
+                pad_x: 5.0,
+                pad_y: 3.0,
+                menu_clear: 22.0,
+                title_px: None,
+                title_token: TextSize::Small,
+                detail_px: Some(10.0),
+                detail_token: TextSize::Small,
+            },
+            WidgetSize::Medium => Self {
+                dot: 8.0,
+                head_gap: 8.0,
+                row_gap: 6.0,
+                pad_x: 6.0,
+                pad_y: 4.0,
+                menu_clear: 24.0,
+                title_px: None,
+                title_token: TextSize::Caption,
+                detail_px: None,
+                detail_token: TextSize::Small,
+            },
+            WidgetSize::Large => Self {
+                dot: 10.0,
+                head_gap: 10.0,
+                row_gap: 8.0,
+                pad_x: 8.0,
+                pad_y: 7.0,
+                menu_clear: 28.0,
+                title_px: Some(15.0),
+                title_token: TextSize::Body,
+                detail_px: None,
+                detail_token: TextSize::Control,
+            },
+        }
+    }
+}
+
+pub fn body(
+    sets: &[RunningSetView],
+    size: WidgetSize,
+    actions: &Actions,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<AnyElement> {
+    let m = RunningMetrics::of(size);
     let theme = Theme::of(cx).clone();
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
+    let title_size = m.title_px.map(&s).unwrap_or_else(|| theme.text_size(m.title_token));
+    let detail_size = m.detail_px.map(&s).unwrap_or_else(|| theme.text_size(m.detail_token));
     let head = |live: bool, name: SharedString, muted: bool, cx: &App| {
-        div().flex().items_center().gap(s(8.0)).min_w_0().pr(s(24.0)).child(dot(live, 8.0, cx)).child(
-            ui::ellipsis(name)
-                .flex_none()
-                .text_size(theme.text_size(TextSize::Caption))
-                .font_weight(theme.semibold())
-                .text_color(hsla(if muted { c.text_secondary } else { c.text_primary })),
+        div().flex().items_center().gap(s(m.head_gap)).min_w_0().pr(s(m.menu_clear)).child(dot(live, m.dot, cx)).child(
+            ui::ellipsis(name).text_size(title_size).font_weight(theme.semibold()).text_color(hsla(if muted {
+                c.text_secondary
+            } else {
+                c.text_primary
+            })),
         )
     };
-    let detail = |text: SharedString| {
-        ui::ellipsis(text).text_size(theme.text_size(TextSize::Small)).text_color(hsla(c.text_secondary))
-    };
+    let detail = |text: SharedString| ui::ellipsis(text).text_size(detail_size).text_color(hsla(c.text_secondary));
     if sets.is_empty() {
         return vec![
             div()
                 .flex()
                 .flex_col()
-                .gap(s(6.0))
+                .gap(s(m.row_gap))
                 .child(head(false, t(cx, "widgets.running.none"), true, cx))
                 .child(detail(t(cx, "widgets.running.hint")))
                 .into_any_element(),
@@ -80,13 +143,13 @@ pub fn body(sets: &[RunningSetView], actions: &Actions, window: &mut Window, cx:
             let el = el
                 .flex()
                 .flex_col()
-                .gap(s(6.0))
-                .mx(s(-6.0))
-                .px(s(6.0))
-                .py(s(4.0))
+                .gap(s(m.row_gap))
+                .mx(s(-m.pad_x))
+                .px(s(m.pad_x))
+                .py(s(m.pad_y))
                 .left(s(slide))
                 .rounded(theme.radius_control())
-                .bg(hsla(c.subtle_hover).opacity(i.hover * hsla(c.subtle_hover).a))
+                .bg(hsla(c.subtle_hover).opacity(i.hover))
                 .child(head(true, name, false, cx))
                 .child(detail(text.into()))
                 .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 0.0)));

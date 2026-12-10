@@ -8,7 +8,7 @@ use std::rc::Rc;
 use zuno_core::{
     hub::WidgetView,
     tokens::{DurationToken, EasingToken},
-    widgets::WidgetKind,
+    widgets::{WidgetKind, WidgetSize},
 };
 use zuno_shell::gpui::{
     AnyElement, App, Context, ElementId, FocusHandle, InteractiveElement as _, IntoElement, MouseButton, ObjectFit,
@@ -81,7 +81,7 @@ pub fn render(hub: &mut Hub, collapsed: bool, window: &mut Window, cx: &mut Cont
         .items_center()
         .justify_center()
         .rounded(theme.radius_control())
-        .bg(hsla(c.subtle_hover).opacity(i.hover * hsla(c.subtle_hover).a))
+        .bg(hsla(c.subtle_hover).opacity(i.hover))
         // Expanded: < folds left. Collapsed: turned to > to expand.
         .child(
             Glyph::new("chevronLeft")
@@ -226,7 +226,7 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
             .px(s(12.0))
             .rounded(s(8.0))
             .shadow(vec![theme.ring(c.stroke_strong)])
-            .bg(hsla(c.subtle_hover).opacity(i.hover * hsla(c.subtle_hover).a))
+            .bg(hsla(c.subtle_hover).opacity(i.hover))
             .text_size(theme.text_size(TextSize::Caption))
             .text_color(hsla(c.text_secondary))
             .child(Glyph::new("plus").size(24.0).color(hsla(c.glyph)))
@@ -248,6 +248,8 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
             slots.push(
                 measured(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .h(height.unwrap_or(s(80.0)))
                         .rounded(s(8.0))
                         .bg(hsla(c.accent_glow))
@@ -255,6 +257,8 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
                         .opacity(0.7),
                     &slot_bounds,
                 )
+                .w_full()
+                .min_w_0()
                 .into_any_element(),
             );
             let top = lifted.as_ref().map(|(_, y)| *y).unwrap_or_default();
@@ -266,6 +270,8 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
                     .left_0()
                     .right_0()
                     .top(top)
+                    .w_full()
+                    .min_w_0()
                     .rounded(s(8.0))
                     // Card tints are see-through: the lifted card covers what it passes over.
                     .bg(hsla(c.card_solid))
@@ -279,6 +285,8 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
         slots.push(
             measured(
                 div()
+                    .w_full()
+                    .min_w_0()
                     .relative()
                     .top(offsets[index].y)
                     .track_focus(&focus)
@@ -288,11 +296,15 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
                     .child(card),
                 &slot_bounds,
             )
+            .w_full()
+            .min_w_0()
             .into_any_element(),
         );
     }
     let list = measured(
         div()
+            .w_full()
+            .min_w_0()
             .relative()
             .flex()
             .flex_col()
@@ -302,8 +314,14 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
             .children(slots)
             .children(top_layer),
         &ui::bounds(&"widgets-list".into(), window, cx),
-    );
-    ScrollArea::new("widgets-scroll").flex_1().min_h_0().child(div().pb(s(16.0)).child(list)).into_any_element()
+    )
+    .w_full()
+    .min_w_0();
+    ScrollArea::new("widgets-scroll")
+        .flex_1()
+        .min_h_0()
+        .child(div().w_full().min_w_0().pb(s(16.0)).child(list))
+        .into_any_element()
 }
 
 /// The hub's widget bodies act in place.
@@ -325,11 +343,13 @@ fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Contex
     let view = cx.entity().downgrade();
     let actions = actions(cx);
     let live = widgets::Live { media: hub.media.as_ref(), art: &mut hub.art, actions: &actions };
-    let body = widgets::body(widget, live, window, cx);
-    let mut card =
-        WidgetCard::new(SharedString::from(format!("wcard:{}", kind_key(kind))), label).on_menu(move |at, _, cx| {
+    let size = WidgetSize::Medium;
+    let body = widgets::body(widget, size, live, window, cx);
+    let mut card = WidgetCard::new(SharedString::from(format!("wcard:{}", kind_key(kind))), label).size(size).on_menu(
+        move |at, _, cx| {
             let _ = view.update(cx, |hub, cx| hub.open_menu(at, MenuSpec::Widget(kind), cx));
-        });
+        },
+    );
     for child in body {
         card = card.child(child);
     }
@@ -599,7 +619,7 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
             .p(s(8.0))
             .left(s(slide))
             .rounded(theme.radius_control())
-            .bg(hsla(c.card_solid).opacity(i.hover * hsla(c.card_solid).a))
+            .bg(hsla(c.card_solid).opacity(i.hover))
             .child(
                 div()
                     .flex_none()
@@ -649,7 +669,7 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
     let open = hub.picker_open;
     let panel = div()
         .id(id)
-        .occlude()
+        .when(open, |el| el.occlude())
         .role(Role::Dialog)
         .aria_label(t(cx, "widgets.add"))
         .absolute()
