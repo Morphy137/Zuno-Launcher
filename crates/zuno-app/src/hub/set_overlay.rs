@@ -84,7 +84,6 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
     shadows.extend(theme.popup_shadows(6.0, 20.0, c.shadow_popup));
     let popup_box = div()
         .id("hub-set-clip")
-        .occlude()
         .absolute()
         .left(clip.origin.x)
         .top(clip.origin.y)
@@ -96,7 +95,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
         .shadow(shadows)
         .role(Role::Dialog)
         .aria_label(SharedString::from(set.name.clone()))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .when(open, |el| el.occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
         .child(
             div()
                 .absolute()
@@ -116,7 +115,6 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
         .left_0()
         .right_0()
         .bottom_0()
-        .occlude()
         .flex()
         .justify_center()
         .items_start()
@@ -125,7 +123,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
         .child(div().absolute().inset_0().bg(hsla(c.scrim)).opacity(t.clamp(0.0, 1.0)))
         .child(slot_el)
         .when(open, |el| {
-            el.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            el.occlude().on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 let _ = view.update(cx, |hub, cx| hub.close_set(window, cx));
             })
         });
@@ -142,7 +140,7 @@ fn popup(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hub
 
     // Display and edit share one box (same font, padding and size): no layout shift.
     let title: AnyElement = if hub.set.renaming {
-        ui::field(&hub.set.rename, t(cx, "set.rename"), 34.0, cx)
+        ui::field(&hub.set.rename, t(cx, "set.rename"), 34.0, window, cx)
             .w(s(280.0))
             .text_size(theme.text_size(TextSize::Subtitle))
             .font_weight(theme.semibold())
@@ -163,7 +161,7 @@ fn popup(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hub
             .flex()
             .items_center()
             .rounded(theme.radius_control())
-            .bg(hsla(c.subtle_hover).opacity(i.hover * hsla(c.subtle_hover).a))
+            .bg(hsla(c.subtle_hover).opacity(i.hover))
             .text_size(theme.text_size(TextSize::Subtitle))
             .font_weight(theme.semibold())
             .overflow_hidden()
@@ -334,21 +332,21 @@ fn items(
     let edit_layout = Button::secondary("set-edit-layout", t(cx, "set.editLayout"))
         .glyph("layout")
         .disabled(empty)
-        .on_click(on_hub(cx, |hub, _, cx| {
+        .on_click(on_hub(cx, |hub, window, cx| {
             hub.set.mode = SetMode::Layout;
+            window.focus(&hub.root_focus, cx);
             cx.notify();
         }));
     let more_set = set.id.clone();
-    let more_anchor = bounds_state(&"set-more".into(), window, cx);
     let more = Button::new("set-more", ButtonVariant::Secondary)
         .glyph("more")
         .accessible_label(t(cx, "set.more"))
         .square()
         .on_click(on_hub(cx, move |hub, window, cx| {
-            let at = more_anchor.read(cx).map_or(window.mouse_position(), |b| b.bottom_left() + point(px(0.), px(4.)));
+            let at = ui::anchor_bounds(&"set-more".into(), window, cx)
+                .map_or(window.mouse_position(), |b| b.bottom_left() + point(px(0.), px(4.)));
             hub.open_menu(at, MenuSpec::SetMore { set_id: more_set.clone() }, cx);
         }));
-    let more = measured(more, &bounds_state(&"set-more".into(), window, cx));
     for id in ["set-launch", "set-edit-layout", "set-more"] {
         ui::nav(&id.into(), cx);
     }
@@ -367,7 +365,7 @@ fn picker(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hu
             hub.focus_search(window, cx);
             cx.notify();
         }));
-    let search = ui::field(&hub.set.pick, t(cx, "picker.search"), 32.0, cx).flex_1();
+    let search = ui::field(&hub.set.pick, t(cx, "picker.search"), 32.0, window, cx).flex_1();
     let bar = div().w_full().flex().gap(s(8.0)).child(back).child(search);
     let query = hub.set.pick.read(cx).value().to_string();
     let candidates: Vec<model::AppView> =
@@ -405,7 +403,7 @@ fn picker(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hu
                     .py(s(4.0))
                     .rounded(theme.radius_control())
                     .text_size(theme.text_size(TextSize::Caption))
-                    .bg(hsla(c.card).opacity(i.hover * hsla(c.card).a))
+                    .bg(hsla(c.card).opacity(i.hover))
                     .child(AppIcon::new(ItemKind::App, app.icon.clone().map(SharedString::from)).size(20.0))
                     .child(ui::ellipsis(app.name.clone()))
                     .child(Glyph::new("plus").size(14.0).color(hsla(c.glyph)))
@@ -465,11 +463,13 @@ fn layout(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hu
     let theme = Theme::of(cx).clone();
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
-    let back = Button::icon("layout-back", "chevronLeft", t(cx, "layout.back")).on_click(on_hub(cx, |hub, _, cx| {
-        hub.set.mode = SetMode::Items;
-        hub.set.save_note = None;
-        cx.notify();
-    }));
+    let back =
+        Button::icon("layout-back", "chevronLeft", t(cx, "layout.back")).on_click(on_hub(cx, |hub, window, cx| {
+            hub.set.mode = SetMode::Items;
+            hub.set.save_note = None;
+            window.focus(&hub.root_focus, cx);
+            cx.notify();
+        }));
     ui::nav(&"layout-back".into(), cx);
     let bar = div().w_full().flex().gap(s(8.0)).child(back).child(
         div()
@@ -504,7 +504,7 @@ fn layout(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hu
                     .items_center()
                     .justify_center()
                     .rounded(theme.radius_control())
-                    .bg(hsla(c.card).opacity(i.hover * hsla(c.card).a))
+                    .bg(hsla(c.card).opacity(i.hover))
                     .child(Glyph::new("close").size(12.0).color(mix(
                         hsla(c.text_secondary),
                         hsla(c.text_primary),

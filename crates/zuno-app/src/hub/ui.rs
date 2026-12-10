@@ -7,16 +7,21 @@ use std::{collections::HashMap, rc::Rc};
 use gpui_base::input::{Input, InputAccessibility, InputEditorStyle};
 
 use zuno_shell::gpui::{
-    App, Bounds, Context, DispatchPhase, Div, ElementId, Entity, FocusHandle, Global, InteractiveElement as _,
-    IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, canvas, div, prelude::FluentBuilder as _,
+    App, Bounds, Context, DispatchPhase, Div, ElementId, Entity, FocusHandle, Focusable as _, Global,
+    InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, canvas, div,
+    prelude::FluentBuilder as _,
 };
 use zuno_ui::{
     InputState,
     actions::{Activate, CONTEXT},
     components::{Glyph, Handler},
     motion::{Transition, animate, child_id},
-    style::{bounds_state, focus_handle, focus_ring, focus_visible, measured, mix, pointer, track_pointer},
+    style::{
+        anchor_bounds as style_anchor_bounds, anchor_focus as style_anchor_focus, bounds_state,
+        clear_anchors as style_clear_anchors, focus_handle, focus_ring, focus_visible, measured_anchor, mix, pointer,
+        track_pointer,
+    },
     theme::{TextSize, Theme, hsla},
 };
 
@@ -31,21 +36,13 @@ pub fn nav(id: &ElementId, cx: &mut App) {
     cx.default_global::<NavTargets>().0.push(id.clone());
 }
 
-/// Bounds and focus handles recorded while rendering, for event handlers: GPUI keyed state may
-/// only be read during render, so handlers look up the last frame's values here.
+/// Bounds recorded while rendering for callers without `&Window` (e.g. drag handlers).
 #[derive(Default)]
 pub struct Anchors {
     bounds: HashMap<ElementId, Entity<Option<Bounds<Pixels>>>>,
-    focus: HashMap<ElementId, FocusHandle>,
 }
 
 impl Global for Anchors {}
-
-impl Anchors {
-    pub fn clear(cx: &mut App) {
-        cx.set_global(Self::default());
-    }
-}
 
 /// [`bounds_state`] for `id`, recorded so [`anchor`] can read it outside render.
 pub fn bounds(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<Option<Bounds<Pixels>>> {
@@ -54,21 +51,30 @@ pub fn bounds(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<Optio
     state
 }
 
-/// [`focus_handle`] for `id`, recorded so [`anchor_focus`] can read it outside render.
+/// [`focus_handle`] for `id`, recorded in [`zuno_ui::style::ElementAnchors`].
 pub fn focus(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
-    let handle = focus_handle(id, window, cx);
-    cx.default_global::<Anchors>().focus.insert(id.clone(), handle.clone());
-    handle
+    focus_handle(id, window, cx)
 }
 
-/// Window bounds of `id` in the last frame (from event handlers).
+/// Window bounds of `id` in the last frame (for callers without `&Window`).
 pub fn anchor(id: &ElementId, cx: &App) -> Option<Bounds<Pixels>> {
     *cx.try_global::<Anchors>()?.bounds.get(id)?.read(cx)
 }
 
-/// The focus handle of `id` as of the last frame (from event handlers).
-pub fn anchor_focus(id: &ElementId, cx: &App) -> Option<FocusHandle> {
-    cx.try_global::<Anchors>()?.focus.get(id).cloned()
+/// Window bounds of `id` in `window` from the last painted frame.
+pub fn anchor_bounds(id: &ElementId, window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
+    style_anchor_bounds(id, window, cx)
+}
+
+/// The focus handle of `id` in `window` as of the last rendered frame.
+pub fn anchor_focus(id: &ElementId, window: &Window, cx: &App) -> Option<FocusHandle> {
+    style_anchor_focus(id, window, cx)
+}
+
+/// Drops all recorded anchors for `window`.
+pub fn clear_anchors(window: &Window, cx: &mut App) {
+    cx.set_global(Anchors::default());
+    style_clear_anchors(window.window_handle().window_id(), cx);
 }
 
 /// Hover, press and keyboard-focus state of an [`interactive`] element.
@@ -118,7 +124,7 @@ pub fn interactive(
 /// Wraps `el` so the arrow keys know where it is.
 pub fn measure(id: &ElementId, el: impl IntoElement, window: &mut Window, cx: &mut App) -> Div {
     let bounds = bounds(id, window, cx);
-    measured(el, &bounds)
+    measured_anchor(id, el, &bounds, window)
 }
 
 /// Eased lift / slide for hover (spring), e.g. `-1` px up on hover and `0` at rest.
@@ -172,13 +178,15 @@ pub fn row(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     height: f32,
+    active: bool,
     handler: Handler,
     window: &mut Window,
     cx: &mut App,
 ) -> (Stateful<Div>, Interact, Pixels) {
     let id: ElementId = id.into();
     let (el, i) = interactive(id.clone(), label, Some(handler), window, cx);
-    let slide = eased(&id, "slide", if i.pressed { 0.0 } else { 2.0 * i.hover }, window, cx);
+    let highlight = if active { 1.0 } else { i.hover };
+    let slide = eased(&id, "slide", if i.pressed { 0.0 } else { 2.0 * highlight }, window, cx);
     let theme = Theme::of(cx);
     let c = &theme.tokens().colors;
     let radius = theme.radius_control();
@@ -193,7 +201,7 @@ pub fn row(
         .rounded(radius)
         .text_size(theme.text_size(TextSize::Control))
         .text_color(hsla(c.text_primary))
-        .bg(hsla(c.subtle_hover).opacity(i.hover * hsla(c.subtle_hover).a))
+        .bg(hsla(c.subtle_hover).opacity(highlight))
         .when(i.ring, |el| el.child(focus_ring(theme, radius, 1.0)));
     (el, i, radius)
 }
@@ -203,10 +211,11 @@ pub fn ellipsis(text: impl Into<SharedString>) -> Div {
     div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(text.into())
 }
 
-/// A plain text box (`input` in `SetDialog.svelte` and the subscription dialog): solid card,
-/// strong stroke with an accent bottom edge, `height` px tall. `label` names it for screen
-/// readers and shows while empty.
-pub fn field(state: &Entity<InputState>, label: SharedString, height: f32, cx: &mut App) -> Div {
+/// A plain text box (`input` in `SetDialog.svelte` and the subscription dialog): subtle when idle,
+/// brighter with an accent bottom edge while focused, `height` px tall. `label` names it for
+/// screen readers and shows while empty.
+pub fn field(state: &Entity<InputState>, label: SharedString, height: f32, window: &mut Window, cx: &mut App) -> Div {
+    let focused = state.read(cx).focus_handle(cx).contains_focused(window, cx);
     let theme = Theme::of(cx).clone();
     let c = &theme.tokens().colors;
     let style = InputEditorStyle {
@@ -226,14 +235,18 @@ pub fn field(state: &Entity<InputState>, label: SharedString, height: f32, cx: &
                 .with_placeholder(Some(label)),
         );
     });
-    let bottom = theme.shadow(&zuno_core::tokens::Shadow::inset(0.0, -1.0, 0.0, c.accent));
+    let (bg, bottom) = if focused {
+        (hsla(c.field_focus), theme.shadow(&zuno_core::tokens::Shadow::inset(0.0, -1.0, 0.0, c.accent)))
+    } else {
+        (hsla(c.subtle), theme.shadow(&zuno_core::tokens::Shadow::inset(0.0, -1.0, 0.0, c.stroke)))
+    };
     div()
         .h(theme.px(height))
         .flex()
         .items_center()
         .px(theme.px(8.0))
         .rounded(theme.radius_control())
-        .bg(hsla(c.card_solid))
+        .bg(bg)
         .shadow(vec![theme.ring(c.stroke_strong), bottom])
         .text_color(hsla(c.text_primary))
         .child(div().flex_1().min_w_0().child(Input::new(state)))

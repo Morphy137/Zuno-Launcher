@@ -17,7 +17,7 @@ use zuno_ui::{
     components::{AppIcon, Glyph, ItemKind, ScrollArea, SearchInput, Section, Tile},
     i18n::{plural, t, t_with},
     motion::{Transition, animate, child_id},
-    style::{bounds_state, focus_ring, measured, presence},
+    style::{bounds_state, focus_ring, measured, measured_anchor, presence},
     theme::{TextSize, hsla},
 };
 
@@ -63,12 +63,15 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
     let searching = hub.searching();
 
     // ---- Search row ------------------------------------------------------------------------------
-    let search_bounds = ui::bounds(&"hub-search".into(), window, cx);
-    let search =
-        measured(SearchInput::new("hub-search-field", &hub.search, t(cx, "search.placeholder")), &search_bounds)
-            .flex_1()
-            .min_w_0()
-            .flex();
+    let search = ui::measure(
+        &"hub-search".into(),
+        SearchInput::new("hub-search-field", &hub.search, t(cx, "search.placeholder")),
+        window,
+        cx,
+    )
+    .flex_1()
+    .min_w_0()
+    .flex();
     let all_apps = {
         let id: ElementId = "hub-all-apps".into();
         let (el, i) = interactive(
@@ -208,7 +211,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         .child(div().flex_none().h(px(1.)).bg(hsla(c.stroke)))
         .child(footer)
         .children(more_menu);
-    measured(left, &ui::bounds(&"hub-left".into(), window, cx)).size_full().into_any_element()
+    ui::measure(&"hub-left".into(), left, window, cx).size_full().into_any_element()
 }
 
 /// The Home layer without a search: the Pinned grid (or its empty hint) and the All apps section.
@@ -325,8 +328,8 @@ fn pinned_grid(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Any
                 .top(offset.y)
                 .id(SharedString::from(format!("cell:{key}")))
                 .role(Role::ListItem)
-                .on_mouse_down(MouseButton::Left, move |e, _, cx| {
-                    let origin = ui::anchor(&id, cx).map_or(e.position, |b| b.origin);
+                .on_mouse_down(MouseButton::Left, move |e, window, cx| {
+                    let origin = ui::anchor_bounds(&id, window, cx).map_or(e.position, |b| b.origin);
                     let _ = view.update(cx, |hub, _| {
                         if hub.searching() {
                             return;
@@ -351,7 +354,7 @@ fn pinned_grid(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Any
         .aria_label(t(cx, "section.pinned"))
         .children(cells)
         .children(lifted);
-    measured(grid_el, &grid_bounds).w_full().into_any_element()
+    measured_anchor(&"hub-grid".into(), grid_el, &grid_bounds, window).w_full().into_any_element()
 }
 
 /// One Pinned tile (an item or a set folder) with its open and context-menu handlers.
@@ -394,7 +397,7 @@ fn set_tile(
     let tile = id.clone();
     Tile::set(id, name.to_string(), preview.iter().map(|i| (kind(i.kind), icon(i))).collect())
         .on_open(on_hub(cx, move |hub, window, cx| {
-            let bounds = ui::anchor(&tile, cx);
+            let bounds = ui::anchor_bounds(&tile, window, cx);
             hub.open_set(&open_id, bounds, false, window, cx);
         }))
         .on_context({
@@ -457,35 +460,39 @@ fn app_list(hub: &mut Hub, scope: &'static str, window: &mut Window, cx: &mut Co
         return empty(t(cx, "allApps.empty"), false, cx);
     }
     let row_h = theme.tokens().layout.row_height;
-    let rows: Vec<AnyElement> = hub
-        .model
-        .apps
-        .clone()
-        .into_iter()
-        .map(|app| {
-            let id: ElementId = SharedString::from(format!("{scope}-app:{}", app.id)).into();
-            let (item_id, name) = (app.id.clone(), app.name.clone());
-            let (el, _, _) = ui::row(
-                id.clone(),
-                app.name.clone(),
-                row_h,
-                handler(on_hub(cx, move |hub, window, cx| hub.launch(&item_id, &name, window, cx))),
-                window,
-                cx,
-            );
-            let item = app.as_item();
-            let view = cx.entity().downgrade();
-            let el = el
-                .on_mouse_down(MouseButton::Right, move |e, _, cx| {
-                    let spec = MenuSpec::Item { item: item.clone(), pinned: None };
-                    let _ = view.update(cx, |hub, cx| hub.open_menu(e.position, spec, cx));
-                })
-                .child(AppIcon::new(ItemKind::App, app.icon.clone().map(SharedString::from)).size(20.0))
-                .child(ui::ellipsis(app.name.clone()))
-                .when(app.pinned, |el| el.child(Glyph::new("check").size(14.0).color(hsla(c.text_tertiary))));
-            ui::measure(&id, el, window, cx).into_any_element()
-        })
-        .collect();
+    let rows: Vec<AnyElement> =
+        hub.model
+            .apps
+            .clone()
+            .into_iter()
+            .map(|app| {
+                let id: ElementId = SharedString::from(format!("{scope}-app:{}", app.id)).into();
+                let (item_id, name) = (app.id.clone(), app.name.clone());
+                let item = app.as_item();
+                let active = hub.menu.as_ref().is_some_and(|m| {
+                    m.open && matches!(&m.spec, MenuSpec::Item { item: m_item, .. } if m_item == &item)
+                });
+                let (el, _, _) = ui::row(
+                    id.clone(),
+                    app.name.clone(),
+                    row_h,
+                    active,
+                    handler(on_hub(cx, move |hub, window, cx| hub.launch(&item_id, &name, window, cx))),
+                    window,
+                    cx,
+                );
+                let view = cx.entity().downgrade();
+                let el = el
+                    .on_mouse_down(MouseButton::Right, move |e, _, cx| {
+                        let spec = MenuSpec::Item { item: item.clone(), pinned: None };
+                        let _ = view.update(cx, |hub, cx| hub.open_menu(e.position, spec, cx));
+                    })
+                    .child(AppIcon::new(ItemKind::App, app.icon.clone().map(SharedString::from)).size(20.0))
+                    .child(ui::ellipsis(app.name.clone()))
+                    .when(app.pinned, |el| el.child(Glyph::new("check").size(14.0).color(hsla(c.text_tertiary))));
+                ui::measure(&id, el, window, cx).into_any_element()
+            })
+            .collect();
     div().flex().flex_col().id("app-list").role(Role::List).children(rows).into_any_element()
 }
 
@@ -521,10 +528,14 @@ fn recent_drawer(hub: &mut Hub, open: bool, window: &mut Window, cx: &mut Contex
                 let item = recent.item;
                 let id: ElementId = SharedString::from(format!("recent:{}", item.id)).into();
                 let (item_id, name) = (item.id.clone(), item.name.clone());
+                let active = hub.menu.as_ref().is_some_and(|m| {
+                    m.open && matches!(&m.spec, MenuSpec::Item { item: m_item, .. } if m_item == &item)
+                });
                 let (el, _, _) = ui::row(
                     id.clone(),
                     item.name.clone(),
                     row_h,
+                    active,
                     handler(on_hub(cx, move |hub, window, cx| hub.launch(&item_id, &name, window, cx))),
                     window,
                     cx,
@@ -619,7 +630,7 @@ fn footer(
             .gap(s(6.0))
             .px(s(8.0))
             .rounded(theme.radius_control())
-            .bg(hsla(c.subtle_hover).opacity(i.hover * hsla(c.subtle_hover).a))
+            .bg(hsla(c.subtle_hover).opacity(i.hover))
             .text_size(theme.text_size(TextSize::Caption))
             .text_color(hsla(c.text_secondary))
             .aria_expanded(open)
@@ -768,7 +779,7 @@ fn more_menu(
             .px(s(10.0))
             .left(s(slide))
             .rounded(theme.radius_control())
-            .bg(hsla(c.subtle).opacity(it.hover.max(f32::from(u8::from(it.ring))) * hsla(c.subtle).a))
+            .bg(hsla(c.subtle).opacity(it.hover.max(f32::from(u8::from(it.ring)))))
             .text_size(theme.text_size(TextSize::Control))
             .child(lead)
             .child(label);
@@ -780,7 +791,6 @@ fn more_menu(
     let view = cx.entity().downgrade();
     let panel = div()
         .id(id.clone())
-        .occlude()
         .role(Role::Menu)
         .aria_label(t(cx, "header.more"))
         .absolute()
@@ -797,7 +807,7 @@ fn more_menu(
         .shadow(shadows)
         .children(items)
         .when(hub.more_open, |el| {
-            el.on_mouse_down_out(move |e, _, cx| {
+            el.occlude().on_mouse_down_out(move |e, _, cx| {
                 // The ⋯ button toggles on its own.
                 let _ = e;
                 let _ = view.update(cx, |hub, cx| {
