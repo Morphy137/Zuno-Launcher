@@ -194,6 +194,14 @@ impl RenderOnce for ScrollArea {
                                 return;
                             }
                             let Some(grab) = *d.read(cx) else { return };
+                            if e.pressed_button != Some(MouseButton::Left) {
+                                d.update(cx, |state, cx| {
+                                    *state = None;
+                                    cx.notify();
+                                });
+                                window.refresh();
+                                return;
+                            }
                             let rect = tb.read(cx).unwrap_or_else(|| h.bounds());
                             let view = f32::from(rect.size.height);
                             let max = f32::from(h.max_offset().y);
@@ -481,6 +489,9 @@ mod tests {
         vcx.simulate_mouse_down(point(track_x, bounds.bottom() - px(10.0)), MouseButton::Left, Modifiers::none());
         let jumped = -f32::from(handle.offset().y);
         assert!(jumped > max_y * 0.5, "expected track click near bottom to jump past halfway, got {jumped}/{max_y}");
+        // If left button was released outside the window, a move with pressed_button=None ends drag.
+        vcx.simulate_mouse_move(point(track_x, bounds.top() + px(2.0)), None, Modifiers::none());
+        assert_eq!(-f32::from(handle.offset().y), jumped);
         vcx.simulate_mouse_up(point(track_x, bounds.bottom() - px(10.0)), MouseButton::Left, Modifiers::none());
     }
 
