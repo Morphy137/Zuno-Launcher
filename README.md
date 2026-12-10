@@ -7,57 +7,63 @@ A fast, premium-feeling app hub and widget layer for Windows.
 - **Set launch** — open a whole set at once, each window in a pre-defined position across monitors.
 - **Widgets** — extensible modules (AI agents, subscription quotas, messages…) shown on screen edges, the taskbar area or on triggers.
 
-> Status: v0.1 in development (milestone M1, app scaffold). Scope and milestones: [`docs/mvp.md`](docs/mvp.md);
+> Status: 0.1.0 (MVP) shipped; since the GPUI migration (`docs/migration-gpui.md`) Zuno is a native Rust app.
+> Scope and milestones: [`docs/mvp.md`](docs/mvp.md);
 > decisions: [`docs/decisions.md`](docs/decisions.md); visual prototype: [`design/`](design/).
 
 ## Repository layout
 
 | Path | What |
 |---|---|
-| `crates/zuno-core` | Rust core library, no UI framework: config, i18n, theme tokens, notch geometry, Win32 helpers. |
-| `app/` | Tauri 2 + Svelte 5 + Vite UI; `app/src-tauri` is the Tauri host (crate `zuno`). |
-| `resources/` | Shared data: `locales/{en,es}.json` dictionaries and `themes/*.json` theme tokens. |
+| `crates/zuno-core` | Core library, no UI framework: config, catalog, sets and placement, i18n, theme tokens, dock geometry, Win32 helpers. |
+| `crates/zuno-shell` | GPUI (re-exported) plus the Win32 glue: window kinds, regions, hotkeys, tray, single instance. |
+| `crates/zuno-ui` | Component library drawn with Zuno's theme tokens. |
+| `crates/zuno-app` | The app (`zuno.exe`): dock, hub with settings, desktop widgets. |
+| `resources/` | `locales/{en,es}.json`, `themes/*.json`, glyph SVGs and `windows/` (app icon, version info). |
+| `installer/` | Per-user NSIS installer (`zuno.nsi`, en/es strings) and `build.ps1`. |
+| `vendor/` | Patched GPUI Windows backend (`scripts/vendor-gpui.ps1`). |
 | `spikes/` | M0 throwaway spikes with their `FINDINGS.md` (not part of the workspace). |
-| `docs/`, `design/` | Decisions, MVP scope and OpenPencil design files. |
+| `docs/`, `design/` | Decisions, MVP scope, migration notes and OpenPencil design files. |
 
 ## Development
 
-Requirements: Windows 11, Rust (stable, edition 2024), Node.js 22+, the WebView2 runtime (ships with Windows 11)
-and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) (MSVC build tools).
+Requirements: Windows 10/11 and Rust (the toolchain pinned in `rust-toolchain.toml`, MSVC build tools and the
+Windows SDK for `rc.exe`). No Node.js and no WebView2. The installer also needs [NSIS 3](https://nsis.sourceforge.io).
 
 ```powershell
-cd app
-npm install
-npm run tauri dev                 # run the app (Vite on :1420, Rust host rebuilt on change)
-npx tauri build --no-bundle       # release exe: target/release/zuno.exe
+cargo run -p zuno-app                  # debug build with a console for logs
+cargo build --release -p zuno-app      # release exe (no console): target\release\zuno.exe
+.\installer\build.ps1                  # release exe + target\release\bundle\nsis\Zuno_<version>_x64-setup.exe
+.\scripts\update-local.ps1             # the above, then a silent in-place update of the installed Zuno
 ```
 
-Zuno starts in the tray with the dock collapsed to a micro notch on the top edge; the very first start
-also opens the main window. Use the tray icon, the global hotkey (default `Ctrl+Alt+Z`, changeable in the
-main window's settings) or launch it again to show or hide it. Hover the notch or press the dock hotkey
-(default `Ctrl+Alt+D`) to reveal the dock.
-Config lives in `%APPDATA%\Zuno\config.json`; the app catalog cache, icons and recent launches in
-`%LOCALAPPDATA%\Zuno`. Set `ZUNO_PERF=1` to append first-paint timings to `%LOCALAPPDATA%\Zuno\perf.log`.
+The installer is per-user (`%LOCALAPPDATA%\Zuno`) and upgrades earlier installs in place, Tauri-era ones
+included: it closes the running Zuno, keeps the config and starts Zuno again. Flags: `/S` silent, `/P` progress
+only, `/UPDATE`, `/R` start Zuno afterwards, `/NS` no shortcuts, `/D=<folder>`. `zuno.exe --quit` asks a running
+Zuno to quit.
 
-Dev-only: `ZUNO_ISOLATED=1` skips the single-instance check so a second Zuno can run next to your own, e.g.
-for automated UI checks. Point `APPDATA` and `LOCALAPPDATA` at a scratch folder for that process too, or both
-instances share (and overwrite) the same config and cache:
+Zuno starts in the tray with the dock collapsed to a micro notch on the top edge; the very first start
+also opens the main window. Use the tray icon, the global hotkey (default `Ctrl+Alt+Z`, changeable in
+Settings) or launch it again to show it. Hover the notch or press the dock hotkey (default `Ctrl+Alt+D`) to
+reveal the dock.
+Config lives in `%APPDATA%\Zuno\config.json`; the app catalog cache, icons and recent launches in
+`%LOCALAPPDATA%\Zuno`. Set `ZUNO_PERF=1` to append timings to `%TEMP%\zuno-perf.log`.
+
+Dev-only: `ZUNO_ISOLATED=1` runs a second Zuno next to your own (its own single instance; the global hotkeys
+stay with the first). Point `APPDATA` and `LOCALAPPDATA` at a scratch folder for that process too, or both
+instances share the same config and cache:
 
 ```powershell
 $env:ZUNO_ISOLATED = '1'; $env:APPDATA = "$env:TEMP\zuno-qa\roaming"; $env:LOCALAPPDATA = "$env:TEMP\zuno-qa\local"
-..\target\release\zuno.exe
+.\target\release\zuno.exe
 ```
 
-An isolated instance also keeps its own WebView2 data in `%LOCALAPPDATA%\Zuno\WebView2`, and
-`$env:ZUNO_DEVTOOLS_PORT = '9333'` opens a WebView2 remote debugging port for it (Chrome DevTools Protocol).
-
-Quality gates (run from the repository root unless noted):
+Quality gates (from the repository root):
 
 ```powershell
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cd app; npm run check
 ```
 
 Conventions for contributors and agents: [`AGENTS.md`](AGENTS.md). User-facing strings go in

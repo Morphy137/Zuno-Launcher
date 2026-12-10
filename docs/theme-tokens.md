@@ -1,23 +1,23 @@
 # Theme tokens (typed style layer)
 
-`zuno-core` resolves the look of Zuno into typed Rust values, with no UI-framework dependency, so the
-Tauri pages and the future GPUI UI read the same numbers. Product decisions stay in `decisions.md`.
+`zuno-core` resolves the look of Zuno into typed Rust values, with no UI-framework dependency; the GPUI
+app reads them through `zuno_ui::Theme`. Product decisions stay in `decisions.md`. Names of Svelte files below
+refer to the former Tauri UI (removed in phase 8; see git history before it).
 
 ## Pipeline
 
 ```
-resources/themes/*.json ──► Theme (string maps) ──► personalize::apply ──► ResolvedTheme ──► css_variables()  (Tauri pages)
-user themes ──────────────┘        Appearance prefs ──┘                         └──► typed fields             (GPUI, native parts)
+resources/themes/*.json ──► Theme (string maps) ──► personalize::apply ──► ResolvedTheme ──► typed fields (GPUI, native parts)
+user themes ──────────────┘        Appearance prefs ──┘
 ```
 
 - `tokens::ResolvedTheme::resolve(base, prefs, windows_animations)` runs `personalize::apply` and types
-  the result; `ResolvedTheme::new(personalized, prefs, animations)` does the typing alone (the Tauri
-  state already holds the personalized palettes). Both take exactly the inputs `apply` takes, so the CSS
-  and the typed values cannot drift.
-- `ResolvedTheme::css_variables()` is the only producer of the `--zuno-*` payload
-  (`appearance::ThemePayload`, `Theme::css_variables`). `tokens/tests.rs` keeps the old string
-  pipeline as an oracle and asserts byte-identical output for every built-in theme × accents, materials,
-  transparency, corners, motion options and Windows animation setting.
+  the result; `ResolvedTheme::new(personalized, prefs, animations)` does the typing alone. Both take
+  exactly the inputs `apply` takes.
+- The theme files keep their CSS-like syntax. The tests write every typed token back to it
+  (`ResolvedTheme::css_variables()`, test-only since phase 8) and assert byte-identical output against the
+  string maps for every built-in theme × accents, materials, transparency, corners, motion options and
+  Windows animation setting, so no value is lost or misread.
 - A missing or unusable token in a theme (user themes are validated, but) takes the default theme's
   value; resolving never fails. Shadow and color values also accept `rgb()/rgba()` and print back as hex.
 
@@ -83,10 +83,9 @@ exists, else `<key>.other`, else `<key>`, with `{count}` always available. Tests
 
 ## Icons
 
-`app/scripts/gen-icons.mjs` is the single source (`MAP`: glyph → Solar icon, optional Fluent Color
-icon). `node scripts/gen-icons.mjs` (in `app/`) writes `app/src/lib/icons.ts` (inline bodies for
-Svelte), `resources/icons/{solar,fluent-color}/<name>.svg` (standalone files) and
-`crates/zuno-core/src/icons/table.rs` (the `include_bytes!` table). Rust API (`zuno_core::icons`):
+`resources/icons/{solar,fluent-color}/<name>.svg` are the source (Solar Bold Duotone, CC BY 4.0; Fluent
+Color, MIT; generated until phase 8 by the removed `app/scripts/gen-icons.mjs` from the Iconify sets). A new
+glyph is a new SVG file plus its line in `crates/zuno-core/src/icons/table.rs` (the `include_bytes!` table). Rust API (`zuno_core::icons`):
 `svg(set, name)`, `names(set)`, `has_lit`, `glyph_look`, and `asset(path)` / `list(dir)` over paths like
 `icons/solar/search.svg`, shaped for a GPUI `AssetSource` (`load` → `asset`, `list` → `list`). Glyphs
 use `currentColor`, so a UI tints them as a mask; Fluent Color glyphs keep their own colors.

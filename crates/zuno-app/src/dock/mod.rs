@@ -250,7 +250,7 @@ impl Dock {
         let inputs = cx.global::<Inputs>().clone();
         let notch_inputs = inputs.clone();
         let notch = Notch::create(move |event| notch_inputs.send(Input::Notch(event))).expect("dock notch window");
-        let shadow = LayeredWindow::create(windows::core::w!("ZunoGpuiDockShadow"), true, None).expect("dock shadow");
+        let shadow = LayeredWindow::create(windows::core::w!("ZunoDockShadow"), true, None).expect("dock shadow");
         winevents::install(move |event| inputs.send(Input::Win(event)));
         let hwnd = surface.raw_handle();
         let now = Instant::now();

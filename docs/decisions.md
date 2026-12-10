@@ -4,8 +4,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 
 ## Platform
 - Windows 11 first. Core written in Rust (`windows-rs` for shell integration).
-- UI stack: **Tauri 2 + Svelte** (chosen over Slint for theming and widget flexibility, accepting
-  higher WebView2 memory). Mitigations are mandatory:
+- ~~UI stack: **Tauri 2 + Svelte**~~ — *superseded by GPUI (UI framework, phase 8, 2026-12-09); the WebView2
+  mitigations below no longer apply, the rules on polling, heavy work and the UI thread still do.* (Chosen over
+  Slint for theming and widget flexibility, accepting higher WebView2 memory.) Mitigations were mandatory:
   - All windows share one WebView2 environment (single browser process).
   - Hidden windows suspend their webview (`TrySuspend`) and request low memory target level.
   - No JS polling or idle animations; Rust pushes events, the UI only reacts.
@@ -19,7 +20,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 
 ## UI framework
 - **GPUI replaces Tauri 2 + Svelte + WebView2** (owner approval after the Phase 0 spike, `spikes/gpui/FINDINGS.md`).
-  Supersedes the Platform UI-stack entry above and its WebView2 mitigations once phase 8 lands. Why: every
+  Supersedes the Platform UI-stack entry above and its WebView2 mitigations: since phase 8 (2026-12-09) the GPUI
+  app is the only app and Tauri, Svelte, Node and WebView2 are gone. Why: every
   measured number beats the Tauri build (cold start 190–300 ms vs 456–489, hotkey → dock pixels 24–26 ms vs
   35–59, 26.5 MB vs 40–44 MB private working set, no 50–127 MB spikes, a desktop widget costs ~1 MB instead of
   a WebView, 120 Hz motion), and desktop widgets become cheap enough to ship.
@@ -33,14 +35,16 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   verifies the committed copy. Offer `frame_waker` upstream; re-check the patch on every GPUI upgrade.
 - **Strangler migration** (`docs/migration-gpui.md`): `crates/zuno-shell` owns GPUI and all Win32 glue behind a
   Zuno API (window kinds, regions, hotkeys, tray, single instance) so GPUI churn stays in one crate;
-  `zuno-core` stays UI-agnostic and is shared. The Tauri app keeps building and shipping until phase 8 removes it.
-- The collapsed dock's micro notch stays the native layered window of `zuno-core` (shared with the Tauri dock)
+  `zuno-core` stays UI-agnostic. The Tauri app kept shipping until phase 8 removed it.
+- The collapsed dock's micro notch stays the native layered window of `zuno-core` (as in the Tauri dock)
   instead of becoming a GPUI window: it already costs nothing idle, hit-tests on its own alpha (the invisible
   edge band), hosts the dock's one-shot timers and needs no GPUI frame to appear.
 - Components live in `crates/zuno-ui`, drawn with Zuno's tokens; from `gpui-component` 0.13 only its headless
   core (`gpui-base`: text input engine with caret, selection and IME) is used, not its styled widgets.
-- GPUI declares no DPI awareness (Zed relies on its manifest): `zuno_shell::init_process()` sets per-monitor v2
-  awareness before any window; phase 8's installer embeds it in the manifest too.
+- DPI awareness: GPUI's `windows-manifest` feature (always on through `gpui-pre-platform`) embeds a manifest
+  with per-monitor v2 awareness, Windows 10/11 compatibility, common controls v6 and `asInvoker`; Zuno cannot
+  add a second one, so `resources/windows/zuno.rc` only adds the icon and version info.
+  `zuno_shell::init_process()` still sets the awareness for builds without that manifest.
 
 ## App structure
 - Zuno starts by showing the **dock**. On first run it also opens the **main window**.
@@ -122,11 +126,11 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   running, else the first running one. Data comes with the dock state (event-driven, only while visible).
   Tokens `sheen`, `well` and `wellGlow` (artwork glow opacity) exist in every theme.
 - The collapsed dock is a **native layered micro-notch window** (no webview) that doubles as the
-  hover hot zone. No global mouse hook, no polling (S2). The dock webview window stays shown with a
+  hover hot zone. No global mouse hook, no polling (S2). *Tauri era, superseded by the GPUI dock:* the dock webview window stays shown with a
   live page and an empty region while collapsed (low WebView2 memory target, no suspend): hiding and
   suspending it made every reveal wait for WebView2 to present fresh frames, so reveal motion ran unseen
   and the dock could look stuck on the pill (MVP feedback).
-- M3 dock window: as wide as the primary monitor and 124 px tall (`DOCK_WINDOW_HEIGHT`), transparent (per-pixel alpha), stripped to a bare `WS_POPUP` tool window (`prepare_dock_window`) with uxtheme disabled (`SetWindowTheme("", "")`), DWM non-client rendering disabled (`DWMNCRP_DISABLED`), a Win32 subclass returning `MA_NOACTIVATE` on `WM_MOUSEACTIVATE` and swallowing `WM_NCPAINT`/`WM_NCACTIVATE`/`WM_NCUAHDRAWCAPTION`/`WM_NCUAHDRAWFRAME`/`WM_ERASEBKGND`/`WM_NCCALCSIZE`, and `bRedraw = false` on `SetWindowRgn` so `uxtheme`/`DefWindowProcW` never paints the classic Aero Basic caption behind the concave shoulders. Closing the main window does not collapse the dock while the pointer is still on it (auto-hide collapses naturally after pointer leave). The page draws the shape anti-aliased as **one element**: a single `clip-path: shape()` outline
+- *Tauri era (superseded by the GPUI dock, `docs/migration-gpui.md` phase 4):* M3 dock window: as wide as the primary monitor and 124 px tall (`DOCK_WINDOW_HEIGHT`), transparent (per-pixel alpha), stripped to a bare `WS_POPUP` tool window (`prepare_dock_window`) with uxtheme disabled (`SetWindowTheme("", "")`), DWM non-client rendering disabled (`DWMNCRP_DISABLED`), a Win32 subclass returning `MA_NOACTIVATE` on `WM_MOUSEACTIVATE` and swallowing `WM_NCPAINT`/`WM_NCACTIVATE`/`WM_NCUAHDRAWCAPTION`/`WM_NCUAHDRAWFRAME`/`WM_ERASEBKGND`/`WM_NCCALCSIZE`, and `bRedraw = false` on `SetWindowRgn` so `uxtheme`/`DefWindowProcW` never paints the classic Aero Basic caption behind the concave shoulders. Closing the main window does not collapse the dock while the pointer is still on it (auto-hide collapses naturally after pointer leave). The page draws the shape anti-aliased as **one element**: a single `clip-path: shape()` outline
   (shoulders, body and corners) over one gradient, so the shoulders can never differ from the body (the
   earlier body + radial-gradient shoulders drifted apart: the body's solid band was dropped and the
   shoulders stayed flat, leaving a seam). Widths, shoulders and corners are snapped to device pixels so
@@ -273,7 +277,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 
 ## Interface size
 - Settings › Personalization › Interface size: 50, 75, 100 (default), 125, 150 % (`appearance.uiScale`, config
-  v7). It is the WebView2 zoom factor of every page, on top of the Windows display scaling, so CSS pixels,
+  v7). In the GPUI app it scales the theme's logical px (`zuno_ui::Theme::px`); in the Tauri app it was the
+  WebView2 zoom factor of every page, on top of the Windows display scaling, so CSS pixels,
   pointer coordinates and `devicePixelRatio` stay consistent; the main window (sizes, minimum size, open/close
   motion), the settings view, the quick flyout and the dock all scale together. A change applies live: the main
   window resizes with the motion tokens (kept under the dock when it was anchored there) while its content
@@ -285,8 +290,18 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   drawn by Windows and do not scale; the dock's own tooltips do.
 
 ## Releases
-- Pre-MVP test builds started at **0.0.1**; **0.1.0** is the MVP release (tag `v0.1.0`, merged into `main`). `cargo tauri build` produces an
-  unsigned per-user NSIS installer (WebView2 bootstrapper downloaded when missing) with bilingual (`English`, `Spanish`) custom strings (`app/src-tauri/windows/l10n/`) wording in-place updates clearly without uninstalling. `scripts/update-local.ps1` (`npm run update:local`) builds and runs the installer with `/P /UPDATE /R` for one-command local updates.
+- Pre-MVP test builds started at **0.0.1**; **0.1.0** is the MVP release (tag `v0.1.0`, merged into `main`).
+- Installer (phase 8, supersedes Tauri's NSIS bundle and its WebView2 bootstrapper): our own unsigned per-user
+  NSIS script, `installer/zuno.nsi`, bilingual (`installer/l10n/{English,Spanish}.nsh`), built by
+  `installer/build.ps1` into `target\release\bundle\nsis\Zuno_<version>_x64-setup.exe`. It keeps the Tauri
+  install's identity so it upgrades it in place: folder `%LOCALAPPDATA%\Zuno`, uninstall key
+  `HKCU\…\Uninstall\Zuno`, `HKCU\Software\Zuno\Zuno`. It closes the running Zuno first (`zuno.exe --quit`, then by
+  executable path; Tauri builds by path at once), never touches `%APPDATA%\Zuno` or the catalog cache that shares
+  the install folder, keeps an existing "Start with Windows" entry pointing at `zuno.exe`, and deletes only Tauri's
+  WebView2 data (`%LOCALAPPDATA%\dev.zuno.launcher\EBWebView`). Flags: `/S`, `/P` (progress only), `/UPDATE`,
+  `/R` (start Zuno after a silent or passive install), `/NS` (no shortcuts), `/D=`. The uninstaller removes the
+  program, shortcuts, sign-in entry and registry keys; deleting the config and cache is an unchecked option.
+  `scripts/update-local.ps1` builds, installs with `/S /UPDATE /R` and checks the installed binary.
 
 ## Visual iteration rules
 - Proposals are shown in **light mode, English, Fluent/Mica** until the structure is fixed;
@@ -382,7 +397,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   window is shown after 30 min without one.
 - The catalog helper is the app executable itself (`zuno.exe --catalog-helper <dir>`, below-normal
   priority, no window): scan + icons run there and the app only reads `catalog.json`. Icons are served to
-  the webviews by a `zuno-icon` URI scheme straight from the cache folder. Packaged apps pick their logo the way
+  the UI straight from the cache folder (`zuno_ui::Assets`, `catalog/<file>.png`). Packaged apps pick their logo the way
   Start does: `altform-unplated` for dark themes and, when shipped, `altform-lightunplated` for light ones
   (a `-light` sibling file the page asks for from the theme scheme; the route falls back to the dark file),
   then the plain targetsize/scale assets. The cache schema version is hashed into icon file names, so a bump
@@ -392,10 +407,12 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   the config.
 
 ## Distribution & config
-- Config writes (both hosts, while Tauri and GPUI run side by side): every change goes through
+- Config writes: every change goes through
   `ConfigStore::edit`, which takes a per-file named mutex, re-reads the file, applies the change to that copy and
   writes atomically only if something changed. A missing, corrupt or newer-version file is never overwritten.
-  Recent uses the same lock (`RecentList::record_in`). The Tauri hub re-reads the config each time it is shown.
+  Recent uses the same lock (`RecentList::record_in`). A file watcher applies outside edits live. On start a
+  corrupt file is moved aside (`config.invalid.json`) and defaults are used; a missing one is the first run
+  (saved once, the hub opens).
 - Config schema v4 adds a per-set `layout` (item id → window layout); v3 files migrate with empty layouts.
 - Config schema v3: `pinned` entries are tagged `item` or `set`, and `hub` stores section
   visibility/collapsed state, including `widgets` (collapsed = icon rail). v1 files migrate on load (each
@@ -421,8 +438,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   `StartupApproved` disable), so it shows the real state. Enabling clears a Task Manager disable.
 - Import keeps the local backup record, window placement and desktop widgets; reset keeps the backup record
   and window placement.
-- While the GPUI preview runs beside Tauri: "Start with Windows" registers the installed `zuno.exe`, and the
-  configured shortcuts are registered only when changed from the GPUI settings.
+- "Start with Windows" registers the running `zuno.exe`; the configured shortcuts are registered at start.
 - No cloud sync. Provide **config export/import** that tolerates different paths across PCs.
 
 ## i18n
