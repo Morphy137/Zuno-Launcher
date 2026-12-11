@@ -58,7 +58,8 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
     let inset = if hub.widgets_collapsed(cx) { RAIL_WIDTH } else { PANEL_WIDTH };
 
     let content = popup(hub, &set, window, cx);
-    let content_bounds = bounds_state(&"hub-set-content".into(), window, cx);
+    // Registered as an anchor: the arrow keys stay inside the popup.
+    let content_bounds = ui::bounds(&"hub-set-content".into(), window, cx);
     let full = *content_bounds.read(cx);
     let full_size = full.map_or(size(s(POPUP_WIDTH), s(300.0)), |b| b.size);
     let slot_bounds = bounds_state(&"hub-set-slot".into(), window, cx);

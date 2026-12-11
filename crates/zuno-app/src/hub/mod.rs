@@ -1393,12 +1393,20 @@ impl Hub {
         if in_search && direction != (0.0, 1.0) {
             return;
         }
+        // An open dialog or set popup owns the arrows: the tiles behind its scrim are out of reach.
+        let dialog = self.sub.is_open().then(|| ui::anchor_focus(&"sub-dialog".into(), window, cx));
+        let popup = self.set.open.is_some().then(|| ui::anchor(&"hub-set-content".into(), cx));
         let rects: Vec<(gpui::ElementId, Bounds<Pixels>, FocusHandle)> = targets
             .into_iter()
             .filter_map(|id| {
                 let bounds = ui::anchor_bounds(&id, window, cx)?;
                 let focus = ui::anchor_focus(&id, window, cx)?;
-                Some((id, bounds, focus))
+                let reachable = match (&dialog, &popup) {
+                    (Some(dialog), _) => dialog.as_ref().is_some_and(|d| d.contains(&focus, window)),
+                    (None, Some(popup)) => popup.is_some_and(|p| p.contains(&bounds.center())),
+                    (None, None) => true,
+                };
+                reachable.then_some((id, bounds, focus))
             })
             .collect();
         let search_bounds = ui::anchor_bounds(&"hub-search".into(), window, cx);
