@@ -6,8 +6,9 @@
 use std::rc::Rc;
 
 use zuno_shell::gpui::{
-    self, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div, prelude::FluentBuilder as _, svg,
+    self, AccessibleAction, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div,
+    prelude::FluentBuilder as _, svg,
 };
 
 use super::Handler;
@@ -92,6 +93,12 @@ fn caption_button(
     let bg = if p.pressed { pressed_bg } else { mix(hover_bg.opacity(0.0), hover_bg, hover) };
     let ink = mix(hsla(c.text_secondary), hover_ink, hover);
     let on_click_close = on_close.clone();
+    // Keyboard and accessibility activation toggle here; a mouse click is the native button's.
+    let toggle: Handler = Rc::new(move |window, cx| match &on_restore {
+        Some(restore) if window.is_maximized() => restore(window, cx),
+        _ => window.zoom_window(),
+    });
+    let a11y_toggle = toggle.clone();
     let el = div()
         .id(id.clone())
         .relative()
@@ -120,11 +127,13 @@ fn caption_button(
         })
         .on_action(move |_: &Activate, window, cx| match kind {
             Caption::Minimize => window.minimize_window(),
-            Caption::Maximize => match &on_restore {
-                Some(restore) if window.is_maximized() => restore(window, cx),
-                _ => window.zoom_window(),
-            },
+            Caption::Maximize => toggle(window, cx),
             Caption::Close => on_close(window, cx),
+        })
+        // A screen reader's Click becomes a synthetic GPUI click, which the native caption
+        // button never sees: handle it here (this also replaces the click fallback).
+        .when(kind == Caption::Maximize, |el| {
+            el.on_a11y_action(AccessibleAction::Click, move |_, window, cx| a11y_toggle(window, cx))
         });
     track_pointer(el, &pointer_state)
 }
