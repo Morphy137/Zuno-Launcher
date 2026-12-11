@@ -1,11 +1,25 @@
 //! Small file helpers shared by the config and catalog stores.
 
-use std::{fs, io::Write, path::Path};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU32, Ordering},
+};
+
+/// A hidden temp name next to `dest`, unique per process and call, so concurrent writers never
+/// share a temp file and a sibling such as `x.tmp` is never clobbered.
+fn temp_sibling(dest: &Path) -> PathBuf {
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    dest.with_file_name(format!(".{name}.{}.{n}.tmp", std::process::id()))
+}
 
 /// Writes to a sibling temp file, flushes it to disk, then renames it over `dest`, so a crash
 /// never leaves a truncated file behind (`fs::rename` replaces the target on Windows).
 pub(crate) fn write_atomic(dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let tmp = dest.with_extension("tmp");
+    let tmp = temp_sibling(dest);
     let result = (|| {
         let mut file = fs::File::create(&tmp)?;
         file.write_all(bytes)?;
@@ -97,5 +111,30 @@ impl TempDir {
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writing_never_touches_a_sibling_tmp_file() {
+        let tmp = TempDir::new("atomic");
+        let dest = tmp.0.join("x.json");
+        let sibling = tmp.0.join("x.tmp");
+        fs::write(&sibling, b"keep me").unwrap();
+        write_atomic(&dest, b"{}").unwrap();
+        write_atomic(&dest, b"{ }").unwrap();
+        assert_eq!(fs::read(&sibling).unwrap(), b"keep me");
+        assert_eq!(fs::read(&dest).unwrap(), b"{ }");
+        let leftovers = fs::read_dir(&tmp.0).unwrap().count();
+        assert_eq!(leftovers, 2, "no temp file is left behind");
+    }
+
+    #[test]
+    fn temp_names_are_unique_per_call() {
+        let dest = Path::new("a").join("config.json");
+        assert_ne!(temp_sibling(&dest), temp_sibling(&dest));
     }
 }

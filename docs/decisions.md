@@ -558,10 +558,17 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 ## Distribution & config
 - Config writes: every change goes through
   `ConfigStore::edit`, which takes a per-file named mutex, re-reads the file, applies the change to that copy and
-  writes atomically only if something changed. A missing, corrupt or newer-version file is never overwritten.
-  Recent uses the same lock (`RecentList::record_in`). A file watcher applies outside edits live. On start a
-  corrupt file is moved aside (`config.invalid.json`) and defaults are used; a missing one is the first run
-  (saved once, the hub opens).
+  writes atomically only if something changed. A newer-version file is never overwritten; a missing one is
+  the first run (saved once, the hub opens). Recent uses the same lock (`RecentList::record_in`). A file watcher
+  applies outside edits live. A file that cannot be read at all (a syntax error) is moved aside to a timestamped
+  `config.invalid-<unix time>.json` (never overwriting an earlier backup), on start (defaults are used) and in
+  `edit` (the edit is then written to a fresh file); if it cannot be moved, `edit` leaves it alone.
+- Reading the config is tolerant, and saving never erases what this build could not read. A bad scalar option
+  (an unknown enum value, a wrong type) falls back to its default and a bad section resets only that section.
+  A list entry that still cannot be read (a pinned or set item with an unknown target, a widget kind from a newer
+  build, a subscription with an invalid date, a game or reminder with an unknown schedule) is left out of the
+  typed config and its raw JSON is written back in the same list on save (`Config::unparsed`); it goes away
+  only with the widget, set or game that holds it. Exports drop the entries kept for desktop widgets (local).
 - Config schema v4 adds a per-set `layout` (item id → window layout); v3 files migrate with empty layouts.
 - Config schema v3: `pinned` entries are tagged `item` or `set`, and `hub` stores section
   visibility/collapsed state, including `widgets` (collapsed = icon rail). v1 files migrate on load (each
@@ -571,7 +578,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Config schema v6 retires the `fluent-light` theme: v5 files that chose it get `frost`.
 - Config schema v7 adds `widgets` (the panel's widgets in order, with their settings), `hiddenApps` and
   `appearance.uiScale`; v6 files get the default widgets and 100 %. Unknown or duplicate widget entries are
-  skipped on load instead of making the file unreadable.
+  skipped on load instead of making the file unreadable (unknown ones are kept raw, see above).
 - Config schema v9 adds the personalization options to `appearance` (`accent`, `material`, `transparency`,
   `corners`, `tileSize`, `labels`, `density`, `icons`, `motion`); their defaults are the v8 look, so v8 files
   load unchanged. An unusable value falls back to its default instead of making the file unreadable.
