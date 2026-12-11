@@ -26,7 +26,10 @@ use windows::{
 use crate::{
     catalog::model::SHELL_PREFIX,
     config::{Item, Target},
-    window::desktop::{aumid_of, image_of},
+    window::{
+        desktop::{aumid_of, image_of},
+        identity::has_exe_extension,
+    },
 };
 
 /// What is known about the process a launch started. Every field is optional: shell
@@ -78,7 +81,7 @@ pub fn start(item: &Item) -> Result<Launched, String> {
 }
 
 fn is_exe_file(path: &str) -> bool {
-    path.len() > 4 && path[path.len() - 4..].eq_ignore_ascii_case(".exe") && Path::new(path).is_file()
+    has_exe_extension(path) && Path::new(path).is_file()
 }
 
 /// Explorer opens *Documents* for forward-slash paths, and `"D:\"` would escape the quote.
@@ -141,5 +144,11 @@ mod tests {
         assert_eq!(explorer_arg("C:/Work/Docs/"), r#""C:\Work\Docs""#);
         assert_eq!(explorer_arg(r"D:\"), r"D:\");
         assert_eq!(explorer_arg(r"C:\My Files"), r#""C:\My Files""#);
+    }
+
+    #[test]
+    fn non_ascii_paths_do_not_panic() {
+        assert!(!is_exe_file(r"C:\Apps\Pokémon"));
+        assert!(!is_exe_file("C:\\Apps\\日本語"));
     }
 }
