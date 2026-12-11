@@ -50,6 +50,9 @@ use crate::{
 /// long before accepting the old one.
 const GRACE: Duration = Duration::from_millis(1000);
 const TIMEOUT: Duration = Duration::from_secs(15);
+/// The shell call itself (UAC prompt, slow extension) gives up after this long, so items that
+/// wait on the same identity are never blocked forever.
+const LAUNCH_TIMEOUT: Duration = TIMEOUT;
 /// Apps that restore their own bounds after showing get corrected during this watch.
 const WATCH: Duration = Duration::from_millis(2500);
 const MAX_REAPPLY: u8 = 2;
@@ -322,6 +325,11 @@ pub fn apply(requests: Vec<Request>, mut progress: impl FnMut(Progress)) -> Vec<
     session.entries.into_iter().map(|e| e.report).collect()
 }
 
+/// Runs a launch so a panic becomes a failure instead of a result that never arrives.
+fn guarded(launch: impl FnOnce() -> Result<Launched, String>) -> Result<Launched, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(launch)).unwrap_or_else(|_| Err("launch thread panicked".into()))
+}
+
 fn is_multi_window(identity: &Option<AppIdentity>) -> bool {
     identity.as_ref().is_some_and(|id| {
         id.exes.iter().any(|exe| {
@@ -375,6 +383,7 @@ impl Session<'_> {
         let entries = self.entries.iter().flat_map(|e| match e.state {
             State::Detecting if !e.grace_done => vec![e.started + GRACE, e.started + TIMEOUT],
             State::Detecting => vec![e.started + TIMEOUT],
+            State::Launching => vec![e.started + LAUNCH_TIMEOUT],
             State::Watching { until } => vec![until],
             _ => vec![],
         });
@@ -419,7 +428,7 @@ impl Session<'_> {
         e.state = State::Launching;
         let (item, tx, thread) = (e.req.item.clone(), self.tx.clone(), self.thread);
         std::thread::spawn(move || {
-            let result = launcher::start(&item);
+            let result = guarded(|| launcher::start(&item));
             let _ = tx.send((i, result));
             unsafe {
                 let _ = PostThreadMessageW(thread, WM_WAKE, WPARAM(0), LPARAM(0));
@@ -429,6 +438,10 @@ impl Session<'_> {
     }
 
     fn on_launched(&mut self, i: usize, result: Result<Launched, String>) {
+        // A launch that already timed out reports late: its entry is done.
+        if self.entries[i].state != State::Launching {
+            return;
+        }
         let ms = self.ms();
         let e = &mut self.entries[i];
         e.report.launched_ms = Some(ms);
@@ -642,6 +655,10 @@ impl Session<'_> {
                     self.entries[i].grace_done = true;
                     self.after_grace(i);
                 }
+                State::Launching if now >= self.entries[i].started + LAUNCH_TIMEOUT => {
+                    self.entries[i].report.detail = Some("launch timed out".into());
+                    self.finish(i, Outcome::Failed, Some(Failure::LaunchFailed));
+                }
                 State::Watching { until } if now >= until => self.end_watch(i),
                 _ => {}
             }
@@ -801,5 +818,72 @@ mod tests {
         assert!(is_multi_window(&id(r"C:\Users\a\AppData\Local\Programs\Microsoft VS Code\Code.exe")));
         assert!(!is_multi_window(&id(r"c:\windows\notepad.exe")));
         assert!(!is_multi_window(&None));
+    }
+
+    #[test]
+    fn a_panicking_launch_reports_a_failure() {
+        assert_eq!(guarded(|| panic!("boom")), Err("launch thread panicked".into()));
+        assert_eq!(guarded(|| Ok(Launched::default())), Ok(Launched::default()));
+    }
+
+    #[test]
+    fn a_launch_in_progress_has_a_deadline() {
+        let item = Item { id: "k".into(), name: "x".into(), target: Target::Script { path: "x.ps1".into() } };
+        let start = Instant::now();
+        let (tx, rx) = mpsc::channel();
+        let mut progress = |_: Progress| {};
+        let mut session = Session {
+            entries: Vec::new(),
+            displays: Vec::new(),
+            start,
+            thread: 0,
+            tx,
+            rx,
+            identities: HashMap::new(),
+            claimed: HashSet::new(),
+            seen: Vec::new(),
+            recheck: Vec::new(),
+            location_hooks: HashMap::new(),
+            sweeps: Vec::new(),
+            console_retry: None,
+            extras: Vec::new(),
+            progress: &mut progress,
+        };
+        let report = Report {
+            key: "k".into(),
+            outcome: Outcome::Failed,
+            failure: None,
+            detail: None,
+            window: None,
+            found: None,
+            fallback: false,
+            launched_ms: None,
+            found_ms: None,
+            placed_ms: None,
+            done_ms: 0,
+        };
+        let req = Request { key: "k".into(), item, identity: None, layout: None, window: None, launch: true };
+        session.entries.push(Entry {
+            req,
+            state: State::Launching,
+            target: None,
+            started: start,
+            before: HashSet::new(),
+            launched: Launched::default(),
+            grace_done: false,
+            fg_existing: None,
+            window: None,
+            settled: None,
+            reapplied: 0,
+            report,
+        });
+        assert_eq!(session.next_deadline(), Some(start + LAUNCH_TIMEOUT));
+        session.entries[0].started = start - LAUNCH_TIMEOUT;
+        session.on_tick();
+        assert_eq!(session.entries[0].state, State::Done);
+        assert_eq!(session.entries[0].report.failure, Some(Failure::LaunchFailed));
+        // The late result of the timed-out launch is ignored.
+        session.on_launched(0, Ok(Launched::default()));
+        assert_eq!(session.entries[0].state, State::Done);
     }
 }
