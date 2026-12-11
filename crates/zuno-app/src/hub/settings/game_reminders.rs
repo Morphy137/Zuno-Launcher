@@ -146,6 +146,8 @@ pub struct GamesUi {
     menu: Option<Menu>,
     drag: Option<Drag>,
     failed: bool,
+    /// The selected game's name, server and reset fields are shown.
+    rules: bool,
 }
 
 impl GamesUi {
@@ -180,7 +182,7 @@ impl GamesUi {
             game_short: input(true),
             reset: input(true),
         };
-        Self { open: false, game: None, form: None, inputs, menu: None, drag: None, failed: false }
+        Self { open: false, game: None, form: None, inputs, menu: None, drag: None, failed: false, rules: false }
     }
 
     /// Closes menus and the editor (leaving the page).
@@ -246,7 +248,7 @@ impl Hub {
         edit(cx, |c| c.add_widget(WidgetKind::GameReminders));
         self.settings.games.open = true;
         let first = data(cx).and_then(|d| d.games.first().map(|g| g.id.clone()));
-        let selected = self.settings.games.game.clone().filter(|id| data(cx).is_some_and(|d| d.game(id).is_some()));
+        let selected = self.settings.games.game.take().filter(|id| data(cx).is_some_and(|d| d.game(id).is_some()));
         if let Some(id) = selected.or(first) {
             self.select_game(&id, window, cx);
         }
@@ -256,13 +258,19 @@ impl Hub {
     fn select_game(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(game) = data(cx).and_then(|d| d.game(id).cloned()) else { return };
         let ui = &mut self.settings.games;
-        if ui.game.as_deref() != Some(id) {
+        let switched = ui.game.as_deref() != Some(id);
+        if switched {
             ui.form = None;
+            ui.rules = false;
         }
         ui.game = Some(game.id);
+        let first = switched.then(|| game.reminders.first().map(|r| r.id.clone())).flatten();
         set(&ui.inputs.game_name, game.name, window, cx);
         set(&ui.inputs.game_short, game.short, window, cx);
         set(&ui.inputs.reset, time_text(game.daily_reset), window, cx);
+        if let Some(first) = first {
+            self.edit_reminder(Some(&first), window, cx);
+        }
         cx.notify();
     }
 
@@ -306,6 +314,7 @@ impl Hub {
         });
         if let Some(id) = id {
             self.select_game(&id, window, cx);
+            self.settings.games.rules = preset.is_none();
         }
     }
 
@@ -605,6 +614,10 @@ fn dominant(image: &image::DynamicImage) -> Option<String> {
     (weight > 0).then(|| format!("#{:02X}{:02X}{:02X}", sum[0] / weight, sum[1] / weight, sum[2] / weight))
 }
 
+fn weekday(cx: &App, day: i64) -> SharedString {
+    t(cx, &format!("games.weekdayLong.{}", day.rem_euclid(7)))
+}
+
 fn row_id(reminder: &str) -> ElementId {
     SharedString::from(format!("games-row:{reminder}")).into()
 }
@@ -796,7 +809,7 @@ fn games_column(hub: &mut Hub, data: &GameReminders, window: &mut Window, cx: &m
                 .p(s(7.0))
                 .rounded(s(8.0))
                 .bg(hsla(c.subtle_hover).opacity(i.hover))
-                .when(on, |el| el.bg(hsla(c.card_solid)).shadow(vec![theme.ring(c.accent_glow)]))
+                .when(on, |el| el.bg(hsla(c.card_solid)).shadow(vec![theme.ring(c.accent.with_opacity(0.4))]))
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |hub, e: &MouseDownEvent, _, cx| {
@@ -827,7 +840,7 @@ fn games_column(hub: &mut Hub, data: &GameReminders, window: &mut Window, cx: &m
         "wandLine",
         t(cx, "games.settings.fromPreset"),
         false,
-        true,
+        false,
         move |hub, _, cx| {
             let at = ui::anchor(&presets_id, cx).map_or(point(px(0.), px(0.)), |b| b.bottom_left());
             hub.open_games_menu(at, MenuFor::Presets, cx);
@@ -847,7 +860,9 @@ fn games_column(hub: &mut Hub, data: &GameReminders, window: &mut Window, cx: &m
                 .child(add),
         )
         .children(rows)
-        .child(div().flex().flex_col().child(presets))
+        .child(
+            div().flex().flex_col().rounded(theme.radius_control()).shadow(vec![theme.ring(c.stroke)]).child(presets),
+        )
         .child(caption(&theme, t(cx, "games.settings.presetsNote")).text_size(s(10.0)))
         .into_any_element()
 }
@@ -859,7 +874,7 @@ fn server_line(game: &Game, cx: &App) -> SharedString {
         None => String::new(),
     };
     let reset = t_with(cx, "games.settings.resetAt", &[("time", &time_text(game.daily_reset))]);
-    let day = widget::weekday_name(cx, i64::from(game.weekly_day));
+    let day = weekday(cx, i64::from(game.weekly_day));
     let weekly = t_with(cx, "games.settings.weeklyOn", &[("day", &day)]);
     format!("{region} · {reset}{offset} · {weekly}").into()
 }
@@ -925,6 +940,17 @@ fn slot(
 }
 
 fn banner(game: &Game, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
+    let id: ElementId = "games-banner-game".into();
+    let (title, i) = interactive(
+        id.clone(),
+        t(cx, "games.settings.editGame"),
+        Some(handler(on_hub(cx, |hub, _, cx| {
+            hub.settings.games.rules = !hub.settings.games.rules;
+            cx.notify();
+        }))),
+        window,
+        cx,
+    );
     let change = link(
         "games-banner-change",
         "imageEditLine",
@@ -955,7 +981,17 @@ fn banner(game: &Game, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
         ))
         .when_some(art, |el, path| {
             el.child(
-                img(path), // A picture is never shorter than its width over its ratio: any very flat ratio frees the height..aspect_ratio(1000.0).absolute().top_0().left_0().w_full().h(s(120.0)).rounded(s(8.0)).object_fit(ObjectFit::Cover),
+                img(path)
+                    // A picture is never shorter than its width over its ratio: a very flat ratio
+                    // frees the height.
+                    .aspect_ratio(1000.0)
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .h(s(120.0))
+                    .rounded(s(8.0))
+                    .object_fit(ObjectFit::Cover),
             )
             // Keeps the name readable over any picture.
             .child(div().absolute().bottom_0().left_0().w_full().h(s(70.0)).rounded_b(s(8.0)).bg(
@@ -981,10 +1017,11 @@ fn banner(game: &Game, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 .items_center()
                 .gap(s(10.0))
                 .child(widget::game_icon(&theme, game, 40.0, 10.0, cx))
-                .child(
-                    div()
-                        .flex_1()
+                .child(ui::measure(
+                    &id,
+                    title
                         .min_w_0()
+                        .rounded(s(4.0))
                         .text_color(hsla(ink))
                         .child(
                             div()
@@ -1000,11 +1037,24 @@ fn banner(game: &Game, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                                 .gap(s(4.0))
                                 .text_size(s(10.0))
                                 .child(Glyph::new("clockLine").size(10.0).color(hsla(ink)))
-                                .child(div().truncate().child(server_line(game, cx))),
-                        ),
-                ),
+                                .child(div().truncate().child(server_line(game, cx)))
+                                .child(Glyph::new("edit").size(10.0).color(hsla(ink))),
+                        )
+                        .when(i.ring, |el| el.child(focus_ring(&theme, s(4.0), 1.0))),
+                    window,
+                    cx,
+                )),
         )
-        .child(div().absolute().top(s(8.0)).right(s(8.0)).child(change))
+        .child(
+            div()
+                .absolute()
+                .top(s(8.0))
+                .right(s(8.0))
+                .rounded(theme.radius_control())
+                // Readable over any picture.
+                .when(has_art, |el| el.bg(hsla(c.card_solid).opacity(0.85)))
+                .child(change),
+        )
         .into_any_element()
 }
 
@@ -1099,7 +1149,7 @@ fn game_column(
     .on_change(hub_change(cx, |hub, i: usize, _, cx| hub.edit_game(cx, |g| g.region = Region::ALL[i])));
     let weekday = Dropdown::new(
         "games-weekday",
-        (0..7).map(|d| widget::weekday_name(cx, d)).collect(),
+        (0..7).map(|d| weekday(cx, d)).collect(),
         usize::from(game.weekly_day % 7),
         t(cx, "games.settings.weekly"),
     )
@@ -1226,7 +1276,7 @@ fn game_column(
         .child(banner)
         .child(slots)
         .child(drop_hint)
-        .child(rules)
+        .when(hub.settings.games.rules, |el| el.child(rules))
         .child(div().h(s(1.0)).bg(hsla(c.stroke)))
         .child(
             div()
@@ -1260,8 +1310,11 @@ fn summary(game: &Game, r: &Reminder, clock: &zuno_core::widgets::games::Clock, 
     let kind = t(cx, widget::type_key(&r.schedule)).to_string();
     let reset = time_text(game.daily_reset);
     let goal = r.goal.as_ref().map(|g| {
-        let amount = format!("{} {}", g.target, g.unit).trim().to_string();
-        t_with(cx, "games.settings.goalSummary", &[("goal", &amount)]).to_string()
+        if g.unit.is_empty() {
+            t_with(cx, "games.settings.goalSummary", &[("goal", &g.target)]).to_string()
+        } else {
+            format!("{} {}", g.target, g.unit)
+        }
     });
     let mut parts = match r.schedule {
         Schedule::Energy { cap, minutes, .. } => vec![
@@ -1271,7 +1324,7 @@ fn summary(game: &Game, r: &Reminder, clock: &zuno_core::widgets::games::Clock, 
         ],
         Schedule::Daily => vec![kind, t_with(cx, "games.settings.resets", &[("time", &reset)]).to_string()],
         Schedule::Weekly { day } => {
-            let day = widget::weekday_name(cx, i64::from(day.unwrap_or(game.weekly_day)));
+            let day = weekday(cx, i64::from(day.unwrap_or(game.weekly_day)));
             vec![kind, format!("{day} {reset}")]
         }
         Schedule::Every { days, .. } => {
@@ -1459,7 +1512,7 @@ fn schedule_fields(
         Kind::Daily => Vec::new(),
         Kind::Weekly => {
             let mut options = vec![t(cx, "games.form.gameDay")];
-            options.extend((0..7).map(|d| widget::weekday_name(cx, d)));
+            options.extend((0..7).map(|d| weekday(cx, d)));
             let selected = form.day.map_or(0, |d| usize::from(d % 7) + 1);
             let day = Dropdown::new("games-form-day", options, selected, t(cx, "games.settings.weekly")).on_change(
                 hub_change(cx, |hub, i: usize, _, cx| {
@@ -1670,23 +1723,17 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
     let theme = Theme::of(cx).clone();
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
-    let header = div()
-        .flex()
-        .flex_wrap()
-        .items_end()
-        .justify_between()
-        .gap(s(12.0))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(s(2.0))
-                .child(div().text_size(s(20.0)).font_weight(BOLD).child(t(cx, "widgets.gameReminders")))
-                .child(
-                    div().text_size(s(11.0)).text_color(hsla(c.text_secondary)).child(t(cx, "games.settings.intro")),
-                ),
-        )
-        .child(rotation_card(&data, cx));
+    let header =
+        div()
+            .flex()
+            .flex_wrap()
+            .items_end()
+            .justify_between()
+            .gap(s(12.0))
+            .child(div().flex().flex_col().gap(s(2.0)).child(
+                div().text_size(s(11.0)).text_color(hsla(c.text_secondary)).child(t(cx, "games.settings.intro")),
+            ))
+            .child(rotation_card(&data, cx));
     let game = hub.settings.games.game.as_ref().and_then(|id| data.game(id)).cloned();
     let mut columns = div().flex().flex_wrap().items_start().gap(s(18.0)).child(games_column(hub, &data, window, cx));
     if let Some(game) = &game {

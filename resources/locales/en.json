@@ -548,5 +548,13 @@
   "games.form.delete": "Delete",
   "games.form.cancel": "Cancel",
   "games.form.save": "Save",
-  "games.form.invalid": "Give it a name and use dates as YYYY-MM-DD."
+  "games.form.invalid": "Give it a name and use dates as YYYY-MM-DD.",
+  "games.weekdayLong.0": "Monday",
+  "games.weekdayLong.1": "Tuesday",
+  "games.weekdayLong.2": "Wednesday",
+  "games.weekdayLong.3": "Thursday",
+  "games.weekdayLong.4": "Friday",
+  "games.weekdayLong.5": "Saturday",
+  "games.weekdayLong.6": "Sunday",
+  "games.settings.editGame": "Edit name, server and resets"
 }

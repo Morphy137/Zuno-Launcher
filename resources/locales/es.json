@@ -548,5 +548,13 @@
   "games.form.delete": "Eliminar",
   "games.form.cancel": "Cancelar",
   "games.form.save": "Guardar",
-  "games.form.invalid": "Ponle un nombre y escribe las fechas como AAAA-MM-DD."
+  "games.form.invalid": "Ponle un nombre y escribe las fechas como AAAA-MM-DD.",
+  "games.weekdayLong.0": "lunes",
+  "games.weekdayLong.1": "martes",
+  "games.weekdayLong.2": "miércoles",
+  "games.weekdayLong.3": "jueves",
+  "games.weekdayLong.4": "viernes",
+  "games.weekdayLong.5": "sábado",
+  "games.weekdayLong.6": "domingo",
+  "games.settings.editGame": "Editar nombre, servidor y reinicios"
 }
