@@ -37,7 +37,8 @@ use super::{
     ui::{self, handler, interactive},
 };
 
-/// Side of a live rail tile (a widget drawing its own icon), logical px: 48 × 48 as designed.
+/// Side of every rail tile, logical px: 48 × 48 as designed, whether the widget draws its own live
+/// icon or sits on the round card.
 const RAIL_TILE: f32 = 48.0;
 
 pub fn kind_key(kind: WidgetKind) -> String {
@@ -578,7 +579,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             window,
             cx,
         );
-        let slot = if live_icon { RAIL_TILE } else { 34.0 };
+        let slot = RAIL_TILE;
         let size = slot * grow;
         let mut shadows = Vec::new();
         if !live_icon {
