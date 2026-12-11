@@ -11,11 +11,11 @@ use zuno_core::{
     },
 };
 use zuno_shell::{
-    Accelerator,
+    Accelerator, RESIZE_BORDER,
     gpui::{
         self, AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, FocusHandle, InteractiveElement as _,
         IntoElement, Keystroke, MouseButton, ParentElement as _, Render, Role, SharedString,
-        StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _,
+        StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
     },
     hotkey,
 };
@@ -1190,7 +1190,7 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyEle
         .flex()
         .flex_col()
         .child(
-            ScrollArea::new("za-page").flex_1().min_h_0().child(
+            ScrollArea::new("za-page").flex_1().min_h_0().mr(px(RESIZE_BORDER)).child(
                 div()
                     .flex()
                     .flex_col()

@@ -152,8 +152,9 @@ unsafe extern "system" fn subclass_proc(
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
 
-/// Width of the resize border of a frameless window, logical px.
-const RESIZE_BORDER: f32 = 6.0;
+/// Width of the resize border of a frameless window, logical px: whatever is grabbed there
+/// resizes, so controls along the left, right and bottom edges keep clear of it.
+pub const RESIZE_BORDER: f32 = 6.0;
 
 /// Windows 11 paints the backdrop on a 1 px strip outside the left, right and bottom of the client
 /// area, which reads as an outline once the border color is off. Making the client area the whole

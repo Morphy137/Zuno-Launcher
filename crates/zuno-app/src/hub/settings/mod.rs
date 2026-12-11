@@ -27,10 +27,11 @@ use zuno_core::{
     widgets::WidgetKind,
 };
 use zuno_shell::{
+    RESIZE_BORDER,
     gpui::{
         self, AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement,
         Keystroke, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-        Window, div, prelude::FluentBuilder as _,
+        Window, div, prelude::FluentBuilder as _, px,
     },
     hotkey,
 };
@@ -756,7 +757,14 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
                 .flex()
                 .flex_col()
                 .children(header)
-                .child(ScrollArea::new(SharedString::from(format!("{key}:scroll"))).flex_1().min_h_0().child(content))
+                .child(
+                    ScrollArea::new(SharedString::from(format!("{key}:scroll")))
+                        .flex_1()
+                        .min_h_0()
+                        // The scrollbar stays clear of the window's resize border.
+                        .mr(px(RESIZE_BORDER))
+                        .child(content),
+                )
                 .into_any_element()
         }))
         .into_any_element()
