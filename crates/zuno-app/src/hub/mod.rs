@@ -646,13 +646,7 @@ impl Hub {
         self.menu = None;
         self.more_open = false;
         self.picker_open = false;
-        if let Some(set_id) = self.set.open.take() {
-            self.runtime.clear_finished(&set_id);
-        }
-        self.set.shown = None;
-        self.set.mode = SetMode::Items;
-        self.set.renaming = false;
-        self.sub.close();
+        self.drop_dialogs();
         self.reset_settings_view(cx);
         self.pin_drag = None;
         self.widget_drag = None;
@@ -665,24 +659,38 @@ impl Hub {
         self.widget_flip.reset();
     }
 
+    /// Closes the set popup and the subscription dialog without animation or focus: another page
+    /// is about to take over.
+    fn drop_dialogs(&mut self) {
+        if let Some(set_id) = self.set.open.take() {
+            self.runtime.clear_finished(&set_id);
+        }
+        self.set.shown = None;
+        self.set.mode = SetMode::Items;
+        self.set.save_note = None;
+        self.set.renaming = false;
+        self.sub.close();
+    }
+
     /// A desktop Running sets widget was clicked: the hub shows with that set open.
     pub fn show_set(&mut self, set_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.show(window, cx);
         self.reset_settings_view(cx);
+        self.drop_dialogs();
         self.open_set(set_id, None, false, window, cx);
     }
 
     /// A desktop widget's Settings: the hub shows on that widget's page.
     pub fn show_widget_settings(&mut self, kind: WidgetKind, window: &mut Window, cx: &mut Context<Self>) {
         self.show(window, cx);
-        self.set.open = None;
-        self.sub.close();
+        self.drop_dialogs();
         self.open_widget_settings(kind, window, cx);
     }
 
     pub fn show_subscription(&mut self, entry: Option<SubscriptionView>, window: &mut Window, cx: &mut Context<Self>) {
         self.show(window, cx);
         self.reset_settings_view(cx);
+        self.drop_dialogs();
         self.sub.open(entry, window, cx);
     }
 
@@ -691,8 +699,7 @@ impl Hub {
     pub fn show_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show(window, cx);
         self.reset_settings_view(cx);
-        self.set.open = None;
-        self.sub.close();
+        self.drop_dialogs();
         self.page = Page::Home;
         self.search.update(cx, |s, cx| s.set_value("", window, cx));
         self.set_query(String::new(), cx);
@@ -703,8 +710,7 @@ impl Hub {
     #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
     pub fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show(window, cx);
-        self.set.open = None;
-        self.sub.close();
+        self.drop_dialogs();
         self.open_settings(window, cx);
     }
 
