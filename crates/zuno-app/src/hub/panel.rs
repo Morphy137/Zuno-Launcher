@@ -565,7 +565,17 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 Some(parts) => {
                     live_icon = true;
                     let side = theme.px(RAIL_TILE);
-                    vec![div().relative().flex_none().size(side).flex().items_center().justify_center().children(parts).into_any_element()]
+                    vec![
+                        div()
+                            .relative()
+                            .flex_none()
+                            .size(side)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .children(parts)
+                            .into_any_element(),
+                    ]
                 }
                 None => Vec::new(),
             },
@@ -821,12 +831,7 @@ pub fn drag_widget(hub: &mut Hub, position: Point<Pixels>, cx: &mut Context<Hub>
 /// The config list also holds desktop-placed widgets and kinds this build lacks, so a visible index
 /// is not a config index: the widget goes before the visible widget it takes the place of, or after
 /// the last one.
-pub(super) fn config_index(
-    all: &[WidgetKind],
-    visible: &[WidgetKind],
-    kind: WidgetKind,
-    to: usize,
-) -> Option<usize> {
+pub(super) fn config_index(all: &[WidgetKind], visible: &[WidgetKind], kind: WidgetKind, to: usize) -> Option<usize> {
     let rest: Vec<WidgetKind> = all.iter().copied().filter(|k| *k != kind).collect();
     let others: Vec<WidgetKind> = visible.iter().copied().filter(|k| *k != kind).collect();
     let position = |k: WidgetKind| rest.iter().position(|r| *r == k);

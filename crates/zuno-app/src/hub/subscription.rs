@@ -333,15 +333,10 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
     );
     let open = sub.open;
     Some(
-        Dialog::new(
-            "sub-dialog",
-            open,
-            title,
-            on_hub(cx, |hub, window, cx| hub.close_subscription(window, cx)),
-        )
-        .width(360.0)
-        .child(body)
-        .actions(actions)
-        .into_any_element(),
+        Dialog::new("sub-dialog", open, title, on_hub(cx, |hub, window, cx| hub.close_subscription(window, cx)))
+            .width(360.0)
+            .child(body)
+            .actions(actions)
+            .into_any_element(),
     )
 }

@@ -830,8 +830,11 @@ impl Hub {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let store = Store::of(cx);
         self.model = model::build(&store.config, &store.apps, &store.recent, &displays::displays());
-        self.running =
-            if panel_shows_running_sets(&store.config) { self.runtime.running(&store.config, &store.apps) } else { Vec::new() };
+        self.running = if panel_shows_running_sets(&store.config) {
+            self.runtime.running(&store.config, &store.apps)
+        } else {
+            Vec::new()
+        };
         self.widgets = model::widget_views(&store.config, &store.apps, &self.running, widgets::today());
         self.widgets.retain(|w| crate::widgets::available(w.kind()));
         self.results = model::search(&self.model, &self.query);
@@ -1728,9 +1731,11 @@ impl Render for Hub {
         let restore = move |window: &mut Window, cx: &mut App| {
             window.spawn(cx, async move |_| platform::restore(hwnd)).detach();
         };
-        let titlebar = div().relative().top(s(-6.0 * (1.0 - title_t))).opacity(title_opacity).child(
-            TitleBar::new("hub-titlebar", t(cx, "main.title"), close).on_restore(restore),
-        );
+        let titlebar = div()
+            .relative()
+            .top(s(-6.0 * (1.0 - title_t)))
+            .opacity(title_opacity)
+            .child(TitleBar::new("hub-titlebar", t(cx, "main.title"), close).on_restore(restore));
 
         // Settings slides in from the right over the hub, which drifts left and fades out.
         let settings_open = self.settings.open;

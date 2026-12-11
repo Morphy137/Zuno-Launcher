@@ -144,7 +144,7 @@ impl RenderOnce for TitleBar {
                     window,
                     cx,
                 )
-                    .into_any_element()
+                .into_any_element()
             })
             .collect();
         let theme = Theme::of(cx);
