@@ -35,6 +35,7 @@ pub struct Dropdown {
     selected: usize,
     name: SharedString,
     disabled: bool,
+    width: f32,
     on_change: Option<OnChange>,
 }
 
@@ -46,7 +47,13 @@ impl Dropdown {
         selected: usize,
         name: impl Into<SharedString>,
     ) -> Self {
-        Self { id: id.into(), options, selected, name: name.into(), disabled: false, on_change: None }
+        Self { id: id.into(), options, selected, name: name.into(), disabled: false, width: 150.0, on_change: None }
+    }
+
+    /// Control width in logical px (150 by default); the list matches it.
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
     }
 
     /// Read-only: shows the value; the list does not open.
@@ -132,7 +139,7 @@ impl RenderOnce for Dropdown {
             .id(id.clone())
             .relative()
             .flex_none()
-            .w(s(150.0))
+            .w(s(self.width))
             .h(s(32.0))
             .flex()
             .items_center()
