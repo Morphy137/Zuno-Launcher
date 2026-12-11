@@ -46,6 +46,19 @@ pub(crate) fn service_class(name: &str) -> String {
     format!("Zuno.Shell.{name}")
 }
 
+/// The instance name: `Zuno`, or `Isolated.<tag>` for a dev instance started with
+/// `ZUNO_ISOLATED=<tag>` (stable, so a later `--quit` with the same tag reaches it).
+pub fn instance_name(isolated: Option<&std::ffi::OsStr>) -> String {
+    let tag: String = isolated
+        .map(|tag| tag.to_string_lossy())
+        .unwrap_or_default()
+        .chars()
+        // Object names cannot hold a backslash; keep the tag to a plain token.
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .collect();
+    if tag.is_empty() { "Zuno".to_string() } else { format!("Isolated.{tag}") }
+}
+
 /// Claims instance `name` (per user session).
 pub fn acquire(name: &str) -> windows::core::Result<Instance> {
     let mutex = unsafe { CreateMutexW(None, false, &HSTRING::from(format!("Local\\Zuno.Instance.{name}")))? };
@@ -115,6 +128,16 @@ pub(crate) fn decode_args(data: &[u16]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn isolated_instances_have_stable_names() {
+        use std::ffi::OsStr;
+        assert_eq!(instance_name(None), "Zuno");
+        assert_eq!(instance_name(Some(OsStr::new(""))), "Zuno");
+        assert_eq!(instance_name(Some(OsStr::new("1"))), "Isolated.1");
+        assert_eq!(instance_name(Some(OsStr::new("qa-2"))), "Isolated.qa-2");
+        assert_eq!(instance_name(Some(OsStr::new(r"a\b"))), "Isolated.ab");
+    }
 
     #[test]
     fn args_round_trip() {
