@@ -55,6 +55,8 @@ fn main() {
             return;
         }
     };
+    // Only the primary: a later launch must not undo the running instance's focus session.
+    zuno_core::focus::native::restore_leftover();
     let store = state::Store::load();
     let themes = store.themes();
     let language = store.language();
