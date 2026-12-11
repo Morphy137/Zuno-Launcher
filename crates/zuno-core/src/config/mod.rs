@@ -584,10 +584,8 @@ mod tests {
         assert!(matches!(&cfg.pinned[0], Pinned::Item(_)));
         // Unreadable versions are current: the v2 -> v3 step must not reset the hub.
         for odd in ["null", "true", "-3", "[]", r#""soon""#] {
-            let cfg = parse(&format!(
-                r#"{{ "version": {odd}, "hub": {{ "allApps": {{ "visible": true }} }} }}"#
-            ))
-            .unwrap();
+            let cfg =
+                parse(&format!(r#"{{ "version": {odd}, "hub": {{ "allApps": {{ "visible": true }} }} }}"#)).unwrap();
             assert_eq!(cfg.version, CURRENT_VERSION);
             assert!(cfg.hub.all_apps.visible, "version {odd} must not re-run the v3 step");
         }
@@ -598,16 +596,18 @@ mod tests {
         use crate::widgets::{Widget, games::Game};
         let ana = PathEnv::from_pairs([("USERPROFILE".into(), r"C:\Users\ana".into())]);
         let bob = PathEnv::from_pairs([("USERPROFILE".into(), r"E:\Home\bob".into())]);
-        let mut cfg = Config::default();
-        cfg.widgets = vec![Widget::GameReminders(crate::widgets::games::GameReminders {
-            games: vec![Game {
-                id: "game-1".into(),
-                icon: Some(r"C:\Users\ana\Pictures\icon.png".into()),
-                banner: Some(r"C:\Users\ana\Pictures\banner.png".into()),
-                ..Game::default()
-            }],
-            ..Default::default()
-        })];
+        let cfg = Config {
+            widgets: vec![Widget::GameReminders(crate::widgets::games::GameReminders {
+                games: vec![Game {
+                    id: "game-1".into(),
+                    icon: Some(r"C:\Users\ana\Pictures\icon.png".into()),
+                    banner: Some(r"C:\Users\ana\Pictures\banner.png".into()),
+                    ..Game::default()
+                }],
+                ..Default::default()
+            })],
+            ..Config::default()
+        };
         let exported = cfg.to_portable(&ana);
         let text = serde_json::to_string(&exported).unwrap();
         assert!(!text.contains("ana"), "no user name leaks into the export: {text}");

@@ -206,11 +206,9 @@ fn locate<'a>(config: &'a mut Value, slot: &Slot) -> Option<&'a mut Vec<Value>> 
             entry_mut(games, game)?.get_mut("reminders")?.as_array_mut()
         }
         // Left out of the file while empty.
-        Slot::DesktopWidgets => config
-            .as_object_mut()?
-            .entry("desktopWidgets")
-            .or_insert_with(|| Value::Array(Vec::new()))
-            .as_array_mut(),
+        Slot::DesktopWidgets => {
+            config.as_object_mut()?.entry("desktopWidgets").or_insert_with(|| Value::Array(Vec::new())).as_array_mut()
+        }
     }
 }
 
@@ -345,12 +343,14 @@ mod tests {
 
     #[test]
     fn exports_leave_out_what_stays_on_this_pc() {
-        let mut config = Config::default();
-        config.unparsed = Unparsed::collect(&json!({
-            "widgets": [],
-            "desktopWidgets": [ { "kind": "hologram" } ],
-            "pinned": [ { "type": "item", "id": "t", "name": "T", "target": { "kind": "teleport" } } ]
-        }));
+        let config = Config {
+            unparsed: Unparsed::collect(&json!({
+                "widgets": [],
+                "desktopWidgets": [ { "kind": "hologram" } ],
+                "pinned": [ { "type": "item", "id": "t", "name": "T", "target": { "kind": "teleport" } } ]
+            })),
+            ..Config::default()
+        };
         let out = serde_json::to_value(config.to_portable(&crate::config::PathEnv::default())).unwrap();
         assert!(out.get("desktopWidgets").is_none());
         assert_eq!(out["pinned"].as_array().unwrap().len(), 1);
