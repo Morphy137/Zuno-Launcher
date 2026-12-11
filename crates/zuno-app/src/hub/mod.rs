@@ -824,7 +824,8 @@ impl Hub {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let store = Store::of(cx);
         self.model = model::build(&store.config, &store.apps, &store.recent, &displays::displays());
-        self.running = self.runtime.running(&store.config, &store.apps);
+        self.running =
+            if panel_shows_running_sets(&store.config) { self.runtime.running(&store.config, &store.apps) } else { Vec::new() };
         self.widgets = model::widget_views(&store.config, &store.apps, &self.running, widgets::today());
         self.widgets.retain(|w| crate::widgets::available(w.kind()));
         self.results = model::search(&self.model, &self.query);
@@ -895,7 +896,7 @@ impl Hub {
     pub fn on_win_event(&mut self, event: WinEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event != WinEvent::WindowsChanged
             || !self.surface.is_visible()
-            || !model::shows_running_sets(&Store::of(cx).config)
+            || !panel_shows_running_sets(&Store::of(cx).config)
             || self.windows_task.is_some()
         {
             return;
@@ -1629,6 +1630,11 @@ impl MotionChannel {
 
 /// A deferred hub command (menu entries).
 type HubAction = Box<dyn Fn(&mut Hub, &mut Window, &mut Context<Hub>)>;
+
+/// The Running sets widget is in the hub panel: a desktop one scans for itself, so the hub does not.
+fn panel_shows_running_sets(config: &Config) -> bool {
+    model::shows_running_sets(config) && config.desktop_widget(WidgetKind::RunningSets).is_none()
+}
 
 /// Whether the kind has a page under Settings › Widgets.
 pub(crate) fn has_settings(kind: WidgetKind) -> bool {
