@@ -281,6 +281,28 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   when monitors, DPI or work areas change each widget goes back to its saved place, clamped onto its display
   or, when that display is gone, the primary one. A Subscriptions widget on the desktop recounts its days at
   local midnight (one timer); Running sets follows window events only while it is on the desktop.
+- **Widget model for 1.0** (owner, 2026-12-11): every widget ships **built in**, no marketplace. The 1.0 set is
+  the `Widgets · 1.0.0 proposals` page of `design/zuno-launcher.fig` (Music, Discord, Agents, Agent usage, Game
+  reminders, Open apps, Subscriptions, Focus, Zuno actions, GitHub, Service status, Set folders), each with its
+  dock well, preview, rail icon, expanded panel, desktop card and settings screen.
+  - Why: release `zuno.exe` is 10.2 MB with three kinds; all twelve are estimated at ~12–14 MB. A plugin system
+    would add more than it saves: Rust has no stable ABI and GPUI is pinned, so native DLL plugins break on
+    every upgrade and run third-party code; a WASM runtime costs several MB and needs a declarative UI layer;
+    hosting, signing and review become the project's job in a public repo.
+  - **Lazy:** a widget that is not added starts nothing (no thread, timer, hook, listener or network); its
+    source starts when it is added to the panel, desktop or dock and stops when removed. Unused widgets cost
+    disk only.
+  - **Cargo features:** one feature per kind in `zuno-app` (all on by default), so a fork can build a subset;
+    a disabled kind is missing from the registry and its config entry is kept but skipped.
+  - **OS APIs before crates:** WinHTTP for HTTP/TLS, WinRT for notifications and media, PDH /
+    `NtQuerySystemInformation` for process stats, `serde_json` for local logs. Any new heavy dependency needs
+    the owner's yes.
+  - **Secrets:** tokens (GitHub) live in Windows Credential Manager, never in the config, exports or the repo.
+    Discord is read from Windows notifications only (no account login, no self-bot).
+  - Later, if the community asks: third-party widgets as a declarative manifest (data source + template), never
+    foreign native code.
+  - Delivery: a foundation task first (features, lazy start/stop, shared HTTP and credential helpers, the
+    settings window's per-widget page), then one task branch per widget from `development`.
 
 ## Interface size
 - Settings › Personalization › Interface size: 50, 75, 100 (default), 125, 150 % (`appearance.uiScale`, config
