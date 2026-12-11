@@ -214,7 +214,7 @@ fn large(data: &Data, window: &mut Window, cx: &mut App) -> AnyElement {
         .flex()
         .items_center()
         .gap(s(6.0))
-        .child(Glyph::new("sync").size(11.0).color(hsla(c.text_tertiary)))
+        .child(Glyph::new("reset").size(11.0).color(hsla(c.text_tertiary)))
         .child(parts::text(theme, updates, 10.0, c.text_tertiary, FontWeight::NORMAL))
         .child(div().flex_1())
         .child(task_manager_link(surface, theme, window, cx));
@@ -409,8 +409,9 @@ fn system_tiles(data: &Data, selection: &Selection, cx: &mut App) -> AnyElement 
     }
     if options.gpu {
         let note: SharedString = match (&system.gpu_name, system.gpu_memory) {
-            (Some(name), Some(memory)) => format!("{name} · {}", format_bytes(memory)).into(),
-            (Some(name), None) => name.clone().into(),
+            // An idle second adapter holds nothing: its name alone says enough.
+            (Some(name), Some(memory)) if memory >= 1 << 20 => format!("{name} · {}", format_bytes(memory)).into(),
+            (Some(name), _) => name.clone().into(),
             _ => t(cx, "widgets.openApps.noGpu"),
         };
         let value = system.gpu.map_or_else(|| SharedString::from("—"), parts::whole_percent);

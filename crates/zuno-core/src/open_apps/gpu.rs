@@ -185,8 +185,10 @@ fn adapters() -> Vec<Adapter> {
 
 /// "NVIDIA GeForce RTX 4070" → "RTX 4070": the widget has room for the model only.
 fn short_name(name: &str) -> String {
-    let mut short = name.replace("(R)", "").replace("(TM)", "");
-    for word in ["NVIDIA ", "GeForce ", "AMD ", "Intel ", " Graphics"] {
+    let mut short = name.replace("(R)", "").replace("(TM)", "").replace(['\u{ae}', '\u{2122}'], "");
+    // Some AMD drivers spell the trademark sign as a bare "T".
+    short = short.replace("RadeonT ", "Radeon ");
+    for word in ["NVIDIA ", "GeForce ", "AMD ", "Intel ", " Graphics", " Laptop GPU"] {
         short = short.replace(word, "");
     }
     let short = short.trim();

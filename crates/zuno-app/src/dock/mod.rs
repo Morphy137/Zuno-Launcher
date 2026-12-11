@@ -362,7 +362,9 @@ impl Dock {
         let height = phys(f64::from(page) * zoom, screen.scale);
         let want = Rect { left: m.left, top: m.top, right: m.right, bottom: m.top + height };
         if self.client_rect() != Some(want) {
-            self.surface.place(want.left, want.top, want.width(), want.height());
+            // Outside this update, or GPUI misses a new size (see `Surface::place_exact`).
+            let surface = self.surface.clone();
+            cx.spawn(async move |_, _| surface.place(want.left, want.top, want.width(), want.height())).detach();
         }
         self.notch_key = None;
         self.shadow_cache = None;

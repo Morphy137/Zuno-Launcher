@@ -29,6 +29,8 @@ use crate::{
 pub struct PageUi {
     /// "Add a process name", created the first time the page shows.
     name: Option<Entity<InputState>>,
+    /// The field's hint as last set (it follows the language).
+    hint: SharedString,
 }
 
 fn set(cx: &mut App, f: impl FnOnce(&mut Options)) {
@@ -422,7 +424,7 @@ fn background_pane(
             .items_center()
             .gap(s(8.0))
             .child(Glyph::new("plus").size(14.0).color(hsla(c.accent_glyph)))
-            .child(field.flex_1().min_w_0()),
+            .child(field.flex_1().min_w_0().text_size(s(11.0))),
     )
 }
 
@@ -491,6 +493,11 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
             input
         }
     };
+    let hint = t(cx, "settings.openApps.never.add");
+    if hub.settings.open_apps.hint != hint {
+        hub.settings.open_apps.hint = hint.clone();
+        input.update(cx, |state, cx| state.set_placeholder(hint, window, cx));
+    }
     let theme = Theme::of(cx).clone();
     let options = Store::of(cx).config.open_apps();
     let head = header(&options, &theme, window, cx);
