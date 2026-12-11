@@ -7,7 +7,8 @@
 
 use std::{
     sync::{Mutex, mpsc},
-    time::{SystemTime, UNIX_EPOCH},
+    thread::JoinHandle,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use windows::{
@@ -29,6 +30,10 @@ use crate::widgets::media::{self as model, Candidate, MediaSettings, Player, Tim
 
 /// Thumbnails larger than this are ignored (a cover is usually well under 200 KB).
 const MAX_ARTWORK_BYTES: u64 = 4 * 1024 * 1024;
+
+/// The session manager can be unavailable for a while (early at sign-in): retry with backoff.
+const RETRY_MIN: Duration = Duration::from_secs(2);
+const RETRY_MAX: Duration = Duration::from_secs(300);
 
 /// 100 ns ticks between 1601-01-01 and 1970-01-01.
 const UNIX_EPOCH_TICKS: i64 = 116_444_736_000_000_000;
@@ -104,13 +109,18 @@ enum Message {
 
 struct Shared {
     sender: Option<mpsc::Sender<Message>>,
+    /// Rises with every [`start`]: a thread only touches the state of its own run.
+    epoch: u64,
+    /// The last watcher thread, joined by the next one so their sessions never overlap.
+    thread: Option<JoinHandle<()>>,
     /// Current artwork and its generation.
     art: (u32, Option<Artwork>),
     /// Players with a session now, and whether one of theirs plays.
     players: Vec<(Player, bool)>,
 }
 
-static SHARED: Mutex<Shared> = Mutex::new(Shared { sender: None, art: (0, None), players: Vec::new() });
+static SHARED: Mutex<Shared> =
+    Mutex::new(Shared { sender: None, epoch: 0, thread: None, art: (0, None), players: Vec::new() });
 
 fn shared() -> std::sync::MutexGuard<'static, Shared> {
     SHARED.lock().unwrap_or_else(|e| e.into_inner())
@@ -132,14 +142,64 @@ pub fn start(settings: MediaSettings, listener: impl Fn(Option<MediaInfo>) + Sen
     }
     let (sender, receiver) = mpsc::channel();
     let events = sender.clone();
+    let epoch = state.epoch.wrapping_add(1);
+    let previous = state.thread.take();
     let spawned = std::thread::Builder::new().name("zuno-media".into()).spawn(move || {
-        if let Err(e) = Watcher::run(settings, events, receiver, &listener) {
-            eprintln!("media session unavailable: {e:?}");
+        if let Some(previous) = previous {
+            let _ = previous.join();
         }
+        let _exit = Exit(epoch);
+        watch(settings, events, receiver, epoch, &listener);
     });
     match spawned {
-        Ok(_) => state.sender = Some(sender),
+        Ok(thread) => {
+            state.epoch = epoch;
+            state.sender = Some(sender);
+            state.thread = Some(thread);
+        }
         Err(e) => eprintln!("cannot start media watcher: {e}"),
+    }
+}
+
+/// Runs the watcher until [`stop`], retrying with backoff while the session manager fails.
+fn watch(
+    mut settings: MediaSettings,
+    events: mpsc::Sender<Message>,
+    receiver: mpsc::Receiver<Message>,
+    epoch: u64,
+    listener: &dyn Fn(Option<MediaInfo>),
+) {
+    let mut backoff = RETRY_MIN;
+    loop {
+        match Watcher::run(settings.clone(), events.clone(), &receiver, epoch, listener) {
+            Ok(()) => return,
+            Err(e) => eprintln!("media session unavailable, retrying in {backoff:?}: {e:?}"),
+        }
+        let until = Instant::now() + backoff;
+        loop {
+            match receiver.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                Ok(Message::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Ok(Message::Configure(next)) => settings = *next,
+                Ok(_) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => break,
+            }
+        }
+        backoff = (backoff * 2).min(RETRY_MAX);
+    }
+}
+
+/// Clears the watching state when its thread ends for any reason (stop, panic), so the next
+/// [`start`] starts a new one instead of sending to a dead thread.
+struct Exit(u64);
+
+impl Drop for Exit {
+    fn drop(&mut self) {
+        let mut state = shared();
+        if state.epoch == self.0 && state.sender.is_some() {
+            state.sender = None;
+            state.art.1 = None;
+            state.players.clear();
+        }
     }
 }
 
@@ -186,6 +246,19 @@ struct Tracked {
 
 impl Tracked {
     fn subscribe(key: u64, session: Session, events: &mpsc::Sender<Message>) -> Result<Self> {
+        let source = session.SourceAppUserModelId()?.to_string();
+        let info = MediaInfo { source: source.clone(), ..MediaInfo::default() };
+        let mut tracked = Self { key, source, session, tokens: [0; 3], info, version: 0, started: 0 };
+        // A failed registration must not leave the earlier handlers behind.
+        if let Err(e) = tracked.register(events) {
+            tracked.unsubscribe();
+            return Err(e);
+        }
+        Ok(tracked)
+    }
+
+    fn register(&mut self, events: &mpsc::Sender<Message>) -> Result<()> {
+        let key = self.key;
         let handler = |change: Change| {
             let events = Mutex::new(events.clone());
             move || {
@@ -196,29 +269,33 @@ impl Tracked {
         };
         let (props, playback, timeline) =
             (handler(Change::Properties), handler(Change::Playback), handler(Change::Timeline));
-        let tokens = [
-            session.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| {
-                props();
-                Ok(())
-            }))?,
-            session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
-                playback();
-                Ok(())
-            }))?,
-            session.TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| {
-                timeline();
-                Ok(())
-            }))?,
-        ];
-        let source = session.SourceAppUserModelId()?.to_string();
-        let info = MediaInfo { source: source.clone(), ..MediaInfo::default() };
-        Ok(Self { key, source, session, tokens, info, version: 0, started: 0 })
+        self.tokens[0] = self.session.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| {
+            props();
+            Ok(())
+        }))?;
+        self.tokens[1] = self.session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
+            playback();
+            Ok(())
+        }))?;
+        self.tokens[2] = self.session.TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| {
+            timeline();
+            Ok(())
+        }))?;
+        Ok(())
     }
 
+    /// Removes the handlers registered so far (a zero token was never registered).
     fn unsubscribe(&self) {
-        let _ = self.session.RemoveMediaPropertiesChanged(self.tokens[0]);
-        let _ = self.session.RemovePlaybackInfoChanged(self.tokens[1]);
-        let _ = self.session.RemoveTimelinePropertiesChanged(self.tokens[2]);
+        let [props, playback, timeline] = self.tokens;
+        if props != 0 {
+            let _ = self.session.RemoveMediaPropertiesChanged(props);
+        }
+        if playback != 0 {
+            let _ = self.session.RemovePlaybackInfoChanged(playback);
+        }
+        if timeline != 0 {
+            let _ = self.session.RemoveTimelinePropertiesChanged(timeline);
+        }
     }
 
     fn read(&mut self, change: Change) {
@@ -291,6 +368,7 @@ struct Watcher<'a> {
     /// Session and properties version the artwork was read from.
     art_of: Option<(u64, u32)>,
     sent: Option<Option<MediaInfo>>,
+    epoch: u64,
     listener: &'a dyn Fn(Option<MediaInfo>),
 }
 
@@ -298,7 +376,8 @@ impl<'a> Watcher<'a> {
     fn run(
         settings: MediaSettings,
         events: mpsc::Sender<Message>,
-        receiver: mpsc::Receiver<Message>,
+        receiver: &mpsc::Receiver<Message>,
+        epoch: u64,
         listener: &'a dyn Fn(Option<MediaInfo>),
     ) -> Result<()> {
         let manager = Manager::RequestAsync()?.join()?;
@@ -319,6 +398,7 @@ impl<'a> Watcher<'a> {
             starts: 0,
             art_of: None,
             sent: None,
+            epoch,
             listener,
         };
         watcher.resync();
@@ -404,16 +484,23 @@ impl<'a> Watcher<'a> {
         }
 
         let wanted = followed.map(|t| (t.key, t.version));
-        let art = (wanted != self.art_of)
-            .then(|| followed.and_then(|t| t.properties().and_then(|p| read_artwork(&p)).ok().flatten()));
-        self.art_of = wanted;
+        let art = (wanted != self.art_of).then(|| {
+            match followed.map(|t| t.properties().and_then(|p| read_artwork(&p))).transpose() {
+                Ok(art) => {
+                    self.art_of = wanted;
+                    art.flatten()
+                }
+                // Not marked as read: the next publish tries again.
+                Err(_) => None,
+            }
+        });
         self.followed = followed.map(|t| t.key);
         let info = followed.map(|t| t.info.clone());
 
         let info = {
             let mut state = shared();
-            // Stopped meanwhile: leave the cleared state alone.
-            if state.sender.is_none() {
+            // Stopped (or restarted) meanwhile: leave the newer state alone.
+            if state.sender.is_none() || state.epoch != self.epoch {
                 return;
             }
             state.players = players;
@@ -469,4 +556,23 @@ fn read_artwork(props: &Properties) -> Result<Option<Artwork>> {
     let mime = stream.ContentType().map(|m| m.to_string()).unwrap_or_default();
     let mime = if mime.starts_with("image/") { mime } else { "image/png".into() };
     Ok(Some(Artwork { mime, bytes }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_ended_watcher_clears_only_its_own_run() {
+        let (sender, _receiver) = mpsc::channel();
+        {
+            let mut state = shared();
+            state.epoch = 7;
+            state.sender = Some(sender);
+        }
+        drop(Exit(6));
+        assert!(is_watching(), "an older thread leaves a newer run alone");
+        drop(Exit(7));
+        assert!(!is_watching(), "the next start must spawn a new watcher");
+    }
 }
