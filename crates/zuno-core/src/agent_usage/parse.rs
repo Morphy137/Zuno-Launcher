@@ -143,6 +143,8 @@ pub struct CodexUsage {
 /// What a Codex session file said so far; kept between reads of a growing file.
 #[derive(Clone, Debug, Default)]
 pub struct CodexSession {
+    /// The log file, which names the session when the log has no `session_meta`.
+    file: String,
     session: String,
     project: String,
     model: String,
@@ -150,6 +152,10 @@ pub struct CodexSession {
 }
 
 impl CodexSession {
+    pub fn for_file(file: &str) -> Self {
+        Self { file: file.to_string(), ..Self::default() }
+    }
+
     /// A line of `~/.codex/sessions/**/rollout-*.jsonl`. Token counts are running totals, so
     /// each event counts what it added.
     pub fn line(&mut self, line: &str) -> Option<Entry> {
@@ -213,7 +219,10 @@ impl CodexSession {
                     session: self.session.clone(),
                     project: self.project.clone(),
                     tokens,
-                    identity: (self.session.clone(), format!("{}:{}", total.input_tokens, total.output_tokens)),
+                    identity: (
+                        if self.session.is_empty() { self.file.clone() } else { self.session.clone() },
+                        format!("{}:{}", total.input_tokens, total.output_tokens),
+                    ),
                 })
             }
             _ => None,
@@ -285,6 +294,20 @@ mod tests {
             Tokens { input: 10, output: 20, cache_read: 300, cache_write: 10, cache_write_long: 40 }
         );
         assert_eq!(entry.at, timestamp("2026-12-11T10:30:00Z").unwrap());
+    }
+
+    #[test]
+    fn codex_logs_without_a_session_meta_do_not_share_an_identity() {
+        let event = r#"{"timestamp":"2026-12-11T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":10,"output_tokens":5}}}}"#;
+        let a = CodexSession::for_file("a.jsonl").line(event).unwrap();
+        let b = CodexSession::for_file("b.jsonl").line(event).unwrap();
+        assert_ne!(a.identity, b.identity);
+        // With a session id the copies of one session still count once.
+        let meta = r#"{"type":"session_meta","payload":{"id":"s1"}}"#;
+        let (mut x, mut y) = (CodexSession::for_file("a.jsonl"), CodexSession::for_file("b.jsonl"));
+        x.line(meta);
+        y.line(meta);
+        assert_eq!(x.line(event).unwrap().identity, y.line(event).unwrap().identity);
     }
 
     #[test]
