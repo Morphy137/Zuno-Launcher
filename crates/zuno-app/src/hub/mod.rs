@@ -603,10 +603,16 @@ impl Hub {
     /// Puts the hidden window where it was saved (converted to the current scale, kept on screen).
     fn restore_placement(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.apply_min_size(cx);
-        let Some(saved) = Store::of(cx).config.main_window else { return };
         let scale = f64::from(self.surface.scale());
         let zoom = self.zoom(cx);
         let (dx, dy) = self.surface.client_offset();
+        let Some(saved) = Store::of(cx).config.main_window else {
+            // GPUI creates the window at the system's default size and only sizes it on its own
+            // later: the opening motion would keep the default one.
+            let width = Store::of(cx).config.hub.widgets.default_window_width() as f32;
+            platform::move_window(self.hwnd, native::default_rect(width, zoom, scale, (2 * dx, dy + dx)));
+            return;
+        };
         let min = (
             phys(f64::from(native::MIN_WIDTH) * zoom, scale) + 2 * dx,
             phys(f64::from(native::MIN_HEIGHT) * zoom, scale) + dy + dx,
