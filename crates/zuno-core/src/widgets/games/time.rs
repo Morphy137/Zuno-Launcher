@@ -142,6 +142,12 @@ pub fn system_offset(utc: i64) -> i64 {
     (local_ticks as i64 - ticks as i64) / 10_000_000
 }
 
+/// Now, in the PC's time zone.
+#[cfg(windows)]
+pub fn system_clock() -> Clock<'static> {
+    Clock { now: unix_now(), local_offset: &system_offset }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

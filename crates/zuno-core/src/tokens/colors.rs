@@ -82,6 +82,7 @@ colors! {
     // Status and item kinds
     danger => "danger",
     success => "success",
+    warning => "warning",
     icon_folder => "iconFolder",
     icon_script => "iconScript",
     // Dock depth (D2): sheen, recessed wells, notch
