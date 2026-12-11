@@ -8,8 +8,8 @@ use zuno_shell::gpui::{App, Global, Task};
 use zuno_ui::i18n::{t, t_with};
 
 use super::{clock, duration, edit};
-use crate::toast;
 use crate::state::Store;
+use crate::toast;
 
 #[derive(Default)]
 struct Alerts {
