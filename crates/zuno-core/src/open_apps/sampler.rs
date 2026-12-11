@@ -201,7 +201,7 @@ impl Sampler {
                 continue;
             }
             let used = gpu.as_ref().and_then(|g| g.processes.get(&process.pid)).copied().unwrap_or(0.0);
-            let protected = process.pid == own || is_protected(&process.name);
+            let protected = process.pid == own || protected_name(&process.name);
             let totals = match &assigned[i] {
                 Some(key) => {
                     let totals = apps.entry(key.clone()).or_default();
@@ -419,6 +419,11 @@ pub struct Handle {
     wake: mpsc::Sender<()>,
 }
 
+/// A process whose name could not be read could be anything, a protected one included.
+fn protected_name(name: &str) -> bool {
+    name.trim().is_empty() || is_protected(name)
+}
+
 impl Handle {
     /// Asks for a sample now (a process was just ended).
     pub fn refresh(&self) {
@@ -507,6 +512,14 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
+
+    #[test]
+    fn unnamed_processes_are_protected() {
+        assert!(protected_name(""));
+        assert!(protected_name(" "));
+        assert!(protected_name("csrss.exe"));
+        assert!(!protected_name("notepad.exe"));
+    }
 
     #[test]
     fn nothing_is_sampled_while_the_widget_is_not_wanted() {
