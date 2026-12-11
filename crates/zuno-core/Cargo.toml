@@ -16,6 +16,7 @@ roxmltree = "0.21"
 workspace = true
 features = [
   "ApplicationModel",
+  "Devices_Geolocation",
   "Foundation",
   "Media_Control",
   "Storage_Streams",
@@ -24,6 +25,7 @@ features = [
   "Win32_Globalization",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
+  "Win32_Media_Audio",
   "Win32_Security",
   "Win32_Storage_EnhancedStorage",
   "Win32_Storage_FileSystem",
