@@ -216,7 +216,11 @@ impl Page<'_> {
     fn input(&self, field: Field, label: SharedString, window: &mut Window, cx: &mut App) -> Div {
         let state = self.fields.read(cx).inputs.iter().find(|(f, _)| *f == field).map(|(_, s)| s.clone());
         let Some(state) = state else { return div() };
-        let stored = field.text(&self.settings, self.ranges);
+        let mut stored = field.text(&self.settings, self.ranges);
+        // An empty label means the localized default, which the box shows as its value.
+        if field == Field::Label && stored.is_empty() {
+            stored = t(cx, "widgets.focus.defaultLabel").to_string();
+        }
         let focused = state.read(cx).focus_handle(cx).is_focused(window);
         if !focused && *state.read(cx).value() != *stored {
             state.update(cx, |input, cx| input.set_value(stored, window, cx));

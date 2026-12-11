@@ -218,7 +218,8 @@ pub fn sky(
             out.push(cloud(theme, 26.0 * k + drift * 0.5, 146.0 * k, 39.6 * k, 0.6));
         }
         Scene::Afternoon => {
-            out.push(orb(theme, 218.0 * k, 132.0 * k, 66.0 * k, LOW_SUN, LOW_SUN_GLOW));
+            // Placed by height, so it stays inside the fade on the short cards too.
+            out.push(orb(theme, 218.0 * k, height * 132.0 / 390.0, 66.0 * k, LOW_SUN, LOW_SUN_GLOW));
             out.push(streak(theme, 160.0 * k + drift, 48.0 * k, 110.0 * k, 5.0 * k, 0.45));
             out.push(streak(theme, 192.0 * k - drift * 0.7, 60.0 * k, 70.0 * k, 4.0 * k, 0.3));
             out.push(streak(theme, 16.0 * k + drift * 0.5, 150.0 * k, 50.0 * k, 4.0 * k, 0.25));
@@ -237,7 +238,9 @@ pub fn sky(
     let haze = Rgba { a: 0xB3, ..p.base };
     out.push(div().absolute().left_0().right_0().top(theme.px(from)).h(theme.px(mid - from)).bg(vertical(clear, haze)));
     out.push(div().absolute().left_0().right_0().top(theme.px(mid)).h(theme.px(to - mid)).bg(vertical(haze, p.base)));
-    out.push(div().absolute().left_0().right_0().top(theme.px(to)).h(theme.px(sky_height - to + 1.0)).bg(hsla(p.base)));
+    // The low sun's halo reaches further down than the sky.
+    let solid = if scene == Scene::Afternoon { height - radius - to } else { sky_height - to + 1.0 };
+    out.push(div().absolute().left_0().right_0().top(theme.px(to)).h(theme.px(solid)).bg(hsla(p.base)));
     out.into_iter().map(IntoElement::into_any_element).collect()
 }
 
