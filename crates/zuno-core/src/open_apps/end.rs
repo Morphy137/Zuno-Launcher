@@ -31,8 +31,8 @@ pub const GRACE: Duration = Duration::from_secs(3);
 struct Process(HANDLE);
 
 impl Process {
-    /// `None` when the process is gone, is another one behind a reused PID, is protected or
-    /// refuses to be ended (elevated or system).
+    /// `None` when the process is gone, is another one behind a reused PID or is protected;
+    /// `Err` when it refuses to be ended (elevated or system) or its image cannot be read.
     fn open(target: ProcessRef) -> Result<Option<Self>, ()> {
         unsafe {
             if target.pid == GetCurrentProcessId() {
@@ -54,8 +54,9 @@ impl Process {
             if process.created() != Some(target.created) {
                 return Ok(None);
             }
-            let name = desktop::image_of(process.0).unwrap_or_default();
-            Ok((!is_protected(name.rsplit('\\').next().unwrap_or_default())).then_some(process))
+            // An unreadable image could be anything, a protected process included: refuse.
+            let image = desktop::image_of(process.0).ok_or(())?;
+            Ok((!is_protected(image.rsplit('\\').next().unwrap_or_default())).then_some(process))
         }
     }
 

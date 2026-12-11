@@ -32,24 +32,34 @@ pub const DEFAULT_NEVER: [&str; 3] = ["System Idle Process", "MsMpEng.exe", "zun
 /// Never part of the background list: not load the user can act on.
 const HIDDEN: [&str; 4] = ["system idle process", "memory compression", "registry", "secure system"];
 
-/// Processes Windows or Zuno cannot lose: End task is not offered for them.
-const PROTECTED: [&str; 19] = [
+/// Processes Windows or Zuno cannot lose (session shell and input included): End task is not
+/// offered for them.
+const PROTECTED: [&str; 28] = [
     "applicationframehost.exe",
     "csrss.exe",
+    "ctfmon.exe",
     "dwm.exe",
     "explorer.exe",
     "fontdrvhost.exe",
+    "logonui.exe",
     "lsaiso.exe",
     "lsass.exe",
     "memory compression",
     "msmpeng.exe",
     "registry",
+    "runtimebroker.exe",
+    "searchhost.exe",
     "secure system",
     "services.exe",
+    "shellexperiencehost.exe",
+    "shellhost.exe",
     "sihost.exe",
     "smss.exe",
+    "startmenuexperiencehost.exe",
     "svchost.exe",
     "system",
+    "taskhostw.exe",
+    "textinputhost.exe",
     "wininit.exe",
     "winlogon.exe",
     "zuno.exe",
@@ -347,6 +357,10 @@ mod tests {
         assert!(is_protected("zuno.exe"));
         assert!(!is_protected("notepad.exe"));
         assert!(PROTECTED_SHOWN.iter().all(|p| is_protected(p)));
+        for shell in ["ctfmon.exe", "RuntimeBroker.exe", "StartMenuExperienceHost.exe", "TextInputHost.exe", "System"] {
+            assert!(is_protected(shell), "{shell}");
+        }
+        assert!(PROTECTED.iter().all(|p| *p == p.to_lowercase()), "lowercase, compared case-insensitively");
     }
 
     #[test]
