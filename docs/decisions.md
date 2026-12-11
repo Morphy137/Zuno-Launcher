@@ -303,6 +303,21 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     foreign native code.
   - Delivery: a foundation task first (features, lazy start/stop, shared HTTP and credential helpers, the
     settings window's per-widget page), then one task branch per widget from `development`.
+- **Focus** (feature `focus`; not added by default): a Pomodoro timer (focus, short break, long break every N
+  sessions; +30 s / 1 min / 5 min, pause, stop; session dots and label) under a day, afternoon or night sky
+  picked by configurable ranges, or by sunrise and sunset at the PC's location (Windows location, opt-in).
+  - The sky colours are illustration art, fixed per scene and the same in every theme.
+  - **Cost:** one timer per second only while the countdown runs; clouds and stars step with that redraw, so
+    nothing animates while idle or paused. The scene clock sleeps until the next range boundary.
+  - **Dock:** the well exists only during a session (running or paused) with "Keep the timer in the dock" on;
+    hovering it opens the 260 × 290 preview card, and the dock window is taller while the well is there.
+  - **Cards:** no ⋯ button; right-click opens Focus settings, desktop and remove. The rail icon is 48 px.
+  - **End sound:** a chime synthesized in memory, the Windows notification sound, or none (`PlaySoundW`).
+  - **While focusing:** "Lower music volume" turns media apps (those with a system media session) down to 30 %
+    through Core Audio and restores them. "Hide Discord previews" is exposed as `zuno_core::focus::quiet()` for
+    the widgets that show them.
+  - **Left out:** "Turn on Do not disturb" (Windows has no public API; `FocusSessionManager` is a Limited Access
+    Feature that needs an unlock token) and "Hide other widgets" (would change how every widget is shown).
 
 ## Interface size
 - Settings › Personalization › Interface size: 50, 75, 100 (default), 125, 150 % (`appearance.uiScale`, config
