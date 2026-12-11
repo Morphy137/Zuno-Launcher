@@ -25,6 +25,8 @@ pub struct WidgetCard {
     label: SharedString,
     size: WidgetSize,
     hovered: bool,
+    menu_button: bool,
+    radius: f32,
     children: Vec<AnyElement>,
     on_menu: Option<ContextHandler>,
 }
@@ -37,6 +39,8 @@ impl WidgetCard {
             label: label.into(),
             size: WidgetSize::Medium,
             hovered: false,
+            menu_button: true,
+            radius: 8.0,
             children: Vec::new(),
             on_menu: None,
         }
@@ -51,6 +55,18 @@ impl WidgetCard {
     /// Forces the menu button visible (e.g. from window-level hover tracking).
     pub fn hovered(mut self, hovered: bool) -> Self {
         self.hovered = hovered;
+        self
+    }
+
+    /// Off: no button on the card, the menu opens on right-click or the context menu key only.
+    pub fn menu_button(mut self, shown: bool) -> Self {
+        self.menu_button = shown;
+        self
+    }
+
+    /// Corner radius of the card, unscaled px.
+    pub fn radius(mut self, radius: f32) -> Self {
+        self.radius = radius;
         self
     }
 
@@ -133,7 +149,7 @@ impl RenderOnce for WidgetCard {
             .flex_col()
             .gap(s(gap))
             .p(s(pad))
-            .rounded(s(8.0))
+            .rounded(s(self.radius))
             .bg(theme.gradient(&theme.tokens().gradients.card))
             .shadow(shadows)
             .text_color(hsla(c.text_primary))
@@ -160,6 +176,8 @@ impl RenderOnce for WidgetCard {
                 .on_mouse_down(MouseButton::Right, move |e, window, cx| right(e.position, window, cx))
                 .on_action(move |_: &ShowContextMenu, window, cx| k2(window.mouse_position(), window, cx));
         }
-        card.child(div().absolute().top(s(inset)).right(s(inset)).child(measured(button, &anchor)))
+        card.when(self.menu_button, |card| {
+            card.child(div().absolute().top(s(inset)).right(s(inset)).child(measured(button, &anchor)))
+        })
     }
 }
