@@ -146,6 +146,7 @@ pub struct SettingsUi {
     sections_open: bool,
     /// Widgets › one widget's page.
     widget: Option<WidgetKind>,
+    #[cfg_attr(not(feature = "media"), allow(dead_code))]
     music: media::PageState,
     confirm_reset: bool,
     /// Kept while closed so the dialog can play its exit.

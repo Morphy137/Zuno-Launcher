@@ -25,6 +25,7 @@ pub const WELL_GAP: f32 = 7.0;
 pub const ART: f32 = 26.0;
 /// Gap and shortest text column of the media well.
 pub const MEDIA_GAP: f32 = 8.0;
+#[cfg_attr(not(feature = "media"), allow(dead_code))]
 pub const MEDIA_TEXT_MIN: f32 = 84.0;
 /// Room between the text and the first button slot, and after the last one.
 pub const CONTROLS_LEAD: f32 = 4.0;

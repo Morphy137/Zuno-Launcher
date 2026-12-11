@@ -114,13 +114,8 @@ fn follow_options(settings: &MediaSettings, cx: &App) -> (Vec<SharedString>, usi
     (options, selected)
 }
 
-fn dropdown_field(theme: &Theme, text: SharedString, width: f32, dropdown: Dropdown) -> zuno_shell::gpui::Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(theme.px(4.0))
-        .child(label(theme, text))
-        .child(div().min_w(theme.px(width)).flex().child(dropdown))
+fn dropdown_field(theme: &Theme, text: SharedString, dropdown: Dropdown) -> zuno_shell::gpui::Div {
+    div().flex().flex_col().gap(theme.px(4.0)).child(label(theme, text)).child(dropdown)
 }
 
 const WELL_SHOWS: [(WellShows, &str); 3] = [
@@ -154,8 +149,8 @@ fn options(settings: &MediaSettings, cx: &App) -> AnyElement {
         .items_center()
         .gap(theme.px(16.0))
         .py(theme.px(10.0))
-        .child(dropdown_field(&theme, t(cx, "settings.music.follow"), 190.0, follow))
-        .child(dropdown_field(&theme, t(cx, "settings.music.well"), 160.0, shows))
+        .child(dropdown_field(&theme, t(cx, "settings.music.follow"), follow.width(190.0)))
+        .child(dropdown_field(&theme, t(cx, "settings.music.well"), shows.width(170.0)))
         .child(
             div()
                 .flex()
@@ -467,7 +462,7 @@ fn accent_segments(settings: &MediaSettings, window: &mut Window, cx: &mut Conte
                     el.text_color(hsla(c.text_secondary)).bg(hsla(c.subtle_hover).opacity(i.hover))
                 }
             })
-            .child(ui::ellipsis(name))
+            .child(ui::ellipsis(name).text_center())
             .when(i.ring, |el| el.child(focus_ring(&theme, s(5.0), 1.0)));
         segments.push(ui::measure(&id, el, window, cx).flex_1().min_w_0().flex());
     }

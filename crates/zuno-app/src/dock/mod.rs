@@ -113,6 +113,7 @@ pub enum Mode {
     Expanded,
 }
 
+#[cfg_attr(not(feature = "media"), allow(dead_code))]
 /// A control of the dock row: what the pointer is on, what a label describes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Control {

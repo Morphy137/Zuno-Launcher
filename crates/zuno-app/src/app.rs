@@ -39,6 +39,7 @@ pub enum Input {
     Shell(ShellEvent),
     Notch(NotchEvent),
     Win(WinEvent),
+    #[cfg_attr(not(feature = "media"), allow(dead_code))]
     Media(Option<MediaInfo>),
     FilesChanged,
     /// A catalog watcher saw apps installed, updated or removed.

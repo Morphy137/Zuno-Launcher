@@ -226,17 +226,20 @@ fn round(kit: &Kit, now: &Now, art: &mut Artwork, step: u16, window: &mut Window
                 .w_full()
                 .flex()
                 .flex_col()
-                .items_center()
                 .gap(kit.px(2.0))
-                .child(div().w_full().flex().justify_center().child(
-                    line(kit, now.info.title.clone(), 17.0, 22.0).font_weight(zuno_shell::gpui::FontWeight::BOLD),
-                ))
                 .child(
-                    div()
+                    line(kit, now.info.title.clone(), 17.0, 22.0)
+                        .flex_none()
                         .w_full()
-                        .flex()
-                        .justify_center()
-                        .child(line(kit, now.artist(cx), 12.0, 16.0).text_color(hsla(c.text_secondary))),
+                        .text_center()
+                        .font_weight(zuno_shell::gpui::FontWeight::BOLD),
+                )
+                .child(
+                    line(kit, now.artist(cx), 12.0, 16.0)
+                        .flex_none()
+                        .w_full()
+                        .text_center()
+                        .text_color(hsla(c.text_secondary)),
                 ),
         )
         .child(controls)
