@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, LPARAM, WPARAM},
+        Foundation::{CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, LPARAM, WPARAM},
         System::{DataExchange::COPYDATASTRUCT, Threading::CreateMutexW},
         UI::WindowsAndMessaging::{
             AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, SMTO_ABORTIFHUNG, SendMessageTimeoutW,
@@ -61,7 +61,15 @@ pub fn instance_name(isolated: Option<&std::ffi::OsStr>) -> String {
 
 /// Claims instance `name` (per user session).
 pub fn acquire(name: &str) -> windows::core::Result<Instance> {
-    let mutex = unsafe { CreateMutexW(None, false, &HSTRING::from(format!("Local\\Zuno.Instance.{name}")))? };
+    let mutex = match unsafe { CreateMutexW(None, false, &HSTRING::from(format!("Local\\Zuno.Instance.{name}"))) } {
+        Ok(mutex) => mutex,
+        // An elevated primary owns the mutex and its DACL keeps this process out.
+        Err(e) if e.code() == ERROR_ACCESS_DENIED.to_hresult() => {
+            eprintln!("instance {name} is held by an elevated process: handing over to it");
+            return Ok(Instance::Secondary);
+        }
+        Err(e) => return Err(e),
+    };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         unsafe {
             let _ = CloseHandle(mutex);

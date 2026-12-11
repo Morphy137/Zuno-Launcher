@@ -45,7 +45,9 @@ fn main() {
         Ok(Instance::Primary(_)) if args.iter().any(|a| a == app::QUIT_ARG) => return,
         Ok(Instance::Primary(guard)) => guard,
         Ok(Instance::Secondary) => {
-            instance::activate_running(instance_name, &args);
+            if !instance::activate_running(instance_name, &args) {
+                eprintln!("the running instance {instance_name} did not answer");
+            }
             return;
         }
         Err(e) => {
