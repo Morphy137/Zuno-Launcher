@@ -400,7 +400,7 @@
   "widgets.zunoActions.set": "{name} set",
   "widgets.zunoActions.empty": "No keys yet",
   "widgets.zunoActions.unavailable": "Not available yet",
-  "widgets.zunoActions.unavailableNote": "Not available yet: there is a single dock, at the {edge} of the screen. The key keeps its options.",
+  "widgets.zunoActions.unavailableNote": "Not available yet: the only dock sits at the top of the screen. The key keeps its options.",
   "widgets.zunoActions.action.autoHide": "Auto-hide",
   "widgets.zunoActions.action.nextSet": "Next set",
   "widgets.zunoActions.action.previousSet": "Previous set",
@@ -490,5 +490,7 @@
   "widgets.zunoActions.notAdded": "This widget is not added.",
   "widgets.zunoActions.addWidget": "Add it",
   "widgets.zunoActions.cancel": "Cancel",
-  "widgets.zunoActions.save": "Save"
+  "widgets.zunoActions.save": "Save",
+  "widgets.zunoActions.currentEdge": "Current edge",
+  "widgets.zunoActions.currentShape": "Current shape"
 }

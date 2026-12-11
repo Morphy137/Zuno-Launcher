@@ -749,7 +749,11 @@ fn editor(
             }
         });
 
-    let automatic = kind::automatic_label(draft, state, cx);
+    let automatic = match draft.action {
+        Action::MoveEdge if draft.state_label => t(cx, "widgets.zunoActions.currentEdge"),
+        Action::Shape if draft.state_label => t(cx, "widgets.zunoActions.currentShape"),
+        _ => kind::automatic_label(draft, state, cx),
+    };
     let label_name = t(cx, "widgets.zunoActions.labelField");
     let label_empty = ui_state.label.read(cx).value().is_empty();
     // The box shows the automatic label while empty.
@@ -855,13 +859,10 @@ fn editor(
             .gap(s(12.0))
             .child(divider(theme))
             .child(labelled(t(cx, "widgets.zunoActions.onClick"), segmented(draft.edge_mode, theme, window, cx), theme))
-            .child(labelled(title, div().flex().flex_wrap().gap(s(14.0)).children(boxes), theme))
+            .child(labelled(title, div().flex().flex_wrap().gap(s(28.0)).children(boxes), theme))
     });
 
-    let note = (!draft.action.available()).then(|| {
-        let edge = kind::edge_name(DOCK_EDGE, cx);
-        caption(t_with(cx, "widgets.zunoActions.unavailableNote", &[("edge", &edge)]), theme)
-    });
+    let note = (!draft.action.available()).then(|| caption(t(cx, "widgets.zunoActions.unavailableNote"), theme));
 
     let (entity, well) = (cx.entity(), draft.well);
     let remove = {
@@ -918,7 +919,7 @@ fn editor(
                 .child(remove)
                 .child(div().flex_1())
                 .child(
-                    Button::subtle("za-cancel", t(cx, "widgets.zunoActions.cancel"))
+                    Button::secondary("za-cancel", t(cx, "widgets.zunoActions.cancel"))
                         .caption()
                         .disabled(!dirty)
                         .on_click(on_hub(cx, move |hub, window, cx| hub.select_action_key(&saved_id, window, cx))),
