@@ -1,7 +1,7 @@
 //! Effects GPUI cannot draw live (no radial gradients, no `filter`), baked once into small
 //! images at device resolution: the ambient glow behind hovered controls, the drop shadows that
-//! make app icons float, and the blurred artwork glow of the media well. Each is computed once
-//! per input (theme, icon, track) and cached by the caller, never per frame.
+//! make app icons float. Each is computed once per input (theme, icon) and cached by the caller,
+//! never per frame.
 
 use std::sync::Arc;
 
@@ -160,99 +160,6 @@ pub fn icon_shadow(icon: &RgbaImage, size: u32, shadows: &[Shadow], scale: f32) 
     (canvas.into_image(), margin as u32)
 }
 
-/// The media well's artwork glow (`.glow`): the artwork covering an 84 × 66 ellipse at (-14, -16)
-/// of the well, blurred 18 px, saturated 1.4 and at `opacity`, clipped to the well's left part
-/// (`width` × `height` px with `radius` corners). Lengths are CSS px; `scale` turns them into
-/// image px.
-pub fn artwork_glow(
-    art: &RgbaImage,
-    opacity: f32,
-    width: f32,
-    height: f32,
-    radius: f32,
-    scale: f32,
-) -> Arc<RenderImage> {
-    let s = |v: f32| (v * scale).round() as isize;
-    let (w, h) = (s(width).max(1) as usize, s(height).max(1) as usize);
-    // The blur reaches about 3σ (σ = 9 px) beyond the ellipse; draw it with that room around.
-    let pad = s(28.0).max(1);
-    let (ex, ey, ew, eh) = (s(-14.0), s(-16.0), s(84.0).max(1), s(66.0).max(1));
-    let (cw, ch) = ((ew + 2 * pad) as usize, (eh + 2 * pad) as usize);
-    let cover = {
-        let (iw, ih) = (art.width().max(1) as f32, art.height().max(1) as f32);
-        let k = (ew as f32 / iw).max(eh as f32 / ih);
-        let (rw, rh) = ((iw * k).ceil() as u32, (ih * k).ceil() as u32);
-        image::imageops::resize(art, rw.max(1), rh.max(1), image::imageops::FilterType::Triangle)
-    };
-    let (ox, oy) = ((cover.width() as isize - ew) / 2, (cover.height() as isize - eh) / 2);
-    let mut channels = [vec![0.0f32; cw * ch], vec![0.0; cw * ch], vec![0.0; cw * ch], vec![0.0; cw * ch]];
-    let (rx, ry) = (ew as f32 / 2.0, eh as f32 / 2.0);
-    for y in 0..eh {
-        for x in 0..ew {
-            let (dx, dy) = ((x as f32 + 0.5 - rx) / rx, (y as f32 + 0.5 - ry) / ry);
-            if dx * dx + dy * dy > 1.0 {
-                continue;
-            }
-            let p = cover.get_pixel((x + ox) as u32, (y + oy) as u32).0;
-            let a = f32::from(p[3]) / 255.0;
-            let i = (y + pad) as usize * cw + (x + pad) as usize;
-            // Premultiplied, so the blur does not darken towards the transparent edge.
-            for c in 0..3 {
-                channels[c][i] = f32::from(p[c]) / 255.0 * a;
-            }
-            channels[3][i] = a;
-        }
-    }
-    for channel in &mut channels {
-        blur(channel, cw, ch, 18.0 * scale / 2.0);
-    }
-    let mut canvas = Canvas::new(w, h);
-    let rr = radius * scale;
-    for y in 0..h {
-        for x in 0..w {
-            let (sx, sy) = (x as isize - ex + pad, y as isize - ey + pad);
-            if !(0..cw as isize).contains(&sx) || !(0..ch as isize).contains(&sy) {
-                continue;
-            }
-            let i = sy as usize * cw + sx as usize;
-            let a = channels[3][i];
-            if a <= 1e-4 {
-                continue;
-            }
-            let [r, g, b] = saturate([channels[0][i] / a, channels[1][i] / a, channels[2][i] / a], 1.4);
-            let clip = rounded_left_coverage(x as f32 + 0.5, y as f32 + 0.5, h as f32, rr);
-            canvas.px[y * w + x] = [r, g, b, a * opacity * clip];
-        }
-    }
-    canvas.into_image()
-}
-
-/// CSS `saturate(amount)` (the filter's colour matrix).
-fn saturate([r, g, b]: [f32; 3], amount: f32) -> [f32; 3] {
-    let s = amount;
-    [
-        (0.213 + 0.787 * s) * r + (0.715 - 0.715 * s) * g + (0.072 - 0.072 * s) * b,
-        (0.213 - 0.213 * s) * r + (0.715 + 0.285 * s) * g + (0.072 - 0.072 * s) * b,
-        (0.213 - 0.213 * s) * r + (0.715 - 0.715 * s) * g + (0.072 + 0.928 * s) * b,
-    ]
-}
-
-/// Coverage of a point inside a box `height` tall whose left corners are rounded by `radius`.
-fn rounded_left_coverage(x: f32, y: f32, height: f32, radius: f32) -> f32 {
-    if x >= radius {
-        return 1.0;
-    }
-    let cy = if y < radius {
-        radius
-    } else if y > height - radius {
-        height - radius
-    } else {
-        return 1.0;
-    };
-    let d = ((x - radius).powi(2) + (y - cy).powi(2)).sqrt();
-    (radius - d + 0.5).clamp(0.0, 1.0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -287,12 +194,5 @@ mod tests {
         let alpha = |x: usize, y: usize| bytes[(y * side + x) * 4 + 3];
         let mid = margin as usize + 4;
         assert!(alpha(mid, margin as usize + 9) > alpha(mid, margin as usize - 1));
-    }
-
-    #[test]
-    fn rounded_corner_coverage() {
-        assert_eq!(rounded_left_coverage(10.0, 17.0, 34.0, 8.0), 1.0);
-        assert_eq!(rounded_left_coverage(0.2, 0.2, 34.0, 8.0), 0.0);
-        assert_eq!(rounded_left_coverage(4.0, 17.0, 34.0, 8.0), 1.0);
     }
 }

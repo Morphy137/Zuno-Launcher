@@ -11,9 +11,9 @@ use zuno_core::{
     widgets::{WidgetKind, WidgetSize},
 };
 use zuno_shell::gpui::{
-    AnyElement, App, Context, ElementId, FocusHandle, InteractiveElement as _, IntoElement, MouseButton, ObjectFit,
-    ParentElement as _, Pixels, Point, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Window, deferred, div, img, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, ElementId, FocusHandle, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Pixels, Point, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    deferred, div, point, prelude::FluentBuilder as _, px,
 };
 use zuno_ui::{
     Theme,
@@ -26,6 +26,7 @@ use zuno_ui::{
 
 use crate::widgets::{
     self,
+    kinds::media,
     kinds::{running_sets, subscriptions},
 };
 
@@ -342,7 +343,8 @@ fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Contex
     let label = t(cx, label_key(kind));
     let view = cx.entity().downgrade();
     let actions = actions(cx);
-    let live = widgets::Live { media: hub.media.as_ref(), art: &mut hub.art, actions: &actions };
+    let host = widgets::Host::Panel(hub.surface.raw_handle());
+    let live = widgets::Live { media: hub.media.as_ref(), art: &mut hub.art, host, actions: &actions };
     let size = WidgetSize::Medium;
     let body = widgets::body(widget, size, live, window, cx);
     let mut card = WidgetCard::new(SharedString::from(format!("wcard:{}", kind_key(kind))), label).size(size).on_menu(
@@ -350,6 +352,9 @@ fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Contex
             let _ = view.update(cx, |hub, cx| hub.open_menu(at, MenuSpec::Widget(kind), cx));
         },
     );
+    if kind == WidgetKind::Media {
+        card = card.bare(8.0);
+    }
     for child in body {
         card = card.child(child);
     }
@@ -435,35 +440,18 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             window,
             cx,
         );
+        let mut live_icon = false;
         let content: Vec<AnyElement> = match widget {
+            // The live cover replaces the round button; with nothing playing, a plain note.
             WidgetView::Media => {
-                let playing = hub.media.as_ref().is_some_and(|m| m.playing);
-                let mut parts = vec![match hub.art.get(hub.media.as_ref(), 34.0, cx) {
-                    Some(image) => {
-                        img(image).size_full().rounded_full().object_fit(ObjectFit::Cover).into_any_element()
+                let hwnd = hub.surface.raw_handle();
+                match media::rail(hub.media.as_ref(), hwnd, &mut hub.art, window, cx) {
+                    Some(icon) => {
+                        live_icon = true;
+                        vec![icon]
                     }
-                    None => Glyph::new("music").size(16.0).on(playing).color(hsla(c.glyph)).into_any_element(),
-                }];
-                if playing {
-                    parts.push(
-                        div()
-                            .absolute()
-                            .right(s(-1.0))
-                            .bottom(s(-1.0))
-                            .size(s(10.0))
-                            .rounded_full()
-                            .bg(hsla(c.accent))
-                            .shadow(vec![
-                                theme.shadow(&zuno_core::tokens::Shadow {
-                                    spread: 2.0,
-                                    ..zuno_core::tokens::Shadow::new(0.0, 0.0, 0.0, c.panel)
-                                }),
-                                theme.shadow(&zuno_core::tokens::Shadow::new(0.0, 0.0, 6.0, c.accent_glow)),
-                            ])
-                            .into_any_element(),
-                    );
+                    None => vec![Glyph::new("music").size(16.0).color(hsla(c.glyph)).into_any_element()],
                 }
-                parts
             }
             WidgetView::RunningSets { sets } => {
                 let mut parts = vec![running_sets::dot(!sets.is_empty(), 10.0, cx)];
@@ -506,9 +494,13 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             window,
             cx,
         );
-        let size = 34.0 * grow;
-        let mut shadows = vec![theme.ring(c.card_stroke)];
-        shadows.extend(theme.shadows(&theme.tokens().shadows.card));
+        let slot = if live_icon { 48.0 } else { 34.0 };
+        let size = slot * grow;
+        let mut shadows = Vec::new();
+        if !live_icon {
+            shadows.push(theme.ring(c.card_stroke));
+            shadows.extend(theme.shadows(&theme.tokens().shadows.card));
+        }
         let icon = el
             .flex_none()
             .size(s(size))
@@ -516,8 +508,8 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             .items_center()
             .justify_center()
             .rounded_full()
-            .bg(theme.gradient(&theme.tokens().gradients.card))
-            .when(is_lifted, |el| el.bg(hsla(c.card_solid)))
+            .when(!live_icon, |el| el.bg(theme.gradient(&theme.tokens().gradients.card)))
+            .when(is_lifted && !live_icon, |el| el.bg(hsla(c.card_solid)))
             .shadow(shadows)
             .tooltip(Tooltip::text(tooltip))
             .children(content)
@@ -528,7 +520,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             slots.push(
                 measured(
                     div()
-                        .size(s(34.0))
+                        .size(s(slot))
                         .rounded_full()
                         .bg(hsla(c.accent_glow))
                         .shadow(vec![theme.ring(c.accent)])
@@ -549,7 +541,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 div()
                     .relative()
                     .top(offsets[index].y)
-                    .size(s(34.0))
+                    .size(s(slot))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -600,7 +592,7 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
             .child(t(cx, "widgets.add"))
             .into_any_element(),
     ];
-    for kind in WidgetKind::ALL {
+    for kind in WidgetKind::ALL.into_iter().filter(|k| widgets::available(*k)) {
         let glyph = widgets::spec(kind).glyph;
         let is_added = added.contains(&kind);
         let row_id: ElementId = SharedString::from(format!("pick-widget:{}", kind_key(kind))).into();

@@ -242,11 +242,31 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   removed): the Pinned grid's feel, a 5 px threshold, the lifted card follows the pointer on an opaque fill, its
   slot stays as an accent drop indicator while the others reflow with the spring token, and the order is saved
   on drop. The rail's icons reorder the same way; Alt+Up / Alt+Down moves the focused widget. Collapsed to the rail (V4), each widget is a round
-  live icon with its hint as a tooltip (artwork + playing dot, running dot + count, nearest renewal "3d").
-- Media: the Windows media session (SMTC) shared with the dock, event-driven (session, media properties,
-  playback; no timeline). The artwork is read once per media-properties change, kept in memory and served at
-  `zuno-icon/media-art/<generation>`. With no session the card stays as a compact "Nothing playing" row.
-  Changes reach the hub only while it is visible; a show pushes the current state.
+  live icon with its hint as a tooltip (artwork in its progress ring, running dot + count, nearest renewal "3d").
+- **Music** (1.0, config kind `media` for compatibility; shown as Music): the Windows media sessions (SMTC)
+  shared with the dock, event-driven. One worker thread watches them only while the widget is added; removing
+  it stops the thread, and the dock has no media well without the widget. Cargo feature `media`.
+  - **Followed player:** Spotify, YouTube Music, Apple Music, browser media or other apps, told apart by the
+    session's app id. A playing session wins (the last started, or the highest priority when "switch to the
+    player that starts last" is off); a pause never jumps to another player. A single player can be pinned,
+    players can be left out, and priority is set by dragging (Alt+Up / Alt+Down).
+  - **Look:** round artwork in a progress ring, square artwork, or vinyl; "Match player" (default) picks round
+    for Spotify, square for YouTube Music and Apple Music, vinyl for the rest. The accent comes from the
+    artwork, the player's colour or one of five fixed colours.
+  - **Surfaces:** dock well (artwork and the chosen buttons; title or artwork only as options) over an accent
+    glow; a hover preview with progress and volume instead of button tooltips; the cover as the rail icon; a
+    compact panel card with play / pause only; desktop cards (round, square, turntable) at S / M / L. Music
+    cards have no ⋯ button: right-click or the menu key opens the menu.
+  - **Volume:** the playing app's audio session (Core Audio), else the system volume; the wheel over the well
+    changes it in 5 % steps (can be turned off). A click on the artwork or title opens the player (can be
+    turned off).
+  - **Cost:** progress ticks once a second and round artwork spins at 20 fps, only while playing and visible
+    (not under other windows, not with motion off); the dock well and rail never spin.
+  - With no session the panel and desktop cards say "Nothing playing"; the dock well hides unless "Hide when
+    nothing plays" is off.
+  - **Left out, no public Windows API:** like, lyrics, release year and output device switching.
+  - Settings: Settings › Widgets › Music. Defaults are not written, so an untouched entry stays
+    `{ "kind": "media" }`.
 - Running sets: one row per running set ("Dev set running · 5 of 7 apps open · 2 monitors"), computed with the
   Running sets detection; kept current by window WinEvents only while the hub is visible. A click opens the set.
 - Subscriptions: manual entries (name, optional catalog app for the icon, renewal date, monthly or yearly),

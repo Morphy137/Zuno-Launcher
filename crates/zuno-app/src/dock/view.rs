@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 use zuno_core::dock::view::DockView;
 use zuno_shell::gpui::{
     AnyElement, App, Bounds, Context, Div, Hsla, InteractiveElement as _, IntoElement, LineCap, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement as _, PathBuilder, PathStyle, Pixels, Point,
-    Render, Role, ScrollEvent, SharedString, StatefulInteractiveElement as _, StrokeOptions, Styled as _,
-    StyledImage as _, TextRun, Window, canvas, div, img, linear_color_stop, linear_gradient, point, px, size,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder, PathStyle, Pixels, Point, Render,
+    Role, ScrollEvent, SharedString, StatefulInteractiveElement as _, StrokeOptions, Styled as _, TextRun, Window,
+    canvas, div, img, linear_color_stop, linear_gradient, point, px, size,
 };
 use zuno_ui::{
     Theme,
@@ -24,7 +24,7 @@ use zuno_ui::{
 
 use super::{
     Control, Dock, DockTheme, Gate, Mode,
-    layout::{self, Content, Media, PartKind},
+    layout::{self, Content, PartKind},
     motion::MotionExt as _,
     shape::{self, Stops},
 };
@@ -112,10 +112,7 @@ pub fn content(view: &DockView, window: &Window, cx: &App) -> Content {
             let detail = t_with(cx, "widgets.running.detail", &[("open", &r.open), ("total", &r.total)]);
             w(&r.name, 11.0, true).max(10.0 + w(&detail, 10.0, false))
         }),
-        media: view
-            .media
-            .as_ref()
-            .map(|m| Media { art: m.art != 0, text: w(&m.title, 11.0, true).max(w(&m.artist, 10.0, false)) }),
+        media: super::media::measure(view.media.as_ref(), w, cx),
     }
 }
 
@@ -141,11 +138,11 @@ fn contains(b: &Bounds<Pixels>, p: Point<Pixels>) -> bool {
 }
 
 impl Dock {
-    fn hot(&self, control: Control) -> bool {
+    pub(super) fn hot(&self, control: Control) -> bool {
         self.pointer_on == Some(control) || self.hovered == Some(control)
     }
 
-    fn active(&self, control: Control) -> bool {
+    pub(super) fn active(&self, control: Control) -> bool {
         self.pressed == Some(control) && self.pointer_on == Some(control)
     }
 
@@ -825,134 +822,17 @@ impl Render for Dock {
             );
             hits.push((Control::Running, rect(x, well_y, w, u(layout::WELL_H))));
         }
+        self.music.well = None;
         if let (Some(media), Some((x, w))) = (self.view.media.clone(), x_of(PartKind::Media, self)) {
             let e = self.entrance(Duration::from_millis(80), &theme, now);
-            let content_media = content(&self.view, window, cx).media.unwrap_or_default();
-            let info_w = u(layout::media_info_width(&content_media));
-            let text_w = layout::text_width(content_media.text);
-            let mut el =
-                well(x, w, e, &theme).id("media").role(Role::Group).aria_label(SharedString::from(media.title.clone()));
-            let art = self.artwork.as_ref().filter(|a| a.generation == media.art && media.art != 0);
-            if let Some(art) = art {
-                let glow_w = (w / z).min(110.0);
-                let image = self.images.artwork_glow(art, look.well_glow, glow_w, layout::WELL_H, z * dpr);
-                el = el.child(img(image).absolute().left_0().top_0().w(px(u(glow_w))).h(px(u(layout::WELL_H))));
+            if let Some(content_media) = content(&self.view, window, cx).media {
+                let el = well(x, w, e, &theme)
+                    .id("media")
+                    .role(Role::Group)
+                    .aria_label(SharedString::from(media.title.clone()));
+                let el = self.media_well(el, &content_media, (x, well_y, w), &theme, &mut hits, window, cx);
+                parts.push(el.child(carve()).into_any_element());
             }
-            let lead = if content_media.art { layout::ART } else { layout::MEDIA_ICON };
-            let lead_el = match (art, &media.icon) {
-                (Some(art), icon) => {
-                    let image = self.images.artwork(art, (u(26.0) * dpr).round() as u32);
-                    div()
-                        .absolute()
-                        .left(px(u(4.0)))
-                        .top(px(u(4.0)))
-                        .size(px(u(26.0)))
-                        .child(
-                            div()
-                                .size_full()
-                                .rounded(px(u(6.0)))
-                                .shadow(theme.shadows(&look.artwork_shadows))
-                                .child(img(image).size_full().rounded(px(u(6.0))).object_fit(ObjectFit::Cover)),
-                        )
-                        .children(icon.clone().map(|icon| {
-                            div()
-                                .absolute()
-                                .left(px(u(26.0 - 12.0 + 3.0)))
-                                .top(px(u(26.0 - 12.0 + 3.0)))
-                                .child(AppIcon::new(ItemKind::App, Some(icon.into())).size(12.0))
-                        }))
-                        .into_any_element()
-                }
-                (None, Some(icon)) => div()
-                    .absolute()
-                    .left(px(u(4.0)))
-                    .top(px(u(9.0)))
-                    .child(AppIcon::new(ItemKind::App, Some(icon.clone().into())).size(16.0))
-                    .into_any_element(),
-                (None, None) => div()
-                    .absolute()
-                    .left(px(u(4.0)))
-                    .top(px(u(9.0)))
-                    .child(Glyph::new("music").size(16.0).color(hsla(c.text_secondary)))
-                    .into_any_element(),
-            };
-            el = el.child(lead_el);
-            let track_x = u(4.0 + lead + layout::WELL_GAP);
-            let track = if media.artist.is_empty() {
-                div()
-                    .absolute()
-                    .left(px(track_x))
-                    .top(px(u(10.5)))
-                    .w(px(u(text_w)))
-                    .h(px(u(13.0)))
-                    .text_size(px(u(11.0)))
-                    .line_height(px(u(13.0)))
-                    .font_weight(theme.semibold())
-                    .truncate()
-                    .child(media.title.clone())
-            } else {
-                lines(media.title.clone().into(), div().truncate().child(media.artist.clone()), text_w)
-                    .left(px(track_x))
-            };
-            el = el.child(track);
-            hits.push((Control::Track, rect(x + u(4.0), well_y, info_w, u(layout::WELL_H))));
-            let controls = [
-                (Control::Previous, "previous", 12.0, media.can_previous, "dock.media.previous"),
-                (
-                    Control::PlayPause,
-                    if media.playing { "pause" } else { "playFilled" },
-                    14.0,
-                    true,
-                    if media.playing { "dock.media.pause" } else { "dock.media.play" },
-                ),
-                (Control::Next, "next", 12.0, media.can_next, "dock.media.next"),
-            ];
-            for (k, (control, glyph, glyph_size, enabled, key)) in controls.into_iter().enumerate() {
-                let bx = u(4.0) + info_w + u(layout::WELL_GAP) + k as f32 * u(layout::CONTROL + layout::WELL_GAP);
-                let by = u((layout::WELL_H - layout::CONTROL) / 2.0);
-                let hot = enabled && self.hot(control);
-                let t_hover = animate(("media-hover", k), f32::from(u8::from(hot)), hover, window, cx);
-                let scale = animate(("media-scale", k), if hot { 1.18 } else { 1.0 }, spring_fast, window, cx);
-                let press = animate(
-                    ("media-press", k),
-                    if enabled && self.active(control) { 0.9 } else { 1.0 },
-                    hover,
-                    window,
-                    cx,
-                );
-                let s = scale * press;
-                let side = u(layout::CONTROL) * s;
-                let center = (bx + u(layout::CONTROL / 2.0), by + u(layout::CONTROL / 2.0));
-                el = el.child(
-                    div()
-                        .id(("media-control", k))
-                        .role(Role::Button)
-                        .aria_label(t(cx, key))
-                        .absolute()
-                        .left(px(center.0 - side / 2.0))
-                        .top(px(center.1 - side / 2.0))
-                        .size(px(side))
-                        .rounded(theme.radius_control())
-                        .bg(hsla(
-                            if self.active(control) { c.subtle_pressed } else { c.subtle_hover }.with_opacity(t_hover),
-                        ))
-                        .opacity(if enabled { 1.0 } else { 0.35 })
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            Glyph::new(glyph)
-                                .size(glyph_size * s)
-                                .color(hsla(c.glyph))
-                                .on(self.hovered == Some(control))
-                                .animated(("media-glyph", k)),
-                        ),
-                );
-                if enabled {
-                    hits.push((control, rect(x + bx, well_y + by, u(layout::CONTROL), u(layout::CONTROL))));
-                }
-            }
-            parts.push(el.child(carve()).into_any_element());
         }
 
         let content_alpha = self.content.at(now);
@@ -986,6 +866,12 @@ impl Render for Dock {
                 None => content_left,
             };
             if let Some((el, bounds, animating)) = self.render_card(anchor, full.bottom(), &theme, window, cx) {
+                children.push(el);
+                extra = Some(bounds);
+                overlay_animating = animating;
+            }
+        } else if self.mode == Mode::Expanded && self.preview_open() {
+            if let Some((el, bounds, animating)) = self.render_preview(full.bottom(), &theme, window, cx) {
                 children.push(el);
                 extra = Some(bounds);
                 overlay_animating = animating;
@@ -1038,6 +924,10 @@ impl Render for Dock {
                 }),
             )
             .on_scroll(cx.listener(|this, e: &ScrollEvent, window, cx| {
+                let delta = f32::from(e.delta.pixel_delta(px(20.0)).y);
+                if this.gate == Gate::Open && this.media_wheel(e.position, delta, cx) {
+                    return;
+                }
                 if this.gate == Gate::Open && this.left_part.is_some_and(|b| contains(&b, e.position)) {
                     // Wheel down (towards the user) goes to the next section, as in the browser.
                     let dy = -f32::from(e.delta.pixel_delta(px(20.0)).y);

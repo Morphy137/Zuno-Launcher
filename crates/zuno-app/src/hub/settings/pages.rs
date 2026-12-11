@@ -5,6 +5,7 @@ use zuno_core::{
     hub::relative_time,
     i18n::{Language, LanguagePref},
     platform,
+    widgets::WidgetKind,
 };
 use zuno_shell::{
     gpui::{
@@ -43,6 +44,24 @@ const TOOLTIP_STYLES: [(TooltipStyle, &str); 3] = [
 
 fn card(id: &'static str, glyph: &'static str, title: &str, description: &str, cx: &App) -> SettingCard {
     SettingCard::new(id, glyph, t(cx, title)).description(t(cx, description))
+}
+
+/// One row per widget with a settings page.
+pub fn widgets(cx: &mut Context<Hub>) -> Vec<AnyElement> {
+    let added = crate::widgets::kinds::media::added(&Store::of(cx).config).is_some();
+    let description = if added { "settings.widgets.media.desc" } else { "settings.widgets.notAdded" };
+    let music = card("settings-widget-media", "music", "widgets.kind.media", description, cx);
+    let music = if added {
+        music
+            .control(Glyph::new("chevronRight").size(14.0))
+            .on_click(on_hub(cx, |hub, window, cx| hub.set_widget_page(Some(WidgetKind::Media), window, cx)))
+    } else {
+        music.control(action("settings-widget-media-add", "widgets.add", cx, |_, _, cx| {
+            edit(cx, |c| c.add_widget(WidgetKind::Media));
+        }))
+    };
+    let available = crate::widgets::available(WidgetKind::Media);
+    available.then(|| music.into_any_element()).into_iter().collect()
 }
 
 pub fn general(hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {

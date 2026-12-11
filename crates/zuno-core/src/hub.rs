@@ -438,7 +438,7 @@ pub fn widget_view(
 
 fn view_of(widget: &Widget, apps: &[CatalogApp], running: &[RunningSetView], today: Date) -> WidgetView {
     match widget {
-        Widget::Media => WidgetView::Media,
+        Widget::Media(_) => WidgetView::Media,
         Widget::RunningSets => WidgetView::RunningSets { sets: running.to_vec() },
         Widget::Subscriptions { entries } => {
             let mut entries: Vec<SubscriptionView> =

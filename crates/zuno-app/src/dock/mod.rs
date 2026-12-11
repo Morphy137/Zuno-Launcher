@@ -12,8 +12,9 @@
 mod bake;
 mod card;
 mod images;
-pub(crate) use images::cover;
 mod layout;
+#[cfg_attr(not(feature = "media"), path = "media_off.rs")]
+mod media;
 mod motion;
 mod shape;
 mod tip;
@@ -23,10 +24,10 @@ use std::time::{Duration, Instant};
 
 use zuno_core::{
     catalog::lookup::Lookup,
-    config::HiddenStyle,
+    config::{Config, HiddenStyle},
     dock::{
         layered::LayeredWindow,
-        media::{self, MediaCommand, MediaInfo},
+        media::MediaInfo,
         notch::{Notch, NotchEvent},
         view::{self as model, DockView, Inputs as ViewInputs},
         winevents::{self, Watcher, WinEvent},
@@ -112,6 +113,7 @@ pub enum Mode {
     Expanded,
 }
 
+#[cfg_attr(not(feature = "media"), allow(dead_code))]
 /// A control of the dock row: what the pointer is on, what a label describes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Control {
@@ -126,6 +128,8 @@ pub enum Control {
     Previous,
     PlayPause,
     Next,
+    Shuffle,
+    Repeat,
 }
 
 /// While the dock grows or shrinks no control reacts to the pointer; afterwards it stays off
@@ -137,12 +141,6 @@ enum Gate {
     Closed,
     /// Animations ended: the first move records the position, a later one elsewhere opens it.
     Armed(Option<Point<Pixels>>),
-}
-
-/// The decoded artwork of the current media session.
-pub struct Artwork {
-    pub generation: u32,
-    pub image: image::RgbaImage,
 }
 
 /// A section switch in flight: parts slide from where they were (FLIP) while the apps fade in.
@@ -173,7 +171,7 @@ pub struct Dock {
     view: DockView,
     tracker: Tracker,
     media: Option<MediaInfo>,
-    artwork: Option<Artwork>,
+    music: media::State,
     morph: Morph,
     /// Content opacity: fades in after the surface started growing, leaves first.
     content: motion::Value,
@@ -229,16 +227,22 @@ pub fn open(cx: &mut App) -> Task<anyhow::Result<WindowHandle<Dock>>> {
     };
     let db = display.bounds();
     let zoom = DockTheme::of(cx).tokens().ui_scale;
-    let height = window_height(Store::of(cx).config.dock.rich_card) * zoom;
+    let height = window_height(&Store::of(cx).config) * zoom;
     let bounds = Bounds::new(db.origin, size(db.size.width, px(height)));
     let options = SurfaceOptions::new(SurfaceKind::Dock, bounds).on_display(display.id());
     Surface::open(cx, options, Dock::new)
 }
 
-/// Window height in page px: taller only while the rich hover card is on, so the plain dock keeps
-/// its small transparent surface.
-fn window_height(rich_card: bool) -> f32 {
-    (if rich_card { DOCK_WINDOW_HEIGHT_RICH } else { DOCK_WINDOW_HEIGHT }) as f32
+/// Window height in page px: taller only while a hover card can open (the rich app card or the
+/// Music preview), so the plain dock keeps its small transparent surface.
+fn window_height(config: &Config) -> f32 {
+    if config.dock.rich_card {
+        DOCK_WINDOW_HEIGHT_RICH as f32
+    } else if crate::widgets::kinds::media::added(config).is_some() {
+        media::WINDOW_HEIGHT
+    } else {
+        DOCK_WINDOW_HEIGHT as f32
+    }
 }
 
 fn bytes(c: Rgba) -> [u8; 4] {
@@ -268,7 +272,7 @@ impl Dock {
             view: empty_view(),
             tracker: Tracker::default(),
             media: None,
-            artwork: None,
+            music: media::State::default(),
             morph: Morph::default(),
             content: motion::Value::new(0.0),
             surface_alpha: motion::Value::new(0.0),
@@ -349,7 +353,7 @@ impl Dock {
         self.monitor = Monitor { scale: screen.scale * zoom, ..screen };
         self.body_height = geometry::dock_height(platform::taskbar_thickness(), screen.scale) as f32;
         let m = screen.rect;
-        let height = phys(f64::from(window_height(Store::of(cx).config.dock.rich_card)) * zoom, screen.scale);
+        let height = phys(f64::from(window_height(&Store::of(cx).config)) * zoom, screen.scale);
         let want = Rect { left: m.left, top: m.top, right: m.right, bottom: m.top + height };
         if self.client_rect() != Some(want) {
             self.surface.place(want.left, want.top, want.width(), want.height());
@@ -671,13 +675,17 @@ impl Dock {
         };
         let active_open = model::active_set(&store.config).map_or(0, open_in);
         let running = model::running_set(&store.config, open_in);
+        // Added but silent: an idle well, unless it hides then.
+        let idle = crate::widgets::kinds::media::added(&store.config)
+            .is_some_and(|s| !s.hide_when_idle)
+            .then(MediaInfo::default);
         let view = model::build(ViewInputs {
             config: &store.config,
             apps: &store.apps,
             pinned_name: &pinned_name,
             tracker: &self.tracker,
             foreground: winevents::foreground(),
-            media: self.media.as_ref(),
+            media: self.media.as_ref().or(idle.as_ref()),
             animations,
             active_open,
             running,
@@ -699,15 +707,15 @@ impl Dock {
         if self.media == info {
             return;
         }
-        let generation = info.as_ref().map_or(0, |m| m.art);
-        if self.artwork.as_ref().map_or(0, |a| a.generation) != generation {
-            self.artwork = media::artwork()
-                .and_then(|art| image::load_from_memory(&art.bytes).ok())
-                .map(|image| Artwork { generation, image: image.into_rgba8() });
-            self.images.clear_artwork();
+        if info.is_none() {
+            self.close_preview();
+            self.music.art.clear();
         }
         self.media = info;
         self.rebuild_view(false, cx);
+        if self.preview_open() {
+            cx.notify();
+        }
     }
 
     // ---- Reveal / collapse ----------------------------------------------------------------------
@@ -910,6 +918,7 @@ impl Dock {
             }
             NotchEvent::Timer(TIMER_CARD) => self.card_delay_elapsed(window, cx),
             NotchEvent::Timer(card::TIMER_PREVIEWS) => self.show_previews(window),
+            NotchEvent::Timer(media::TIMER_PREVIEW) => self.open_preview(cx),
             NotchEvent::Timer(_) => {}
             NotchEvent::DisplayChanged => self.layout(window, cx),
             // Theme-wide: handled by the app, which then calls `theme_changed`.
@@ -1068,10 +1077,6 @@ impl Dock {
         }
     }
 
-    fn media_command(&self, command: MediaCommand) {
-        std::thread::spawn(move || media::command(command));
-    }
-
     fn press(&mut self, control: Control) {
         self.presses.retain(|(c, _)| *c != control);
         self.presses.push((control, Instant::now()));
@@ -1095,10 +1100,13 @@ impl Dock {
                 }
                 self.activate_item(i, cx);
             }
-            Control::Previous => self.media_command(MediaCommand::Previous),
-            Control::PlayPause => self.media_command(MediaCommand::TogglePlayPause),
-            Control::Next => self.media_command(MediaCommand::Next),
-            Control::Renewal | Control::Running | Control::Track => {}
+            Control::Previous
+            | Control::PlayPause
+            | Control::Next
+            | Control::Shuffle
+            | Control::Repeat
+            | Control::Track => self.media_click(control, cx),
+            Control::Renewal | Control::Running => {}
         }
         cx.notify();
     }

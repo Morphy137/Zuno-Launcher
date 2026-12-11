@@ -22,7 +22,7 @@ use crate::{
     hub::{self, Hub},
     state::{Changes, Store},
     watch,
-    widgets::Desktop,
+    widgets::{Desktop, kinds::media},
 };
 
 /// `zuno.exe --quit` asks a running Zuno to quit as from its tray (the installer uses it).
@@ -39,6 +39,7 @@ pub enum Input {
     Shell(ShellEvent),
     Notch(NotchEvent),
     Win(WinEvent),
+    #[cfg_attr(not(feature = "media"), allow(dead_code))]
     Media(Option<MediaInfo>),
     FilesChanged,
     /// A catalog watcher saw apps installed, updated or removed.
@@ -134,10 +135,7 @@ pub fn run(
         watch::directory(dir, files_tx.clone());
     }
     forward(cx, files_rx, tx.clone(), |()| Input::FilesChanged);
-    let media_tx = tx.clone();
-    zuno_core::dock::media::start(move |info| {
-        let _ = media_tx.try_send(Input::Media(info));
-    });
+    media::sync_source(cx);
     let dock_task = dock::open(cx);
     let hub_task = hub::open(cx);
     cx.spawn(async move |cx: &mut AsyncApp| {
@@ -290,6 +288,9 @@ fn apply(modules: &Modules, service: &Option<ShellService>, changes: Changes, cx
     }
     if changes.themes {
         apply_themes(modules, cx);
+    }
+    if changes.config {
+        media::sync_source(cx);
     }
     modules.dock(cx, |d, w, cx| d.store_changed(changes, w, cx));
     modules.hub(cx, |h, w, cx| h.store_changed(changes, w, cx));
