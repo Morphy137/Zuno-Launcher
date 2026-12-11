@@ -45,6 +45,10 @@ const RAIL_TILE: f32 = 48.0;
 const TITLE_BAR: f32 = 34.0;
 const PICKER_TOP: f32 = 50.0;
 
+/// Space the cards leave at the right of the scroll area for its scrollbar, logical px. It is taken
+/// from the panel's right margin, so the cards keep their place.
+const CARD_GUTTER: f32 = 14.0;
+
 pub fn kind_key(kind: WidgetKind) -> String {
     widgets::spec(kind).key.to_string()
 }
@@ -147,7 +151,8 @@ pub fn render(hub: &mut Hub, collapsed: bool, window: &mut Window, cx: &mut Cont
         .pt(s(12.0))
         .pb(s(16.0))
         .pl(s(if collapsed { 23.0 } else { 18.0 }))
-        .pr(s(23.0))
+        // Expanded, the scroll area runs on into the right margin so its bar has a gutter of its own.
+        .pr(s(if collapsed { 23.0 } else { 23.0 - CARD_GUTTER }))
         .role(Role::Complementary)
         .aria_label(t(cx, "widgets.title"))
         .child(header)
@@ -329,7 +334,7 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
     ScrollArea::new("widgets-scroll")
         .flex_1()
         .min_h_0()
-        .child(div().w_full().min_w_0().pb(s(16.0)).child(list))
+        .child(div().w_full().min_w_0().pb(s(16.0)).pr(s(CARD_GUTTER)).child(list))
         .into_any_element()
 }
 
