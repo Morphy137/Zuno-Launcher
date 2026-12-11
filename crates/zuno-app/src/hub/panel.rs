@@ -763,7 +763,11 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
         .shadow(shadows)
         .children(rows)
         .when(open, |el| {
-            el.on_mouse_down_out(move |_, _, cx| {
+            el.on_mouse_down_out(move |_, window, cx| {
+                // A press on the + button is left to the button, which toggles.
+                if ui::pressed_on(&"widgets-add".into(), window, cx) {
+                    return;
+                }
                 let _ = view.update(cx, |hub, cx| {
                     hub.picker_open = false;
                     cx.notify();
