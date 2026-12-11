@@ -63,11 +63,23 @@ pub struct Cost {
 
 /// `None` for a model the table does not know.
 pub fn cost(model: &str, tokens: &Tokens) -> Option<Cost> {
+    priced(model, tokens, tokens)
+}
+
+/// What the request costs without its cache buckets. The tier still follows the whole prompt,
+/// cache included: the request was sent as a long one whether or not the cache is counted.
+pub fn cost_without_cache(model: &str, tokens: &Tokens) -> Option<Cost> {
+    priced(model, tokens, &tokens.without_cache())
+}
+
+/// `counted` priced at the tier that `request` falls in.
+fn priced(model: &str, request: &Tokens, counted: &Tokens) -> Option<Cost> {
     let model = find(model)?;
     let rates = match model.long {
-        Some(long) if tokens.prompt() > long.over => long.rates,
+        Some(long) if request.prompt() > long.over => long.rates,
         _ => model.rates,
     };
+    let tokens = counted;
     let per = |count: u64, price: f64| count as f64 * price / 1_000_000.0;
     Some(Cost {
         total: per(tokens.input, rates.input)
@@ -108,6 +120,17 @@ mod tests {
         assert_eq!(price("gpt-5.4-mini"), Some(0.75));
         assert_eq!(price("mystery-model"), None);
         assert_eq!(price("gpt-55"), None);
+    }
+
+    #[test]
+    fn leaving_the_cache_out_keeps_the_tier_of_the_whole_prompt() {
+        let tokens = Tokens { input: 1_000, cache_read: 150_000, ..Tokens::default() };
+        let long = cost("claude-haiku-5-5", &Tokens { input: 1_000, ..Tokens::default() }).unwrap().total;
+        let kept = cost_without_cache("claude-haiku-5-5", &tokens).unwrap();
+        // 1 000 input tokens at the short tier cost 0.0001; at the long tier 0.0005.
+        assert!((kept.total - 0.0005).abs() < 1e-9, "{kept:?}");
+        assert!(long < kept.total);
+        assert_eq!(kept.saved, 0.0);
     }
 
     #[test]
