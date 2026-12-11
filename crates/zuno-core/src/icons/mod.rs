@@ -9,6 +9,7 @@
 //! Fluent Color (the "lit" version some glyphs have, with its own colors).
 
 mod table;
+mod usage;
 
 use crate::config::IconStyle;
 
@@ -65,6 +66,9 @@ pub fn asset_path(set: IconSet, name: &str) -> String {
 
 /// The bytes behind an asset path such as `icons/solar/search.svg`.
 pub fn asset(path: &str) -> Option<&'static [u8]> {
+    if let Some(svg) = usage::asset(path) {
+        return Some(svg);
+    }
     let rest = path.strip_prefix(ASSET_ROOT)?.strip_prefix('/')?;
     let (dir, file) = rest.split_once('/')?;
     let set = IconSet::ALL.into_iter().find(|s| s.dir() == dir)?;

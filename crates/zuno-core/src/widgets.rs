@@ -3,9 +3,11 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+pub mod agent_usage;
 pub mod desktop;
 pub mod media;
 
+pub use agent_usage::AgentUsageSettings;
 pub use desktop::{DesktopWidget, WidgetSize};
 pub use media::MediaSettings;
 
@@ -22,6 +24,8 @@ pub enum Widget {
         #[serde(default)]
         entries: Vec<Subscription>,
     },
+    /// Token and cost usage of coding agents, from their local logs.
+    AgentUsage(AgentUsageSettings),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -30,17 +34,20 @@ pub enum WidgetKind {
     Media,
     RunningSets,
     Subscriptions,
+    AgentUsage,
 }
 
 impl WidgetKind {
     /// The registry, in the order the add-widget picker lists it.
-    pub const ALL: [WidgetKind; 3] = [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions];
+    pub const ALL: [WidgetKind; 4] =
+        [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions, WidgetKind::AgentUsage];
 
     pub fn create(self) -> Widget {
         match self {
             WidgetKind::Media => Widget::Media(MediaSettings::default()),
             WidgetKind::RunningSets => Widget::RunningSets,
             WidgetKind::Subscriptions => Widget::Subscriptions { entries: Vec::new() },
+            WidgetKind::AgentUsage => Widget::AgentUsage(AgentUsageSettings::default()),
         }
     }
 }
@@ -51,6 +58,7 @@ impl Widget {
             Widget::Media(_) => WidgetKind::Media,
             Widget::RunningSets => WidgetKind::RunningSets,
             Widget::Subscriptions { .. } => WidgetKind::Subscriptions,
+            Widget::AgentUsage(_) => WidgetKind::AgentUsage,
         }
     }
 }
@@ -62,7 +70,7 @@ pub fn shows(widgets: &[Widget], kind: WidgetKind) -> bool {
 
 /// The default panel: Media, Running sets, Subscriptions.
 pub fn defaults() -> Vec<Widget> {
-    WidgetKind::ALL.iter().map(|k| k.create()).collect()
+    [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions].iter().map(|k| k.create()).collect()
 }
 
 /// Reads the widget list skipping entries this build does not understand (a hand edit or a kind

@@ -1,0 +1,336 @@
+//! One log line at a time. Only the fields that count tokens are read; message contents are
+//! skipped by the deserializer and never kept.
+
+use serde::Deserialize;
+
+use super::Tokens;
+
+/// A request found in a log, before names are interned.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    /// Unix seconds.
+    pub at: i64,
+    pub model: String,
+    pub session: String,
+    /// Project folder name.
+    pub project: String,
+    pub tokens: Tokens,
+    /// The same request logged twice has the same identity.
+    pub identity: (String, String),
+}
+
+// ---- Claude Code --------------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct ClaudeLine {
+    #[serde(rename = "type")]
+    kind: String,
+    timestamp: Option<String>,
+    cwd: Option<String>,
+    #[serde(rename = "sessionId")]
+    session_id: Option<String>,
+    #[serde(rename = "requestId")]
+    request_id: Option<String>,
+    uuid: Option<String>,
+    message: Option<ClaudeMessage>,
+}
+
+#[derive(Deserialize)]
+struct ClaudeMessage {
+    id: Option<String>,
+    model: Option<String>,
+    usage: Option<ClaudeUsage>,
+}
+
+#[derive(Deserialize)]
+struct ClaudeUsage {
+    #[serde(default)]
+    input_tokens: u64,
+    #[serde(default)]
+    output_tokens: u64,
+    #[serde(default)]
+    cache_read_input_tokens: u64,
+    #[serde(default)]
+    cache_creation_input_tokens: u64,
+    cache_creation: Option<CacheCreation>,
+}
+
+#[derive(Deserialize)]
+struct CacheCreation {
+    #[serde(default)]
+    ephemeral_1h_input_tokens: u64,
+}
+
+/// A line of `~/.claude/projects/**/*.jsonl`. `None` for anything that is not a billed reply.
+pub fn claude(line: &str) -> Option<Entry> {
+    // Most lines are prompts, tool results and bookkeeping: skip them before parsing JSON.
+    if !line.contains("\"usage\"") || !line.contains("\"assistant\"") {
+        return None;
+    }
+    let line: ClaudeLine = serde_json::from_str(line).ok()?;
+    if line.kind != "assistant" {
+        return None;
+    }
+    let message = line.message?;
+    let usage = message.usage?;
+    let model = message.model.filter(|m| !m.starts_with('<'))?;
+    let long = usage.cache_creation.map_or(0, |c| c.ephemeral_1h_input_tokens).min(usage.cache_creation_input_tokens);
+    let tokens = Tokens {
+        input: usage.input_tokens,
+        output: usage.output_tokens,
+        cache_read: usage.cache_read_input_tokens,
+        cache_write: usage.cache_creation_input_tokens - long,
+        cache_write_long: long,
+    };
+    if tokens.total() == 0 {
+        return None;
+    }
+    let identity = match message.id {
+        Some(id) => (id, line.request_id.unwrap_or_default()),
+        None => (line.uuid?, String::new()),
+    };
+    Some(Entry {
+        at: timestamp(&line.timestamp?)?,
+        model,
+        session: line.session_id.unwrap_or_default(),
+        project: project_name(line.cwd.as_deref().unwrap_or_default()),
+        tokens,
+        identity,
+    })
+}
+
+// ---- Codex ----------------------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct CodexLine {
+    #[serde(rename = "type")]
+    kind: String,
+    timestamp: Option<String>,
+    payload: Option<CodexPayload>,
+}
+
+#[derive(Deserialize)]
+struct CodexPayload {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    id: Option<String>,
+    session_id: Option<String>,
+    cwd: Option<String>,
+    model: Option<String>,
+    info: Option<CodexInfo>,
+}
+
+#[derive(Deserialize)]
+struct CodexInfo {
+    total_token_usage: Option<CodexUsage>,
+    last_token_usage: Option<CodexUsage>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+pub struct CodexUsage {
+    /// Includes the cached and cache-written input.
+    #[serde(default)]
+    input_tokens: u64,
+    #[serde(default)]
+    cached_input_tokens: u64,
+    #[serde(default)]
+    cache_write_input_tokens: u64,
+    /// Includes reasoning.
+    #[serde(default)]
+    output_tokens: u64,
+}
+
+/// What a Codex session file said so far; kept between reads of a growing file.
+#[derive(Clone, Debug, Default)]
+pub struct CodexSession {
+    session: String,
+    project: String,
+    model: String,
+    total: CodexUsage,
+}
+
+impl CodexSession {
+    /// A line of `~/.codex/sessions/**/rollout-*.jsonl`. Token counts are running totals, so
+    /// each event counts what it added.
+    pub fn line(&mut self, line: &str) -> Option<Entry> {
+        let relevant =
+            line.contains("\"token_count\"") || line.contains("\"turn_context\"") || line.contains("\"session_meta\"");
+        if !relevant {
+            return None;
+        }
+        let line: CodexLine = serde_json::from_str(line).ok()?;
+        let payload = line.payload?;
+        match line.kind.as_str() {
+            "session_meta" => {
+                if self.session.is_empty() {
+                    self.session = payload.session_id.or(payload.id).unwrap_or_default();
+                    self.project = project_name(payload.cwd.as_deref().unwrap_or_default());
+                }
+                None
+            }
+            "turn_context" => {
+                if let Some(model) = payload.model {
+                    self.model = model;
+                }
+                if let Some(cwd) = payload.cwd {
+                    self.project = project_name(&cwd);
+                }
+                None
+            }
+            "event_msg" if payload.kind.as_deref() == Some("token_count") => {
+                let info = payload.info?;
+                let total = info.total_token_usage?;
+                let previous = std::mem::replace(&mut self.total, total);
+                let counted =
+                    if total.input_tokens >= previous.input_tokens && total.output_tokens >= previous.output_tokens {
+                        CodexUsage {
+                            input_tokens: total.input_tokens - previous.input_tokens,
+                            cached_input_tokens: total.cached_input_tokens.saturating_sub(previous.cached_input_tokens),
+                            cache_write_input_tokens: total
+                                .cache_write_input_tokens
+                                .saturating_sub(previous.cache_write_input_tokens),
+                            output_tokens: total.output_tokens - previous.output_tokens,
+                        }
+                    } else {
+                        // The running total started over.
+                        info.last_token_usage.unwrap_or(total)
+                    };
+                let cache_read = counted.cached_input_tokens.min(counted.input_tokens);
+                let cache_write = counted.cache_write_input_tokens.min(counted.input_tokens - cache_read);
+                let tokens = Tokens {
+                    input: counted.input_tokens - cache_read - cache_write,
+                    output: counted.output_tokens,
+                    cache_read,
+                    cache_write,
+                    cache_write_long: 0,
+                };
+                if tokens.total() == 0 {
+                    return None;
+                }
+                Some(Entry {
+                    at: timestamp(&line.timestamp?)?,
+                    model: if self.model.is_empty() { "gpt-5".into() } else { self.model.clone() },
+                    session: self.session.clone(),
+                    project: self.project.clone(),
+                    tokens,
+                    identity: (self.session.clone(), format!("{}:{}", total.input_tokens, total.output_tokens)),
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+// ---- Shared ---------------------------------------------------------------------------------------
+
+/// `2026-12-11T14:03:22.123Z` (or with a numeric offset) as Unix seconds.
+pub fn timestamp(text: &str) -> Option<i64> {
+    let bytes = text.as_bytes();
+    if bytes.len() < 19 || !text.is_char_boundary(19) {
+        return None;
+    }
+    let number = |from: usize, to: usize| text.get(from..to)?.parse::<i64>().ok();
+    let date = crate::widgets::Date::parse(text.get(..10)?)?;
+    let (h, m, s) = (number(11, 13)?, number(14, 16)?, number(17, 19)?);
+    let zone = text[19..].trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
+    let offset = match zone.as_bytes().first() {
+        Some(sign @ (b'+' | b'-')) => {
+            let hours: i64 = zone.get(1..3)?.parse().ok()?;
+            let minutes: i64 = zone.get(4..6).and_then(|v| v.parse().ok()).unwrap_or(0);
+            (hours * 3600 + minutes * 60) * if *sign == b'+' { 1 } else { -1 }
+        }
+        _ => 0,
+    };
+    Some(date.ordinal() * 86_400 + h * 3600 + m * 60 + s - offset)
+}
+
+/// The project a working directory belongs to: its folder name, with agent worktrees counted
+/// under the repository they were cut from.
+pub fn project_name(cwd: &str) -> String {
+    let parts: Vec<&str> = cwd.split(['\\', '/']).filter(|p| !p.is_empty()).collect();
+    for (i, part) in parts.iter().enumerate() {
+        match *part {
+            // `<repo>\.claude\worktrees\<name>`
+            ".claude" if i > 0 && parts.get(i + 1) == Some(&"worktrees") => return parts[i - 1].to_string(),
+            // `~\.worktrees\<repo>\<name>`
+            ".worktrees" if i + 1 < parts.len() => return parts[i + 1].to_string(),
+            // `~\.codex\worktrees\<id>\<repo>`
+            ".codex" if parts.get(i + 1) == Some(&"worktrees") && i + 3 < parts.len() => {
+                return parts[i + 3].to_string();
+            }
+            _ => {}
+        }
+    }
+    parts.last().map(|p| p.to_string()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CLAUDE: &str = r#"{"type":"assistant","timestamp":"2026-12-11T10:30:00.250Z","cwd":"C:\\code\\demo",
+        "sessionId":"s1","requestId":"r1","message":{"id":"m1","model":"claude-opus-5-5","role":"assistant",
+        "usage":{"input_tokens":10,"output_tokens":20,"cache_read_input_tokens":300,
+        "cache_creation_input_tokens":50,"cache_creation":{"ephemeral_1h_input_tokens":40,
+        "ephemeral_5m_input_tokens":10}}}}"#;
+
+    #[test]
+    fn claude_replies_carry_their_tokens() {
+        let entry = claude(CLAUDE).unwrap();
+        assert_eq!(entry.model, "claude-opus-5-5");
+        assert_eq!(entry.project, "demo");
+        assert_eq!(entry.identity, ("m1".into(), "r1".into()));
+        assert_eq!(
+            entry.tokens,
+            Tokens { input: 10, output: 20, cache_read: 300, cache_write: 10, cache_write_long: 40 }
+        );
+        assert_eq!(entry.at, timestamp("2026-12-11T10:30:00Z").unwrap());
+    }
+
+    #[test]
+    fn claude_skips_prompts_and_synthetic_replies() {
+        assert!(claude(r#"{"type":"user","message":{"content":"say \"usage\" to the \"assistant\""}}"#).is_none());
+        assert!(claude(&CLAUDE.replace("claude-opus-5-5", "<synthetic>")).is_none());
+        assert!(claude("{ not json \"usage\" \"assistant\"").is_none());
+    }
+
+    #[test]
+    fn codex_counts_what_each_event_added() {
+        let mut session = CodexSession::default();
+        let meta = r#"{"type":"session_meta","payload":{"id":"c1","cwd":"/home/u/.worktrees/demo/task"}}"#;
+        let turn = r#"{"type":"turn_context","payload":{"model":"gpt-5.6-sol"}}"#;
+        let count = |input: u64, cached: u64, output: u64| {
+            format!(
+                r#"{{"type":"event_msg","timestamp":"2026-12-11T11:00:00Z","payload":{{"type":"token_count",
+                "info":{{"total_token_usage":{{"input_tokens":{input},"cached_input_tokens":{cached},
+                "output_tokens":{output}}}}}}}}}"#
+            )
+        };
+        assert!(session.line(meta).is_none());
+        assert!(session.line(turn).is_none());
+        let first = session.line(&count(100, 40, 10)).unwrap();
+        assert_eq!((first.model.as_str(), first.project.as_str()), ("gpt-5.6-sol", "demo"));
+        assert_eq!(first.tokens, Tokens { input: 60, output: 10, cache_read: 40, ..Tokens::default() });
+        // A repeated total (rate limit updates) adds nothing.
+        assert!(session.line(&count(100, 40, 10)).is_none());
+        let second = session.line(&count(250, 140, 30)).unwrap();
+        assert_eq!(second.tokens, Tokens { input: 50, output: 20, cache_read: 100, ..Tokens::default() });
+        let null = r#"{"type":"event_msg","payload":{"type":"token_count","info":null}}"#;
+        assert!(session.line(null).is_none());
+    }
+
+    #[test]
+    fn timestamps_and_offsets() {
+        assert_eq!(timestamp("1970-01-02T00:00:01Z"), Some(86_401));
+        assert_eq!(timestamp("1970-01-01T03:00:00.5-03:00"), Some(6 * 3600));
+        assert_eq!(timestamp("yesterday"), None);
+    }
+
+    #[test]
+    fn worktrees_belong_to_their_repository() {
+        assert_eq!(project_name(r"C:\dev\Zuno\.claude\worktrees\task-1"), "Zuno");
+        assert_eq!(project_name("/home/u/.codex/worktrees/ab12/billing"), "billing");
+        assert_eq!(project_name(r"C:\dev\docs-site\"), "docs-site");
+        assert_eq!(project_name(""), "");
+    }
+}

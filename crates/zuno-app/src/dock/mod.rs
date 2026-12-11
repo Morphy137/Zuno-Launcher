@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use zuno_core::{
     catalog::lookup::Lookup,
-    config::{Config, HiddenStyle},
+    config::HiddenStyle,
     dock::{
         layered::LayeredWindow,
         media::MediaInfo,
@@ -124,6 +124,9 @@ pub enum Control {
     Add,
     Renewal,
     Running,
+    /// The Agent usage well.
+    #[cfg_attr(not(feature = "agent-usage"), allow(dead_code))]
+    Usage,
     Track,
     Previous,
     PlayPause,
@@ -227,22 +230,28 @@ pub fn open(cx: &mut App) -> Task<anyhow::Result<WindowHandle<Dock>>> {
     };
     let db = display.bounds();
     let zoom = DockTheme::of(cx).tokens().ui_scale;
-    let height = window_height(&Store::of(cx).config) * zoom;
+    let height = window_height(cx) * zoom;
     let bounds = Bounds::new(db.origin, size(db.size.width, px(height)));
     let options = SurfaceOptions::new(SurfaceKind::Dock, bounds).on_display(display.id());
     Surface::open(cx, options, Dock::new)
 }
 
-/// Window height in page px: taller only while a hover card can open (the rich app card or the
-/// Music preview), so the plain dock keeps its small transparent surface.
-fn window_height(config: &Config) -> f32 {
+/// Window height in page px: the tallest card that can open under the dock (the rich app card or a
+/// widget preview), so the plain dock keeps its small transparent surface.
+fn window_height(cx: &App) -> f32 {
+    let config = &Store::of(cx).config;
+    let mut height = DOCK_WINDOW_HEIGHT as f32;
     if config.dock.rich_card {
-        DOCK_WINDOW_HEIGHT_RICH as f32
-    } else if crate::widgets::kinds::media::added(config).is_some() {
-        media::WINDOW_HEIGHT
-    } else {
-        DOCK_WINDOW_HEIGHT as f32
+        height = height.max(DOCK_WINDOW_HEIGHT_RICH as f32);
     }
+    if crate::widgets::kinds::media::added(config).is_some() {
+        height = height.max(media::WINDOW_HEIGHT);
+    }
+    #[cfg(feature = "agent-usage")]
+    if crate::widgets::kinds::agent_usage::dock::shows(cx).is_some() {
+        height = height.max(DOCK_WINDOW_HEIGHT_RICH as f32);
+    }
+    height
 }
 
 fn bytes(c: Rgba) -> [u8; 4] {
@@ -353,7 +362,7 @@ impl Dock {
         self.monitor = Monitor { scale: screen.scale * zoom, ..screen };
         self.body_height = geometry::dock_height(platform::taskbar_thickness(), screen.scale) as f32;
         let m = screen.rect;
-        let height = phys(f64::from(window_height(&Store::of(cx).config)) * zoom, screen.scale);
+        let height = phys(f64::from(window_height(cx)) * zoom, screen.scale);
         let want = Rect { left: m.left, top: m.top, right: m.right, bottom: m.top + height };
         if self.client_rect() != Some(want) {
             self.surface.place(want.left, want.top, want.width(), want.height());
@@ -775,6 +784,7 @@ impl Dock {
             self.notch.set_timer(TIMER_LEAVE, LEAVE_DELAY_MS);
         }
         self.pending_frame_mark.get_or_insert(now);
+        self.watch_usage(cx);
         cx.notify();
     }
 
@@ -830,6 +840,7 @@ impl Dock {
         self.union_width = None;
         self.tip = TipState::default();
         winevents::watch_windows(Watcher::Dock, false);
+        self.watch_usage(cx);
         self.show_notch(cx);
         cx.notify();
     }
@@ -970,12 +981,24 @@ impl Dock {
     pub fn store_changed(&mut self, changes: Changes, window: &mut Window, cx: &mut Context<Self>) {
         if changes.config {
             self.apply_settings(window, cx);
+            self.watch_usage(cx);
         }
         if changes.config || changes.catalog {
             self.images.clear_icons();
             self.rebuild_view(false, cx);
             self.paint_notch(window, cx);
         }
+    }
+
+    fn watch_usage(&self, cx: &mut Context<Self>) {
+        #[cfg(feature = "agent-usage")]
+        {
+            use crate::widgets::kinds::agent_usage::{dock, feed};
+            let shown = self.mode != Mode::Hidden && dock::shows(cx).is_some();
+            feed::set_visible(feed::Place::Dock, shown, cx);
+        }
+        #[cfg(not(feature = "agent-usage"))]
+        let _ = cx;
     }
 
     /// Dock options changed: repaint the hidden state, re-check fullscreen and follow auto-hide.
@@ -1106,7 +1129,7 @@ impl Dock {
             | Control::Shuffle
             | Control::Repeat
             | Control::Track => self.media_click(control, cx),
-            Control::Renewal | Control::Running => {}
+            Control::Renewal | Control::Running | Control::Usage => {}
         }
         cx.notify();
     }

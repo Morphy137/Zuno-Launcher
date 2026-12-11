@@ -278,6 +278,18 @@ impl Hub {
         self.settings.refresh(cx);
     }
 
+    /// Settings › Widgets on one widget's page.
+    pub fn open_widget_settings(&mut self, kind: WidgetKind, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings(window, cx);
+        self.go_settings(Page::Widgets, window, cx);
+        self.set_widget_page(Some(kind), window, cx);
+    }
+
+    fn set_widget_page(&mut self, kind: Option<WidgetKind>, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.widget = kind;
+        self.focus_settings(window, cx);
+    }
+
     pub(super) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reset_settings_view(cx);
         self.focus_search(window, cx);
@@ -309,11 +321,6 @@ impl Hub {
         ui.theme_notice = None;
         ui.startup_failed = false;
         ui.hotkey_failure = [None, None];
-        self.focus_settings(window, cx);
-    }
-
-    fn set_widget_page(&mut self, widget: Option<WidgetKind>, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings.widget = widget;
         self.focus_settings(window, cx);
     }
 
@@ -594,26 +601,49 @@ fn heading(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Div {
         .text_size(theme.text_size(TextSize::Subtitle))
         .line_height(s(27.0))
         .font_weight(theme.semibold());
-    if hub.settings.page != Page::Dock || !hub.settings.sections_open {
-        return title.child(t(cx, hub.settings.page.title_key()));
-    }
+    // A drill-in shows where it came from, which leads back.
+    let (parent, back, here) = match (hub.settings.page, hub.settings.widget) {
+        (Page::Dock, _) if hub.settings.sections_open => {
+            ("settings.nav.dock", "settings.dock.sections.back", "settings.dock.sections")
+        }
+        (Page::Widgets, Some(kind)) => {
+            ("settings.nav.widgets", "settings.widgets.back", crate::widgets::spec(kind).label)
+        }
+        (page, _) => return title.child(t(cx, page.title_key())),
+    };
     let id: ElementId = "settings-crumb".into();
     let (crumb, i) = interactive(
         id.clone(),
-        t(cx, "settings.dock.sections.back"),
-        Some(handler(on_hub(cx, |hub, window, cx| hub.set_sections_open(false, window, cx)))),
+        t(cx, back),
+        Some(handler(on_hub(cx, |hub, window, cx| {
+            hub.set_widget_page(None, window, cx);
+            hub.set_sections_open(false, window, cx);
+        }))),
         window,
         cx,
     );
     let crumb = crumb
         .rounded(theme.radius_control())
         .text_color(mix(hsla(c.text_secondary), hsla(c.text_primary), i.hover))
-        .child(t(cx, "settings.nav.dock"))
+        .child(t(cx, parent))
         .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 1.0)));
     title
         .child(ui::measure(&id, crumb, window, cx))
         .child(Glyph::new("chevronRight").size(16.0).color(hsla(c.text_secondary)))
-        .child(t(cx, "settings.dock.sections"))
+        .child(t(cx, here))
+}
+
+/// Settings › Widgets: the list of widgets with settings, or one widget's page.
+fn widgets_page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
+    match hub.settings.widget {
+        Some(WidgetKind::Media) => {
+            return vec![media::page(hub, |hub, window, cx| hub.set_widget_page(None, window, cx), window, cx)];
+        }
+        #[cfg(feature = "agent-usage")]
+        Some(WidgetKind::AgentUsage) => return crate::widgets::kinds::agent_usage::settings::panes(window, cx),
+        _ => {}
+    }
+    pages::widgets(cx)
 }
 
 /// The whole view: page list and the current page.
@@ -630,14 +660,11 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
     // A widget's page draws its own header.
     let widget = hub.settings.widget.filter(|_| page == Page::Widgets);
     let body = match page {
-        Page::Widgets => match widget {
-            Some(_) => vec![media::page(hub, |hub, window, cx| hub.set_widget_page(None, window, cx), window, cx)],
-            None => pages::widgets(cx),
-        },
         Page::General => pages::general(hub, cx),
         Page::Personalization => personalization::page(hub, window, cx),
         Page::Dock if sections => pages::sections(cx),
         Page::Dock => pages::dock(cx),
+        Page::Widgets => widgets_page(hub, window, cx),
         Page::Apps => pages::apps(hub, cx),
         Page::Backup => pages::backup(hub, cx),
         Page::About => pages::about(cx),

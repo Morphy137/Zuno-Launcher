@@ -46,22 +46,30 @@ fn card(id: &'static str, glyph: &'static str, title: &str, description: &str, c
     SettingCard::new(id, glyph, t(cx, title)).description(t(cx, description))
 }
 
-/// One row per widget with a settings page.
+/// One row per widget kind with a settings page: added ones open it, the others offer Add.
 pub fn widgets(cx: &mut Context<Hub>) -> Vec<AnyElement> {
-    let added = crate::widgets::kinds::media::added(&Store::of(cx).config).is_some();
-    let description = if added { "settings.widgets.media.desc" } else { "settings.widgets.notAdded" };
-    let music = card("settings-widget-media", "music", "widgets.kind.media", description, cx);
-    let music = if added {
-        music
-            .control(Glyph::new("chevronRight").size(14.0))
-            .on_click(on_hub(cx, |hub, window, cx| hub.set_widget_page(Some(WidgetKind::Media), window, cx)))
-    } else {
-        music.control(action("settings-widget-media-add", "widgets.add", cx, |_, _, cx| {
-            edit(cx, |c| c.add_widget(WidgetKind::Media));
-        }))
-    };
-    let available = crate::widgets::available(WidgetKind::Media);
-    available.then(|| music.into_any_element()).into_iter().collect()
+    let config = Store::of(cx).config.clone();
+    WidgetKind::ALL
+        .into_iter()
+        .filter(|&kind| crate::hub::has_settings(kind))
+        .map(|kind| {
+            let spec = crate::widgets::spec(kind);
+            let added = config.widgets.iter().any(|w| w.kind() == kind);
+            let description =
+                if added { format!("settings.widgets.{}.desc", spec.key) } else { "settings.widgets.notAdded".into() };
+            let id = SharedString::from(format!("settings-widget-{}", spec.key));
+            let row = SettingCard::new(id.clone(), spec.glyph, t(cx, spec.label)).description(t(cx, &description));
+            let row = if added {
+                row.control(Glyph::new("chevronRight").size(14.0))
+                    .on_click(on_hub(cx, move |hub, window, cx| hub.set_widget_page(Some(kind), window, cx)))
+            } else {
+                row.control(action(SharedString::from(format!("{id}-add")), "widgets.add", cx, move |_, _, cx| {
+                    edit(cx, |c| c.add_widget(kind));
+                }))
+            };
+            row.into_any_element()
+        })
+        .collect()
 }
 
 pub fn general(hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {

@@ -39,6 +39,7 @@ pub enum PartKind {
     WellsDivider,
     Renewal,
     Running,
+    Usage,
     Media,
 }
 
@@ -50,6 +51,8 @@ pub struct Content {
     /// Widest text line of the renewal well.
     pub renewal: Option<f32>,
     pub running: Option<f32>,
+    /// Width of the whole Agent usage well.
+    pub usage: Option<f32>,
     pub media: Option<Media>,
 }
 
@@ -119,7 +122,7 @@ pub fn row(content: &Content) -> Row {
     push(PartKind::Left, LEFT);
     push(PartKind::Divider, DIVIDER);
     push(PartKind::Apps, apps_width(content.apps));
-    if content.renewal.is_some() || content.running.is_some() || content.media.is_some() {
+    if content.renewal.is_some() || content.running.is_some() || content.usage.is_some() || content.media.is_some() {
         push(PartKind::WellsDivider, DIVIDER);
     }
     if let Some(text) = content.renewal {
@@ -127,6 +130,9 @@ pub fn row(content: &Content) -> Row {
     }
     if let Some(text) = content.running {
         push(PartKind::Running, running_width(text));
+    }
+    if let Some(width) = content.usage {
+        push(PartKind::Usage, width);
     }
     if let Some(media) = &content.media {
         push(PartKind::Media, media_width(media));
@@ -182,8 +188,8 @@ mod tests {
 
     #[test]
     fn wells_follow_a_second_divider_and_clamp_text() {
-        let content =
-            Content { apps: 2, renewal: Some(40.2), running: None, media: Some(Media { text: 300.0, buttons: 3 }) };
+        let media = Some(Media { text: 300.0, buttons: 3 });
+        let content = Content { apps: 2, renewal: Some(40.2), media, ..Content::default() };
         let row = row(&content);
         let kinds: Vec<_> = row.parts.iter().map(|p| p.kind).collect();
         assert_eq!(

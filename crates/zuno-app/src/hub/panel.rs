@@ -342,16 +342,20 @@ fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Contex
     let kind = widget.kind();
     let label = t(cx, label_key(kind));
     let view = cx.entity().downgrade();
+    let on_menu: widgets::MenuAction = Rc::new(move |at, _, cx| {
+        let _ = view.update(cx, |hub, cx| hub.open_menu(at, MenuSpec::Widget(kind), cx));
+    });
+    if let Some(card) = widgets::own_card(widget, widgets::CardPlace::Panel, on_menu.clone(), window, cx) {
+        return card;
+    }
     let actions = actions(cx);
     let host = widgets::Host::Panel(hub.surface.raw_handle());
     let live = widgets::Live { media: hub.media.as_ref(), art: &mut hub.art, host, actions: &actions };
     let size = WidgetSize::Medium;
     let body = widgets::body(widget, size, live, window, cx);
-    let mut card = WidgetCard::new(SharedString::from(format!("wcard:{}", kind_key(kind))), label).size(size).on_menu(
-        move |at, _, cx| {
-            let _ = view.update(cx, |hub, cx| hub.open_menu(at, MenuSpec::Widget(kind), cx));
-        },
-    );
+    let mut card = WidgetCard::new(SharedString::from(format!("wcard:{}", kind_key(kind))), label)
+        .size(size)
+        .on_menu(move |at, window, cx| on_menu(at, window, cx));
     if kind == WidgetKind::Media {
         card = card.bare(8.0);
     }
@@ -391,6 +395,10 @@ fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
             Some(next) => format!("{} · {}", next.name, subscriptions::renewal(next.days, cx)).into(),
             None => t(cx, "widgets.subscriptions.none"),
         },
+        #[cfg(feature = "agent-usage")]
+        WidgetView::AgentUsage { .. } => crate::widgets::kinds::agent_usage::hint(cx),
+        #[cfg(not(feature = "agent-usage"))]
+        WidgetView::AgentUsage { .. } => SharedString::default(),
     }
 }
 
@@ -479,6 +487,13 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 }
                 parts
             }
+            #[cfg(feature = "agent-usage")]
+            WidgetView::AgentUsage { settings } => {
+                live_icon = true;
+                vec![crate::widgets::kinds::agent_usage::rail(settings.rail, cx)]
+            }
+            #[cfg(not(feature = "agent-usage"))]
+            WidgetView::AgentUsage { .. } => Vec::new(),
         };
         let is_lifted = lifted.as_ref().is_some_and(|(k, _)| *k == kind_key(kind));
         let grow = ui::eased(

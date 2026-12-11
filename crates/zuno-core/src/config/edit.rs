@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, path::Path};
 use super::{Config, Item, Pinned, Set, Target, WindowLayout};
 use crate::{
     catalog::model::{AppKind, CatalogApp},
-    widgets::{DesktopWidget, Subscription, Widget, WidgetKind},
+    widgets::{AgentUsageSettings, DesktopWidget, Subscription, Widget, WidgetKind},
 };
 
 impl Item {
@@ -147,6 +147,27 @@ impl Config {
         let widget = self.widgets.remove(from);
         self.widgets.insert(to, widget);
         true
+    }
+
+    /// The Agent usage widget's settings, when it is placed.
+    pub fn agent_usage(&self) -> Option<&AgentUsageSettings> {
+        self.widgets.iter().find_map(|w| match w {
+            Widget::AgentUsage(settings) => Some(settings),
+            _ => None,
+        })
+    }
+
+    /// Changes the Agent usage settings. False when it is not placed or nothing changes.
+    pub fn edit_agent_usage(&mut self, f: impl FnOnce(&mut AgentUsageSettings)) -> bool {
+        let Some(settings) = self.widgets.iter_mut().find_map(|w| match w {
+            Widget::AgentUsage(settings) => Some(settings),
+            _ => None,
+        }) else {
+            return false;
+        };
+        let before = settings.clone();
+        f(settings);
+        *settings != before
     }
 
     fn subscriptions_mut(&mut self) -> Option<&mut Vec<Subscription>> {
@@ -364,7 +385,7 @@ mod tests {
     fn widgets_are_unique_and_reorderable() {
         let mut cfg = Config::default();
         let kinds = |c: &Config| c.widgets.iter().map(Widget::kind).collect::<Vec<_>>();
-        assert_eq!(kinds(&cfg), WidgetKind::ALL);
+        assert_eq!(kinds(&cfg), [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions]);
         assert!(!cfg.add_widget(WidgetKind::Media));
         assert!(cfg.move_widget(WidgetKind::Subscriptions, 1));
         assert!(!cfg.move_widget(WidgetKind::Media, 0));

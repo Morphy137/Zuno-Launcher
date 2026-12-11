@@ -13,7 +13,7 @@ use zuno_core::{
     hub::{SubscriptionView, WidgetView},
     widgets::{WidgetKind, WidgetSize},
 };
-use zuno_shell::gpui::{AnyElement, App, Window};
+use zuno_shell::gpui::{AnyElement, App, Pixels, Point, Window};
 
 pub use self::{desktop::Desktop, kinds::media::Artwork};
 
@@ -35,20 +35,55 @@ pub struct Spec {
     pub glyph: &'static str,
 }
 
-/// Whether this build has the kind (one Cargo feature per kind); a missing one is left out of the
-/// registry and its config entry is kept.
-pub fn available(kind: WidgetKind) -> bool {
-    kind != WidgetKind::Media || cfg!(feature = "media")
-}
-
 pub fn spec(kind: WidgetKind) -> Spec {
     match kind {
         WidgetKind::Media => kinds::media::SPEC,
         WidgetKind::RunningSets => kinds::running_sets::SPEC,
         WidgetKind::Subscriptions => kinds::subscriptions::SPEC,
+        WidgetKind::AgentUsage => kinds::agent_usage::SPEC,
     }
 }
 
+/// Whether this build includes the kind (each has its own Cargo feature). A placed widget of a
+/// kind left out stays in the config, hidden.
+pub fn available(kind: WidgetKind) -> bool {
+    match kind {
+        WidgetKind::Media => cfg!(feature = "media"),
+        WidgetKind::AgentUsage => cfg!(feature = "agent-usage"),
+        WidgetKind::RunningSets | WidgetKind::Subscriptions => true,
+    }
+}
+
+/// Where a card shows.
+#[derive(Clone, Copy, Debug)]
+pub enum CardPlace {
+    Panel,
+    Desktop(#[cfg_attr(not(feature = "agent-usage"), allow(dead_code))] WidgetSize),
+}
+
+/// The whole card of a kind that has its own look instead of [`zuno_ui::components::WidgetCard`].
+/// `on_menu` opens the widget menu (right click).
+pub fn own_card(
+    view: &WidgetView,
+    place: CardPlace,
+    on_menu: MenuAction,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    match view {
+        #[cfg(feature = "agent-usage")]
+        WidgetView::AgentUsage { settings } => Some(match place {
+            CardPlace::Panel => kinds::agent_usage::panel_card(on_menu, window, cx),
+            CardPlace::Desktop(size) => kinds::agent_usage::desktop_card(settings, size, on_menu, window, cx),
+        }),
+        _ => {
+            let _ = (place, on_menu, window, cx);
+            None
+        }
+    }
+}
+
+pub type MenuAction = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
 type SetAction = Rc<dyn Fn(String, &mut Window, &mut App)>;
 type SubscriptionAction = Rc<dyn Fn(Option<SubscriptionView>, &mut Window, &mut App)>;
 
@@ -76,5 +111,7 @@ pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window
         WidgetView::Media => kinds::media::body(live.media, live.host, size, live.art, window, cx),
         WidgetView::RunningSets { sets } => kinds::running_sets::body(sets, size, live.actions, window, cx),
         WidgetView::Subscriptions { entries } => kinds::subscriptions::body(entries, size, live.actions, window, cx),
+        // Draws its own card ([`own_card`]).
+        WidgetView::AgentUsage { .. } => Vec::new(),
     }
 }

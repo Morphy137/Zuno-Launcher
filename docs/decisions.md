@@ -323,6 +323,22 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     foreign native code.
   - Delivery: a foundation task first (features, lazy start/stop, shared HTTP and credential helpers, the
     settings window's per-widget page), then one task branch per widget from `development`.
+- **Agent usage widget** (2026-12-11): tokens and cost of Claude Code (`~/.claude/projects`) and Codex
+  (`~/.codex/sessions`, compressed logs included) read from their local logs; only token counts, model, time and
+  folder name are kept, in memory. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are honoured.
+  - **Reading:** per-file offsets, so a refresh reads only what was appended; files untouched for 62 days (the
+    longest range plus the period it is compared with) are never opened; repeated requests count once. It runs
+    every 60 s while a surface shows the widget, every 10 min while only an alert is on, otherwise never.
+  - **Prices:** `resources/pricing/agent-models.json`, embedded and updated with the app (not downloaded, unlike
+    the design's concept text). On a flat plan cost is what the same tokens would cost through the API. A model
+    missing from the table counts tokens and costs nothing. USD only: there is no exchange-rate source.
+  - **Sizes:** desktop Small is the panel card, Medium the designed 500 px card, Large the same at 120 %.
+    Range clicked on a card is not saved; Settings keeps the default. The panel card is always 7 days.
+  - **Alerts** (off by default, never cap): daily cost over an amount; an hour costing over 3× the usual active
+    hour of the last 14 days (and over $2); a weekly summary. Each is sent once; Windows toasts under the app id
+    `Morphy137.Zuno`, registered in HKCU with the first one.
+  - **Card:** no ⋯ button; right click (or the Menu key) opens the widget menu, which includes its settings.
+  - **Dependency:** `ruzstd` (pure Rust), only with the `agent-usage` feature, because Codex compresses logs.
 
 ## Interface size
 - Settings › Personalization › Interface size: 50, 75, 100 (default), 125, 150 % (`appearance.uiScale`, config

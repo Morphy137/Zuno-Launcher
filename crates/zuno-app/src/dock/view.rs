@@ -30,8 +30,15 @@ use super::{
 };
 
 /// Parts that slide to their new place when the section changes (the apps fade in instead).
-pub const FLIP_PARTS: [PartKind; 6] =
-    [PartKind::Left, PartKind::Divider, PartKind::WellsDivider, PartKind::Renewal, PartKind::Running, PartKind::Media];
+pub const FLIP_PARTS: [PartKind; 7] = [
+    PartKind::Left,
+    PartKind::Divider,
+    PartKind::WellsDivider,
+    PartKind::Renewal,
+    PartKind::Running,
+    PartKind::Usage,
+    PartKind::Media,
+];
 
 /// Longest stagger of the controls' entrance.
 const STAGGER_MAX: Duration = Duration::from_millis(130);
@@ -112,8 +119,24 @@ pub fn content(view: &DockView, window: &Window, cx: &App) -> Content {
             let detail = t_with(cx, "widgets.running.detail", &[("open", &r.open), ("total", &r.total)]);
             w(&r.name, 11.0, true).max(10.0 + w(&detail, 10.0, false))
         }),
+        usage: usage_width(window, cx),
         media: super::media::measure(view.media.as_ref(), w, cx),
     }
+}
+
+#[cfg(feature = "agent-usage")]
+fn usage_width(window: &Window, cx: &App) -> Option<f32> {
+    use crate::widgets::kinds::agent_usage::dock as usage;
+    let shows = usage::shows(cx)?;
+    let (big, small) = usage::lines(cx)?;
+    // The big line is bold, a little wider than the measured semibold.
+    let text = (text_width(&big, 13.0, true, window, cx) + 3.0).max(text_width(&small, 9.0, false, window, cx));
+    Some(usage::width(shows, text, cx))
+}
+
+#[cfg(not(feature = "agent-usage"))]
+fn usage_width(_: &Window, _: &App) -> Option<f32> {
+    None
 }
 
 fn gradient(stops: Stops, alpha: f32) -> zuno_shell::gpui::Background {
@@ -220,6 +243,50 @@ impl Dock {
             }
             _ => 1.0,
         }
+    }
+}
+
+impl Dock {
+    /// Today's usage under the well while the pointer rests on it, with the room it takes.
+    #[cfg(feature = "agent-usage")]
+    fn usage_preview(
+        &self,
+        content_left: f32,
+        row: &layout::Row,
+        body_h: f32,
+        theme: &Theme,
+        window: &Window,
+        cx: &App,
+    ) -> Option<(AnyElement, Bounds<Pixels>)> {
+        use crate::widgets::kinds::agent_usage::dock as usage;
+        const GAP: f32 = 8.0;
+        if self.mode != Mode::Expanded || self.hovered != Some(Control::Usage) {
+            return None;
+        }
+        let part = row.part(PartKind::Usage)?;
+        let z = theme.tokens().ui_scale;
+        let (width, height) = (usage::PREVIEW_WIDTH * z, usage::preview_height(cx) * z);
+        let anchor = content_left + (part.x + part.width / 2.0) * z;
+        let room = (self.window_width(window) - width - 12.0 * z).max(12.0 * z);
+        let left = (anchor - width / 2.0).clamp(12.0 * z, room).round();
+        let top = body_h + GAP * z;
+        let element = div().absolute().left(px(left)).top(px(top)).child(usage::preview(theme.clone(), cx));
+        // The room includes the card's shadow.
+        let bounds = rect(left - 24.0 * z, body_h, width + 48.0 * z, GAP * z + height + 38.0 * z);
+        Some((element.into_any_element(), bounds))
+    }
+
+    #[cfg(not(feature = "agent-usage"))]
+    fn usage_preview(
+        &self,
+        _: f32,
+        _: &layout::Row,
+        _: f32,
+        _: &Theme,
+        _: &Window,
+        _: &App,
+    ) -> Option<(AnyElement, Bounds<Pixels>)> {
+        None
     }
 }
 
@@ -823,6 +890,21 @@ impl Render for Dock {
             hits.push((Control::Running, rect(x, well_y, w, u(layout::WELL_H))));
         }
         self.music.well = None;
+        #[cfg(feature = "agent-usage")]
+        if let Some((x, w)) = x_of(PartKind::Usage, self) {
+            let e = self.entrance(Duration::from_millis(75), &theme, now);
+            let inside = crate::widgets::kinds::agent_usage::dock::well(theme.clone(), layout::WELL_H, cx);
+            parts.push(
+                well(x, w, e, &theme)
+                    .id("usage")
+                    .role(Role::Group)
+                    .aria_label(t(cx, "widgets.kind.agentUsage"))
+                    .child(inside)
+                    .child(carve())
+                    .into_any_element(),
+            );
+            hits.push((Control::Usage, rect(x, well_y, w, u(layout::WELL_H))));
+        }
         if let (Some(media), Some((x, w))) = (self.view.media.clone(), x_of(PartKind::Media, self)) {
             let e = self.entrance(Duration::from_millis(80), &theme, now);
             if let Some(content_media) = content(&self.view, window, cx).media {
@@ -876,6 +958,9 @@ impl Render for Dock {
                 extra = Some(bounds);
                 overlay_animating = animating;
             }
+        } else if let Some((el, bounds)) = self.usage_preview(content_left, &row, full.bottom(), &theme, window, cx) {
+            children.push(el);
+            extra = Some(bounds);
         } else if let Some((el, bounds, animating)) = self.render_tip(&full, &theme, now, window, cx) {
             children.push(el);
             extra = (self.mode == Mode::Expanded).then_some(bounds);
