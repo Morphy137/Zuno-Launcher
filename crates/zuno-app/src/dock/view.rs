@@ -30,12 +30,13 @@ use super::{
 };
 
 /// Parts that slide to their new place when the section changes (the apps fade in instead).
-pub const FLIP_PARTS: [PartKind; 8] = [
+pub const FLIP_PARTS: [PartKind; 9] = [
     PartKind::Left,
     PartKind::Divider,
     PartKind::WellsDivider,
     PartKind::Renewal,
     PartKind::Running,
+    PartKind::Focus,
     PartKind::Usage,
     PartKind::OpenApps,
     PartKind::Media,
@@ -120,6 +121,10 @@ pub fn content(view: &DockView, window: &Window, cx: &App) -> Content {
             let detail = t_with(cx, "widgets.running.detail", &[("open", &r.open), ("total", &r.total)]);
             w(&r.name, 11.0, true).max(10.0 + w(&detail, 10.0, false))
         }),
+        #[cfg(feature = "focus")]
+        focus: view.focus.as_ref().map(|f| super::focus::text_width(f, window, cx)),
+        #[cfg(not(feature = "focus"))]
+        focus: None,
         usage: usage_width(window, cx),
         open_apps: super::open_apps::well_width(window, cx),
         media: super::media::measure(view.media.as_ref(), w, cx),
@@ -893,6 +898,16 @@ impl Render for Dock {
             hits.push((Control::Running, rect(x, well_y, w, u(layout::WELL_H))));
         }
         self.music.well = None;
+        #[cfg(feature = "focus")]
+        if let (Some(data), Some((x, w))) = (self.view.focus.clone(), x_of(PartKind::Focus, self)) {
+            let e = self.entrance(Duration::from_millis(75), &theme, now);
+            let el = well(x, w, e, &theme).id("focus").role(Role::Group);
+            let (el, targets) = self.focus_well(el, &data, &theme, window, cx);
+            for (control, bx, by, bw, bh) in targets {
+                hits.push((control, rect(x + bx, well_y + by, bw, bh)));
+            }
+            parts.push(el.child(carve()).into_any_element());
+        }
         #[cfg(feature = "agent-usage")]
         if let Some((x, w)) = x_of(PartKind::Usage, self) {
             let e = self.entrance(Duration::from_millis(75), &theme, now);
@@ -952,10 +967,16 @@ impl Render for Dock {
         let mut extra = None;
         let mut overlay_animating = false;
         let apps_anchor = row.part(PartKind::OpenApps).map(|p| content_left + u(p.x + p.width / 2.0));
-        let apps = apps_anchor
+        #[cfg_attr(not(feature = "focus"), allow(unused_mut))]
+        let mut preview = apps_anchor
             .filter(|_| self.mode == Mode::Expanded)
             .and_then(|x| self.render_apps_preview(x, full.bottom(), &theme, window, cx));
-        if let Some((el, bounds, animating)) = apps {
+        #[cfg(feature = "focus")]
+        if preview.is_none() && self.mode == Mode::Expanded && self.focus_preview.is_some() {
+            preview = x_of(PartKind::Focus, self)
+                .and_then(|(x, w)| self.render_focus_preview(x + w / 2.0, full.bottom(), &theme, window, cx));
+        }
+        if let Some((el, bounds, animating)) = preview {
             children.push(el);
             extra = Some(bounds);
             overlay_animating = animating;

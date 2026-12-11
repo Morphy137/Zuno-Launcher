@@ -12,10 +12,11 @@ path = "src/main.rs"
 [features]
 # One feature per widget kind, all on by default, so a fork can build a subset
 # (docs/decisions.md, "Widget model for 1.0").
-default = ["media", "agent-usage", "open-apps"]
+default = ["media", "agent-usage", "open-apps", "focus"]
 media = []
 agent-usage = ["zuno-core/agent-usage"]
 open-apps = []
+focus = []
 
 [build-dependencies]
 embed-resource = "3"

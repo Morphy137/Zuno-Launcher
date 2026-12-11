@@ -843,6 +843,14 @@ impl Hub {
         cx.notify();
     }
 
+    /// The Focus timer moved: redraw while visible.
+    #[cfg(feature = "focus")]
+    pub fn focus_changed(&mut self, cx: &mut Context<Self>) {
+        if self.surface.is_visible() {
+            cx.notify();
+        }
+    }
+
     pub fn set_media(&mut self, info: Option<MediaInfo>, _window: &mut Window, cx: &mut Context<Self>) {
         if self.media == info {
             return;
@@ -1581,7 +1589,7 @@ type HubAction = Box<dyn Fn(&mut Hub, &mut Window, &mut Context<Hub>)>;
 /// Kinds with a page under Settings › Widgets.
 /// Whether the kind has a page under Settings › Widgets.
 pub(crate) fn has_settings(kind: WidgetKind) -> bool {
-    matches!(kind, WidgetKind::Media | WidgetKind::AgentUsage | WidgetKind::OpenApps) && crate::widgets::available(kind)
+    matches!(kind, WidgetKind::Media | WidgetKind::AgentUsage | WidgetKind::OpenApps | WidgetKind::Focus) && crate::widgets::available(kind)
 }
 
 pub(crate) fn edit<R>(cx: &mut App, f: impl FnOnce(&mut Config) -> R) -> R {

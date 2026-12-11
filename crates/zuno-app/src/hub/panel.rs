@@ -156,7 +156,7 @@ fn shown(hub: &Hub) -> Vec<WidgetView> {
             .iter()
             .filter_map(|key| hub.widgets.iter().find(|w| &kind_key(w.kind()) == key).cloned())
             .collect(),
-        None => hub.widgets.clone(),
+        None => hub.widgets.iter().filter(|w| widgets::available(w.kind())).cloned().collect(),
     }
 }
 
@@ -403,6 +403,10 @@ fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
         #[cfg(not(feature = "agent-usage"))]
         WidgetView::AgentUsage { .. } => SharedString::default(),
         WidgetView::OpenApps => open_apps::rail_hint(cx),
+        #[cfg(feature = "focus")]
+        WidgetView::Focus => crate::widgets::kinds::focus::hint(&crate::widgets::kinds::focus::snapshot(cx), cx),
+        #[cfg(not(feature = "focus"))]
+        WidgetView::Focus => SharedString::default(),
     }
 }
 
@@ -502,6 +506,14 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 live_icon = true;
                 open_apps::rail(cx)
             }
+            #[cfg(feature = "focus")]
+            WidgetView::Focus => {
+                use crate::widgets::kinds::focus;
+                live_icon = true;
+                vec![focus::rail_icon(&focus::snapshot(cx), &theme).into_any_element()]
+            }
+            #[cfg(not(feature = "focus"))]
+            WidgetView::Focus => Vec::new(),
         };
         let is_lifted = lifted.as_ref().is_some_and(|(k, _)| *k == kind_key(kind));
         let grow = ui::eased(

@@ -4,6 +4,8 @@
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub mod agent_usage;
+use crate::focus::FocusSettings;
+
 pub mod desktop;
 pub mod media;
 
@@ -31,6 +33,8 @@ pub enum Widget {
         #[serde(default)]
         options: crate::open_apps::Options,
     },
+    /// A Pomodoro timer with a sky that follows the time of day.
+    Focus(FocusSettings),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -41,12 +45,19 @@ pub enum WidgetKind {
     Subscriptions,
     AgentUsage,
     OpenApps,
+    Focus,
 }
 
 impl WidgetKind {
     /// The registry, in the order the add-widget picker lists it.
-    pub const ALL: [WidgetKind; 5] =
-        [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions, WidgetKind::AgentUsage, WidgetKind::OpenApps];
+    pub const ALL: [WidgetKind; 6] = [
+        WidgetKind::Media,
+        WidgetKind::RunningSets,
+        WidgetKind::Subscriptions,
+        WidgetKind::AgentUsage,
+        WidgetKind::OpenApps,
+        WidgetKind::Focus,
+    ];
     /// The panel of a new install; the other kinds are added from the picker.
     pub const DEFAULT: [WidgetKind; 3] = [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions];
 
@@ -57,6 +68,7 @@ impl WidgetKind {
             WidgetKind::Subscriptions => Widget::Subscriptions { entries: Vec::new() },
             WidgetKind::AgentUsage => Widget::AgentUsage(AgentUsageSettings::default()),
             WidgetKind::OpenApps => Widget::OpenApps { options: Default::default() },
+            WidgetKind::Focus => Widget::Focus(FocusSettings::default()),
         }
     }
 }
@@ -69,6 +81,7 @@ impl Widget {
             Widget::Subscriptions { .. } => WidgetKind::Subscriptions,
             Widget::AgentUsage(_) => WidgetKind::AgentUsage,
             Widget::OpenApps { .. } => WidgetKind::OpenApps,
+            Widget::Focus(_) => WidgetKind::Focus,
         }
     }
 }

@@ -147,6 +147,8 @@ pub fn text(dock: &Dock, control: Control, cx: &App) -> (SharedString, Option<Sh
             let playing = view.media.as_ref().is_some_and(|m| m.playing);
             (t(cx, if playing { "dock.media.pause" } else { "dock.media.play" }), None)
         }
+        // These open the preview card instead of a label.
+        Control::Focus | Control::FocusToggle | Control::FocusStop => (SharedString::default(), None),
     }
 }
 
@@ -349,6 +351,19 @@ impl Dock {
         self.tip.tip = Some(Tip { control, anchor_x });
         self.notch.kill_timer(TIMER_TIP);
         self.notch.kill_timer(TIMER_CARD);
+        #[cfg(feature = "focus")]
+        if control.is_focus() {
+            if self.card.is_some() {
+                self.close_card(cx);
+            }
+            self.tip.visible = false;
+            self.tip.tip = None;
+            if self.focus_preview.is_none() {
+                self.notch.set_timer(super::TIMER_FOCUS_PREVIEW, super::focus::PREVIEW_DELAY_MS);
+            }
+            cx.notify();
+            return;
+        }
         let item = matches!(control, Control::Item(_));
         if self.view.rich_card && item {
             // An open card follows the pointer to the next app at once; otherwise it waits.
@@ -382,6 +397,7 @@ impl Dock {
         if control.is_media() && !self.preview_open() {
             self.close_preview();
         }
+        self.notch.kill_timer(super::TIMER_FOCUS_PREVIEW);
         let inline_item = self.tip_style() == TooltipStyle::Inline && matches!(control, Control::Item(_));
         self.start_grace(if self.card_open() || inline_item { LEAVE_GRACE_MS } else { TIP_GRACE_MS });
         cx.notify();
@@ -599,9 +615,9 @@ impl Dock {
 
     // ---- Rich hover card (v12 T5) ---------------------------------------------------------------
 
-    /// A hover card (an app's, or the media preview) the pointer may travel into.
+    /// A hover card (an app's, the media or the Focus preview) the pointer may travel into.
     pub(super) fn card_open(&self) -> bool {
-        self.card.is_some() || self.preview_open()
+        self.card.is_some() || self.preview_open() || self.focus_preview.is_some()
     }
 }
 

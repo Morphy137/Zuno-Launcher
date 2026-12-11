@@ -474,7 +474,7 @@ impl Render for WidgetWindow {
             .size(widget_size)
             .hovered(self.card_hovered || self.menu.as_ref().is_some_and(|m| m.open))
             .on_menu(move |at, window, cx| on_menu(at, window, cx));
-        let mut radius = if own.is_some() && widget_size != WidgetSize::Small { 14.0 } else { 8.0 };
+        let mut radius = if own.is_some() { super::own_radius(self.kind, widget_size) } else { 8.0 };
         if self.kind == WidgetKind::OpenApps {
             card = card.without_menu_button();
         }

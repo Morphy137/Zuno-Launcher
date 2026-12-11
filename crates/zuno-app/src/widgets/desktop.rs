@@ -203,6 +203,14 @@ impl Desktop {
         }));
     }
 
+    /// The Focus timer moved: its card redraws.
+    #[cfg(feature = "focus")]
+    pub fn focus_changed(&mut self, cx: &mut Context<Self>) {
+        if let Some(handle) = self.windows.get(&WidgetKind::Focus) {
+            let _ = handle.update(cx, |_, _, cx| cx.notify());
+        }
+    }
+
     /// Monitors, DPI or work areas changed: every widget goes back to its saved place, clamped
     /// onto a display that is still there.
     pub fn displays_changed(&mut self, cx: &mut Context<Self>) {

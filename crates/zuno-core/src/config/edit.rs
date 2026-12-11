@@ -5,6 +5,7 @@ use std::{collections::BTreeMap, path::Path};
 use super::{Config, Item, Pinned, Set, Target, WindowLayout};
 use crate::{
     catalog::model::{AppKind, CatalogApp},
+    focus::FocusSettings,
     widgets::{AgentUsageSettings, DesktopWidget, Subscription, Widget, WidgetKind},
 };
 
@@ -157,6 +158,14 @@ impl Config {
         })
     }
 
+    /// The Focus widget's settings, when it is added.
+    pub fn focus_settings(&self) -> Option<&FocusSettings> {
+        self.widgets.iter().find_map(|w| match w {
+            Widget::Focus(settings) => Some(settings),
+            _ => None,
+        })
+    }
+
     /// Changes the Agent usage settings. False when it is not placed or nothing changes.
     pub fn edit_agent_usage(&mut self, f: impl FnOnce(&mut AgentUsageSettings)) -> bool {
         let Some(settings) = self.widgets.iter_mut().find_map(|w| match w {
@@ -168,6 +177,21 @@ impl Config {
         let before = settings.clone();
         f(settings);
         *settings != before
+    }
+
+    /// Changes the Focus settings (kept usable). False when the widget is absent or nothing changes.
+    pub fn edit_focus(&mut self, f: impl FnOnce(&mut FocusSettings)) -> bool {
+        let found = self.widgets.iter_mut().find_map(|w| match w {
+            Widget::Focus(settings) => Some(settings),
+            _ => None,
+        });
+        let Some(settings) = found else { return false };
+        let mut next = settings.clone();
+        f(&mut next);
+        let next = next.normalized();
+        let changed = *settings != next;
+        *settings = next;
+        changed
     }
 
     fn subscriptions_mut(&mut self) -> Option<&mut Vec<Subscription>> {

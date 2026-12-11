@@ -37,6 +37,7 @@ pub enum PartKind {
     Divider,
     Apps,
     WellsDivider,
+    Focus,
     Renewal,
     Running,
     Usage,
@@ -52,6 +53,8 @@ pub struct Content {
     /// Widest text line of the renewal well.
     pub renewal: Option<f32>,
     pub running: Option<f32>,
+    /// Width of the Focus countdown.
+    pub focus: Option<f32>,
     /// Width of the whole Agent usage well.
     pub usage: Option<f32>,
     /// Width of the Open apps well.
@@ -112,6 +115,11 @@ pub fn apps_width(apps: usize) -> f32 {
     n * SLOT_W + (n - 1.0) * SLOT_GAP
 }
 
+/// Sky picture, countdown, pause and stop.
+pub fn focus_width(text: f32) -> f32 {
+    8.0 + 24.0 + 10.0 + text + 10.0 + 14.0 + 10.0 + 12.0 + 12.0
+}
+
 pub fn row(content: &Content) -> Row {
     let mut parts = Vec::new();
     let mut x = PAD;
@@ -125,7 +133,7 @@ pub fn row(content: &Content) -> Row {
     push(PartKind::Left, LEFT);
     push(PartKind::Divider, DIVIDER);
     push(PartKind::Apps, apps_width(content.apps));
-    let wells = [content.renewal, content.running, content.usage, content.open_apps];
+    let wells = [content.renewal, content.running, content.focus, content.usage, content.open_apps];
     if wells.iter().any(Option::is_some) || content.media.is_some() {
         push(PartKind::WellsDivider, DIVIDER);
     }
@@ -134,6 +142,9 @@ pub fn row(content: &Content) -> Row {
     }
     if let Some(text) = content.running {
         push(PartKind::Running, running_width(text));
+    }
+    if let Some(text) = content.focus {
+        push(PartKind::Focus, focus_width(text_width(text)));
     }
     if let Some(width) = content.usage {
         push(PartKind::Usage, width);

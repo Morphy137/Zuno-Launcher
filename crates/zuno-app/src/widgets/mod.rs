@@ -42,6 +42,10 @@ pub fn spec(kind: WidgetKind) -> Spec {
         WidgetKind::Subscriptions => kinds::subscriptions::SPEC,
         WidgetKind::AgentUsage => kinds::agent_usage::SPEC,
         WidgetKind::OpenApps => kinds::open_apps::SPEC,
+        #[cfg(feature = "focus")]
+        WidgetKind::Focus => kinds::focus::SPEC,
+        #[cfg(not(feature = "focus"))]
+        WidgetKind::Focus => Spec { key: "focus", label: "widgets.kind.focus", glyph: "focusCup" },
     }
 }
 
@@ -52,6 +56,7 @@ pub fn available(kind: WidgetKind) -> bool {
         WidgetKind::Media => cfg!(feature = "media"),
         WidgetKind::AgentUsage => cfg!(feature = "agent-usage"),
         WidgetKind::OpenApps => cfg!(feature = "open-apps"),
+        WidgetKind::Focus => cfg!(feature = "focus"),
         WidgetKind::RunningSets | WidgetKind::Subscriptions => true,
     }
 }
@@ -60,7 +65,7 @@ pub fn available(kind: WidgetKind) -> bool {
 #[derive(Clone, Copy, Debug)]
 pub enum CardPlace {
     Panel,
-    Desktop(#[cfg_attr(not(feature = "agent-usage"), allow(dead_code))] WidgetSize),
+    Desktop(#[cfg_attr(not(any(feature = "agent-usage", feature = "focus")), allow(dead_code))] WidgetSize),
 }
 
 /// The whole card of a kind that has its own look instead of [`zuno_ui::components::WidgetCard`].
@@ -78,10 +83,22 @@ pub fn own_card(
             CardPlace::Panel => kinds::agent_usage::panel_card(on_menu, window, cx),
             CardPlace::Desktop(size) => kinds::agent_usage::desktop_card(settings, size, on_menu, window, cx),
         }),
+        #[cfg(feature = "focus")]
+        WidgetView::Focus => Some(kinds::focus::own_card(place, on_menu, window, cx)),
         _ => {
             let _ = (place, on_menu, window, cx);
             None
         }
+    }
+}
+
+/// Corner radius of a desktop card of `kind` that draws its own card ([`own_card`]).
+pub fn own_radius(kind: WidgetKind, size: WidgetSize) -> f32 {
+    match kind {
+        #[cfg(feature = "focus")]
+        WidgetKind::Focus => kinds::focus::card::radius(kinds::focus::Place::Widget(size)),
+        _ if size == WidgetSize::Small => 8.0,
+        _ => 14.0,
     }
 }
 
@@ -113,8 +130,8 @@ pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window
         WidgetView::Media => kinds::media::body(live.media, live.host, size, live.art, window, cx),
         WidgetView::RunningSets { sets } => kinds::running_sets::body(sets, size, live.actions, window, cx),
         WidgetView::Subscriptions { entries } => kinds::subscriptions::body(entries, size, live.actions, window, cx),
-        // Draws its own card ([`own_card`]).
-        WidgetView::AgentUsage { .. } => Vec::new(),
+        // Draw their own card ([`own_card`]).
+        WidgetView::AgentUsage { .. } | WidgetView::Focus => Vec::new(),
         WidgetView::OpenApps => kinds::open_apps::body(size, window, cx),
     }
 }

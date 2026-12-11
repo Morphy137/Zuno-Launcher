@@ -3,6 +3,8 @@
 //! [`ConfigStore::edit`](zuno_core::config::ConfigStore::edit) and applies live.
 
 mod commands;
+#[cfg(feature = "focus")]
+mod focus;
 #[cfg_attr(not(feature = "media"), path = "media_off.rs")]
 mod media;
 #[cfg_attr(not(feature = "open-apps"), path = "open_apps_off.rs")]
@@ -291,7 +293,7 @@ impl Hub {
         self.set_widget_page(Some(kind), window, cx);
     }
 
-    fn set_widget_page(&mut self, kind: Option<WidgetKind>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn set_widget_page(&mut self, kind: Option<WidgetKind>, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.widget = kind;
         self.focus_settings(window, cx);
     }
@@ -649,6 +651,8 @@ fn widgets_page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Ve
         #[cfg(feature = "agent-usage")]
         Some(WidgetKind::AgentUsage) => return crate::widgets::kinds::agent_usage::settings::panes(window, cx),
         Some(WidgetKind::OpenApps) => return open_apps::page(hub, window, cx),
+        #[cfg(feature = "focus")]
+        Some(WidgetKind::Focus) => return focus::page(window, cx),
         _ => {}
     }
     pages::widgets(cx)
