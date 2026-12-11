@@ -49,6 +49,7 @@ thread_local! {
     static PROCESS_HOOKS: Cell<(u32, isize, isize)> = const { Cell::new((0, 0, 0)) };
     static WINDOW_HOOKS: Cell<[isize; 2]> = const { Cell::new([0, 0]) };
     static WATCHERS: Cell<u8> = const { Cell::new(0) };
+    static FOREGROUND_HOOK: Cell<isize> = const { Cell::new(0) };
 }
 
 /// Who needs window change events: the hooks stay installed while any of them does.
@@ -60,12 +61,16 @@ pub enum Watcher {
     Widgets = 4,
 }
 
-/// Installs the foreground hooks; `handler` runs on this thread.
+/// Installs the foreground hooks; `handler` runs on this thread. Installing again only swaps the
+/// handler: a second hook would deliver every event twice.
 pub fn install(handler: impl Fn(WinEvent) + 'static) {
     HANDLER.with(|h| *h.borrow_mut() = Some(Box::new(handler)));
+    if FOREGROUND_HOOK.get() != 0 {
+        return;
+    }
     unsafe {
         // Own windows included: focus moving from a fullscreen app to Zuno must lift the hide.
-        SetWinEventHook(
+        let hook = SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
             EVENT_SYSTEM_FOREGROUND,
             None,
@@ -74,6 +79,7 @@ pub fn install(handler: impl Fn(WinEvent) + 'static) {
             0,
             WINEVENT_OUTOFCONTEXT,
         );
+        FOREGROUND_HOOK.set(hook.0 as isize);
         track_foreground(GetForegroundWindow());
     }
 }
@@ -108,6 +114,10 @@ pub fn watch_windows(watcher: Watcher, on: bool) {
     }
 }
 
+fn watching_windows() -> bool {
+    WATCHERS.get() != 0
+}
+
 fn emit(event: WinEvent) {
     HANDLER.with(|h| {
         if let Ok(handler) = h.try_borrow()
@@ -139,7 +149,7 @@ unsafe extern "system" fn on_event(
         EVENT_OBJECT_DESTROY | EVENT_OBJECT_HIDE if is_window && window.0 as isize == FOREGROUND.get() => {
             FOREGROUND.set(0);
             emit(WinEvent::ForegroundGone);
-            if WINDOW_HOOKS.get()[0] != 0 {
+            if watching_windows() {
                 emit(WinEvent::WindowsChanged);
             }
         }
@@ -148,7 +158,9 @@ unsafe extern "system" fn on_event(
         | EVENT_OBJECT_HIDE
         | EVENT_OBJECT_CLOAKED
         | EVENT_OBJECT_UNCLOAKED
-            if is_window && !window.is_invalid() =>
+            // The foreground process hook's DESTROY..HIDE range also reports SHOW (tooltips,
+            // menus): rescan only while someone shows running state.
+            if is_window && !window.is_invalid() && watching_windows() =>
         {
             // Destroyed windows have no ancestor any more; anything else must be top-level.
             let top_level = event == EVENT_OBJECT_DESTROY || unsafe { GetAncestor(window, GA_ROOT) } == window;
@@ -234,5 +246,34 @@ pub fn covers_monitor(window: isize, monitor: Rect) -> bool {
             return false;
         }
         r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use super::*;
+
+    #[test]
+    fn window_changes_are_dropped_while_nobody_watches() {
+        let count = Rc::new(Cell::new(0));
+        let seen = count.clone();
+        HANDLER.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move |e| {
+                if e == WinEvent::WindowsChanged {
+                    seen.set(seen.get() + 1);
+                }
+            }))
+        });
+        let fire = || unsafe {
+            on_event(HWINEVENTHOOK::default(), EVENT_OBJECT_DESTROY, HWND(0x1234 as *mut _), OBJID_WINDOW.0, 0, 0, 0)
+        };
+        fire();
+        assert_eq!(count.get(), 0);
+        WATCHERS.set(Watcher::Dock as u8);
+        fire();
+        assert_eq!(count.get(), 1);
+        WATCHERS.set(0);
     }
 }
