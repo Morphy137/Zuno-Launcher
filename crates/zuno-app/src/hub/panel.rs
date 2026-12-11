@@ -41,6 +41,10 @@ use super::{
 /// icon or sits on the round card.
 const RAIL_TILE: f32 = 48.0;
 
+/// Height of the title bar above the panel, and the picker's top inside the panel, logical px.
+const TITLE_BAR: f32 = 34.0;
+const PICKER_TOP: f32 = 50.0;
+
 pub fn kind_key(kind: WidgetKind) -> String {
     widgets::spec(kind).key.to_string()
 }
@@ -666,17 +670,16 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
     let s = |v: f32| theme.px(v);
     // Desktop widgets are not in the panel but are added all the same.
     let added: Vec<WidgetKind> = crate::state::Store::of(cx).config.widgets.iter().map(|w| w.kind()).collect();
-    let mut rows: Vec<AnyElement> = vec![
-        div()
-            .px(s(8.0))
-            .pt(s(4.0))
-            .pb(s(6.0))
-            .text_size(theme.text_size(TextSize::Small))
-            .font_weight(theme.semibold())
-            .text_color(hsla(c.text_secondary))
-            .child(t(cx, "widgets.add"))
-            .into_any_element(),
-    ];
+    let heading = div()
+        .flex_none()
+        .px(s(8.0))
+        .pt(s(4.0))
+        .pb(s(6.0))
+        .text_size(theme.text_size(TextSize::Small))
+        .font_weight(theme.semibold())
+        .text_color(hsla(c.text_secondary))
+        .child(t(cx, "widgets.add"));
+    let mut rows: Vec<AnyElement> = Vec::new();
     for kind in WidgetKind::ALL.into_iter().filter(|k| widgets::available(*k)) {
         let glyph = widgets::spec(kind).glyph;
         let is_added = added.contains(&kind);
@@ -750,18 +753,26 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
         .role(Role::Dialog)
         .aria_label(t(cx, "widgets.add"))
         .absolute()
-        .top(s(50.0 - 8.0 * (1.0 - t_open)))
+        .top(s(PICKER_TOP - 8.0 * (1.0 - t_open)))
         .right(s(14.0))
         .w(s(244.0))
         .flex()
         .flex_col()
         .gap(s(2.0))
         .p(s(8.0))
+        // Taller than the window leaves room for: the list scrolls under its heading.
+        .max_h((window.viewport_size().height - s(TITLE_BAR + PICKER_TOP + 12.0)).max(s(120.0)))
         .opacity((t_open * 1.6).min(1.0))
         .rounded(theme.radius_window())
         .bg(theme.gradient(&theme.tokens().gradients.popup))
         .shadow(shadows)
-        .children(rows)
+        .child(heading)
+        .child(
+            ScrollArea::new("widgets-picker-scroll")
+                .flex_1()
+                .min_h_0()
+                .child(div().w_full().flex().flex_col().gap(s(2.0)).children(rows)),
+        )
         .when(open, |el| {
             el.on_mouse_down_out(move |_, window, cx| {
                 // A press on the + button is left to the button, which toggles.
