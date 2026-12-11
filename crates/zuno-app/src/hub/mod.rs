@@ -1723,11 +1723,14 @@ impl Render for Hub {
         let close = move |window: &mut Window, cx: &mut App| {
             let _ = view.update(cx, |hub, cx| hub.hide(window, cx));
         };
-        let titlebar = div().relative().top(s(-6.0 * (1.0 - title_t))).opacity(title_opacity).child(TitleBar::new(
-            "hub-titlebar",
-            t(cx, "main.title"),
-            close,
-        ));
+        let hwnd = self.hwnd;
+        // Deferred: restoring resizes the window, which must not happen inside an input handler.
+        let restore = move |window: &mut Window, cx: &mut App| {
+            window.spawn(cx, async move |_| platform::restore(hwnd)).detach();
+        };
+        let titlebar = div().relative().top(s(-6.0 * (1.0 - title_t))).opacity(title_opacity).child(
+            TitleBar::new("hub-titlebar", t(cx, "main.title"), close).on_restore(restore),
+        );
 
         // Settings slides in from the right over the hub, which drifts left and fades out.
         let settings_open = self.settings.open;
