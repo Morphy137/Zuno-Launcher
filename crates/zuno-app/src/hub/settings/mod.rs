@@ -5,6 +5,8 @@
 mod commands;
 #[cfg_attr(not(feature = "media"), path = "media_off.rs")]
 mod media;
+#[cfg_attr(not(feature = "open-apps"), path = "open_apps_off.rs")]
+mod open_apps;
 mod pages;
 mod personalization;
 mod quick;
@@ -148,6 +150,8 @@ pub struct SettingsUi {
     widget: Option<WidgetKind>,
     #[cfg_attr(not(feature = "media"), allow(dead_code))]
     music: media::PageState,
+    #[cfg_attr(not(feature = "open-apps"), allow(dead_code))]
+    open_apps: open_apps::PageUi,
     confirm_reset: bool,
     /// Kept while closed so the dialog can play its exit.
     theme_dialog: Option<ThemeDialog>,
@@ -196,6 +200,7 @@ impl SettingsUi {
             sections_open: false,
             widget: None,
             music: media::PageState::default(),
+            open_apps: Default::default(),
             confirm_reset: false,
             theme_dialog: None,
             theme_dialog_open: false,
@@ -276,9 +281,10 @@ impl Hub {
         self.settings.open = true;
         self.go_settings(Page::General, window, cx);
         self.settings.refresh(cx);
+        self.sync_open_apps(cx);
     }
 
-    /// Settings › Widgets on one widget's page.
+    /// Settings › Widgets on one widget's page (a widget's menu).
     pub fn open_widget_settings(&mut self, kind: WidgetKind, window: &mut Window, cx: &mut Context<Self>) {
         self.open_settings(window, cx);
         self.go_settings(Page::Widgets, window, cx);
@@ -292,6 +298,7 @@ impl Hub {
 
     pub(super) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reset_settings_view(cx);
+        self.sync_open_apps(cx);
         self.focus_search(window, cx);
         cx.notify();
     }
@@ -641,6 +648,7 @@ fn widgets_page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Ve
         }
         #[cfg(feature = "agent-usage")]
         Some(WidgetKind::AgentUsage) => return crate::widgets::kinds::agent_usage::settings::panes(window, cx),
+        Some(WidgetKind::OpenApps) => return open_apps::page(hub, window, cx),
         _ => {}
     }
     pages::widgets(cx)

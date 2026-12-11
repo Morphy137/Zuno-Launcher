@@ -3,5 +3,7 @@
 pub mod agent_usage;
 #[cfg_attr(not(feature = "media"), path = "media_off.rs")]
 pub mod media;
+#[cfg_attr(not(feature = "open-apps"), path = "open_apps_off.rs")]
+pub mod open_apps;
 pub mod running_sets;
 pub mod subscriptions;

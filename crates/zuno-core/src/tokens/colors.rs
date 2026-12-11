@@ -84,6 +84,9 @@ colors! {
     success => "success",
     icon_folder => "iconFolder",
     icon_script => "iconScript",
+    // Resource series of the Open apps widget (CPU takes the accent)
+    chart_memory => "chartMemory",
+    chart_gpu => "chartGpu",
     // Dock depth (D2): sheen, recessed wells, notch
     sheen => "sheen",
     well => "well",

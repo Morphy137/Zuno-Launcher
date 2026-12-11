@@ -41,6 +41,7 @@ pub fn spec(kind: WidgetKind) -> Spec {
         WidgetKind::RunningSets => kinds::running_sets::SPEC,
         WidgetKind::Subscriptions => kinds::subscriptions::SPEC,
         WidgetKind::AgentUsage => kinds::agent_usage::SPEC,
+        WidgetKind::OpenApps => kinds::open_apps::SPEC,
     }
 }
 
@@ -50,6 +51,7 @@ pub fn available(kind: WidgetKind) -> bool {
     match kind {
         WidgetKind::Media => cfg!(feature = "media"),
         WidgetKind::AgentUsage => cfg!(feature = "agent-usage"),
+        WidgetKind::OpenApps => cfg!(feature = "open-apps"),
         WidgetKind::RunningSets | WidgetKind::Subscriptions => true,
     }
 }
@@ -113,5 +115,6 @@ pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window
         WidgetView::Subscriptions { entries } => kinds::subscriptions::body(entries, size, live.actions, window, cx),
         // Draws its own card ([`own_card`]).
         WidgetView::AgentUsage { .. } => Vec::new(),
+        WidgetView::OpenApps => kinds::open_apps::body(size, window, cx),
     }
 }

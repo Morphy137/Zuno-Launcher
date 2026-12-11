@@ -65,7 +65,7 @@ use self::{
 use crate::{
     app::{Input, Inputs},
     state::{Changes, Store},
-    widgets::Desktop,
+    widgets::{Desktop, kinds::open_apps},
 };
 
 /// Key context of the hub's root: its own bindings sit below every component's.
@@ -317,6 +317,7 @@ impl Hub {
         };
         hub.apply_material(cx);
         hub.restore_placement(window, cx);
+        open_apps::observe(|hub: &Hub| hub.surface.is_visible(), cx);
         hub
     }
 
@@ -363,6 +364,7 @@ impl Hub {
         }
         platform::set_cloaked(self.hwnd, true);
         self.surface.show(window);
+        self.sync_open_apps(cx);
         if !self.motion.shown_once {
             self.motion.shown_once = true;
             // The first show went through GPUI, which sized the window: put it back where it rests.
@@ -382,6 +384,7 @@ impl Hub {
             return;
         }
         self.motion.hiding = true;
+        self.sync_open_apps(cx);
         self.motion.open_gen += 1;
         self.motion.entered_at = None;
         self.motion.closing_at = Some(Instant::now());
@@ -431,6 +434,7 @@ impl Hub {
         self.save_placement(window, cx);
         winevents::watch_windows(Watcher::Hub, false);
         self.reset_view(window, cx);
+        self.sync_open_apps(cx);
         self.art.clear();
         cx.notify();
     }
@@ -668,7 +672,12 @@ impl Hub {
         self.open_set(set_id, None, false, window, cx);
     }
 
-    /// A desktop Subscriptions widget's + or row: the hub shows with the subscription dialog.
+    /// A desktop widget's Settings: the hub shows on that widget's page.
+    pub fn show_widget_settings(&mut self, kind: WidgetKind, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(window, cx);
+        self.open_widget_settings(kind, window, cx);
+    }
+
     pub fn show_subscription(&mut self, entry: Option<SubscriptionView>, window: &mut Window, cx: &mut Context<Self>) {
         self.show(window, cx);
         self.reset_settings_view(cx);
@@ -805,7 +814,17 @@ impl Hub {
             self.set.open = None;
         }
         self.settings.refresh(cx);
+        self.sync_open_apps(cx);
         cx.notify();
+    }
+
+    /// Tells the Open apps monitor whether its card or rail icon can be seen here.
+    fn sync_open_apps(&self, cx: &mut Context<Self>) {
+        let shown = self.surface.is_visible()
+            && !self.motion.hiding
+            && !self.settings.open
+            && self.widgets.iter().any(|w| w.kind() == WidgetKind::OpenApps);
+        open_apps::in_hub(shown.then_some(self.hwnd), cx);
     }
 
     pub fn store_changed(&mut self, changes: Changes, window: &mut Window, cx: &mut Context<Self>) {
@@ -1562,7 +1581,7 @@ type HubAction = Box<dyn Fn(&mut Hub, &mut Window, &mut Context<Hub>)>;
 /// Kinds with a page under Settings › Widgets.
 /// Whether the kind has a page under Settings › Widgets.
 pub(crate) fn has_settings(kind: WidgetKind) -> bool {
-    matches!(kind, WidgetKind::Media | WidgetKind::AgentUsage) && crate::widgets::available(kind)
+    matches!(kind, WidgetKind::Media | WidgetKind::AgentUsage | WidgetKind::OpenApps) && crate::widgets::available(kind)
 }
 
 pub(crate) fn edit<R>(cx: &mut App, f: impl FnOnce(&mut Config) -> R) -> R {

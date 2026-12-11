@@ -242,10 +242,7 @@ fn handle(
         Input::Hub(HubRequest::EditSubscription(entry)) => {
             modules.hub(cx, |h, w, cx| h.show_subscription(entry, w, cx))
         }
-        Input::Hub(HubRequest::WidgetSettings(kind)) => modules.hub(cx, |h, w, cx| {
-            h.show(w, cx);
-            h.open_widget_settings(kind, w, cx);
-        }),
+        Input::Hub(HubRequest::WidgetSettings(kind)) => modules.hub(cx, |h, w, cx| h.show_widget_settings(kind, w, cx)),
         Input::Shell(ShellEvent::TrayMenu(MENU_DOCK)) => modules.dock(cx, |d, w, cx| d.reveal_sticky(w, cx)),
         Input::Shell(ShellEvent::TrayMenu(MENU_QUIT)) => return true,
         Input::Shell(_) => {}

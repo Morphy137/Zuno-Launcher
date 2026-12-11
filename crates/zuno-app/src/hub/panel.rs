@@ -27,7 +27,7 @@ use zuno_ui::{
 use crate::widgets::{
     self,
     kinds::media,
-    kinds::{running_sets, subscriptions},
+    kinds::{open_apps, running_sets, subscriptions},
 };
 
 use super::{
@@ -356,6 +356,9 @@ fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Contex
     let mut card = WidgetCard::new(SharedString::from(format!("wcard:{}", kind_key(kind))), label)
         .size(size)
         .on_menu(move |at, window, cx| on_menu(at, window, cx));
+    if kind == WidgetKind::OpenApps {
+        card = card.without_menu_button();
+    }
     if kind == WidgetKind::Media {
         card = card.bare(8.0);
     }
@@ -399,6 +402,7 @@ fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
         WidgetView::AgentUsage { .. } => crate::widgets::kinds::agent_usage::hint(cx),
         #[cfg(not(feature = "agent-usage"))]
         WidgetView::AgentUsage { .. } => SharedString::default(),
+        WidgetView::OpenApps => open_apps::rail_hint(cx),
     }
 }
 
@@ -494,6 +498,10 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             }
             #[cfg(not(feature = "agent-usage"))]
             WidgetView::AgentUsage { .. } => Vec::new(),
+            WidgetView::OpenApps => {
+                live_icon = true;
+                open_apps::rail(cx)
+            }
         };
         let is_lifted = lifted.as_ref().is_some_and(|(k, _)| *k == kind_key(kind));
         let grow = ui::eased(

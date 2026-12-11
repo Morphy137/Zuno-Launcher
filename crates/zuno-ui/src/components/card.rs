@@ -25,6 +25,7 @@ pub struct WidgetCard {
     label: SharedString,
     size: WidgetSize,
     hovered: bool,
+    menu_button: bool,
     children: Vec<AnyElement>,
     on_menu: Option<ContextHandler>,
     bare: Option<f32>,
@@ -38,6 +39,7 @@ impl WidgetCard {
             label: label.into(),
             size: WidgetSize::Medium,
             hovered: false,
+            menu_button: true,
             children: Vec::new(),
             on_menu: None,
             bare: None,
@@ -63,6 +65,13 @@ impl WidgetCard {
         self
     }
 
+    /// No menu button on hover: the menu opens on right click; the button still takes keyboard
+    /// focus and shows only then.
+    pub fn without_menu_button(mut self) -> Self {
+        self.menu_button = false;
+        self
+    }
+
     /// Opens the widget menu at a window position.
     pub fn on_menu(mut self, handler: impl Fn(gpui::Point<gpui::Pixels>, &mut Window, &mut App) + 'static) -> Self {
         self.on_menu = Some(Rc::new(handler));
@@ -85,8 +94,10 @@ impl RenderOnce for WidgetCard {
         let (cp, mp) = (*card_pointer.read(cx), *menu_pointer.read(cx));
         let menu_focus = focus_handle(&menu_id, window, cx);
         let ring = focus_visible(&menu_focus, window);
-        let shown =
-            self.hovered || ((cp.hovered || mp.hovered) && window.is_window_hovered()) || menu_focus.is_focused(window);
+        let pointed = self.hovered || ((cp.hovered || mp.hovered) && window.is_window_hovered());
+        let shown = (self.menu_button && pointed) || menu_focus.is_focused(window);
+        // Without the button, an unfocused one takes no room, so it covers nothing.
+        let collapsed = !self.menu_button && !menu_focus.is_focused(window);
         let show = animate(child_id(&id, "show"), f32::from(u8::from(shown)), Transition::hover(cx), window, cx);
         let pop = animate(
             child_id(&id, "pop"),
@@ -119,7 +130,8 @@ impl RenderOnce for WidgetCard {
         let mut button = div()
             .id(menu_id.clone())
             .relative()
-            .size(s(btn_size))
+            .size(s(if collapsed { 0.0 } else { btn_size }))
+            .overflow_hidden()
             .flex()
             .items_center()
             .justify_center()

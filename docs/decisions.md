@@ -339,6 +339,23 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     `Morphy137.Zuno`, registered in HKCU with the first one.
   - **Card:** no ⋯ button; right click (or the Menu key) opens the widget menu, which includes its settings.
   - **Dependency:** `ruzstd` (pure Rust), only with the `agent-usage` feature, because Codex compresses logs.
+- **Open apps** (2026-12-11, feature `open-apps`; not in a new install's panel, added from the picker):
+  - **Measured** per app, summed over its processes: CPU as a share of all cores (30 s history), memory, GPU 3D
+    engine (PDH `GPU Engine`), process count and, off by default, disk. Memory is the **private working set**
+    (what Task Manager shows), so shared pages are not counted once per process. **No network per app:** Windows
+    only gives it to administrators, so the design's "Disk and network" is "Disk".
+  - **Apps** are the programs with a window, named and drawn like the catalog, plus the processes they started.
+    Everything else is **background**: the heaviest 1–3 show below, minus the never list (System Idle Process,
+    Antimalware Service and Zuno by default).
+  - **End task** asks in the row itself (no dialog), sends `WM_CLOSE`, waits 3 s and only then terminates; both
+    steps can be turned off. It is hidden for the system's own processes and Zuno, never ends a reused process id,
+    and "Open Task Manager" is there for the rest.
+  - **Cost:** one thread samples every 2 s (1/2/5/10) only while the widget can be seen: hub shown with its panel
+    or rail, dock expanded, or a desktop card that no app window covers. Otherwise the thread is gone. Measured
+    (debug build): 0 ms of CPU in 45 s hidden, 0.4 % of one core while sampling.
+  - **Surfaces:** dock well and hover preview (up to 8 apps), rail icon (48 px CPU ring, heaviest app, app
+    count), panel card and desktop S/M (compact list), desktop L (500 px: totals, table, sort switch). Its card
+    has no ⋯ button: right click opens the menu, which also leads to **Settings › Widgets › Open apps**.
 
 ## Interface size
 - Settings › Personalization › Interface size: 50, 75, 100 (default), 125, 150 % (`appearance.uiScale`, config

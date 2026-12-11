@@ -110,6 +110,8 @@ pub fn text(dock: &Dock, control: Control, cx: &App) -> (SharedString, Option<Sh
     let view = &dock.view;
     match control {
         Control::Open => (t(cx, "dock.openZuno"), None),
+        // Its preview takes the label's place.
+        Control::OpenApps => (t(cx, "widgets.kind.openApps"), None),
         Control::Add => (t(cx, "dock.addApps"), None),
         Control::Dot(i) => {
             let name = view.sections.get(i).map(|s| s.name.clone()).unwrap_or_default();

@@ -34,6 +34,8 @@
     "cardStroke": "#1B263B0D",
     "cardSubtle": "#F8F9FB80",
     "cardTop": "#FBFCFD",
+    "chartGpu": "#0D9488",
+    "chartMemory": "#7C3AED",
     "danger": "#C9362B",
     "fieldFocus": "#FFFFFF",
     "glyph": "#262D3A",

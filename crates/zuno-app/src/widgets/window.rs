@@ -30,7 +30,10 @@ use zuno_ui::{
     theme::{TextSize, hsla},
 };
 
-use super::{Actions, Artwork, CardPlace, Host, Live, MenuAction, body, desktop::Desktop, kinds::media, own_card, spec};
+use super::{
+    Actions, Artwork, CardPlace, Host, Live, MenuAction, body, desktop::Desktop, kinds::media, kinds::open_apps, own_card,
+    spec,
+};
 use crate::{
     app::{HubRequest, Input, Inputs},
     hub::ui::{NavTargets, window_pointer},
@@ -135,6 +138,10 @@ impl WidgetWindow {
         .detach();
         if ghost {
             surface.set_floating(true);
+        }
+        if kind == WidgetKind::OpenApps {
+            open_apps::observe(|_: &Self| true, cx);
+            cx.on_release(|_, cx| open_apps::on_desktop(None, cx)).detach();
         }
         // Placed once GPUI has finished creating the window (it ignores a resize before that).
         cx.defer_in(window, |this, _, cx| this.relayout(cx));
@@ -251,6 +258,10 @@ impl WidgetWindow {
             // Outside this update, or GPUI misses the new size (see `Surface::place_exact`).
             let surface = self.surface.clone();
             cx.spawn(async move |_, _| surface.place_exact(rect.0, rect.1, rect.2, rect.3)).detach();
+        }
+        if self.kind == WidgetKind::OpenApps {
+            let card = self.card_rect(cx);
+            open_apps::on_desktop(Some((card.x, card.y, card.width, card.height)), cx);
         }
         cx.notify();
     }
@@ -464,6 +475,9 @@ impl Render for WidgetWindow {
             .hovered(self.card_hovered || self.menu.as_ref().is_some_and(|m| m.open))
             .on_menu(move |at, window, cx| on_menu(at, window, cx));
         let mut radius = if own.is_some() && widget_size != WidgetSize::Small { 14.0 } else { 8.0 };
+        if self.kind == WidgetKind::OpenApps {
+            card = card.without_menu_button();
+        }
         if self.kind == WidgetKind::Media {
             radius = media::card_radius(Host::Desktop(self.surface.raw_handle()), self.media.as_ref(), cx);
             card = card.bare(radius);

@@ -23,9 +23,11 @@ pub enum WidgetSize {
 impl WidgetSize {
     pub const ALL: [WidgetSize; 3] = [WidgetSize::Small, WidgetSize::Medium, WidgetSize::Large];
 
-    /// Card width of `kind`: its own presets when its card is not a panel card.
+    /// Card width of `kind`: its own presets when its card is not a panel card (Open apps' large
+    /// card is a table and needs more room).
     pub fn width_for(self, kind: WidgetKind) -> f32 {
         match (kind, self) {
+            (WidgetKind::OpenApps, WidgetSize::Large) => 500.0,
             (WidgetKind::AgentUsage, WidgetSize::Small) => 260.0,
             (WidgetKind::AgentUsage, WidgetSize::Medium) => 500.0,
             (WidgetKind::AgentUsage, WidgetSize::Large) => 600.0,

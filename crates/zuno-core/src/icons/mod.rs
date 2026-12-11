@@ -128,7 +128,7 @@ mod tests {
     #[test]
     fn solar_has_every_glyph_and_fluent_only_the_lit_ones() {
         let solar: Vec<_> = names(IconSet::Solar).collect();
-        assert_eq!(solar.len(), 60);
+        assert_eq!(solar.len(), 67);
         assert!(solar.contains(&"plus") && solar.contains(&"search") && solar.contains(&"settings"));
         let lit: Vec<_> = names(IconSet::FluentColor).collect();
         assert!(lit.iter().all(|n| solar.contains(n)));
@@ -157,7 +157,7 @@ mod tests {
         let all = list("icons");
         assert_eq!(all.len(), names(IconSet::Solar).count() + names(IconSet::FluentColor).count());
         assert!(all.iter().all(|p| asset(p).is_some()), "every listed path loads");
-        assert_eq!(list("icons/solar/").len(), 60);
+        assert_eq!(list("icons/solar/").len(), 67);
         assert!(list("icons/fluent-color").iter().all(|p| p.starts_with("icons/fluent-color/")));
         assert!(list("icon").is_empty() && list("icons/other").is_empty() && list("").is_empty());
     }

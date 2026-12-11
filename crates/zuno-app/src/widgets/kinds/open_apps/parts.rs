@@ -1,0 +1,288 @@
+//! Pieces shared by the widget's surfaces (cards, rail, dock preview). They take the theme so the
+//! dock can draw them with its own.
+
+use zuno_core::{
+    open_apps::{MemoryAs, Options, Usage, format_bytes, percent},
+    tokens::Rgba,
+};
+use zuno_shell::gpui::{
+    AnyElement, App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, relative,
+};
+use zuno_ui::{
+    Theme,
+    components::{AppIcon, Glyph, ItemKind, Tooltip},
+    i18n::{plural, t, t_with},
+    style::focus_ring,
+    theme::hsla,
+};
+
+use super::monitor::Monitor;
+use crate::hub::ui::{self, handler, interactive};
+
+/// One line of text at `size` design px.
+pub fn text(theme: &Theme, content: impl Into<SharedString>, size: f32, color: Rgba, weight: FontWeight) -> Div {
+    div()
+        .flex_none()
+        .whitespace_nowrap()
+        .text_size(theme.px(size))
+        .line_height(theme.px((size * 1.35).round()))
+        .font_weight(weight)
+        .text_color(hsla(color))
+        .child(content.into())
+}
+
+/// A thin straight bar filled to `fraction`.
+pub fn bar(theme: &Theme, fraction: f32, color: Rgba) -> Div {
+    div()
+        .flex_none()
+        .w_full()
+        .h(theme.px(2.0))
+        .bg(hsla(theme.tokens().colors.track))
+        .child(div().h_full().w(relative(fraction.clamp(0.0, 1.0))).bg(hsla(color)))
+}
+
+/// "CPU 41%" over its bar.
+pub fn stat(theme: &Theme, label: SharedString, value: SharedString, fraction: f32, color: Rgba, size: f32) -> Div {
+    let c = &theme.tokens().colors;
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(theme.px(4.0))
+        .child(
+            div()
+                .flex()
+                .items_baseline()
+                .gap(theme.px(4.0))
+                .child(text(theme, label, 9.0, c.text_tertiary, FontWeight::BOLD))
+                .child(text(theme, value, size, c.text_primary, FontWeight::BOLD)),
+        )
+        .child(bar(theme, fraction, color))
+}
+
+/// Bars of a history, oldest first, `slots` wide; `max` is the value of a full bar.
+pub fn spark(theme: &Theme, values: &[f32], slots: usize, max: f32, color: Rgba, height: f32) -> Div {
+    let missing = slots.saturating_sub(values.len());
+    let recent = &values[values.len().saturating_sub(slots)..];
+    let last = recent.len().saturating_sub(1);
+    div().flex_none().h(theme.px(height)).flex().items_end().gap(theme.px(1.0)).children(
+        std::iter::repeat_n(None, missing).chain(recent.iter().enumerate().map(Some)).map(move |slot| {
+            let (alpha, value) = match slot {
+                // The newest sample stands out.
+                Some((i, v)) => (if i == last { 1.0 } else { 0.8 }, *v),
+                None => (0.25, 0.0),
+            };
+            let tall = (value / max.max(1.0) * height).clamp(1.5, height);
+            div().flex_1().h(theme.px(tall)).bg(hsla(color).opacity(alpha))
+        }),
+    )
+}
+
+pub fn percent_text(value: f32) -> SharedString {
+    format!("{value:.1}%").into()
+}
+
+pub fn whole_percent(value: f32) -> SharedString {
+    format!("{value:.0}%").into()
+}
+
+pub fn memory_text(bytes: u64, options: &Options, total: u64) -> SharedString {
+    match options.memory_as {
+        MemoryAs::Gigabytes => format_bytes(bytes).into(),
+        MemoryAs::Percent => percent_text(percent(bytes, total)),
+    }
+}
+
+/// The line under an app's name: process count and, when measured, disk.
+pub fn detail(usage: &Usage, options: &Options, cx: &App) -> Option<SharedString> {
+    let mut parts = Vec::new();
+    if options.process_count {
+        parts.push(plural(cx, "widgets.openApps.processes", usage.processes.len() as u64, &[]).to_string());
+    }
+    if options.disk {
+        parts.push(format!("{:.1} MB/s", usage.disk / f64::from(1 << 20)));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · ").into())
+}
+
+fn background_glyph(usage: &Usage) -> &'static str {
+    let name = usage.name.to_ascii_lowercase();
+    if name.starts_with("vmmem") {
+        "server"
+    } else if name == "windows search" {
+        "search"
+    } else if name.starts_with("antimalware") {
+        "shield"
+    } else {
+        "cpu"
+    }
+}
+
+/// The square tile with an app's icon, or a glyph for background programs.
+pub fn tile(theme: &Theme, usage: &Usage, size: f32, background: bool) -> AnyElement {
+    let c = &theme.tokens().colors;
+    let base = div()
+        .flex_none()
+        .size(theme.px(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(theme.px((size / 4.0).round()))
+        .shadow(vec![theme.ring(c.stroke)]);
+    if background {
+        return base
+            .bg(hsla(c.subtle))
+            .child(Glyph::new(background_glyph(usage)).size((size * 0.6).round()).color(hsla(c.text_secondary)))
+            .into_any_element();
+    }
+    base.bg(hsla(c.field_focus))
+        .child(AppIcon::new(ItemKind::App, usage.icon.clone().map(Into::into)).size((size * 0.78).round()))
+        .into_any_element()
+}
+
+fn element_id(surface: &str, part: &str, key: &str) -> SharedString {
+    format!("{surface}:{part}:{key}").into()
+}
+
+/// The bare red "end task" icon; nothing for protected processes (their place is kept).
+pub fn end_icon(
+    surface: &str,
+    theme: &Theme,
+    usage: &Usage,
+    size: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let slot = div().flex_none().size(theme.px(size));
+    if usage.protected {
+        return slot.into_any_element();
+    }
+    let id: zuno_shell::gpui::ElementId = element_id(surface, "end", &usage.key).into();
+    let label = t_with(cx, "widgets.openApps.endNamed", &[("name", &usage.name)]);
+    let tip = t(cx, "widgets.openApps.endTask");
+    let key = usage.key.clone();
+    let monitor = Monitor::get(cx);
+    let (el, i) = interactive(
+        id.clone(),
+        label,
+        Some(handler(move |_, cx| monitor.update(cx, |m, cx| m.request_end(&key, cx)))),
+        window,
+        cx,
+    );
+    let c = &theme.tokens().colors;
+    let el = el
+        .size(theme.px(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .tooltip(Tooltip::text(tip))
+        .child(Glyph::new("cancel").size(size * (1.0 + 0.15 * i.hover)).color(hsla(c.danger)))
+        .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 1.0)));
+    slot.child(ui::measure(&id, el, window, cx)).into_any_element()
+}
+
+/// A text button of a row (confirm, cancel, the tinted "End task" of the large card).
+#[allow(clippy::too_many_arguments)]
+pub fn text_button(
+    id: SharedString,
+    theme: &Theme,
+    label: SharedString,
+    color: Rgba,
+    tinted: bool,
+    glyph: Option<&'static str>,
+    on: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let id: zuno_shell::gpui::ElementId = id.into();
+    let (el, i) = interactive(id.clone(), label.clone(), Some(handler(on)), window, cx);
+    let el = el
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(theme.px(4.0))
+        .rounded(theme.px(6.0))
+        .map(|el| {
+            if tinted {
+                el.h(theme.px(24.0)).px(theme.px(8.0)).bg(hsla(color).opacity(0.06 + 0.06 * i.hover))
+            } else {
+                el.px(theme.px(3.0)).bg(hsla(color).opacity(0.08 * i.hover))
+            }
+        })
+        .children(glyph.map(|g| Glyph::new(g).size(11.0).color(hsla(color))))
+        .child(text(theme, label, 10.0, color, FontWeight::SEMIBOLD))
+        .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 1.0)));
+    ui::measure(&id, el, window, cx).into_any_element()
+}
+
+/// What replaces a row's numbers while End task is asking, working or has failed.
+pub fn pending(surface: &str, theme: &Theme, usage: &Usage, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let state = Monitor::read(cx)?;
+    let (confirming, ending, failed) =
+        (state.confirming(&usage.key), state.ending(&usage.key), state.failed(&usage.key));
+    let c = &theme.tokens().colors;
+    let row = div().flex_none().flex().items_center().gap(theme.px(6.0));
+    if ending {
+        let label = t(cx, "widgets.openApps.ending");
+        return Some(row.child(text(theme, label, 10.0, c.text_secondary, FontWeight::NORMAL)).into_any_element());
+    }
+    if failed {
+        let label = t(cx, "widgets.openApps.failed");
+        return Some(row.child(text(theme, label, 10.0, c.danger, FontWeight::SEMIBOLD)).into_any_element());
+    }
+    if !confirming {
+        return None;
+    }
+    let (monitor, key) = (Monitor::get(cx), usage.key.clone());
+    let end = t(cx, "widgets.openApps.endTask");
+    let end = text_button(
+        element_id(surface, "yes", &usage.key),
+        theme,
+        end,
+        c.danger,
+        true,
+        Some("cancel"),
+        move |_, cx| monitor.update(cx, |m, cx| m.end(&key, cx)),
+        window,
+        cx,
+    );
+    let monitor = Monitor::get(cx);
+    let keep = t(cx, "widgets.openApps.cancel");
+    let keep = text_button(
+        element_id(surface, "no", &usage.key),
+        theme,
+        keep,
+        c.text_secondary,
+        false,
+        None,
+        move |_, cx| monitor.update(cx, |m, cx| m.cancel_end(cx)),
+        window,
+        cx,
+    );
+    Some(row.child(end).child(keep).into_any_element())
+}
+
+/// A list of rows that holds its order while the pointer is over it.
+pub fn holding(id: SharedString, cx: &mut App) -> zuno_shell::gpui::Stateful<Div> {
+    let monitor = Monitor::get(cx);
+    div().id(zuno_shell::gpui::ElementId::from(id)).on_hover(move |over, _, cx| {
+        let over = *over;
+        monitor.update(cx, |m, cx| m.hold(over, cx));
+    })
+}
+
+/// An app name that gives way to the numbers.
+pub fn name(theme: &Theme, content: impl Into<SharedString>, size: f32, color: Rgba) -> Div {
+    div()
+        .w_full()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .text_size(theme.px(size))
+        .line_height(theme.px((size * 1.35).round()))
+        .font_weight(theme.semibold())
+        .text_color(hsla(color))
+        .child(content.into())
+}
