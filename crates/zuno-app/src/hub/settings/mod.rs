@@ -670,6 +670,17 @@ fn heading(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Div {
 
 /// The header every widget page opens with: breadcrumb back to the list, the widget's name, what
 /// the page is about and, on the right, the card of options that apply to the whole widget.
+#[cfg_attr(
+    not(any(
+        feature = "media",
+        feature = "agent-usage",
+        feature = "open-apps",
+        feature = "focus",
+        feature = "game-reminders",
+        feature = "zuno-actions"
+    )),
+    allow(dead_code)
+)]
 fn widget_header(
     kind: WidgetKind,
     description: &str,

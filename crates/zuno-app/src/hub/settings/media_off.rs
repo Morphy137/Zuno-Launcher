@@ -7,11 +7,6 @@ use super::Hub;
 #[derive(Default)]
 pub struct PageState {}
 
-pub fn page(
-    _: &mut Hub,
-    _: fn(&mut Hub, &mut Window, &mut Context<Hub>),
-    _: &mut Window,
-    _: &mut Context<Hub>,
-) -> AnyElement {
+pub fn page(_: &mut Hub, _: &mut Window, _: &mut Context<Hub>) -> AnyElement {
     div().into_any_element()
 }
