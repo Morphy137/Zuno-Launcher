@@ -341,15 +341,19 @@ fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Contex
     let kind = widget.kind();
     let label = t(cx, label_key(kind));
     let view = cx.entity().downgrade();
+    let on_menu: widgets::MenuAction = Rc::new(move |at, _, cx| {
+        let _ = view.update(cx, |hub, cx| hub.open_menu(at, MenuSpec::Widget(kind), cx));
+    });
+    if let Some(card) = widgets::own_card(widget, widgets::CardPlace::Panel, on_menu.clone(), window, cx) {
+        return card;
+    }
     let actions = actions(cx);
     let live = widgets::Live { media: hub.media.as_ref(), art: &mut hub.art, actions: &actions };
     let size = WidgetSize::Medium;
     let body = widgets::body(widget, size, live, window, cx);
-    let mut card = WidgetCard::new(SharedString::from(format!("wcard:{}", kind_key(kind))), label).size(size).on_menu(
-        move |at, _, cx| {
-            let _ = view.update(cx, |hub, cx| hub.open_menu(at, MenuSpec::Widget(kind), cx));
-        },
-    );
+    let mut card = WidgetCard::new(SharedString::from(format!("wcard:{}", kind_key(kind))), label)
+        .size(size)
+        .on_menu(move |at, window, cx| on_menu(at, window, cx));
     for child in body {
         card = card.child(child);
     }
@@ -386,6 +390,10 @@ fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
             Some(next) => format!("{} · {}", next.name, subscriptions::renewal(next.days, cx)).into(),
             None => t(cx, "widgets.subscriptions.none"),
         },
+        #[cfg(feature = "agent-usage")]
+        WidgetView::AgentUsage { .. } => crate::widgets::kinds::agent_usage::hint(cx),
+        #[cfg(not(feature = "agent-usage"))]
+        WidgetView::AgentUsage { .. } => SharedString::default(),
     }
 }
 
@@ -491,6 +499,12 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 }
                 parts
             }
+            #[cfg(feature = "agent-usage")]
+            WidgetView::AgentUsage { settings } => {
+                vec![crate::widgets::kinds::agent_usage::rail(settings.rail, cx)]
+            }
+            #[cfg(not(feature = "agent-usage"))]
+            WidgetView::AgentUsage { .. } => Vec::new(),
         };
         let is_lifted = lifted.as_ref().is_some_and(|(k, _)| *k == kind_key(kind));
         let grow = ui::eased(
@@ -506,7 +520,10 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             window,
             cx,
         );
-        let size = 34.0 * grow;
+        // A live icon draws its own shape, larger and without the round plate.
+        let live = kind == WidgetKind::AgentUsage;
+        let slot = if live { 48.0 } else { 34.0 };
+        let size = slot * grow;
         let mut shadows = vec![theme.ring(c.card_stroke)];
         shadows.extend(theme.shadows(&theme.tokens().shadows.card));
         let icon = el
@@ -516,9 +533,11 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             .items_center()
             .justify_center()
             .rounded_full()
-            .bg(theme.gradient(&theme.tokens().gradients.card))
-            .when(is_lifted, |el| el.bg(hsla(c.card_solid)))
-            .shadow(shadows)
+            .when(!live, |el| {
+                el.bg(theme.gradient(&theme.tokens().gradients.card))
+                    .when(is_lifted, |el| el.bg(hsla(c.card_solid)))
+                    .shadow(shadows)
+            })
             .tooltip(Tooltip::text(tooltip))
             .children(content)
             .when(i.ring, |el| el.child(focus_ring(&theme, s(size / 2.0), 1.0)));
@@ -528,7 +547,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             slots.push(
                 measured(
                     div()
-                        .size(s(34.0))
+                        .size(s(slot))
                         .rounded_full()
                         .bg(hsla(c.accent_glow))
                         .shadow(vec![theme.ring(c.accent)])
@@ -549,7 +568,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 div()
                     .relative()
                     .top(offsets[index].y)
-                    .size(s(34.0))
+                    .size(s(slot))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -600,7 +619,7 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
             .child(t(cx, "widgets.add"))
             .into_any_element(),
     ];
-    for kind in WidgetKind::ALL {
+    for kind in WidgetKind::ALL.into_iter().filter(|k| widgets::available(*k)) {
         let glyph = widgets::spec(kind).glyph;
         let is_added = added.contains(&kind);
         let row_id: ElementId = SharedString::from(format!("pick-widget:{}", kind_key(kind))).into();

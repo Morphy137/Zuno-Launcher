@@ -98,6 +98,8 @@ pub struct Snapshot {
     pub agents: Vec<Agent>,
     /// Day of `now`, days since 1970-01-01.
     pub ordinal: i64,
+    /// Average cost of an hour with usage in the 14 days before today (spike alert).
+    pub usual_hour: f64,
 }
 
 impl Snapshot {
@@ -264,6 +266,7 @@ pub fn snapshot(
         reports: Range::ALL.map(|range| report(&priced, names, range, ordinal)),
         agents: agents.into_iter().map(|a| a.0).collect(),
         ordinal,
+        usual_hour: super::alerts::usual_hour(priced.iter().map(|p| (p.record.local, p.cost)), ordinal),
     }
 }
 

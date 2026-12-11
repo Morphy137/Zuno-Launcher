@@ -26,6 +26,25 @@ pub struct Sent {
     pub weekly: i64,
 }
 
+impl Sent {
+    fn file() -> Option<std::path::PathBuf> {
+        crate::catalog::CatalogCache::default_dir().map(|dir| dir.join("agent-usage-alerts.json"))
+    }
+
+    pub fn load() -> Self {
+        Self::file()
+            .and_then(|f| std::fs::read(f).ok())
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) {
+        if let (Some(file), Ok(json)) = (Self::file(), serde_json::to_vec(self)) {
+            let _ = std::fs::write(file, json);
+        }
+    }
+}
+
 /// The alerts due now; marks them sent.
 pub fn due(snapshot: &Snapshot, settings: &AgentUsageSettings, usual_hour: f64, sent: &mut Sent) -> Vec<Alert> {
     let today = snapshot.ordinal;

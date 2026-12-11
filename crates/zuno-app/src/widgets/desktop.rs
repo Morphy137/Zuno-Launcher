@@ -99,8 +99,18 @@ impl Desktop {
     pub fn sync(&mut self, cx: &mut Context<Self>) {
         let config = Store::of(cx).config.clone();
         // A placement without its widget (a hand edit) is ignored.
-        let on_desktop: Vec<WidgetKind> =
-            config.desktop_widgets.iter().map(|w| w.kind).filter(|k| widgets::shows(&config.widgets, *k)).collect();
+        let on_desktop: Vec<WidgetKind> = config
+            .desktop_widgets
+            .iter()
+            .map(|w| w.kind)
+            .filter(|k| widgets::shows(&config.widgets, *k) && super::available(*k))
+            .collect();
+        #[cfg(feature = "agent-usage")]
+        {
+            use super::kinds::agent_usage::feed;
+            feed::sync(cx);
+            feed::set_visible(feed::Place::Desktop, on_desktop.contains(&WidgetKind::AgentUsage), cx);
+        }
         let ghost = self.ghost.as_ref().map(|g| g.kind);
         let gone: Vec<WidgetKind> =
             self.windows.keys().filter(|k| !on_desktop.contains(k) && Some(**k) != ghost).copied().collect();
@@ -214,7 +224,7 @@ impl Desktop {
         // GPUI wants logical bounds; the window places itself in physical px right away.
         let bounds = Bounds::new(
             point(px(at.0 as f32), px(at.1 as f32)),
-            size(px((WidgetSize::Medium.width() + 32.0) * zoom), px((GUESS_HEIGHT + 36.0) * zoom)),
+            size(px((WidgetSize::Medium.width_for(kind) + 32.0) * zoom), px((GUESS_HEIGHT + 36.0) * zoom)),
         );
         let actions = actions(cx);
         let task = Surface::open(cx, SurfaceOptions::new(SurfaceKind::Widget, bounds), move |surface, window, cx| {
@@ -346,7 +356,7 @@ impl Desktop {
         let Some(display) = displays.first() else { return };
         let scale = display.dpi.max(1) as f32 / 96.0;
         let zoom = Theme::of(cx).tokens().ui_scale;
-        let width = (WidgetSize::default().width() * zoom * scale).round() as i32;
+        let width = (WidgetSize::default().width_for(kind) * zoom * scale).round() as i32;
         let gap = (GAP * zoom * scale).round() as i32;
         let x = display.work.x + display.work.width - gap - width;
         let mut y = display.work.y + gap;
@@ -397,7 +407,10 @@ fn place_of(widget: &DesktopWidget, displays: &[Display], cx: &App) -> (i32, i32
         .find(|d| d.id == widget.display)
         .or(displays.first())
         .map_or(1.0, |d| d.dpi.max(1) as f32 / 96.0);
-    let size = ((widget.size.width() * zoom * scale).round() as i32, (GUESS_HEIGHT * zoom * scale).round() as i32);
+    let size = (
+        (widget.size.width_for(widget.kind) * zoom * scale).round() as i32,
+        (GUESS_HEIGHT * zoom * scale).round() as i32,
+    );
     desktop::resolve(widget, size, displays).map_or((0, 0), |(x, y, _)| (x, y))
 }
 

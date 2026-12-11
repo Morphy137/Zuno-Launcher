@@ -14,6 +14,7 @@ use zuno_core::{
     theme::{self, Material, ThemeChoice},
     tokens::{Colors, ResolvedTheme, Rgba},
     user_themes::UserTheme,
+    widgets::WidgetKind,
 };
 use zuno_shell::{
     gpui::{
@@ -25,7 +26,7 @@ use zuno_shell::{
 };
 use zuno_ui::{
     InputState, Theme,
-    components::{Button, Dropdown, Glyph, ScrollArea, SearchInput, Toggle},
+    components::{Button, Dropdown, Glyph, ScrollArea, SearchInput, SettingCard, Toggle},
     i18n::{t, t_with},
     motion::{Transition, animate, animate_from},
     style::{focus_ring, mix},
@@ -52,19 +53,22 @@ pub enum Page {
     General,
     Personalization,
     Dock,
+    Widgets,
     Apps,
     Backup,
     About,
 }
 
 impl Page {
-    const ALL: [Self; 6] = [Self::General, Self::Personalization, Self::Dock, Self::Apps, Self::Backup, Self::About];
+    const ALL: [Self; 7] =
+        [Self::General, Self::Personalization, Self::Dock, Self::Widgets, Self::Apps, Self::Backup, Self::About];
 
     fn title_key(self) -> &'static str {
         match self {
             Self::General => "settings.nav.general",
             Self::Personalization => "settings.nav.personalization",
             Self::Dock => "settings.nav.dock",
+            Self::Widgets => "settings.nav.widgets",
             Self::Apps => "settings.nav.apps",
             Self::Backup => "settings.nav.backup",
             Self::About => "settings.nav.about",
@@ -76,6 +80,7 @@ impl Page {
             Self::General => "settings",
             Self::Personalization => "palette",
             Self::Dock => "dock",
+            Self::Widgets => "tiles",
             Self::Apps => "apps",
             Self::Backup => "backup",
             Self::About => "info",
@@ -137,6 +142,8 @@ pub struct SettingsUi {
     page: Page,
     /// Dock › Sections drill-in.
     sections_open: bool,
+    /// Widgets › one widget drill-in.
+    widget: Option<WidgetKind>,
     confirm_reset: bool,
     /// Kept while closed so the dialog can play its exit.
     theme_dialog: Option<ThemeDialog>,
@@ -183,6 +190,7 @@ impl SettingsUi {
             open: false,
             page: Page::default(),
             sections_open: false,
+            widget: None,
             confirm_reset: false,
             theme_dialog: None,
             theme_dialog_open: false,
@@ -265,6 +273,19 @@ impl Hub {
         self.settings.refresh(cx);
     }
 
+    /// Settings › Widgets on one widget's page.
+    pub fn open_widget_settings(&mut self, kind: WidgetKind, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings(window, cx);
+        self.go_settings(Page::Widgets, window, cx);
+        self.set_widget_page(Some(kind), window, cx);
+    }
+
+    fn set_widget_page(&mut self, kind: Option<WidgetKind>, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.widget = kind;
+        self.focus_settings(window, cx);
+        cx.notify();
+    }
+
     pub(super) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reset_settings_view(cx);
         self.focus_search(window, cx);
@@ -277,6 +298,7 @@ impl Hub {
         let ui = &mut self.settings;
         ui.open = false;
         ui.sections_open = false;
+        ui.widget = None;
         ui.confirm_reset = false;
         ui.theme_dialog = None;
         ui.theme_dialog_open = false;
@@ -290,6 +312,7 @@ impl Hub {
         let ui = &mut self.settings;
         ui.page = page;
         ui.sections_open = false;
+        ui.widget = None;
         ui.backup_notice = None;
         ui.theme_notice = None;
         ui.startup_failed = false;
@@ -318,6 +341,8 @@ impl Hub {
             self.close_theme_dialog(window, cx);
         } else if self.settings.sections_open {
             self.set_sections_open(false, window, cx);
+        } else if self.settings.widget.is_some() {
+            self.set_widget_page(None, window, cx);
         } else {
             self.close_settings(window, cx);
         }
@@ -572,26 +597,62 @@ fn heading(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Div {
         .text_size(theme.text_size(TextSize::Subtitle))
         .line_height(s(27.0))
         .font_weight(theme.semibold());
-    if hub.settings.page != Page::Dock || !hub.settings.sections_open {
-        return title.child(t(cx, hub.settings.page.title_key()));
-    }
+    // A drill-in shows where it came from, which leads back.
+    let (parent, back, here) = match (hub.settings.page, hub.settings.widget) {
+        (Page::Dock, _) if hub.settings.sections_open => {
+            ("settings.nav.dock", "settings.dock.sections.back", "settings.dock.sections")
+        }
+        (Page::Widgets, Some(kind)) => {
+            ("settings.nav.widgets", "settings.widgets.back", crate::widgets::spec(kind).label)
+        }
+        (page, _) => return title.child(t(cx, page.title_key())),
+    };
     let id: ElementId = "settings-crumb".into();
     let (crumb, i) = interactive(
         id.clone(),
-        t(cx, "settings.dock.sections.back"),
-        Some(handler(on_hub(cx, |hub, window, cx| hub.set_sections_open(false, window, cx)))),
+        t(cx, back),
+        Some(handler(on_hub(cx, |hub, window, cx| {
+            hub.set_widget_page(None, window, cx);
+            hub.set_sections_open(false, window, cx);
+        }))),
         window,
         cx,
     );
     let crumb = crumb
         .rounded(theme.radius_control())
         .text_color(mix(hsla(c.text_secondary), hsla(c.text_primary), i.hover))
-        .child(t(cx, "settings.nav.dock"))
+        .child(t(cx, parent))
         .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 1.0)));
     title
         .child(ui::measure(&id, crumb, window, cx))
         .child(Glyph::new("chevronRight").size(16.0).color(hsla(c.text_secondary)))
-        .child(t(cx, "settings.dock.sections"))
+        .child(t(cx, here))
+}
+
+/// Settings › Widgets: one card per placed widget that has settings, or that widget's page.
+fn widgets_page(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
+    #[cfg(feature = "agent-usage")]
+    if hub.settings.widget == Some(WidgetKind::AgentUsage) {
+        return crate::widgets::kinds::agent_usage::settings::panes(window, cx);
+    }
+    let _ = (hub, window);
+    let placed: Vec<WidgetKind> = Store::of(cx).config.widgets.iter().map(|w| w.kind()).collect();
+    let cards: Vec<AnyElement> = placed
+        .into_iter()
+        .filter(|&kind| crate::hub::has_settings(kind))
+        .map(|kind| {
+            let spec = crate::widgets::spec(kind);
+            SettingCard::new(spec.key, "tiles", t(cx, spec.label))
+                .description(t(cx, &format!("{}.desc", spec.label)))
+                .control(Glyph::new("chevronRight").size(14.0))
+                .on_click(on_hub(cx, move |hub, window, cx| hub.set_widget_page(Some(kind), window, cx)))
+                .into_any_element()
+        })
+        .collect();
+    if cards.is_empty() {
+        return vec![summary(t(cx, "settings.widgets.none"), cx).max_w_full().whitespace_normal().into_any_element()];
+    }
+    cards
 }
 
 /// The whole view: page list and the current page.
@@ -610,12 +671,14 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         Page::Personalization => personalization::page(hub, window, cx),
         Page::Dock if sections => pages::sections(cx),
         Page::Dock => pages::dock(cx),
+        Page::Widgets => widgets_page(hub, window, cx),
         Page::Apps => pages::apps(hub, cx),
         Page::Backup => pages::backup(hub, cx),
         Page::About => pages::about(cx),
     };
     // A page glides up as it appears; its scroll starts at the top.
-    let key = format!("settings-page:{}:{sections}", page.title_key());
+    let drilled = hub.settings.widget.is_some();
+    let key = format!("settings-page:{}:{sections}:{drilled}", page.title_key());
     let enter = animate_from(SharedString::from(key.clone()), 0.0, 1.0, Transition::bounce(cx), window, cx);
     let c = &theme.tokens().colors;
     let header = div()

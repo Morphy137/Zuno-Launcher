@@ -353,6 +353,7 @@ impl Hub {
         crate::catalog::reconcile_if_stale(cx);
         self.refresh(cx);
         winevents::watch_windows(Watcher::Hub, true);
+        self.watch_usage(true, cx);
         self.motion.gate = true;
         self.motion.closing_at = None;
         if was_hiding {
@@ -422,6 +423,7 @@ impl Hub {
     fn finish_hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         ui::clear_anchors(window, cx);
         platform::set_cloaked(self.hwnd, false);
+        self.watch_usage(false, cx);
         self.motion.hiding = false;
         self.motion.held_height = None;
         self.motion.closing_at = None;
@@ -765,6 +767,18 @@ impl Hub {
         platform::set_caption_color(self.hwnd, [top.r, top.g, top.b]);
     }
 
+    /// The usage logs are read while the hub shows that widget.
+    fn watch_usage(&self, shown: bool, cx: &mut Context<Self>) {
+        #[cfg(feature = "agent-usage")]
+        {
+            use crate::widgets::kinds::agent_usage::feed;
+            let placed = self.widgets.iter().any(|w| w.kind() == WidgetKind::AgentUsage);
+            feed::set_visible(feed::Place::Hub, shown && placed, cx);
+        }
+        #[cfg(not(feature = "agent-usage"))]
+        let _ = (shown, cx);
+    }
+
     // ---- Data -------------------------------------------------------------------------------------
 
     /// Rebuilds the view model from the store (and the running sets when their widget shows).
@@ -773,6 +787,7 @@ impl Hub {
         self.model = model::build(&store.config, &store.apps, &store.recent, &displays::displays());
         self.running = self.runtime.running(&store.config, &store.apps);
         self.widgets = model::widget_views(&store.config, &store.apps, &self.running, widgets::today());
+        self.widgets.retain(|w| crate::widgets::available(w.kind()));
         self.results = model::search(&self.model, &self.query);
         if self.collapsed_choice == Some(store.config.hub.widgets.collapsed) {
             self.collapsed_choice = None;
@@ -799,6 +814,7 @@ impl Hub {
         }
         if self.surface.is_visible() {
             self.refresh(cx);
+            self.watch_usage(true, cx);
         }
     }
 
@@ -1237,6 +1253,12 @@ impl Hub {
                 );
             }
             MenuSpec::Widget(kind) => {
+                if has_settings(kind) {
+                    entries.push(MenuEntry::new(
+                        text("widgets.settings"),
+                        on(Box::new(move |hub, window, cx| hub.open_widget_settings(kind, window, cx))),
+                    ));
+                }
                 entries.push(MenuEntry::new(
                     text("widgets.desktop.place"),
                     on(Box::new(move |_, _, cx| {
@@ -1537,7 +1559,12 @@ impl MotionChannel {
 type HubAction = Box<dyn Fn(&mut Hub, &mut Window, &mut Context<Hub>)>;
 
 /// Edits the config and tells every surface (see [`Store::edit`]).
-fn edit<R>(cx: &mut App, f: impl FnOnce(&mut Config) -> R) -> R {
+/// Kinds with a page under Settings › Widgets.
+pub(crate) fn has_settings(kind: WidgetKind) -> bool {
+    kind == WidgetKind::AgentUsage && crate::widgets::available(kind)
+}
+
+pub(crate) fn edit<R>(cx: &mut App, f: impl FnOnce(&mut Config) -> R) -> R {
     let (result, changes) = cx.update_global(|store: &mut Store, _| store.edit(f));
     cx.global::<Inputs>().send(Input::StoreEdited(changes));
     result

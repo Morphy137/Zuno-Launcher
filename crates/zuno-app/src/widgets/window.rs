@@ -3,6 +3,8 @@
 //! desktop shadow (v13 A). The window is the card plus room for its shadow, and grows while the
 //! widget menu is open so the menu fits; the card never moves on screen when the window does.
 
+use std::rc::Rc;
+
 use zuno_core::{
     dock::media::MediaInfo,
     hub::WidgetView,
@@ -28,8 +30,9 @@ use zuno_ui::{
     theme::{TextSize, hsla},
 };
 
-use super::{Actions, Artwork, Live, body, desktop::Desktop, spec};
+use super::{Actions, Artwork, CardPlace, Live, MenuAction, body, desktop::Desktop, own_card, spec};
 use crate::{
+    app::{HubRequest, Input, Inputs},
     hub::ui::{NavTargets, window_pointer},
     state::Store,
 };
@@ -202,7 +205,7 @@ impl WidgetWindow {
     }
 
     fn card_width(&self, cx: &App) -> f32 {
-        self.size(cx).width() * Theme::of(cx).tokens().ui_scale
+        self.size(cx).width_for(self.kind) * Theme::of(cx).tokens().ui_scale
     }
 
     fn point_on_card(&self, pos: Point<Pixels>, cx: &App) -> bool {
@@ -272,8 +275,13 @@ impl WidgetWindow {
                 }
             }
         };
-        let mut entries =
-            vec![MenuEntry::new(t(cx, "widgets.desktop.returnToPanel"), desktop(Desktop::return_to_panel))];
+        let mut entries = Vec::new();
+        if crate::hub::has_settings(kind) {
+            entries.push(MenuEntry::new(t(cx, "widgets.settings"), move |_, cx| {
+                cx.global::<Inputs>().send(Input::Hub(HubRequest::WidgetSettings(kind)));
+            }));
+        }
+        entries.push(MenuEntry::new(t(cx, "widgets.desktop.returnToPanel"), desktop(Desktop::return_to_panel)));
         let locked = self.locked(cx);
         entries.push(MenuEntry::new(
             t(cx, if locked { "widgets.desktop.unlock" } else { "widgets.desktop.lock" }),
@@ -306,7 +314,7 @@ impl WidgetWindow {
         }
         let zoom = Theme::of(cx).tokens().ui_scale;
         // Return, lock, the two other sizes and Remove, with two separators.
-        let rows = 5.0;
+        let rows = if crate::hub::has_settings(self.kind) { 6.0 } else { 5.0 };
         let size = (MENU_WIDTH * zoom, (MENU_CHROME + rows * MENU_ROW + 2.0 * MENU_SEPARATOR) * zoom);
         let mut x = f32::from(at.x) - self.inset.0;
         let mut y = f32::from(at.y) - self.inset.1;
@@ -437,30 +445,35 @@ impl Render for WidgetWindow {
             if window.is_window_hovered() { self.point_on_card(window.mouse_position(), cx) } else { false };
         let label = t(cx, spec(self.kind).label);
         let widget_size = self.size(cx);
+        let view = cx.entity().downgrade();
+        let on_menu: MenuAction = Rc::new(move |at, _, cx| {
+            let _ = view.update(cx, |this, cx| this.open_menu(at, cx));
+        });
+        let own =
+            self.view.as_ref().and_then(|v| own_card(v, CardPlace::Desktop(widget_size), on_menu.clone(), window, cx));
         let body: Vec<AnyElement> = match &self.view {
-            Some(view) => {
+            Some(view) if own.is_none() => {
                 let live = Live { media: self.media.as_ref(), art: &mut self.art, actions: &self.actions };
                 body(view, widget_size, live, window, cx)
             }
-            None => Vec::new(),
+            _ => Vec::new(),
         };
-        let view = cx.entity().downgrade();
         let mut card = WidgetCard::new(SharedString::from(format!("desktop:{}", spec(self.kind).key)), label)
             .size(widget_size)
             .hovered(self.card_hovered || self.menu.as_ref().is_some_and(|m| m.open))
-            .on_menu(move |at, _, cx| {
-                let _ = view.update(cx, |this, cx| this.open_menu(at, cx));
-            });
+            .on_menu(move |at, window, cx| on_menu(at, window, cx));
         for child in body {
             card = card.child(child);
         }
+        let radius = if own.is_some() && widget_size != WidgetSize::Small { 14.0 } else { 8.0 };
+        let card = own.unwrap_or_else(|| card.into_any_element());
         let shadow = theme.shadow(&Shadow::new(0.0, 4.0, 12.0, c.shadow_popup));
         let card = div()
             .absolute()
             .left(px(self.inset.0))
             .top(px(self.inset.1))
             .w(px(card_width))
-            .rounded(theme.px(8.0))
+            .rounded(theme.px(radius))
             // Card tints of dark themes are see-through: the desktop must not show through.
             .bg(hsla(c.card_solid))
             .shadow(vec![shadow])

@@ -1,0 +1,233 @@
+//! The dock well (agents, today's cost or tokens, the day hour by hour) and the preview shown
+//! while the pointer rests on it. The dock places both.
+
+use zuno_core::{agent_usage::report::Snapshot, widgets::agent_usage::DockShows};
+use zuno_shell::gpui::{App, Div, Hsla, ParentElement as _, SharedString, Styled as _, div, rgb};
+use zuno_ui::{
+    Theme,
+    i18n::{plural, t, t_with},
+    theme::{box_shadow, hsla},
+};
+
+use super::{
+    card::level,
+    feed,
+    format::{self, money},
+    ui::{self, Look},
+};
+use crate::state::Store;
+
+const PAD_LEFT: f32 = 6.0;
+const PAD_RIGHT: f32 = 12.0;
+const GAP: f32 = 10.0;
+const CIRCLE: f32 = 22.0;
+const OFFSET: f32 = 14.0;
+const CELL: f32 = 7.0;
+const CELL_GAP: f32 = 2.0;
+const GRID: f32 = 12.0 * CELL + 11.0 * CELL_GAP;
+
+pub const PREVIEW_WIDTH: f32 = 300.0;
+
+/// What the well shows, when the widget is placed and the well is not turned off.
+pub fn shows(cx: &App) -> Option<DockShows> {
+    Store::of(cx).config.agent_usage().map(|s| s.dock).filter(|s| *s != DockShows::Hidden)
+}
+
+/// The big and small lines of the well.
+pub fn lines(cx: &App) -> Option<(SharedString, SharedString)> {
+    let shows = shows(cx)?;
+    let data = feed::data(cx);
+    let today = data.as_deref().map(|d| &d.today.totals);
+    let cost: SharedString = today.map_or("…".into(), |t| money(t.cost).into());
+    let count: SharedString = today.map_or("…".into(), |t| format::tokens(t.tokens).into());
+    let tokens = t_with(cx, "widgets.agentUsage.tokens", &[("value", &count)]);
+    Some(if shows == DockShows::TokensActivity {
+        (count, t_with(cx, "widgets.agentUsage.cost", &[("value", &cost)]))
+    } else {
+        (cost, tokens)
+    })
+}
+
+/// The well's width, given the width of its text column.
+pub fn width(shows: DockShows, text: f32, cx: &App) -> f32 {
+    let agents = ui::shown_agents(feed::data(cx).as_deref()).len().saturating_sub(1) as f32 * OFFSET + CIRCLE;
+    let grid = if shows == DockShows::Cost { 0.0 } else { GAP + 1.0 + GAP + GRID };
+    PAD_LEFT + agents + GAP + text.ceil() + grid + PAD_RIGHT
+}
+
+/// The inside of the well, `height` tall.
+pub fn well(theme: Theme, height: f32, cx: &App) -> Div {
+    let look = Look::of(theme);
+    let Some(shows) = shows(cx) else { return div() };
+    let Some((big, small)) = lines(cx) else { return div() };
+    let data = feed::data(cx);
+    let ring: Hsla =
+        if look.theme.is_dark() { hsla(look.theme.tokens().colors.surface_solid) } else { rgb(0xE0E5EC).into() };
+    let ramp = Store::of(cx).config.agent_usage().map(|s| s.activity_colors.ramp()).unwrap_or_default();
+    let mut row = div()
+        .absolute()
+        .left_0()
+        .top_0()
+        .h(look.px(height))
+        .flex()
+        .items_center()
+        .gap(look.px(GAP))
+        .pl(look.px(PAD_LEFT))
+        .child(ui::agents(&look, &ui::shown_agents(data.as_deref()), CIRCLE, OFFSET, ring, 12.0))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .child(look.text(big, 13.0, look.primary()).font_weight(look.bold()).line_height(look.px(15.0)))
+                .child(look.text(small, 9.0, look.secondary()).line_height(look.px(11.0))),
+        );
+    if shows != DockShows::Cost {
+        row = row.child(div().w(look.px(1.0)).h(look.px(18.0)).bg(look.ink(0.12))).child(hours(
+            &look,
+            data.as_deref(),
+            ramp,
+        ));
+    }
+    row
+}
+
+/// Two rows of twelve hours; the current one is clay with a light edge.
+fn hours(look: &Look, data: Option<&Snapshot>, ramp: [u32; 4]) -> Div {
+    let max = data.map_or(0, |d| d.today.hours.iter().map(|h| h.tokens).max().unwrap_or(0));
+    let now = data.map_or(0, |d| d.today.hour);
+    let cell = |hour: usize| {
+        let tokens = data.map_or(0, |d| d.today.hours[hour].tokens);
+        let color: Hsla = match level(tokens, max) {
+            _ if hour > now => look.ink(0.03),
+            _ if hour == now && data.is_some() => rgb(0xD97757).into(),
+            Some(l) => rgb(ramp[l]).into(),
+            None => look.ink(0.08),
+        };
+        let cell = div().flex_none().size(look.px(CELL)).rounded(look.px(1.5)).bg(color);
+        if hour == now && data.is_some() {
+            cell.border_1().border_color(Hsla { a: 0.7, ..rgb(0xFFFFFF).into() })
+        } else {
+            cell
+        }
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(look.px(CELL_GAP))
+        .children([0, 12].map(|start| div().flex().gap(look.px(CELL_GAP)).children((start..start + 12).map(cell))))
+}
+
+/// The preview's height, so the dock can clip its window to it.
+pub fn preview_height(cx: &App) -> f32 {
+    match feed::data(cx) {
+        Some(d) => {
+            let rows = d.today.models.len().div_ceil(2).max(1) as f32;
+            // padding, header, hours, models, token mix and the gaps between them
+            24.0 + 44.0 + 52.0 + (rows * 14.0 + (rows - 1.0) * 6.0) + 21.0 + 30.0
+        }
+        None => 44.0,
+    }
+}
+
+/// Today at a glance.
+pub fn preview(theme: Theme, cx: &App) -> Div {
+    let look = Look::of(theme);
+    let c = &look.theme.tokens().colors;
+    let shadow = zuno_core::tokens::Shadow::new(0.0, 10.0, 28.0, c.shadow_popup);
+    let card = div()
+        .w(look.px(PREVIEW_WIDTH))
+        .h(look.px(preview_height(cx)))
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .gap(look.px(10.0))
+        .p(look.px(12.0))
+        .rounded(look.px(10.0))
+        .bg(look.theme.gradient(&look.theme.tokens().gradients.card))
+        .bg(hsla(c.popup))
+        .shadow(vec![look.theme.ring(c.card_stroke), box_shadow(&shadow, look.theme.tokens().ui_scale)])
+        .text_color(look.primary());
+    let Some(data) = feed::data(cx) else {
+        return card.child(look.text(t(cx, "widgets.agentUsage.loading"), 11.0, look.tertiary()));
+    };
+    let today = &data.today;
+
+    let line = |icon: &str, text: SharedString, color: Hsla| {
+        div()
+            .flex()
+            .items_center()
+            .gap(look.px(4.0))
+            .child(ui::icon(&look, icon, 11.0, color))
+            .child(look.text(text, 10.0, color).font_weight(look.semibold()))
+    };
+    let tokens = t_with(cx, "widgets.agentUsage.tokens", &[("value", &format::tokens(today.totals.tokens))]);
+    let rate = t_with(cx, "widgets.agentUsage.rate", &[("value", &money(today.last_hour))]);
+    let header = div()
+        .flex()
+        .items_start()
+        .justify_between()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .child(look.text(t(cx, "widgets.agentUsage.today"), 10.0, look.tertiary()).font_weight(look.semibold()))
+                .child(look.text(money(today.totals.cost), 24.0, look.primary()).font_weight(look.bold())),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap(look.px(3.0))
+                .child(line("layers", tokens, look.secondary()))
+                .child(line(
+                    "chat",
+                    plural(cx, "widgets.agentUsage.sessions", today.totals.sessions as u64, &[]),
+                    look.secondary(),
+                ))
+                .child(line("fire", rate, look.up())),
+        );
+
+    let max = today.hours.iter().map(|h| h.cost.iter().sum::<f64>()).fold(0.0, f64::max);
+    let bars = div()
+        .flex()
+        .flex_col()
+        .gap(look.px(3.0))
+        .child(
+            div().flex().gap(look.px(2.0)).children(
+                today
+                    .hours
+                    .iter()
+                    .map(|h| div().flex_1().flex().justify_center().child(ui::stack(&look, &h.cost, max, 36.0, 9.0))),
+            ),
+        )
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .children(["00", "06", "12", "18", "24"].map(|h| look.text(h, 9.0, look.tertiary()))),
+        );
+
+    let mix = &today.mix;
+    let cached = mix.cache_read + mix.cache_write + mix.cache_write_long;
+    let parts: [(u64, Hsla, &str); 3] = [
+        (mix.input, rgb(0x2F6BEB).into(), "widgets.agentUsage.in"),
+        (mix.output, rgb(0x7C3AED).into(), "widgets.agentUsage.out"),
+        (cached, rgb(0x7FA8F5).into(), "widgets.agentUsage.cache"),
+    ];
+    let legend = div().flex().gap(look.px(10.0)).children(parts.map(|(value, color, key)| {
+        div().flex().items_center().gap(look.px(4.0)).child(ui::square(&look, 6.0, color)).child(look.text(
+            t_with(cx, key, &[("value", &format::tokens(value))]),
+            10.0,
+            look.secondary(),
+        ))
+    }));
+    let mix = div()
+        .flex()
+        .flex_col()
+        .gap(look.px(6.0))
+        .child(ui::split(&look, &parts.map(|p| (p.0, p.1)), 2.0))
+        .child(legend);
+
+    card.child(header).child(bars).child(ui::model_grid(&look, &today.models, |m| money(m.cost), 11.0, cx)).child(mix)
+}

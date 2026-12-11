@@ -122,6 +122,9 @@ pub enum Control {
     Add,
     Renewal,
     Running,
+    /// The Agent usage well.
+    #[cfg_attr(not(feature = "agent-usage"), allow(dead_code))]
+    Usage,
     Track,
     Previous,
     PlayPause,
@@ -229,16 +232,25 @@ pub fn open(cx: &mut App) -> Task<anyhow::Result<WindowHandle<Dock>>> {
     };
     let db = display.bounds();
     let zoom = DockTheme::of(cx).tokens().ui_scale;
-    let height = window_height(Store::of(cx).config.dock.rich_card) * zoom;
+    let height = window_height(tall(cx)) * zoom;
     let bounds = Bounds::new(db.origin, size(db.size.width, px(height)));
     let options = SurfaceOptions::new(SurfaceKind::Dock, bounds).on_display(display.id());
     Surface::open(cx, options, Dock::new)
 }
 
-/// Window height in page px: taller only while the rich hover card is on, so the plain dock keeps
-/// its small transparent surface.
-fn window_height(rich_card: bool) -> f32 {
-    (if rich_card { DOCK_WINDOW_HEIGHT_RICH } else { DOCK_WINDOW_HEIGHT }) as f32
+/// Something under the dock needs more room than a label: the rich app card or the usage preview.
+fn tall(cx: &App) -> bool {
+    #[cfg(feature = "agent-usage")]
+    if crate::widgets::kinds::agent_usage::dock::shows(cx).is_some() {
+        return true;
+    }
+    Store::of(cx).config.dock.rich_card
+}
+
+/// Window height in page px: taller only while a card can show, so the plain dock keeps its small
+/// transparent surface.
+fn window_height(tall: bool) -> f32 {
+    (if tall { DOCK_WINDOW_HEIGHT_RICH } else { DOCK_WINDOW_HEIGHT }) as f32
 }
 
 fn bytes(c: Rgba) -> [u8; 4] {
@@ -349,7 +361,7 @@ impl Dock {
         self.monitor = Monitor { scale: screen.scale * zoom, ..screen };
         self.body_height = geometry::dock_height(platform::taskbar_thickness(), screen.scale) as f32;
         let m = screen.rect;
-        let height = phys(f64::from(window_height(Store::of(cx).config.dock.rich_card)) * zoom, screen.scale);
+        let height = phys(f64::from(window_height(tall(cx))) * zoom, screen.scale);
         let want = Rect { left: m.left, top: m.top, right: m.right, bottom: m.top + height };
         if self.client_rect() != Some(want) {
             self.surface.place(want.left, want.top, want.width(), want.height());
@@ -767,6 +779,7 @@ impl Dock {
             self.notch.set_timer(TIMER_LEAVE, LEAVE_DELAY_MS);
         }
         self.pending_frame_mark.get_or_insert(now);
+        self.watch_usage(cx);
         cx.notify();
     }
 
@@ -822,6 +835,7 @@ impl Dock {
         self.union_width = None;
         self.tip = TipState::default();
         winevents::watch_windows(Watcher::Dock, false);
+        self.watch_usage(cx);
         self.show_notch(cx);
         cx.notify();
     }
@@ -961,12 +975,24 @@ impl Dock {
     pub fn store_changed(&mut self, changes: Changes, window: &mut Window, cx: &mut Context<Self>) {
         if changes.config {
             self.apply_settings(window, cx);
+            self.watch_usage(cx);
         }
         if changes.config || changes.catalog {
             self.images.clear_icons();
             self.rebuild_view(false, cx);
             self.paint_notch(window, cx);
         }
+    }
+
+    fn watch_usage(&self, cx: &mut Context<Self>) {
+        #[cfg(feature = "agent-usage")]
+        {
+            use crate::widgets::kinds::agent_usage::{dock, feed};
+            let shown = self.mode != Mode::Hidden && dock::shows(cx).is_some();
+            feed::set_visible(feed::Place::Dock, shown, cx);
+        }
+        #[cfg(not(feature = "agent-usage"))]
+        let _ = cx;
     }
 
     /// Dock options changed: repaint the hidden state, re-check fullscreen and follow auto-hide.
@@ -1098,7 +1124,7 @@ impl Dock {
             Control::Previous => self.media_command(MediaCommand::Previous),
             Control::PlayPause => self.media_command(MediaCommand::TogglePlayPause),
             Control::Next => self.media_command(MediaCommand::Next),
-            Control::Renewal | Control::Running | Control::Track => {}
+            Control::Renewal | Control::Running | Control::Usage | Control::Track => {}
         }
         cx.notify();
     }

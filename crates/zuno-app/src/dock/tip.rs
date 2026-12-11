@@ -131,6 +131,8 @@ pub fn text(dock: &Dock, control: Control, cx: &App) -> (SharedString, Option<Sh
             ),
             None => (SharedString::default(), None),
         },
+        // The usage well shows its preview instead of a label.
+        Control::Usage => (t(cx, "widgets.kind.agentUsage"), None),
         Control::Track => match &view.media {
             Some(m) => (m.title.clone().into(), (!m.artist.is_empty()).then(|| m.artist.clone().into())),
             None => (SharedString::default(), None),
