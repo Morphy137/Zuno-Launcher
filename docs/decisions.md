@@ -165,6 +165,11 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - v6 window design (V1–V4) approved as is.
 
 - Main window: undecorated, resizable and maximizable Mica window (`860 × 474` default with widgets expanded, min `580 × 400`, shown in the taskbar while visible) with a 34 px frameless titlebar hosting Minimize, Maximize/Restore and Close (hides) controls. Esc closes the innermost layer first (menu, picker, set, search) and hides Zuno when nothing is left. Typing anywhere focuses the search; arrows move focus spatially across tiles and rows; search results and the set picker rank most-used (`recent.json` launch counts) and most-recent apps first.
+- No window border (owner feedback): the main window draws no stroke, no top light edge and no corner radius
+  of its own, and DWM draws no border line. The edge is the content, the Windows corners and the DWM shadow
+  (popups, menus and dialogs keep `windowStroke` + `highlight`). The client area is the whole window: with a
+  side frame, Windows 11 shows the bare backdrop on a 1 px strip around it. The resize border is therefore
+  6 px inside the left, right and bottom edges, and a 1 px DWM frame margin keeps the shadow of square windows.
 - Default layout (owner feedback round 3): the search row (search, "All apps ›", ⋯), the Pinned grid with no
   header (it always holds the sets and pinned items), a footer with the Recent toggle on the left and the
   settings gear on the right, and the widgets panel. Recent opens upward as a drawer above the footer (about four
@@ -503,7 +508,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     near-white under light text (owner feedback round 4). The slider is disabled for a solid window, which has
     no material behind it.
   - **Shape**: corners Sharp / Default / Rounded set the radius tokens for windows and cards (window 0 / 8 /
-    12 px, controls 2 / 4 / 8 px); a 0 px window radius also turns off the Windows 11 corner rounding.
+    12 px, controls 2 / 4 / 8 px); a 0 px window radius also turns off the Windows 11 corner rounding. The main
+    window's corners are always Windows' own (the window radius token shapes popups and cards).
     `appearance.dockShape` (`tightNotch` E1 default `10/10`, `floatingIsland` E5 `gap 6 / r16`, `flushTab` E6
     `0/16`) is selectable in Settings › Personalization › Shape and updates the GPUI outline, hit-test region,
     and shadow live with snapped edges.
