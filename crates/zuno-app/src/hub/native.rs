@@ -39,6 +39,13 @@ pub fn dock_anchor(outer_width: i32, zoom: f64) -> (i32, i32) {
     (m.left + (m.width() - outer_width) / 2, m.top + phys(body + DOCK_GAP, monitor.scale * zoom))
 }
 
+/// The window of a first run, which has no saved placement: `width` × [`HEIGHT`] logical px of page
+/// at interface size `zoom`, plus `frame` (the width and height around the page), size only.
+pub fn default_rect(width: f32, zoom: f64, scale: f64, frame: (i32, i32)) -> Rect {
+    let page = (phys(f64::from(width) * zoom, scale), phys(f64::from(HEIGHT) * zoom, scale));
+    Rect { left: 0, top: 0, right: page.0 + frame.0, bottom: page.1 + frame.1 }
+}
+
 /// The saved placement converted to the current display scale, at least `min` physical px, kept
 /// inside the work area of `hwnd`'s monitor.
 pub fn restored(saved: MainWindow, scale: f64, min: (i32, i32), work: Rect) -> Rect {
@@ -138,6 +145,16 @@ mod tests {
         assert_eq!((r.width(), r.height()), (1290, 711));
         let small = restored(MainWindow { width: 100, height: 100, ..saved }, 1.0, (580, 400), WORK);
         assert_eq!((small.width(), small.height()), (580, 400));
+    }
+
+    #[test]
+    fn default_window_is_the_designed_size_at_any_scale() {
+        let r = default_rect(860.0, 1.0, 1.0, (0, 0));
+        assert_eq!((r.width(), r.height()), (860, 474));
+        let r = default_rect(860.0, 1.0, 1.5, (0, 0));
+        assert_eq!((r.width(), r.height()), (1290, 711));
+        let r = default_rect(860.0, 1.25, 1.0, (14, 7));
+        assert_eq!((r.width(), r.height()), (1089, 600));
     }
 
     #[test]

@@ -71,6 +71,12 @@ pub fn anchor_focus(id: &ElementId, window: &Window, cx: &App) -> Option<FocusHa
     style_anchor_focus(id, window, cx)
 }
 
+/// The pointer is over the element `id`: a flyout's outside press leaves that opener to toggle it,
+/// otherwise the press closes the flyout and the opener's click reopens it.
+pub fn pressed_on(id: &ElementId, window: &Window, cx: &App) -> bool {
+    anchor_bounds(id, window, cx).is_some_and(|b| b.contains(&window.mouse_position()))
+}
+
 /// Drops all recorded anchors for `window`.
 pub fn clear_anchors(window: &Window, cx: &mut App) {
     cx.set_global(Anchors::default());
