@@ -175,7 +175,7 @@ impl RenderOnce for Dialog {
                 .items_center()
                 .justify_center()
                 .font_family(theme.font_family())
-                .child(div().absolute().inset_0().rounded(theme.radius_window()).bg(hsla(c.scrim)).opacity(t))
+                .child(div().absolute().inset_0().bg(hsla(c.scrim)).opacity(t))
                 .child(panel.opacity(t))
                 .when(self.open, |el| {
                     el.occlude().on_mouse_down(MouseButton::Left, move |_, window, cx| close(window, cx))

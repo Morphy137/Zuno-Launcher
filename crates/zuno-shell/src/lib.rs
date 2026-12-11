@@ -23,6 +23,7 @@ pub use instance::{Instance, InstanceGuard};
 pub use region::{Region, Shape};
 pub use service::{HotkeyError, ShellEvent, ShellService, TrayIcon, TrayItem, TrayOptions};
 pub use surface::{Surface, SurfaceKind, SurfaceOptions};
+pub use win::RESIZE_BORDER;
 
 /// Per-process setup; call first in `main`, before any window exists. GPUI does not declare DPI
 /// awareness itself (Zed relies on its manifest), and without it Windows bitmap-stretches every

@@ -160,7 +160,7 @@ impl Surface {
                 win::make_tool_no_activate(hwnd);
                 win::pin_to_desktop(hwnd);
             }
-            SurfaceKind::Hub => {}
+            SurfaceKind::Hub => win::remove_side_frame(hwnd),
         }
         let surface = Self { hwnd: hwnd.0 as isize, kind, shown_once: Rc::new(Cell::new(options.show)) };
         if kind == SurfaceKind::Dock {
