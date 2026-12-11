@@ -113,6 +113,12 @@ impl Store {
         self.user_themes = self.theme_store.list();
     }
 
+    /// The folder of the config file (`%APPDATA%\Zuno`).
+    #[cfg_attr(not(feature = "game-reminders"), allow(dead_code))]
+    pub fn data_dir(&self) -> &std::path::Path {
+        self.config_store.dir()
+    }
+
     pub fn cache(&self) -> &CatalogCache {
         &self.cache
     }

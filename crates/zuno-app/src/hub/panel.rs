@@ -37,6 +37,9 @@ use super::{
     ui::{self, handler, interactive},
 };
 
+/// Side of a live rail tile (a widget drawing its own icon), logical px: 48 × 48 as designed.
+const RAIL_TILE: f32 = 48.0;
+
 pub fn kind_key(kind: WidgetKind) -> String {
     widgets::spec(kind).key.to_string()
 }
@@ -356,12 +359,7 @@ fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Contex
     let mut card = WidgetCard::new(SharedString::from(format!("wcard:{}", kind_key(kind))), label)
         .size(size)
         .on_menu(move |at, window, cx| on_menu(at, window, cx));
-    if kind == WidgetKind::OpenApps {
-        card = card.without_menu_button();
-    }
-    if kind == WidgetKind::Media {
-        card = card.bare(8.0);
-    }
+    card = widgets::dress(card, kind, 8.0);
     for child in body {
         card = card.child(child);
     }
@@ -407,6 +405,8 @@ fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
         WidgetView::Focus => crate::widgets::kinds::focus::hint(&crate::widgets::kinds::focus::snapshot(cx), cx),
         #[cfg(not(feature = "focus"))]
         WidgetView::Focus => SharedString::default(),
+        // The rail builds this one's hint with its icon.
+        WidgetView::GameReminders { .. } => SharedString::default(),
     }
 }
 
@@ -446,7 +446,20 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
     for (index, widget) in items.iter().enumerate() {
         let kind = widget.kind();
         let id: ElementId = SharedString::from(format!("rail:{}", kind_key(kind))).into();
-        let hint = rail_hint(hub, widget, cx);
+        #[cfg_attr(not(feature = "game-reminders"), allow(unused_mut))]
+        let mut hint = rail_hint(hub, widget, cx);
+        // A live ring as designed: 48 px and its own surface instead of the round card.
+        #[cfg(feature = "game-reminders")]
+        let mut ring = match widget {
+            WidgetView::GameReminders { data } => {
+                let (content, text) = crate::widgets::kinds::game_reminders::rail::content(data, 1.0, cx);
+                hint = text;
+                Some(content)
+            }
+            _ => None,
+        };
+        #[cfg(not(feature = "game-reminders"))]
+        let mut ring: Option<Vec<AnyElement>> = None;
         let label: SharedString = format!("{}: {}", t(cx, label_key(kind)), hint).into();
         let tooltip: SharedString = format!("{}\n{}", t(cx, label_key(kind)), hint).into();
         let (el, i) = interactive(
@@ -514,6 +527,15 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             }
             #[cfg(not(feature = "focus"))]
             WidgetView::Focus => Vec::new(),
+            WidgetView::GameReminders { .. } => match ring.take() {
+                // The ring is laid out at the tile's own size, so it does not grow with the hover.
+                Some(parts) => {
+                    live_icon = true;
+                    let side = theme.px(RAIL_TILE);
+                    vec![div().relative().flex_none().size(side).flex().items_center().justify_center().children(parts).into_any_element()]
+                }
+                None => Vec::new(),
+            },
         };
         let is_lifted = lifted.as_ref().is_some_and(|(k, _)| *k == kind_key(kind));
         let grow = ui::eased(
@@ -529,7 +551,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             window,
             cx,
         );
-        let slot = if live_icon { 48.0 } else { 34.0 };
+        let slot = if live_icon { RAIL_TILE } else { 34.0 };
         let size = slot * grow;
         let mut shadows = Vec::new();
         if !live_icon {

@@ -82,6 +82,7 @@ colors! {
     // Status and item kinds
     danger => "danger",
     success => "success",
+    warning => "warning",
     icon_folder => "iconFolder",
     icon_script => "iconScript",
     // Resource series of the Open apps widget (CPU takes the accent)

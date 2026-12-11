@@ -28,7 +28,8 @@ pub struct WidgetCard {
     menu_button: bool,
     children: Vec<AnyElement>,
     on_menu: Option<ContextHandler>,
-    bare: Option<f32>,
+    radius: f32,
+    bare: bool,
 }
 
 impl WidgetCard {
@@ -42,7 +43,8 @@ impl WidgetCard {
             menu_button: true,
             children: Vec::new(),
             on_menu: None,
-            bare: None,
+            radius: 8.0,
+            bare: false,
         }
     }
 
@@ -58,17 +60,22 @@ impl WidgetCard {
         self
     }
 
-    /// A card whose content draws its own padding and background: corners of `radius` px, no
-    /// padding or gap, and no menu button (right-click and the menu key still open the menu).
-    pub fn bare(mut self, radius: f32) -> Self {
-        self.bare = Some(radius);
+    /// Off: no menu button on hover; the menu opens on right click or the menu key, and the button
+    /// still takes keyboard focus and shows only then.
+    pub fn menu_button(mut self, shown: bool) -> Self {
+        self.menu_button = shown;
         self
     }
 
-    /// No menu button on hover: the menu opens on right click; the button still takes keyboard
-    /// focus and shows only then.
-    pub fn without_menu_button(mut self) -> Self {
-        self.menu_button = false;
+    /// Corner radius of the card, unscaled px (8 by default).
+    pub fn radius(mut self, radius: f32) -> Self {
+        self.radius = radius;
+        self
+    }
+
+    /// The content draws its own padding: no padding or gap between children.
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
         self
     }
 
@@ -120,10 +127,7 @@ impl RenderOnce for WidgetCard {
             WidgetSize::Medium => (12.0, 8.0, 7.0),
             WidgetSize::Large => (16.0, 12.0, 10.0),
         };
-        let (pad, gap, corner) = match self.bare {
-            Some(radius) => (0.0, 0.0, radius),
-            None => (pad, gap, 8.0),
-        };
+        let (pad, gap) = if self.bare { (0.0, 0.0) } else { (pad, gap) };
         // `scale(0.9)` at rest: the 24 px button is drawn 21.6 px around its centre.
         let btn_size = 24.0 * (0.9 + 0.1 * pop);
         let inset = btn_inset + (24.0 - btn_size) / 2.0;
@@ -158,7 +162,7 @@ impl RenderOnce for WidgetCard {
             .flex_col()
             .gap(s(gap))
             .p(s(pad))
-            .rounded(s(corner))
+            .rounded(s(self.radius))
             .bg(theme.gradient(&theme.tokens().gradients.card))
             .shadow(shadows)
             .text_color(hsla(c.text_primary))
@@ -184,9 +188,6 @@ impl RenderOnce for WidgetCard {
             card = card
                 .on_mouse_down(MouseButton::Right, move |e, window, cx| right(e.position, window, cx))
                 .on_action(move |_: &ShowContextMenu, window, cx| k2(window.mouse_position(), window, cx));
-        }
-        if self.bare.is_some() {
-            return card;
         }
         card.child(div().absolute().top(s(inset)).right(s(inset)).child(measured(button, &anchor)))
     }

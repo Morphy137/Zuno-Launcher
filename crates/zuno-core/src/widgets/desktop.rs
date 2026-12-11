@@ -27,7 +27,7 @@ impl WidgetSize {
     /// card is a table and needs more room).
     pub fn width_for(self, kind: WidgetKind) -> f32 {
         match (kind, self) {
-            (WidgetKind::OpenApps, WidgetSize::Large) => 500.0,
+            (WidgetKind::OpenApps | WidgetKind::GameReminders, WidgetSize::Large) => 500.0,
             (WidgetKind::AgentUsage, WidgetSize::Small) => 260.0,
             (WidgetKind::AgentUsage, WidgetSize::Medium) => 500.0,
             (WidgetKind::AgentUsage, WidgetSize::Large) => 600.0,

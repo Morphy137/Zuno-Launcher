@@ -10,7 +10,7 @@ use crate::{
     config::{Config, Item, Pinned, Target},
     placement::layout::Display,
     recent::RecentList,
-    widgets::{self, AgentUsageSettings, Date, Repeat, Subscription, Widget, WidgetKind},
+    widgets::{self, AgentUsageSettings, Date, Repeat, Subscription, Widget, WidgetKind, games::GameReminders},
 };
 
 /// Mini icons shown on a set tile (2×2).
@@ -399,6 +399,10 @@ pub enum WidgetView {
     OpenApps,
     /// The timer itself is live state of the app.
     Focus,
+    /// The stored model: what shows is computed from the clock when a surface draws.
+    GameReminders {
+        data: GameReminders,
+    },
 }
 
 impl WidgetView {
@@ -410,6 +414,7 @@ impl WidgetView {
             Self::AgentUsage { .. } => WidgetKind::AgentUsage,
             Self::OpenApps => WidgetKind::OpenApps,
             Self::Focus => WidgetKind::Focus,
+            Self::GameReminders { .. } => WidgetKind::GameReminders,
         }
     }
 }
@@ -464,6 +469,7 @@ fn view_of(widget: &Widget, apps: &[CatalogApp], running: &[RunningSetView], tod
             WidgetView::Subscriptions { entries }
         }
         Widget::AgentUsage(settings) => WidgetView::AgentUsage { settings: settings.clone() },
+        Widget::GameReminders(data) => WidgetView::GameReminders { data: data.clone() },
     }
 }
 

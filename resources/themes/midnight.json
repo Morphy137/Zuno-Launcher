@@ -65,6 +65,7 @@
     "subtleHover": "#B4C0FF0F",
     "subtlePressed": "#B4C0FF08",
     "success": "#34D399",
+    "warning": "#F5B042",
     "surface": "#10162AF2",
     "surfaceNotch": "#10162ACC",
     "surfaceSolid": "#10162A",

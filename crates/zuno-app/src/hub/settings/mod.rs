@@ -5,6 +5,8 @@
 mod commands;
 #[cfg(feature = "focus")]
 mod focus;
+#[cfg(feature = "game-reminders")]
+mod game_reminders;
 #[cfg_attr(not(feature = "media"), path = "media_off.rs")]
 mod media;
 #[cfg_attr(not(feature = "open-apps"), path = "open_apps_off.rs")]
@@ -59,6 +61,7 @@ pub enum Page {
     General,
     Personalization,
     Dock,
+    /// Per-widget settings.
     Widgets,
     Apps,
     Backup,
@@ -169,6 +172,8 @@ pub struct SettingsUi {
     recording: Option<Recording>,
     hotkey_failure: [Option<HotkeyFailure>; 2],
     pub quick: quick::QuickUi,
+    #[cfg(feature = "game-reminders")]
+    games: game_reminders::GamesUi,
     data: Data,
     focus: FocusHandle,
 }
@@ -216,6 +221,8 @@ impl SettingsUi {
             recording: None,
             hotkey_failure: [None, None],
             quick: quick::QuickUi::new(cx.focus_handle()),
+            #[cfg(feature = "game-reminders")]
+            games: game_reminders::GamesUi::new(window, cx),
             data: Data::default(),
             focus: cx.focus_handle(),
         }
@@ -295,6 +302,13 @@ impl Hub {
 
     pub(super) fn set_widget_page(&mut self, kind: Option<WidgetKind>, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.widget = kind;
+        #[cfg(feature = "game-reminders")]
+        {
+            self.settings.games.reset();
+            if kind == Some(WidgetKind::GameReminders) {
+                self.open_games_page(window, cx);
+            }
+        }
         self.focus_settings(window, cx);
     }
 
@@ -318,6 +332,8 @@ impl Hub {
         ui.theme_menu = None;
         ui.transparency_draft = None;
         ui.quick.close();
+        #[cfg(feature = "game-reminders")]
+        ui.games.reset();
     }
 
     fn go_settings(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
@@ -330,6 +346,8 @@ impl Hub {
         ui.theme_notice = None;
         ui.startup_failed = false;
         ui.hotkey_failure = [None, None];
+        #[cfg(feature = "game-reminders")]
+        ui.games.reset();
         self.focus_settings(window, cx);
     }
 
@@ -653,6 +671,8 @@ fn widgets_page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Ve
         Some(WidgetKind::OpenApps) => return open_apps::page(hub, window, cx),
         #[cfg(feature = "focus")]
         Some(WidgetKind::Focus) => return focus::page(window, cx),
+        #[cfg(feature = "game-reminders")]
+        Some(WidgetKind::GameReminders) => return game_reminders::page(hub, window, cx),
         _ => {}
     }
     pages::widgets(cx)
@@ -669,8 +689,9 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
     let s = |v: f32| theme.px(v);
     let page = hub.settings.page;
     let sections = hub.settings.sections_open && page == Page::Dock;
-    // A widget's page draws its own header.
     let widget = hub.settings.widget.filter(|_| page == Page::Widgets);
+    // Most widget pages draw their own header; the others keep the breadcrumb.
+    let own_header = widget.is_some_and(|kind| !matches!(kind, WidgetKind::AgentUsage | WidgetKind::GameReminders));
     let body = match page {
         Page::General => pages::general(hub, cx),
         Page::Personalization => personalization::page(hub, window, cx),
@@ -694,7 +715,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         .border_b_1()
         .border_color(hsla(c.stroke))
         .child(heading(hub, window, cx));
-    let header = widget.is_none().then_some(header);
+    let header = (!own_header).then_some(header);
     let content = div()
         .relative()
         .top(s(10.0 * (1.0 - enter)))
@@ -706,7 +727,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         .pl(s(8.0))
         .pr(s(24.0))
         .pb(s(16.0))
-        .when(widget.is_some(), |el| el.pt(s(24.0)).pl(s(16.0)))
+        .when(own_header, |el| el.pt(s(24.0)).pl(s(16.0)))
         .children(body);
     let nav = nav(hub, window, cx);
     div()
@@ -735,5 +756,7 @@ pub fn overlays(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
     }
     let mut overlays = personalization::overlays(hub, window, cx);
     overlays.extend(pages::reset_dialog(hub, cx));
+    #[cfg(feature = "game-reminders")]
+    overlays.extend(game_reminders::overlays(hub, cx));
     overlays
 }

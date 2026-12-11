@@ -371,6 +371,23 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     the widgets that show them.
   - **Left out:** "Turn on Do not disturb" (Windows has no public API; `FocusSessionManager` is a Limited Access
     Feature that needs an unlock token) and "Hide other widgets" (would change how every widget is shown).
+- **Game reminders** (feature `game-reminders`; design row «Game reminders» and its settings frame):
+  - Everything is computed locally from what the player enters. Six types: energy (current / maximum, minutes per
+    point, optional stored overflow), daily, weekly, every N days, monthly pass and event. Resets follow the
+    game's server (Asia UTC+8, America UTC−5, Europe UTC+1, TW/HK/MO UTC+8, or the PC's time zone). Presets for
+    four popular games are starting points and stay editable; their dated reminders start switched off.
+  - One check completes a reminder for its cycle; on energy it means "spent" (back to 0, stored overflow kept).
+  - The widget rotates through the reminders that are on, most urgent first or in the user's order; "Skip
+    completed" and "Pause on hover" are options. Dock well and preview, rail ring, panel card, desktop S / M and
+    a 500 px Large board (spotlight, one energy tile per game, agenda by Today / This week / Later).
+  - No ⋯ button on this widget: right-click on a reminder edits it, elsewhere on the card opens the widget menu.
+  - **No third-party game art in the repository.** A game shows the image the user picks, drops or pastes (copied
+    to `%APPDATA%\Zuno\games`), else the installed app's icon, else its initials. The accent comes from the banner.
+  - Idle cost: one redraw timer armed only by surfaces that are drawing (0 ms CPU with all hidden), and one
+    notification timer only while a reminder asks to be announced. Notifications are Windows toasts under the
+    AppUserModelID `Zuno.Launcher`, registered in `HKCU` on the first one.
+  - Differences from the design: dates are typed as `YYYY-MM-DD` (no date picker yet); the game's name, server
+    and reset fields open from its line on the banner; energy has Current / Stored fields to enter the values.
 
 ## Interface size
 - Settings › Personalization › Interface size: 50, 75, 100 (default), 125, 150 % (`appearance.uiScale`, config

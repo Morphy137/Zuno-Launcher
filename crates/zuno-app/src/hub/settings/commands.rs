@@ -52,7 +52,7 @@ impl Hub {
     }
 
     /// Runs `ask` (a modal dialog) off the UI thread, then `then` with its answer, if any.
-    fn ask<T: Send + 'static>(
+    pub(super) fn ask<T: Send + 'static>(
         &mut self,
         ask: impl FnOnce(isize) -> Option<T> + Send + 'static,
         then: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,

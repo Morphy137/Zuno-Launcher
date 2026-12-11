@@ -13,6 +13,8 @@ mod bake;
 mod card;
 #[cfg(feature = "focus")]
 mod focus;
+#[cfg(feature = "game-reminders")]
+mod games;
 mod images;
 mod layout;
 #[cfg_attr(not(feature = "media"), path = "media_off.rs")]
@@ -133,6 +135,11 @@ pub enum Control {
     /// The Agent usage well.
     #[cfg_attr(not(feature = "agent-usage"), allow(dead_code))]
     Usage,
+    /// The Game reminders well and the complete button inside it.
+    #[cfg_attr(not(feature = "game-reminders"), allow(dead_code))]
+    Games,
+    #[cfg_attr(not(feature = "game-reminders"), allow(dead_code))]
+    GamesDone,
     Track,
     Previous,
     PlayPause,
@@ -216,6 +223,8 @@ pub struct Dock {
     pressed: Option<Control>,
     presses: Vec<(Control, Instant)>,
     images: Images,
+    #[cfg(feature = "game-reminders")]
+    games: games::State,
     card: Option<card::Card>,
     #[cfg_attr(not(feature = "open-apps"), allow(dead_code))]
     apps_preview: open_apps::Preview,
@@ -264,7 +273,8 @@ pub fn open(cx: &mut App) -> Task<anyhow::Result<WindowHandle<Dock>>> {
 fn window_height(cx: &App) -> f32 {
     let config = &Store::of(cx).config;
     let mut height = DOCK_WINDOW_HEIGHT as f32;
-    if config.dock.rich_card {
+    let rich = config.dock.rich_card || (cfg!(feature = "game-reminders") && config.game_reminders().is_some());
+    if rich {
         height = height.max(DOCK_WINDOW_HEIGHT_RICH as f32);
     }
     if crate::widgets::kinds::media::added(config).is_some() {
@@ -320,6 +330,8 @@ impl Dock {
             pressed: None,
             presses: Vec::new(),
             images: Images::default(),
+            #[cfg(feature = "game-reminders")]
+            games: Default::default(),
             card: None,
             apps_preview: Default::default(),
             focus_preview: None,
@@ -981,6 +993,8 @@ impl Dock {
                 }
                 cx.notify();
             }
+            #[cfg(feature = "game-reminders")]
+            NotchEvent::Timer(games::TIMER_GAMES) => self.games_timer(window, cx),
             NotchEvent::Timer(TIMER_TIP) => self.tip_delay_elapsed(cx),
             NotchEvent::Timer(TIMER_GRACE) => {
                 self.hovered = None;
@@ -1203,7 +1217,16 @@ impl Dock {
             }
             #[cfg(not(feature = "focus"))]
             Control::FocusToggle | Control::FocusStop => {}
-            Control::Renewal | Control::Running | Control::Usage | Control::OpenApps | Control::Focus => {}
+            #[cfg(feature = "game-reminders")]
+            Control::GamesDone => self.games_done(cx),
+            #[cfg(not(feature = "game-reminders"))]
+            Control::GamesDone => {}
+            Control::Renewal
+            | Control::Running
+            | Control::Usage
+            | Control::OpenApps
+            | Control::Focus
+            | Control::Games => {}
         }
         cx.notify();
     }
@@ -1221,6 +1244,7 @@ fn empty_view() -> DockView {
         renewal: None,
         running_set: None,
         focus: None,
+        games: None,
         animations: true,
         tooltip: Default::default(),
         rich_card: false,

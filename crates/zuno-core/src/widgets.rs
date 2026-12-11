@@ -3,10 +3,11 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-pub mod agent_usage;
 use crate::focus::FocusSettings;
 
+pub mod agent_usage;
 pub mod desktop;
+pub mod games;
 pub mod media;
 
 pub use agent_usage::AgentUsageSettings;
@@ -35,6 +36,8 @@ pub enum Widget {
     },
     /// A Pomodoro timer with a sky that follows the time of day.
     Focus(FocusSettings),
+    /// Game energy, resets and custom reminders ([`games`]).
+    GameReminders(games::GameReminders),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -46,19 +49,21 @@ pub enum WidgetKind {
     AgentUsage,
     OpenApps,
     Focus,
+    GameReminders,
 }
 
 impl WidgetKind {
     /// The registry, in the order the add-widget picker lists it.
-    pub const ALL: [WidgetKind; 6] = [
+    pub const ALL: [WidgetKind; 7] = [
         WidgetKind::Media,
         WidgetKind::RunningSets,
         WidgetKind::Subscriptions,
         WidgetKind::AgentUsage,
         WidgetKind::OpenApps,
         WidgetKind::Focus,
+        WidgetKind::GameReminders,
     ];
-    /// The panel of a new install; the other kinds are added from the picker.
+    /// The panel of a new install, in order; the other kinds are added from the picker.
     pub const DEFAULT: [WidgetKind; 3] = [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions];
 
     pub fn create(self) -> Widget {
@@ -69,6 +74,7 @@ impl WidgetKind {
             WidgetKind::AgentUsage => Widget::AgentUsage(AgentUsageSettings::default()),
             WidgetKind::OpenApps => Widget::OpenApps { options: Default::default() },
             WidgetKind::Focus => Widget::Focus(FocusSettings::default()),
+            WidgetKind::GameReminders => Widget::GameReminders(Default::default()),
         }
     }
 }
@@ -82,6 +88,7 @@ impl Widget {
             Widget::AgentUsage(_) => WidgetKind::AgentUsage,
             Widget::OpenApps { .. } => WidgetKind::OpenApps,
             Widget::Focus(_) => WidgetKind::Focus,
+            Widget::GameReminders(_) => WidgetKind::GameReminders,
         }
     }
 }

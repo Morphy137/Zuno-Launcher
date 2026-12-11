@@ -139,6 +139,8 @@ pub fn text(dock: &Dock, control: Control, cx: &App) -> (SharedString, Option<Sh
             Some(m) => (m.title.clone().into(), (!m.artist.is_empty()).then(|| m.artist.clone().into())),
             None => (SharedString::default(), None),
         },
+        // The preview says it all.
+        Control::Games | Control::GamesDone => (SharedString::default(), None),
         Control::Previous => (t(cx, "dock.media.previous"), None),
         Control::Next => (t(cx, "dock.media.next"), None),
         // Media controls show the preview instead of a label.
@@ -321,7 +323,8 @@ impl Dock {
     fn floating(&self) -> bool {
         let Some(tip) = self.tip.tip else { return false };
         let inline_item = self.tip_style() == TooltipStyle::Inline && matches!(tip.control, Control::Item(_));
-        self.tip.visible && !self.card_open() && !inline_item
+        let games = matches!(tip.control, Control::Games | Control::GamesDone);
+        self.tip.visible && !self.card_open() && !inline_item && !games
     }
 
     /// The pointer reached `control`.
@@ -331,6 +334,12 @@ impl Dock {
         }
         self.notch.kill_timer(TIMER_GRACE);
         self.hovered = Some(control);
+        #[cfg(feature = "game-reminders")]
+        if super::games::owns(control) {
+            self.open_games(cx);
+        } else {
+            self.close_games(cx);
+        }
         let was_visible = self.tip.visible;
         if control.is_media() {
             // The media well has its preview instead of labels.
@@ -398,6 +407,10 @@ impl Dock {
             self.close_preview();
         }
         self.notch.kill_timer(super::TIMER_FOCUS_PREVIEW);
+        #[cfg(feature = "game-reminders")]
+        if super::games::owns(control) {
+            self.leave_games();
+        }
         let inline_item = self.tip_style() == TooltipStyle::Inline && matches!(control, Control::Item(_));
         self.start_grace(if self.card_open() || inline_item { LEAVE_GRACE_MS } else { TIP_GRACE_MS });
         cx.notify();
@@ -415,10 +428,18 @@ impl Dock {
         self.tip.tip = None;
         self.close_card(cx);
         self.close_preview();
+        #[cfg(feature = "game-reminders")]
+        self.close_games(cx);
         cx.notify();
     }
 
     pub(super) fn reset_hover(&mut self, cx: &mut Context<Self>) {
+        #[cfg(feature = "game-reminders")]
+        if self.games.open && self.mode == Mode::Expanded {
+            // Same grace as the app card.
+            self.leave_games();
+            return;
+        }
         if self.card_open() && self.mode == Mode::Expanded {
             // The pointer may be on its way into the card.
             self.start_grace(LEAVE_GRACE_MS);

@@ -1586,10 +1586,16 @@ impl MotionChannel {
 type HubAction = Box<dyn Fn(&mut Hub, &mut Window, &mut Context<Hub>)>;
 
 /// Edits the config and tells every surface (see [`Store::edit`]).
-/// Kinds with a page under Settings › Widgets.
 /// Whether the kind has a page under Settings › Widgets.
 pub(crate) fn has_settings(kind: WidgetKind) -> bool {
-    matches!(kind, WidgetKind::Media | WidgetKind::AgentUsage | WidgetKind::OpenApps | WidgetKind::Focus) && crate::widgets::available(kind)
+    matches!(
+        kind,
+        WidgetKind::Media
+            | WidgetKind::AgentUsage
+            | WidgetKind::OpenApps
+            | WidgetKind::Focus
+            | WidgetKind::GameReminders
+    ) && crate::widgets::available(kind)
 }
 
 pub(crate) fn edit<R>(cx: &mut App, f: impl FnOnce(&mut Config) -> R) -> R {

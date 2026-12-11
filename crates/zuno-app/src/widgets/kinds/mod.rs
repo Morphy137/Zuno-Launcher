@@ -3,6 +3,8 @@
 pub mod agent_usage;
 #[cfg(feature = "focus")]
 pub mod focus;
+#[cfg(feature = "game-reminders")]
+pub mod game_reminders;
 #[cfg_attr(not(feature = "media"), path = "media_off.rs")]
 pub mod media;
 #[cfg_attr(not(feature = "open-apps"), path = "open_apps_off.rs")]

@@ -470,18 +470,18 @@ impl Render for WidgetWindow {
             }
             _ => Vec::new(),
         };
-        let mut card = WidgetCard::new(SharedString::from(format!("desktop:{}", spec(self.kind).key)), label)
+        let card = WidgetCard::new(SharedString::from(format!("desktop:{}", spec(self.kind).key)), label)
             .size(widget_size)
             .hovered(self.card_hovered || self.menu.as_ref().is_some_and(|m| m.open))
             .on_menu(move |at, window, cx| on_menu(at, window, cx));
-        let mut radius = if own.is_some() { super::own_radius(self.kind, widget_size) } else { 8.0 };
-        if self.kind == WidgetKind::OpenApps {
-            card = card.without_menu_button();
-        }
-        if self.kind == WidgetKind::Media {
-            radius = media::card_radius(Host::Desktop(self.surface.raw_handle()), self.media.as_ref(), cx);
-            card = card.bare(radius);
-        }
+        let radius = match self.kind {
+            _ if own.is_some() => super::own_radius(self.kind, widget_size),
+            WidgetKind::Media => media::card_radius(Host::Desktop(self.surface.raw_handle()), self.media.as_ref(), cx),
+            // The designed board has its own radius.
+            WidgetKind::GameReminders if widget_size == WidgetSize::Large => 14.0,
+            _ => 8.0,
+        };
+        let mut card = super::dress(card, self.kind, radius);
         for child in body {
             card = card.child(child);
         }

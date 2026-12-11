@@ -24,6 +24,8 @@ pub enum PickKind {
     Script,
     /// Exported Zuno settings (`*.json`).
     Settings,
+    /// Pictures a widget can show.
+    Image,
 }
 
 /// Localized label of the settings file type in the dialogs' type list.
@@ -42,6 +44,12 @@ pub fn pick(kind: PickKind, owner: isize, title: &str) -> Option<String> {
 pub fn pick_settings(owner: isize, title: &str, filter: SettingsFilter<'_>) -> Option<String> {
     let (title, label) = (title.to_string(), filter.label.to_string());
     on_sta(move || show_open(PickKind::Settings, owner, &title, Some(&label)))
+}
+
+/// Open dialog for a PNG, JPEG or WebP picture; `label` names the file type.
+pub fn pick_image(owner: isize, title: &str, label: &str) -> Option<String> {
+    let (title, label) = (title.to_string(), label.to_string());
+    on_sta(move || show_open(PickKind::Image, owner, &title, Some(&label)))
 }
 
 /// Save dialog for exporting settings; `file_name` is the suggested name. Asks before
@@ -117,7 +125,7 @@ fn show_open(kind: PickKind, owner: isize, title: &str, label: Option<&str>) -> 
         let base = dialog.GetOptions().ok()?;
         let options = match kind {
             PickKind::Folder => base | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST,
-            PickKind::Script | PickKind::Settings => base | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST,
+            PickKind::Script | PickKind::Settings | PickKind::Image => base | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST,
         };
         dialog.SetOptions(options).ok()?;
         dialog.SetTitle(&HSTRING::from(title)).ok()?;
@@ -128,6 +136,11 @@ fn show_open(kind: PickKind, owner: isize, title: &str, label: Option<&str>) -> 
             }
             PickKind::Settings => set_json_filter(&dialog.cast().ok()?, label.unwrap_or("JSON"))?,
             PickKind::Folder => {}
+            PickKind::Image => {
+                let name = HSTRING::from(label.unwrap_or("Image"));
+                let spec = w!("*.png;*.jpg;*.jpeg;*.webp");
+                dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: spec }]).ok()?;
+            }
         }
         dialog.Show(Some(HWND(owner as *mut _))).ok()?;
         result_path(&dialog.cast().ok()?)

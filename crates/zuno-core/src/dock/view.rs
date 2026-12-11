@@ -8,7 +8,7 @@ use crate::{
     catalog::{CatalogApp, lookup::Lookup},
     config::{Config, Item, Pinned, Set, Target, TooltipStyle},
     dock::media::MediaInfo,
-    widgets::{self, Date, Widget, WidgetKind},
+    widgets::{self, Date, Widget, WidgetKind, games::GameReminders},
     window::{
         identity::{AppIdentity, app_for_source},
         tracker::Tracker,
@@ -30,6 +30,8 @@ pub struct DockView {
     pub running_set: Option<RunningSetView>,
     /// The Focus countdown; the host fills it while a session is under way.
     pub focus: Option<FocusWell>,
+    /// Game reminders (only when the hub shows that widget).
+    pub games: Option<GameReminders>,
     pub animations: bool,
     /// How hovered controls show their label.
     pub tooltip: TooltipStyle,
@@ -241,6 +243,7 @@ pub fn build(input: Inputs<'_>) -> DockView {
         renewal: renewal(config, apps, today),
         running_set,
         focus: None,
+        games: config.game_reminders().cloned(),
         animations,
         tooltip: config.dock.tooltip_style,
         rich_card: config.dock.rich_card,

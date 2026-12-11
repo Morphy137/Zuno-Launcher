@@ -14,6 +14,7 @@ use zuno_core::{
     widgets::{WidgetKind, WidgetSize},
 };
 use zuno_shell::gpui::{AnyElement, App, Pixels, Point, Window};
+use zuno_ui::components::WidgetCard;
 
 pub use self::{desktop::Desktop, kinds::media::Artwork};
 
@@ -22,6 +23,17 @@ pub use self::{desktop::Desktop, kinds::media::Artwork};
 pub enum Host {
     Panel(isize),
     Desktop(isize),
+}
+
+impl Host {
+    /// Names the surface ("panel", "desktop"), to key per-surface state.
+    #[cfg_attr(not(feature = "game-reminders"), allow(dead_code))]
+    pub fn key(self) -> &'static str {
+        match self {
+            Host::Panel(_) => "panel",
+            Host::Desktop(_) => "desktop",
+        }
+    }
 }
 
 /// What every place needs to know about a kind.
@@ -35,6 +47,9 @@ pub struct Spec {
     pub glyph: &'static str,
 }
 
+/// Defined here so it exists when the kind's feature is off (the kind is then never listed).
+pub const GAME_REMINDERS: Spec = Spec { key: "gameReminders", label: "widgets.gameReminders", glyph: "boltLine" };
+
 pub fn spec(kind: WidgetKind) -> Spec {
     match kind {
         WidgetKind::Media => kinds::media::SPEC,
@@ -46,6 +61,7 @@ pub fn spec(kind: WidgetKind) -> Spec {
         WidgetKind::Focus => kinds::focus::SPEC,
         #[cfg(not(feature = "focus"))]
         WidgetKind::Focus => Spec { key: "focus", label: "widgets.kind.focus", glyph: "focusCup" },
+        WidgetKind::GameReminders => GAME_REMINDERS,
     }
 }
 
@@ -57,6 +73,7 @@ pub fn available(kind: WidgetKind) -> bool {
         WidgetKind::AgentUsage => cfg!(feature = "agent-usage"),
         WidgetKind::OpenApps => cfg!(feature = "open-apps"),
         WidgetKind::Focus => cfg!(feature = "focus"),
+        WidgetKind::GameReminders => cfg!(feature = "game-reminders"),
         WidgetKind::RunningSets | WidgetKind::Subscriptions => true,
     }
 }
@@ -90,6 +107,14 @@ pub fn own_card(
             None
         }
     }
+}
+
+/// Kind-specific setup of a shared [`WidgetCard`]: kinds with a control where the ⋯ button would
+/// sit (or edge-to-edge art) open the menu on right click only; Music lays out its own padding.
+pub fn dress(card: WidgetCard, kind: WidgetKind, radius: f32) -> WidgetCard {
+    let menu_button = !matches!(kind, WidgetKind::Media | WidgetKind::OpenApps | WidgetKind::GameReminders);
+    let card = card.menu_button(menu_button).radius(radius);
+    if kind == WidgetKind::Media { card.bare() } else { card }
 }
 
 /// Corner radius of a desktop card of `kind` that draws its own card ([`own_card`]).
@@ -133,5 +158,9 @@ pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window
         // Draw their own card ([`own_card`]).
         WidgetView::AgentUsage { .. } | WidgetView::Focus => Vec::new(),
         WidgetView::OpenApps => kinds::open_apps::body(size, window, cx),
+        #[cfg(feature = "game-reminders")]
+        WidgetView::GameReminders { data } => kinds::game_reminders::body(data, size, live.host.key(), window, cx),
+        #[cfg(not(feature = "game-reminders"))]
+        WidgetView::GameReminders { .. } => Vec::new(),
     }
 }
