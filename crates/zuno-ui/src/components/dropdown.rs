@@ -170,7 +170,17 @@ impl RenderOnce for Dropdown {
                 }
             };
             let (click, key) = (show(ctl.clone(), self.selected), show(ctl.clone(), self.selected));
-            button = button.on_click(move |_, _, cx| click(cx)).on_action(move |_: &Activate, _, cx| key(cx));
+            // The press that lands on the button leaves an open list to this click, which closes it.
+            let toggle = ctl.clone();
+            button = button
+                .on_click(move |_, window, cx| {
+                    if *toggle.open.read(cx) {
+                        toggle.close(window, cx);
+                    } else {
+                        click(cx);
+                    }
+                })
+                .on_action(move |_: &Activate, _, cx| key(cx));
         }
 
         let list = list_t.zip(*bounds.read(cx)).map(|(t, b)| {
@@ -266,6 +276,7 @@ impl RenderOnce for Dropdown {
                 let (down, up, home, end) = (mv(1, None), mv(-1, None), mv(0, Some(false)), mv(0, Some(true)));
                 let closers: Vec<Rc<Ctl>> = (0..4).map(|_| ctl.clone()).collect();
                 let [a, b2, c2, d] = <[Rc<Ctl>; 4]>::try_from(closers).ok().expect("four");
+                let button_bounds = b;
                 let (choose_ctl, on_change, selected) = (ctl.clone(), self.on_change.clone(), self.selected);
                 list = list
                     .occlude()
@@ -276,7 +287,11 @@ impl RenderOnce for Dropdown {
                     .on_action(move |_: &Cancel, w, cx| a.close(w, cx))
                     .on_action(move |_: &FocusNext, w, cx| b2.close(w, cx))
                     .on_action(move |_: &FocusPrev, w, cx| c2.close(w, cx))
-                    .on_mouse_down_out(move |_, w, cx| d.close(w, cx))
+                    .on_mouse_down_out(move |_, w, cx| {
+                        if !button_bounds.contains(&w.mouse_position()) {
+                            d.close(w, cx);
+                        }
+                    })
                     .on_action(move |_: &Activate, window, cx| {
                         let chosen = *choose_ctl.highlight.read(cx);
                         choose_ctl.close(window, cx);
