@@ -15,17 +15,18 @@ use windows::{
 use crate::{
     catalog::model::SHELL_PREFIX,
     config::{Item, Target},
+    window::identity::has_exe_extension,
 };
 
 const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 
 pub fn launch(item: &Item) -> Result<(), String> {
     match &item.target {
-        Target::StoreApp { aumid } => shell_open(&format!("{SHELL_PREFIX}{aumid}")),
-        Target::Win32App { path, .. } => launch_classic(path),
+        Target::StoreApp { aumid } => shell_open(&format!("{SHELL_PREFIX}{aumid}"), None, None),
+        Target::Win32App { path, args } => launch_classic(path, args.as_deref()),
         Target::Folder { path } => {
             if Path::new(path).is_dir() {
-                shell_open(path)
+                shell_open(path, None, None)
             } else {
                 Err(format!("folder not found: {path}"))
             }
@@ -39,14 +40,20 @@ pub fn open_url(url: &str) -> Result<(), String> {
     if !url.starts_with("https://") {
         return Err(format!("not a web address: {url}"));
     }
-    shell_open(url)
+    shell_open(url, None, None)
 }
 
 /// `path` is an AppsFolder parsing name; an executable path that is not in the shell list is
-/// opened directly.
-fn launch_classic(path: &str) -> Result<(), String> {
-    shell_open(&format!("{SHELL_PREFIX}{path}"))
-        .or_else(|shell_error| if Path::new(path).is_file() { shell_open(path) } else { Err(shell_error) })
+/// opened directly. Arguments need the executable itself (AppsFolder items ignore them), as in
+/// the set launcher.
+fn launch_classic(path: &str, args: Option<&str>) -> Result<(), String> {
+    let args = args.map(str::trim).filter(|a| !a.is_empty());
+    if args.is_some() && has_exe_extension(path) && Path::new(path).is_file() {
+        let dir = Path::new(path).parent().map(|p| p.to_string_lossy().into_owned());
+        return shell_open(path, args, dir.as_deref());
+    }
+    shell_open(&format!("{SHELL_PREFIX}{path}"), None, None)
+        .or_else(|shell_error| if Path::new(path).is_file() { shell_open(path, args, None) } else { Err(shell_error) })
 }
 
 fn launch_script(path: &str) -> Result<(), String> {
@@ -66,8 +73,11 @@ fn launch_script(path: &str) -> Result<(), String> {
 
 /// `ShellExecuteW("open")` on its own STA thread, so a slow shell extension or UAC prompt never
 /// blocks the caller.
-fn shell_open(target: &str) -> Result<(), String> {
+fn shell_open(target: &str, params: Option<&str>, dir: Option<&str>) -> Result<(), String> {
     let target = HSTRING::from(target);
+    let params = params.map(HSTRING::from);
+    let dir = dir.map(HSTRING::from);
+    let pcwstr = |s: &Option<HSTRING>| s.as_ref().map_or(PCWSTR::null(), |s| PCWSTR(s.as_ptr()));
     std::thread::scope(|scope| {
         scope
             .spawn(|| {
@@ -78,8 +88,8 @@ fn shell_open(target: &str) -> Result<(), String> {
                         None,
                         w!("open"),
                         PCWSTR(target.as_ptr()),
-                        PCWSTR::null(),
-                        PCWSTR::null(),
+                        pcwstr(&params),
+                        pcwstr(&dir),
                         SW_SHOWNORMAL,
                     )
                 };
