@@ -592,7 +592,7 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
             .child(t(cx, "widgets.add"))
             .into_any_element(),
     ];
-    for kind in WidgetKind::ALL {
+    for kind in WidgetKind::ALL.into_iter().filter(|k| widgets::available(*k)) {
         let glyph = widgets::spec(kind).glyph;
         let is_added = added.contains(&kind);
         let row_id: ElementId = SharedString::from(format!("pick-widget:{}", kind_key(kind))).into();

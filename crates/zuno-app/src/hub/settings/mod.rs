@@ -3,6 +3,8 @@
 //! [`ConfigStore::edit`](zuno_core::config::ConfigStore::edit) and applies live.
 
 mod commands;
+#[cfg_attr(not(feature = "media"), path = "media_off.rs")]
+mod media;
 mod pages;
 mod personalization;
 mod quick;
@@ -14,6 +16,7 @@ use zuno_core::{
     theme::{self, Material, ThemeChoice},
     tokens::{Colors, ResolvedTheme, Rgba},
     user_themes::UserTheme,
+    widgets::WidgetKind,
 };
 use zuno_shell::{
     gpui::{
@@ -52,19 +55,22 @@ pub enum Page {
     General,
     Personalization,
     Dock,
+    Widgets,
     Apps,
     Backup,
     About,
 }
 
 impl Page {
-    const ALL: [Self; 6] = [Self::General, Self::Personalization, Self::Dock, Self::Apps, Self::Backup, Self::About];
+    const ALL: [Self; 7] =
+        [Self::General, Self::Personalization, Self::Dock, Self::Widgets, Self::Apps, Self::Backup, Self::About];
 
     fn title_key(self) -> &'static str {
         match self {
             Self::General => "settings.nav.general",
             Self::Personalization => "settings.nav.personalization",
             Self::Dock => "settings.nav.dock",
+            Self::Widgets => "settings.nav.widgets",
             Self::Apps => "settings.nav.apps",
             Self::Backup => "settings.nav.backup",
             Self::About => "settings.nav.about",
@@ -76,6 +82,7 @@ impl Page {
             Self::General => "settings",
             Self::Personalization => "palette",
             Self::Dock => "dock",
+            Self::Widgets => "widgets",
             Self::Apps => "apps",
             Self::Backup => "backup",
             Self::About => "info",
@@ -137,6 +144,9 @@ pub struct SettingsUi {
     page: Page,
     /// Dock › Sections drill-in.
     sections_open: bool,
+    /// Widgets › one widget's page.
+    widget: Option<WidgetKind>,
+    music: media::PageState,
     confirm_reset: bool,
     /// Kept while closed so the dialog can play its exit.
     theme_dialog: Option<ThemeDialog>,
@@ -183,6 +193,8 @@ impl SettingsUi {
             open: false,
             page: Page::default(),
             sections_open: false,
+            widget: None,
+            music: media::PageState::default(),
             confirm_reset: false,
             theme_dialog: None,
             theme_dialog_open: false,
@@ -277,6 +289,7 @@ impl Hub {
         let ui = &mut self.settings;
         ui.open = false;
         ui.sections_open = false;
+        ui.widget = None;
         ui.confirm_reset = false;
         ui.theme_dialog = None;
         ui.theme_dialog_open = false;
@@ -290,10 +303,16 @@ impl Hub {
         let ui = &mut self.settings;
         ui.page = page;
         ui.sections_open = false;
+        ui.widget = None;
         ui.backup_notice = None;
         ui.theme_notice = None;
         ui.startup_failed = false;
         ui.hotkey_failure = [None, None];
+        self.focus_settings(window, cx);
+    }
+
+    fn set_widget_page(&mut self, widget: Option<WidgetKind>, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.widget = widget;
         self.focus_settings(window, cx);
     }
 
@@ -316,6 +335,8 @@ impl Hub {
             self.focus_settings(window, cx);
         } else if self.settings.theme_dialog_open {
             self.close_theme_dialog(window, cx);
+        } else if self.settings.widget.is_some() {
+            self.set_widget_page(None, window, cx);
         } else if self.settings.sections_open {
             self.set_sections_open(false, window, cx);
         } else {
@@ -605,7 +626,13 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
     let s = |v: f32| theme.px(v);
     let page = hub.settings.page;
     let sections = hub.settings.sections_open && page == Page::Dock;
+    // A widget's page draws its own header.
+    let widget = hub.settings.widget.filter(|_| page == Page::Widgets);
     let body = match page {
+        Page::Widgets => match widget {
+            Some(_) => vec![media::page(hub, |hub, window, cx| hub.set_widget_page(None, window, cx), window, cx)],
+            None => pages::widgets(cx),
+        },
         Page::General => pages::general(hub, cx),
         Page::Personalization => personalization::page(hub, window, cx),
         Page::Dock if sections => pages::sections(cx),
@@ -615,7 +642,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         Page::About => pages::about(cx),
     };
     // A page glides up as it appears; its scroll starts at the top.
-    let key = format!("settings-page:{}:{sections}", page.title_key());
+    let key = format!("settings-page:{}:{sections}:{}", page.title_key(), widget.is_some());
     let enter = animate_from(SharedString::from(key.clone()), 0.0, 1.0, Transition::bounce(cx), window, cx);
     let c = &theme.tokens().colors;
     let header = div()
@@ -627,6 +654,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         .border_b_1()
         .border_color(hsla(c.stroke))
         .child(heading(hub, window, cx));
+    let header = widget.is_none().then_some(header);
     let content = div()
         .relative()
         .top(s(10.0 * (1.0 - enter)))
@@ -638,6 +666,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         .pl(s(8.0))
         .pr(s(24.0))
         .pb(s(16.0))
+        .when(widget.is_some(), |el| el.pt(s(24.0)).pl(s(16.0)))
         .children(body);
     let nav = nav(hub, window, cx);
     div()
@@ -653,7 +682,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
                 .h_full()
                 .flex()
                 .flex_col()
-                .child(header)
+                .children(header)
                 .child(ScrollArea::new(SharedString::from(format!("{key}:scroll"))).flex_1().min_h_0().child(content)),
         )
         .into_any_element()

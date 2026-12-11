@@ -35,6 +35,12 @@ pub struct Spec {
     pub glyph: &'static str,
 }
 
+/// Whether this build has the kind (one Cargo feature per kind); a missing one is left out of the
+/// registry and its config entry is kept.
+pub fn available(kind: WidgetKind) -> bool {
+    kind != WidgetKind::Media || cfg!(feature = "media")
+}
+
 pub fn spec(kind: WidgetKind) -> Spec {
     match kind {
         WidgetKind::Media => kinds::media::SPEC,
