@@ -62,7 +62,7 @@ pub fn own_card(
     match view {
         #[cfg(feature = "agent-usage")]
         WidgetView::AgentUsage { settings } => Some(match place {
-            CardPlace::Panel => kinds::agent_usage::panel_card(on_menu, cx),
+            CardPlace::Panel => kinds::agent_usage::panel_card(on_menu, window, cx),
             CardPlace::Desktop(size) => kinds::agent_usage::desktop_card(settings, size, on_menu, window, cx),
         }),
         _ => {

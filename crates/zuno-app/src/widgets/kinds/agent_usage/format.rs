@@ -2,6 +2,8 @@
 
 /// `$4.20`, `$58.70`, `$318`, `$1,204`.
 pub fn money(value: f64) -> String {
+    // An empty sum of floats is -0.0, which would print as `$-0.00`.
+    let value = value.max(0.0) + 0.0;
     if value < 100.0 {
         return format!("${value:.2}");
     }
@@ -67,6 +69,7 @@ mod tests {
     #[test]
     fn money_and_tokens_stay_short() {
         assert_eq!(money(4.2), "$4.20");
+        assert_eq!(money(std::iter::empty::<f64>().sum()), "$0.00");
         assert_eq!(money(318.4), "$318");
         assert_eq!(money(12_040.0), "$12,040");
         assert_eq!(tokens(950), "950");

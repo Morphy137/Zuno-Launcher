@@ -40,7 +40,7 @@ pub fn desktop_card(
     cx: &mut App,
 ) -> AnyElement {
     if size == WidgetSize::Small {
-        return panel_card(on_menu, cx);
+        return panel_card(on_menu, window, cx);
     }
     let look = Look::scaled(cx, if size == WidgetSize::Large { LARGE } else { 1.0 });
     // The card's own range, until the default changes.
@@ -97,10 +97,10 @@ pub fn desktop_card(
     let glow =
         div().absolute().top(look.px(-20.0)).right(look.px(-20.0)).size(look.px(40.0)).rounded_full().shadow(vec![
             BoxShadow {
-                color: Hsla { a: 0.10, ..rgb(0xE07A5F).into() },
+                color: Hsla { a: 0.20, ..rgb(0xE07A5F).into() },
                 offset: point(px(0.0), px(0.0)),
-                blur_radius: look.px(90.0),
-                spread_radius: look.px(40.0),
+                blur_radius: look.px(70.0),
+                spread_radius: look.px(30.0),
                 inset: false,
             },
         ]);
@@ -312,7 +312,13 @@ fn daily(look: &Look, data: &Snapshot, report: &Report, range: Range, cx: &App) 
     let average_y = inset + PLOT_HEIGHT * (1.0 - (average / top) as f32) - 1.0;
     plot =
         plot.child(div().absolute().left(look.px(AXIS)).right_0().top(look.px(inset)).flex().children(columns)).child(
-            div().absolute().left(look.px(AXIS)).right_0().top(look.px(average_y)).h(look.px(2.0)).bg(look.accent()),
+            div()
+                .absolute()
+                .left(look.px(AXIS))
+                .right_0()
+                .top(look.px(average_y))
+                .h(look.px(2.0))
+                .bg(Hsla { a: 0.55, ..look.accent() }),
         );
 
     let count = bars.len();
@@ -331,7 +337,8 @@ fn daily(look: &Look, data: &Snapshot, report: &Report, range: Range, cx: &App) 
         if last {
             label = label.font_weight(look.bold());
         }
-        div().flex_1().min_w_0().flex().justify_center().child(label)
+        let cell = div().flex_1().min_w_0().flex();
+        if last { cell.justify_end().child(label) } else { cell.justify_center().child(label) }
     }));
 
     let key = if hourly { "widgets.agentUsage.hourly" } else { "widgets.agentUsage.daily" };
@@ -421,7 +428,7 @@ fn projects(look: &Look, report: &Report, cx: &App) -> Div {
         if !muted {
             label = label.font_weight(look.semibold());
         }
-        let sessions = plural(cx, "widgets.agentUsage.sessions", sessions as u64, &[]);
+        let sessions = sessions.to_string();
         div()
             .flex()
             .items_center()

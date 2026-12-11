@@ -42,7 +42,16 @@ pub fn panes(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
         .child(sections(&look, &settings, cx))
         .child(alerts(&look, &settings, window, cx))
         .into_any_element();
-    vec![intro, appearance(&look, &settings, cx).into_any_element(), columns]
+    let header = div()
+        .flex()
+        .flex_wrap()
+        .items_start()
+        .justify_between()
+        .gap(look.px(12.0))
+        .child(div().flex_1().min_w(look.px(260.0)).child(intro))
+        .child(appearance(&look, &settings, cx))
+        .into_any_element();
+    vec![header, columns]
 }
 
 fn card(look: &Look) -> Div {
@@ -94,6 +103,7 @@ fn segmented<T: Copy + PartialEq + 'static>(
     id: &'static str,
     options: &[(T, SharedString)],
     current: T,
+    stretch: bool,
     apply: fn(&mut AgentUsageSettings, T),
 ) -> Div {
     let shadow = zuno_core::tokens::Shadow::new(0.0, 1.0, 2.0, look.theme.tokens().colors.shadow);
@@ -110,6 +120,8 @@ fn segmented<T: Copy + PartialEq + 'static>(
                 .px(look.px(10.0))
                 .flex()
                 .items_center()
+                .justify_center()
+                .when(stretch, |el| el.flex_1())
                 .rounded(look.px(4.0))
                 .when(selected, |el| el.bg(ui::text_on(look)).shadow(vec![look.theme.shadow(&shadow)]))
                 .child(text)
@@ -156,9 +168,9 @@ fn appearance(look: &Look, settings: &AgentUsageSettings, cx: &App) -> Div {
         (RailShows::Cost, t(cx, "widgets.agentUsage.kpi.cost")),
     ];
     card(look)
+        .flex_none()
         .flex_row()
         .flex_wrap()
-        .justify_end()
         .gap(look.px(16.0))
         .child(field(currency.clone()).child(Dropdown::new(
             "usage-currency",
@@ -175,6 +187,7 @@ fn appearance(look: &Look, settings: &AgentUsageSettings, cx: &App) -> Div {
             "usage-rail",
             &rail_options,
             settings.rail,
+            false,
             |s, v| s.rail = v,
         )))
 }
@@ -187,13 +200,19 @@ fn sources(look: &Look, settings: &AgentUsageSettings, cx: &App) -> Div {
             .flex_none()
             .size(look.px(28.0))
             .rounded(look.px(6.0))
-            .bg(rgb(0xFFFFFF))
+            .bg(rgb(if agent == Agent::ClaudeCode { 0xD97757 } else { 0xFFFFFF }))
             .shadow(vec![look.theme.ring(look.theme.tokens().colors.card_stroke)])
             .flex()
             .items_center()
             .justify_center()
-            .child(ui::agent_icon(look, agent, 15.0));
+            .child(match agent {
+                Agent::ClaudeCode => ui::icon(look, "claude", 17.0, rgb(0xFFFFFF).into()),
+                Agent::Codex => ui::agent_icon(look, agent, 15.0),
+            });
         row(look)
+            .p(look.px(8.0))
+            .rounded(look.px(8.0))
+            .bg(look.ink(0.03))
             .child(tile)
             .child(label(
                 look,
@@ -234,7 +253,7 @@ impl Render for Nothing {
 
 fn section_keys(section: Section) -> (&'static str, &'static str) {
     match section {
-        Section::KeyNumbers => ("keyNumbers", "wallet"),
+        Section::KeyNumbers => ("keyNumbers", "widgets"),
         Section::DailyCost => ("dailyCost", "bars"),
         Section::TokenMix => ("tokenMix", "mix"),
         Section::ByModel => ("byModel", "pie"),
@@ -297,7 +316,7 @@ fn sections(look: &Look, settings: &AgentUsageSettings, cx: &App) -> Div {
         .children(rows)
         .child(rule(look))
         .child(look.text(t(cx, "widgets.agentUsage.settings.defaultRange"), 12.0, look.primary()))
-        .child(row(look).child(segmented(look, "usage-default-range", &ranges, settings.range, |s, v| s.range = v)))
+        .child(segmented(look, "usage-default-range", &ranges, settings.range, true, |s, v| s.range = v))
         .child(
             row(look)
                 .child(label(look, colors.clone(), None))
@@ -336,7 +355,7 @@ fn alerts(look: &Look, settings: &AgentUsageSettings, window: &mut Window, cx: &
     let amount = row(look)
         .gap(look.px(6.0))
         .child(look.text("$", 12.0, look.secondary()))
-        .child(hub::ui::field(&input, t(cx, "widgets.agentUsage.alert.daily"), 30.0, window, cx).w(look.px(90.0)))
+        .child(hub::ui::field(&input, t(cx, "widgets.agentUsage.alert.daily"), 30.0, window, cx).flex_1().min_w_0())
         .child(look.text(t(cx, "widgets.agentUsage.alert.perDay"), 11.0, look.tertiary()));
 
     let send_on = t(cx, "widgets.agentUsage.alert.sendOn");
@@ -373,13 +392,15 @@ fn alerts(look: &Look, settings: &AgentUsageSettings, window: &mut Window, cx: &
             settings.alert_weekly,
             |s, v| s.alert_weekly = v,
         ))
-        .child(row(look).child(label(look, send_on.clone(), None)).child(dropdown(
-            "usage-weekly-day",
-            send_on,
-            days,
-            settings.weekly_day,
-            |s, v| s.weekly_day = v,
-        )))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(look.px(4.0))
+                .child(look.text(send_on.clone(), 11.0, look.tertiary()))
+                .child(dropdown("usage-weekly-day", send_on, days, settings.weekly_day, |s, v| s.weekly_day = v)),
+        )
         .child(
             row(look)
                 .items_start()

@@ -5,12 +5,13 @@ use zuno_core::{
     widgets::agent_usage::{RailShows, Range},
 };
 use zuno_shell::gpui::{
-    AnyElement, App, Div, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, SharedString,
-    Styled as _, div, rgb,
+    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, rgb,
 };
 use zuno_ui::{
-    actions::ShowContextMenu,
+    actions::{CONTEXT, ShowContextMenu},
     i18n::{t, t_with},
+    style::{focus_handle, focus_ring, focus_visible},
     theme::hsla,
 };
 
@@ -21,7 +22,9 @@ use super::{
 };
 
 /// The card of the panel: the last 7 days.
-pub fn panel_card(on_menu: OnMenu, cx: &mut App) -> AnyElement {
+pub fn panel_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
+    let focus = focus_handle(&ElementId::from("usage-panel-card"), window, cx);
+    let ring = focus_visible(&focus, window);
     let look = Look::new(cx);
     let data = feed::data(cx);
     let theme = &look.theme;
@@ -35,6 +38,10 @@ pub fn panel_card(on_menu: OnMenu, cx: &mut App) -> AnyElement {
     let key = on_menu.clone();
     content
         .id("usage-panel-card")
+        .relative()
+        .track_focus(&focus)
+        .key_context(CONTEXT)
+        .when(ring, |el| el.child(focus_ring(theme, look.px(8.0), 1.0)))
         .w_full()
         .min_w_0()
         .p(look.px(12.0))
