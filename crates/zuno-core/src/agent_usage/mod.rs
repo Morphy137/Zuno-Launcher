@@ -67,12 +67,15 @@ pub struct Tokens {
 
 impl Tokens {
     pub fn total(&self) -> u64 {
-        self.input + self.output + self.cache_read + self.cache_write + self.cache_write_long
+        self.prompt().saturating_add(self.output)
     }
 
     /// Everything sent to the model.
     pub fn prompt(&self) -> u64 {
-        self.input + self.cache_read + self.cache_write + self.cache_write_long
+        self.input
+            .saturating_add(self.cache_read)
+            .saturating_add(self.cache_write)
+            .saturating_add(self.cache_write_long)
     }
 
     pub fn without_cache(self) -> Self {
@@ -80,11 +83,11 @@ impl Tokens {
     }
 
     pub fn add(&mut self, other: &Tokens) {
-        self.input += other.input;
-        self.output += other.output;
-        self.cache_read += other.cache_read;
-        self.cache_write += other.cache_write;
-        self.cache_write_long += other.cache_write_long;
+        self.input = self.input.saturating_add(other.input);
+        self.output = self.output.saturating_add(other.output);
+        self.cache_read = self.cache_read.saturating_add(other.cache_read);
+        self.cache_write = self.cache_write.saturating_add(other.cache_write);
+        self.cache_write_long = self.cache_write_long.saturating_add(other.cache_write_long);
     }
 
     /// Field by field: repeated log lines of one request only ever grow.
@@ -112,4 +115,19 @@ pub struct Record {
     pub session: u32,
     pub project: u32,
     pub tokens: Tokens,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_sums_saturate() {
+        let huge = Tokens { input: u64::MAX, output: u64::MAX, cache_read: 1, cache_write: 1, cache_write_long: 1 };
+        assert_eq!(huge.total(), u64::MAX);
+        assert_eq!(huge.prompt(), u64::MAX);
+        let mut sum = huge;
+        sum.add(&huge);
+        assert_eq!((sum.input, sum.cache_read), (u64::MAX, 2));
+    }
 }

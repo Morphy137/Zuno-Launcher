@@ -28,8 +28,8 @@ pub fn energy(reminder: &Reminder, now: i64) -> Option<Energy> {
     let Schedule::Energy { cap, minutes, stored_cap, stored_minutes } = reminder.schedule else { return None };
     let step = i64::from(minutes.max(1)) * 60;
     let at = reminder.energy_at;
-    let full_at = at + i64::from(cap.saturating_sub(reminder.energy)) * step;
-    let elapsed = (now - at).max(0) / step;
+    let full_at = at.saturating_add(i64::from(cap.saturating_sub(reminder.energy)).saturating_mul(step));
+    let elapsed = now.saturating_sub(at).max(0) / step;
     let value = if reminder.energy >= cap {
         reminder.energy
     } else {
@@ -38,7 +38,7 @@ pub fn energy(reminder: &Reminder, now: i64) -> Option<Energy> {
     let overflow = if stored_cap == 0 || stored_minutes == 0 {
         0
     } else {
-        (now - full_at.max(at)).max(0) / (i64::from(stored_minutes) * 60)
+        now.saturating_sub(full_at.max(at)).max(0) / (i64::from(stored_minutes) * 60)
     };
     let stored = (i64::from(reminder.stored) + overflow).min(i64::from(stored_cap.max(reminder.stored))) as u32;
     Some(Energy { value, cap, stored, full_at })
@@ -56,12 +56,32 @@ pub fn due(game: &Game, reminder: &Reminder, clock: &Clock) -> i64 {
     }
 }
 
+/// The end of the cycle that just passed, for the schedules that repeat.
+fn previous_due(game: &Game, reminder: &Reminder, clock: &Clock) -> Option<i64> {
+    let (region, minute) = (game.region, game.daily_reset);
+    match reminder.schedule {
+        Schedule::Daily => Some(clock.prev_daily(region, minute)),
+        Schedule::Weekly { day } => Some(clock.prev_weekly(region, day.unwrap_or(game.weekly_day), minute)),
+        Schedule::Every { days, next } => clock.prev_every(region, next, days, minute),
+        Schedule::Energy { .. } | Schedule::Monthly { .. } | Schedule::Event { .. } => None,
+    }
+}
+
+/// An event that has not started yet does not show or notify.
+fn started(game: &Game, reminder: &Reminder, clock: &Clock) -> bool {
+    match reminder.schedule {
+        Schedule::Event { starts, .. } => {
+            starts.is_none_or(|s| clock.at(game.region, s.ordinal(), game.daily_reset) <= clock.now)
+        }
+        _ => true,
+    }
+}
+
 /// An event that has not started or is over does not show.
 fn running(game: &Game, reminder: &Reminder, clock: &Clock) -> bool {
     match reminder.schedule {
-        Schedule::Event { starts, ends } => {
-            clock.at(game.region, ends.ordinal(), game.daily_reset) > clock.now
-                && starts.is_none_or(|s| clock.at(game.region, s.ordinal(), game.daily_reset) <= clock.now)
+        Schedule::Event { ends, .. } => {
+            clock.at(game.region, ends.ordinal(), game.daily_reset) > clock.now && started(game, reminder, clock)
         }
         _ => true,
     }
@@ -150,30 +170,54 @@ pub struct Alert {
 /// Once past its due instant for this long, an alert is not worth showing.
 const STALE: i64 = 86_400;
 
+/// How long after a repeating cycle ended its alert may still show: enough for a timer that fires
+/// late, short enough that a reminder just created does not announce a reset from hours ago.
+const LATE: i64 = 600;
+
 /// Notifications that should show now, and the next instant one will.
+///
+/// A repeating reminder's entry already points at the next cycle once the reset passes, so the
+/// cycle that just ended is checked too: that is what a "when due" notification announces. Events
+/// that ended stay alertable for [`STALE`] although they no longer show.
 pub fn alerts(data: &GameReminders, clock: &Clock) -> (Vec<Alert>, Option<i64>) {
     let mut now_due = Vec::new();
     let mut next: Option<i64> = None;
     let mut wake = |at: i64| next = Some(next.map_or(at, |n| n.min(at)));
-    for entry in entries(data, clock) {
-        let Some(notify) = entry.reminder.notify else { continue };
-        let fire = entry.due - notify.when.lead_seconds();
-        let announced = entry.reminder.notified_for == Some(entry.due);
-        let wanted = !(notify.only_if_open && entry.done);
-        if fire > clock.now {
-            wake(fire);
-        } else if !announced && wanted && clock.now - entry.due < STALE {
-            now_due.push(Alert {
-                game: entry.game.id.clone(),
-                game_name: entry.game.name.clone(),
-                reminder: entry.reminder.id.clone(),
-                name: entry.reminder.name.clone(),
-                due: entry.due,
-            });
-        }
-        // A repeating reminder gets its next cycle once this one ends.
-        if entry.due > clock.now && fire <= clock.now {
-            wake(entry.due + 1);
+    for game in &data.games {
+        for reminder in &game.reminders {
+            let Some(notify) = reminder.notify.filter(|_| reminder.enabled && started(game, reminder, clock)) else {
+                continue;
+            };
+            let current = due(game, reminder, clock);
+            let ended = previous_due(game, reminder, clock);
+            let mut announce = None;
+            for cycle in [Some(current), ended].into_iter().flatten() {
+                let fire = cycle.saturating_sub(notify.when.lead_seconds());
+                // Cycles are announced in order, so a later one on record covers this one.
+                let announced = reminder.notified_for.is_some_and(|n| n >= cycle);
+                let done = !reminder.schedule.is_energy() && reminder.done_for == Some(cycle);
+                let wanted = !(notify.only_if_open && done);
+                let age = clock.now.saturating_sub(cycle);
+                let fresh = age < if Some(cycle) == ended { LATE } else { STALE };
+                if fire > clock.now {
+                    wake(fire);
+                } else if !announced && wanted && fresh && announce.is_none() {
+                    announce = Some(cycle);
+                }
+                // The cycle ends: look again to announce it, and for the one that follows.
+                if cycle > clock.now && fire <= clock.now {
+                    wake(cycle);
+                }
+            }
+            if let Some(cycle) = announce {
+                now_due.push(Alert {
+                    game: game.id.clone(),
+                    game_name: game.name.clone(),
+                    reminder: reminder.id.clone(),
+                    name: reminder.name.clone(),
+                    due: cycle,
+                });
+            }
         }
     }
     (now_due, next)
@@ -308,7 +352,7 @@ mod tests {
         assert_eq!(next, Some(3 * 3_600));
         let (alerts_now, next) = alerts(&data, &clock(3 * 3_600));
         assert_eq!(alerts_now.len(), 1);
-        assert_eq!(next, Some(4 * 3_600 + 1));
+        assert_eq!(next, Some(4 * 3_600));
         assert!(data.mark_notified("game-1", "r-2", alerts_now[0].due));
         assert!(alerts(&data, &clock(3 * 3_600)).0.is_empty());
         // Completed reminders stay quiet when asked to.
@@ -323,5 +367,120 @@ mod tests {
         assert_eq!(next_change(&list, 86_400 + 30, None), Some(30));
         assert_eq!(next_change(&list, 86_400 + 30, Some(8)), Some(2));
         assert_eq!(next_change(&[], 5, None), None);
+    }
+
+    /// Plays the notification loop: sync, announce, sleep until the next wake. Returns
+    /// `(when it showed, the cycle end it announced)`.
+    fn play(data: &mut GameReminders, from: i64, to: i64) -> Vec<(i64, i64)> {
+        let (mut now, mut shown) = (from, Vec::new());
+        for _ in 0..200 {
+            let (due_now, next) = alerts(data, &clock(now));
+            for alert in due_now {
+                data.mark_notified(&alert.game, &alert.reminder, alert.due);
+                shown.push((now, alert.due));
+            }
+            match next {
+                Some(at) if at <= to => now = at.max(now + 1),
+                _ => break,
+            }
+        }
+        shown
+    }
+
+    fn one(schedule: Schedule, when: NotifyWhen) -> GameReminders {
+        let mut data = GameReminders::default();
+        let notify = Some(Notify { when, only_if_open: false });
+        data.add_game(
+            Game {
+                name: "G".into(),
+                reminders: vec![Reminder { notify, ..Reminder::new("R", schedule) }],
+                ..Game::default()
+            },
+            0,
+        );
+        data
+    }
+
+    #[test]
+    fn every_repeating_schedule_announces_each_cycle_end_at_the_lead() {
+        const D: i64 = 86_400;
+        let day = |text: &str| Date::parse(text).unwrap();
+        // Resets at 04:00 UTC; 1970-01-05 is a Monday.
+        let schedules = [
+            (Schedule::Daily, 4 * 3_600 + D, D),
+            (Schedule::Weekly { day: None }, 4 * 3_600 + 4 * D, 7 * D),
+            (Schedule::Every { days: 3, next: day("1970-01-02") }, 4 * 3_600 + D, 3 * D),
+        ];
+        for (schedule, first_due, period) in schedules {
+            for when in [NotifyWhen::Due, NotifyWhen::HourBefore, NotifyWhen::DayBefore] {
+                let mut data = one(schedule.clone(), when);
+                let from = first_due + 3_600;
+                let to = from + 4 * period;
+                let shown = play(&mut data, from, to);
+                let lead = when.lead_seconds();
+                for n in 1..=4 {
+                    let cycle = first_due + n * period;
+                    let hits: Vec<_> = shown.iter().filter(|(_, due)| *due == cycle).collect();
+                    assert_eq!(hits.len(), 1, "{schedule:?} {when:?} cycle {n}: {shown:?}");
+                    // Announced on time, unless the cycle was already inside its lead when the loop began.
+                    assert_eq!(hits[0].0, (cycle - lead).max(from), "{schedule:?} {when:?} cycle {n}");
+                }
+                assert_eq!(shown.iter().filter(|(_, due)| *due <= first_due).count(), 0, "no stale resets: {shown:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn when_due_fires_at_the_reset_instead_of_moving_to_the_next_cycle() {
+        let mut data = one(Schedule::Daily, NotifyWhen::Due);
+        // 04:00 on day 1.
+        let reset = 86_400 + 4 * 3_600;
+        let (before, next) = alerts(&data, &clock(reset - 1));
+        assert!(before.is_empty());
+        assert_eq!(next, Some(reset));
+        let (at, next) = alerts(&data, &clock(reset));
+        assert_eq!(at.iter().map(|a| a.due).collect::<Vec<_>>(), [reset]);
+        assert_eq!(next, Some(reset + 86_400));
+        assert!(data.mark_notified("game-1", "r-1", reset));
+        assert!(alerts(&data, &clock(reset + 5)).0.is_empty());
+        // Hours later nothing is announced for a reset that long passed.
+        assert!(one(Schedule::Daily, NotifyWhen::Due).game("game-1").is_some());
+        assert!(alerts(&one(Schedule::Daily, NotifyWhen::Due), &clock(reset + 7_200)).0.is_empty());
+    }
+
+    #[test]
+    fn an_ended_event_is_still_announced_within_the_stale_window() {
+        let ends = Date::parse("1970-01-03").unwrap();
+        let end = 2 * 86_400 + 4 * 3_600;
+        for (when, lead) in [(NotifyWhen::Due, 0), (NotifyWhen::HourBefore, 3_600), (NotifyWhen::DayBefore, 86_400)] {
+            let mut data = one(Schedule::Event { starts: None, ends }, when);
+            let shown = play(&mut data, 0, end + 10);
+            assert_eq!(shown, [(end - lead, end)], "{when:?}");
+            // Past the end it no longer shows, yet an unannounced alert still comes within a day.
+            let fresh = one(Schedule::Event { starts: None, ends }, when);
+            assert_eq!(alerts(&fresh, &clock(end + 60)).0.len(), 1, "{when:?}");
+            assert!(alerts(&fresh, &clock(end + 86_400)).0.is_empty(), "{when:?} stale");
+            assert!(entries(&fresh, &clock(end + 60)).is_empty());
+        }
+        let not_started =
+            one(Schedule::Event { starts: Some(Date::parse("1970-01-02").unwrap()), ends }, NotifyWhen::Due);
+        assert!(alerts(&not_started, &clock(3_600)).0.is_empty());
+    }
+
+    #[test]
+    fn a_new_reminder_does_not_announce_an_old_reset() {
+        let data = one(Schedule::Weekly { day: None }, NotifyWhen::Due);
+        assert!(alerts(&data, &clock(3 * 86_400)).0.is_empty());
+    }
+
+    #[test]
+    fn energy_math_saturates_instead_of_overflowing() {
+        let schedule =
+            Schedule::Energy { cap: u32::MAX, minutes: u32::MAX, stored_cap: u32::MAX, stored_minutes: u32::MAX };
+        let r = Reminder { energy_at: i64::MAX / 2, ..Reminder::new("E", schedule) };
+        let e = energy(&r, i64::MIN).unwrap();
+        assert_eq!(e.full_at, i64::MAX);
+        let r = Reminder { energy_at: i64::MIN, ..r };
+        assert!(energy(&r, i64::MAX).is_some());
     }
 }

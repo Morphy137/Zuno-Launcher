@@ -250,6 +250,8 @@ pub struct Dock {
     shadow_alpha: u8,
     shadow_target: u8,
     notch_key: Option<(u64, u64, HiddenStyle, [u8; 12])>,
+    /// What the window placement and the caches built from it were last made for.
+    layout_key: Option<(Rect, u64, u32)>,
     notch_bitmaps: Option<(Bitmap, Bitmap)>,
     notch_idle: bool,
     /// Cursor position when the notch reappeared: Windows sends a synthetic mouse move to a
@@ -354,6 +356,7 @@ impl Dock {
             shadow_alpha: 0,
             shadow_target: 0,
             notch_key: None,
+            layout_key: None,
             notch_bitmaps: None,
             notch_idle: false,
             parked_cursor: None,
@@ -425,6 +428,12 @@ impl Dock {
             cx.spawn(async move |_, _| surface.place(want.left, want.top, want.width(), want.height())).detach();
         } else if current != Some(want) {
             self.surface.place(want.left, want.top, want.width(), want.height());
+        }
+        // Config edits come through here too: the caches only follow what shapes them.
+        let key = (want, self.monitor.scale.to_bits(), self.body_height.to_bits());
+        if self.layout_key.replace(key) == Some(key) {
+            cx.notify();
+            return;
         }
         self.notch_key = None;
         self.shadow_cache = None;
@@ -1071,13 +1080,17 @@ impl Dock {
 
     /// Config, catalog or user themes changed on disk.
     pub fn store_changed(&mut self, changes: Changes, window: &mut Window, cx: &mut Context<Self>) {
+        // The view first: the window's height follows what it shows (a Focus well that went away
+        // must not leave the window tall).
+        if changes.config || changes.catalog {
+            self.images.clear_icons();
+            self.rebuild_view(false, cx);
+        }
         if changes.config {
             self.apply_settings(window, cx);
             self.watch_usage(cx);
         }
         if changes.config || changes.catalog {
-            self.images.clear_icons();
-            self.rebuild_view(false, cx);
             self.paint_notch(window, cx);
             self.sync_open_apps(cx);
         }
@@ -1112,6 +1125,7 @@ impl Dock {
     pub fn theme_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.images.clear();
         self.hide_shadow();
+        self.layout_key = None;
         self.layout(window, cx);
         self.rebuild_view(true, cx);
     }
