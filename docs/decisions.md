@@ -241,8 +241,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   a menu (Remove), also on right-click. Cards reorder by dragging (owner feedback round 4; Move up / Move down
   removed): the Pinned grid's feel, a 5 px threshold, the lifted card follows the pointer on an opaque fill, its
   slot stays as an accent drop indicator while the others reflow with the spring token, and the order is saved
-  on drop. The rail's icons reorder the same way; Alt+Up / Alt+Down moves the focused widget. Collapsed to the rail (V4), each widget is a round
-  live icon with its hint as a tooltip (artwork in its progress ring, running dot + count, nearest renewal "3d").
+  on drop. The rail's icons reorder the same way; Alt+Up / Alt+Down moves the focused widget. Collapsed to the rail (V4), each widget is a 48 × 48
+  live tile with its hint as a tooltip (artwork in its progress ring, running dot + count, nearest renewal "3d");
+  widgets that draw their own icon (rings, grids) skip the round card behind it (owner rule: every rail tile is
+  48 × 48).
 - **Music** (1.0, config kind `media` for compatibility; shown as Music): the Windows media sessions (SMTC)
   shared with the dock, event-driven. One worker thread watches them only while the widget is added; removing
   it stops the thread, and the dock has no media well without the widget. Cargo feature `media`.
@@ -321,8 +323,19 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     Discord is read from Windows notifications only (no account login, no self-bot).
   - Later, if the community asks: third-party widgets as a declarative manifest (data source + template), never
     foreign native code.
-  - Delivery: a foundation task first (features, lazy start/stop, shared HTTP and credential helpers, the
-    settings window's per-widget page), then one task branch per widget from `development`.
+  - Delivery: the first six widgets (Music, Agent usage, Open apps, Focus, Game reminders, Zuno actions) were
+    built in parallel without the foundation task and integrated afterwards (2026-12-11) onto one shared base:
+    - One registry in `zuno-app/src/widgets/mod.rs`: `spec`, `available` (one Cargo feature per kind),
+      `own_card` / `own_radius` for kinds that draw their whole card, `dress` for the shared `WidgetCard`
+      (`menu_button(bool)`, `radius`, `bare`) and `hub::has_settings`, which adds **Settings** as the first entry
+      of every widget menu (panel and desktop) for kinds with a page.
+    - One **Settings › Widgets** page: a row per kind with settings (Add when it is not placed) that drills into
+      that kind's page; Esc or the breadcrumb goes back. Agent usage and Game reminders use the shared breadcrumb
+      header; the others draw their own.
+    - One dock window rule: its height is the tallest card any added widget can open, and a height change is
+      applied from a spawned task outside the update (else GPUI keeps clipping at the old height). Dock timer
+      ids are unique per widget preview.
+    - One toast helper (`zuno-app/src/toast.rs`) under the AppUserModelID `Morphy137.Zuno`.
 - **Agent usage widget** (2026-12-11): tokens and cost of Claude Code (`~/.claude/projects`) and Codex
   (`~/.codex/sessions`, compressed logs included) read from their local logs; only token counts, model, time and
   folder name are kept, in memory. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are honoured.
@@ -335,10 +348,11 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - **Sizes:** desktop Small is the panel card, Medium the designed 500 px card, Large the same at 120 %.
     Range clicked on a card is not saved; Settings keeps the default. The panel card is always 7 days.
   - **Alerts** (off by default, never cap): daily cost over an amount; an hour costing over 3× the usual active
-    hour of the last 14 days (and over $2); a weekly summary. Each is sent once; Windows toasts under the app id
-    `Morphy137.Zuno`, registered in HKCU with the first one.
+    hour of the last 14 days (and over $2); a weekly summary. Each is sent once, as a Windows toast (shared
+    helper, see Delivery above).
   - **Card:** no ⋯ button; right click (or the Menu key) opens the widget menu, which includes its settings.
-  - **Dependency:** `ruzstd` (pure Rust), only with the `agent-usage` feature, because Codex compresses logs.
+  - **Dependency:** `ruzstd` (pure Rust), only with the `agent-usage` feature, because Codex compresses logs;
+    kept for now, pending the owner's explicit yes.
 - **Open apps** (2026-12-11, feature `open-apps`; not in a new install's panel, added from the picker):
   - **Measured** per app, summed over its processes: CPU as a share of all cores (30 s history), memory, GPU 3D
     engine (PDH `GPU Engine`), process count and, off by default, disk. Memory is the **private working set**
@@ -384,8 +398,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - **No third-party game art in the repository.** A game shows the image the user picks, drops or pastes (copied
     to `%APPDATA%\Zuno\games`), else the installed app's icon, else its initials. The accent comes from the banner.
   - Idle cost: one redraw timer armed only by surfaces that are drawing (0 ms CPU with all hidden), and one
-    notification timer only while a reminder asks to be announced. Notifications are Windows toasts under the
-    AppUserModelID `Zuno.Launcher`, registered in `HKCU` on the first one.
+    notification timer only while a reminder asks to be announced. Notifications are Windows toasts through the
+    shared helper (see Delivery above).
   - Differences from the design: dates are typed as `YYYY-MM-DD` (no date picker yet); the game's name, server
     and reset fields open from its line on the banner; energy has Current / Stored fields to enter the values.
 - **Zuno actions** (1.0 widget, feature `zuno-actions`): a grid of bare keys, mostly for the dock. Not added by
