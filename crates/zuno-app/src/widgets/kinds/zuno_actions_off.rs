@@ -7,7 +7,7 @@ use zuno_core::widgets::{
     WidgetSize,
     zuno_actions::{Command, State, View},
 };
-use zuno_shell::gpui::{AnyElement, App, IntoElement as _, Pixels, Point, SharedString, Window, div};
+use zuno_shell::gpui::{AnyElement, App, IntoElement as _, SharedString, Window, div};
 use zuno_ui::Theme;
 
 use super::super::Spec;
@@ -38,7 +38,7 @@ pub fn card(
     _: WidgetSize,
     _: bool,
     _: Press,
-    _: Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>,
+    _: crate::widgets::MenuAction,
     _: &mut Window,
     _: &mut App,
 ) -> AnyElement {
