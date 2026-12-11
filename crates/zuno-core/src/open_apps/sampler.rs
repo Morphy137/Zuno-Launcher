@@ -426,6 +426,49 @@ impl Handle {
     }
 }
 
+/// How often a thread whose widget is hidden or covered looks again: it takes no sample, builds
+/// nothing and sleeps in between.
+const IDLE_POLL: Duration = Duration::from_secs(5);
+
+/// What the sampling loop asks of its caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// The first sample, which only sets the baseline for the rates.
+    Prime,
+    /// A sample to send.
+    Sample,
+}
+
+/// The pace of the sampling thread: nothing is sampled, not even the baseline, until `wanted`;
+/// then a baseline, one `warm_up` later the first real sample, and one every `interval`. While
+/// it is not wanted the thread sleeps `idle` at a time (or until [`Handle::refresh`]). Ends when
+/// `step` returns false or the handle is dropped.
+fn pace(
+    woken: &mpsc::Receiver<()>,
+    (warm_up, interval, idle): (Duration, Duration, Duration),
+    wanted: impl Fn() -> bool,
+    mut step: impl FnMut(Step) -> bool,
+) {
+    let mut primed = false;
+    let mut wait = Duration::ZERO;
+    loop {
+        match woken.recv_timeout(wait) {
+            Err(RecvTimeoutError::Disconnected) => return,
+            Ok(()) | Err(RecvTimeoutError::Timeout) => {}
+        }
+        if !wanted() {
+            wait = idle;
+            continue;
+        }
+        let (kind, next) = if primed { (Step::Sample, interval) } else { (Step::Prime, warm_up) };
+        primed = true;
+        wait = next;
+        if !step(kind) {
+            return;
+        }
+    }
+}
+
 /// Samples every `options.interval` while `wanted` says so, sending each result to `emit` until
 /// it returns false or the handle is dropped.
 pub fn spawn(
@@ -440,19 +483,14 @@ pub fn spawn(
     let thread = std::thread::Builder::new().name("zuno-open-apps".into()).spawn(move || {
         let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         {
-            let mut sampler = Sampler::new(apps, gpu);
-            sampler.sample(history_len);
-            let mut wait = WARM_UP;
-            loop {
-                match woken.recv_timeout(wait) {
-                    Err(RecvTimeoutError::Disconnected) => break,
-                    Ok(()) | Err(RecvTimeoutError::Timeout) => {}
-                }
-                wait = interval;
-                if wanted() && !emit(sampler.sample(history_len)) {
-                    break;
-                }
-            }
+            // Built when first wanted, so a hidden widget holds nothing.
+            let mut apps = Some(apps);
+            let mut sampler: Option<Sampler> = None;
+            pace(&woken, (WARM_UP, interval, IDLE_POLL), wanted, |step| {
+                let sampler = sampler.get_or_insert_with(|| Sampler::new(apps.take().unwrap_or_default(), gpu));
+                let snapshot = sampler.sample(history_len);
+                step == Step::Prime || emit(snapshot)
+            });
         }
         if com.is_ok() {
             unsafe { CoUninitialize() };
@@ -466,7 +504,51 @@ pub fn spawn(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use super::*;
+
+    #[test]
+    fn nothing_is_sampled_while_the_widget_is_not_wanted() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let (wake, woken) = mpsc::channel::<()>();
+        let wanted = Arc::new(AtomicBool::new(false));
+        let steps = Arc::new(Mutex::new(Vec::new()));
+        let (flag, log) = (wanted.clone(), steps.clone());
+        let ms = Duration::from_millis;
+        let thread = std::thread::spawn(move || {
+            pace(
+                &woken,
+                (ms(5), ms(5), ms(5)),
+                || flag.load(Ordering::Relaxed),
+                |step| {
+                    let mut log = log.lock().unwrap();
+                    log.push(step);
+                    log.len() < 4
+                },
+            );
+        });
+        std::thread::sleep(ms(80));
+        assert!(steps.lock().unwrap().is_empty(), "no baseline sample while hidden");
+        wanted.store(true, Ordering::Relaxed);
+        thread.join().unwrap();
+        assert_eq!(*steps.lock().unwrap(), [Step::Prime, Step::Sample, Step::Sample, Step::Sample]);
+        drop(wake);
+    }
+
+    #[test]
+    fn dropping_the_handle_ends_a_parked_thread() {
+        let (wake, woken) = mpsc::channel::<()>();
+        let ms = Duration::from_millis;
+        let thread =
+            std::thread::spawn(move || pace(&woken, (ms(1), ms(1), Duration::from_secs(60)), || false, |_| true));
+        std::thread::sleep(ms(20));
+        drop(wake);
+        thread.join().unwrap();
+    }
 
     #[test]
     fn a_sample_sees_this_process_and_the_machine() {
