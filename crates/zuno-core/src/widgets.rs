@@ -4,6 +4,7 @@
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub mod desktop;
+pub mod zuno_actions;
 
 pub use desktop::{DesktopWidget, WidgetSize};
 
@@ -20,6 +21,8 @@ pub enum Widget {
         #[serde(default)]
         entries: Vec<Subscription>,
     },
+    /// Keys that mostly control the dock.
+    ZunoActions(zuno_actions::Settings),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -28,17 +31,20 @@ pub enum WidgetKind {
     Media,
     RunningSets,
     Subscriptions,
+    ZunoActions,
 }
 
 impl WidgetKind {
     /// The registry, in the order the add-widget picker lists it.
-    pub const ALL: [WidgetKind; 3] = [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions];
+    pub const ALL: [WidgetKind; 4] =
+        [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions, WidgetKind::ZunoActions];
 
     pub fn create(self) -> Widget {
         match self {
             WidgetKind::Media => Widget::Media,
             WidgetKind::RunningSets => Widget::RunningSets,
             WidgetKind::Subscriptions => Widget::Subscriptions { entries: Vec::new() },
+            WidgetKind::ZunoActions => Widget::ZunoActions(Default::default()),
         }
     }
 }
@@ -49,6 +55,7 @@ impl Widget {
             Widget::Media => WidgetKind::Media,
             Widget::RunningSets => WidgetKind::RunningSets,
             Widget::Subscriptions { .. } => WidgetKind::Subscriptions,
+            Widget::ZunoActions(_) => WidgetKind::ZunoActions,
         }
     }
 }
@@ -60,7 +67,7 @@ pub fn shows(widgets: &[Widget], kind: WidgetKind) -> bool {
 
 /// The default panel: Media, Running sets, Subscriptions.
 pub fn defaults() -> Vec<Widget> {
-    WidgetKind::ALL.iter().map(|k| k.create()).collect()
+    [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions].map(WidgetKind::create).into()
 }
 
 /// Reads the widget list skipping entries this build does not understand (a hand edit or a kind

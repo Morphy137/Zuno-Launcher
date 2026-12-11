@@ -364,7 +364,7 @@ mod tests {
     fn widgets_are_unique_and_reorderable() {
         let mut cfg = Config::default();
         let kinds = |c: &Config| c.widgets.iter().map(Widget::kind).collect::<Vec<_>>();
-        assert_eq!(kinds(&cfg), WidgetKind::ALL);
+        assert_eq!(kinds(&cfg), [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions]);
         assert!(!cfg.add_widget(WidgetKind::Media));
         assert!(cfg.move_widget(WidgetKind::Subscriptions, 1));
         assert!(!cfg.move_widget(WidgetKind::Media, 0));

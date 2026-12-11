@@ -10,7 +10,7 @@ use crate::{
     config::{Config, Item, Pinned, Target},
     placement::layout::Display,
     recent::RecentList,
-    widgets::{self, Date, Repeat, Subscription, Widget, WidgetKind},
+    widgets::{self, Date, Repeat, Subscription, Widget, WidgetKind, zuno_actions},
 };
 
 /// Mini icons shown on a set tile (2×2).
@@ -387,6 +387,7 @@ pub enum WidgetView {
     Media,
     RunningSets { sets: Vec<RunningSetView> },
     Subscriptions { entries: Vec<SubscriptionView> },
+    ZunoActions(Box<zuno_actions::View>),
 }
 
 impl WidgetView {
@@ -395,6 +396,7 @@ impl WidgetView {
             Self::Media => WidgetKind::Media,
             Self::RunningSets { .. } => WidgetKind::RunningSets,
             Self::Subscriptions { .. } => WidgetKind::Subscriptions,
+            Self::ZunoActions(_) => WidgetKind::ZunoActions,
         }
     }
 }
@@ -421,7 +423,7 @@ pub fn widget_views(config: &Config, apps: &[CatalogApp], running: &[RunningSetV
         .widgets
         .iter()
         .filter(|w| config.desktop_widget(w.kind()).is_none())
-        .map(|widget| view_of(widget, apps, running, today))
+        .map(|widget| view_of(config, widget, apps, running, today))
         .collect()
 }
 
@@ -433,10 +435,16 @@ pub fn widget_view(
     running: &[RunningSetView],
     today: Date,
 ) -> Option<WidgetView> {
-    config.widgets.iter().find(|w| w.kind() == kind).map(|w| view_of(w, apps, running, today))
+    config.widgets.iter().find(|w| w.kind() == kind).map(|w| view_of(config, w, apps, running, today))
 }
 
-fn view_of(widget: &Widget, apps: &[CatalogApp], running: &[RunningSetView], today: Date) -> WidgetView {
+fn view_of(
+    config: &Config,
+    widget: &Widget,
+    apps: &[CatalogApp],
+    running: &[RunningSetView],
+    today: Date,
+) -> WidgetView {
     match widget {
         Widget::Media => WidgetView::Media,
         Widget::RunningSets => WidgetView::RunningSets { sets: running.to_vec() },
@@ -446,6 +454,10 @@ fn view_of(widget: &Widget, apps: &[CatalogApp], running: &[RunningSetView], tod
             entries.sort_by(|a, b| a.days.cmp(&b.days).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
             WidgetView::Subscriptions { entries }
         }
+        Widget::ZunoActions(settings) => WidgetView::ZunoActions(Box::new(zuno_actions::View {
+            settings: settings.clone(),
+            state: zuno_actions::State::of(config),
+        })),
     }
 }
 
