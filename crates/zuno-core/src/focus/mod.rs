@@ -59,7 +59,8 @@ impl<'de> Deserialize<'de> for Clock {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Scene {
     Day,
     Afternoon,

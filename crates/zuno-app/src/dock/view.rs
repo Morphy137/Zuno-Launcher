@@ -30,8 +30,15 @@ use super::{
 };
 
 /// Parts that slide to their new place when the section changes (the apps fade in instead).
-pub const FLIP_PARTS: [PartKind; 6] =
-    [PartKind::Left, PartKind::Divider, PartKind::WellsDivider, PartKind::Renewal, PartKind::Running, PartKind::Media];
+pub const FLIP_PARTS: [PartKind; 7] = [
+    PartKind::Left,
+    PartKind::Divider,
+    PartKind::WellsDivider,
+    PartKind::Renewal,
+    PartKind::Running,
+    PartKind::Focus,
+    PartKind::Media,
+];
 
 /// Longest stagger of the controls' entrance.
 const STAGGER_MAX: Duration = Duration::from_millis(130);
@@ -112,6 +119,10 @@ pub fn content(view: &DockView, window: &Window, cx: &App) -> Content {
             let detail = t_with(cx, "widgets.running.detail", &[("open", &r.open), ("total", &r.total)]);
             w(&r.name, 11.0, true).max(10.0 + w(&detail, 10.0, false))
         }),
+        #[cfg(feature = "focus")]
+        focus: view.focus.as_ref().map(|f| super::focus::text_width(f, window, cx)),
+        #[cfg(not(feature = "focus"))]
+        focus: None,
         media: view
             .media
             .as_ref()
@@ -141,11 +152,11 @@ fn contains(b: &Bounds<Pixels>, p: Point<Pixels>) -> bool {
 }
 
 impl Dock {
-    fn hot(&self, control: Control) -> bool {
+    pub(super) fn hot(&self, control: Control) -> bool {
         self.pointer_on == Some(control) || self.hovered == Some(control)
     }
 
-    fn active(&self, control: Control) -> bool {
+    pub(super) fn active(&self, control: Control) -> bool {
         self.pressed == Some(control) && self.pointer_on == Some(control)
     }
 
@@ -825,6 +836,16 @@ impl Render for Dock {
             );
             hits.push((Control::Running, rect(x, well_y, w, u(layout::WELL_H))));
         }
+        #[cfg(feature = "focus")]
+        if let (Some(data), Some((x, w))) = (self.view.focus.clone(), x_of(PartKind::Focus, self)) {
+            let e = self.entrance(Duration::from_millis(75), &theme, now);
+            let el = well(x, w, e, &theme).id("focus").role(Role::Group);
+            let (el, targets) = self.focus_well(el, &data, &theme, window, cx);
+            for (control, bx, by, bw, bh) in targets {
+                hits.push((control, rect(x + bx, well_y + by, bw, bh)));
+            }
+            parts.push(el.child(carve()).into_any_element());
+        }
         if let (Some(media), Some((x, w))) = (self.view.media.clone(), x_of(PartKind::Media, self)) {
             let e = self.entrance(Duration::from_millis(80), &theme, now);
             let content_media = content(&self.view, window, cx).media.unwrap_or_default();
@@ -980,7 +1001,18 @@ impl Render for Dock {
         // ---- Label or card ----
         let mut extra = None;
         let mut overlay_animating = false;
-        if self.mode == Mode::Expanded && self.card.is_some() {
+        #[cfg(feature = "focus")]
+        let preview = (self.mode == Mode::Expanded && self.focus_preview.is_some())
+            .then(|| x_of(PartKind::Focus, self))
+            .flatten()
+            .and_then(|(x, w)| self.render_focus_preview(x + w / 2.0, full.bottom(), &theme, window, cx));
+        #[cfg(not(feature = "focus"))]
+        let preview: Option<(AnyElement, Bounds<Pixels>, bool)> = None;
+        if let Some((el, bounds, animating)) = preview {
+            children.push(el);
+            extra = Some(bounds);
+            overlay_animating = animating;
+        } else if self.mode == Mode::Expanded && self.card.is_some() {
             let anchor = match self.card_item() {
                 Some(i) => content_left + u(row.slot_center(i)),
                 None => content_left,

@@ -137,6 +137,8 @@ impl Dock {
     pub(super) fn close_card(&mut self, _cx: &mut Context<Self>) {
         self.notch.kill_timer(super::TIMER_CARD);
         self.notch.kill_timer(TIMER_PREVIEWS);
+        self.notch.kill_timer(super::TIMER_FOCUS_PREVIEW);
+        self.focus_preview = None;
         if let Some(mut card) = self.card.take() {
             card.thumbnails.clear();
         }

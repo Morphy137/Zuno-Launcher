@@ -99,8 +99,12 @@ impl Desktop {
     pub fn sync(&mut self, cx: &mut Context<Self>) {
         let config = Store::of(cx).config.clone();
         // A placement without its widget (a hand edit) is ignored.
-        let on_desktop: Vec<WidgetKind> =
-            config.desktop_widgets.iter().map(|w| w.kind).filter(|k| widgets::shows(&config.widgets, *k)).collect();
+        let on_desktop: Vec<WidgetKind> = config
+            .desktop_widgets
+            .iter()
+            .map(|w| w.kind)
+            .filter(|k| widgets::shows(&config.widgets, *k) && super::available(*k))
+            .collect();
         let ghost = self.ghost.as_ref().map(|g| g.kind);
         let gone: Vec<WidgetKind> =
             self.windows.keys().filter(|k| !on_desktop.contains(k) && Some(**k) != ghost).copied().collect();
@@ -191,6 +195,14 @@ impl Desktop {
                 }
             });
         }));
+    }
+
+    /// The Focus timer moved: its card redraws.
+    #[cfg(feature = "focus")]
+    pub fn focus_changed(&mut self, cx: &mut Context<Self>) {
+        if let Some(handle) = self.windows.get(&WidgetKind::Focus) {
+            let _ = handle.update(cx, |_, _, cx| cx.notify());
+        }
     }
 
     /// Monitors, DPI or work areas changed: every widget goes back to its saved place, clamped

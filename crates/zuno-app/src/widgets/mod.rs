@@ -33,7 +33,16 @@ pub fn spec(kind: WidgetKind) -> Spec {
         WidgetKind::Media => kinds::media::SPEC,
         WidgetKind::RunningSets => kinds::running_sets::SPEC,
         WidgetKind::Subscriptions => kinds::subscriptions::SPEC,
+        #[cfg(feature = "focus")]
+        WidgetKind::Focus => kinds::focus::SPEC,
+        #[cfg(not(feature = "focus"))]
+        WidgetKind::Focus => Spec { key: "focus", label: "widgets.kind.focus", glyph: "focusCup" },
     }
+}
+
+/// Whether this build has the kind; a missing one keeps its config entry but shows nowhere.
+pub fn available(kind: WidgetKind) -> bool {
+    kind != WidgetKind::Focus || cfg!(feature = "focus")
 }
 
 type SetAction = Rc<dyn Fn(String, &mut Window, &mut App)>;
@@ -62,5 +71,7 @@ pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window
         WidgetView::Media => kinds::media::body(live.media, size, live.art, window, cx),
         WidgetView::RunningSets { sets } => kinds::running_sets::body(sets, size, live.actions, window, cx),
         WidgetView::Subscriptions { entries } => kinds::subscriptions::body(entries, size, live.actions, window, cx),
+        // Draws its own card (see the panel and the desktop window).
+        WidgetView::Focus => Vec::new(),
     }
 }

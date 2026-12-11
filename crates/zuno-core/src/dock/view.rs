@@ -28,6 +28,8 @@ pub struct DockView {
     pub renewal: Option<RenewalView>,
     /// A running set (only when the hub shows the Running sets widget).
     pub running_set: Option<RunningSetView>,
+    /// The Focus countdown; the host fills it while a session is under way.
+    pub focus: Option<FocusWell>,
     pub animations: bool,
     /// How hovered controls show their label.
     pub tooltip: TooltipStyle,
@@ -60,6 +62,14 @@ pub struct RunningSetView {
     pub total: usize,
     /// The first items of the set, for its 2×2 folder.
     pub items: Vec<SetGlyph>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FocusWell {
+    pub time: String,
+    pub running: bool,
+    pub scene: crate::focus::Scene,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -230,6 +240,7 @@ pub fn build(input: Inputs<'_>) -> DockView {
         media,
         renewal: renewal(config, apps, today),
         running_set,
+        focus: None,
         animations,
         tooltip: config.dock.tooltip_style,
         rich_card: config.dock.rich_card,

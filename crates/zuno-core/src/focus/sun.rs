@@ -26,8 +26,8 @@ pub fn sun_utc(date: Date, latitude: f64, longitude: f64) -> Option<(i32, i32)> 
         + 0.00148 * (3.0 * gamma).sin();
     let latitude = latitude.to_radians();
     // 90.833°: the sun's radius and refraction at the horizon.
-    let cos_hour = 90.833f64.to_radians().cos() / (latitude.cos() * declination.cos())
-        - latitude.tan() * declination.tan();
+    let cos_hour =
+        90.833f64.to_radians().cos() / (latitude.cos() * declination.cos()) - latitude.tan() * declination.tan();
     if !(-1.0..=1.0).contains(&cos_hour) {
         return None;
     }

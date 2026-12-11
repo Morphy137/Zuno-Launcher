@@ -40,11 +40,7 @@ pub fn play(sound: EndSound) {
                 static CHIME: OnceLock<Vec<u8>> = OnceLock::new();
                 // With SND_MEMORY the "name" is the WAV itself; the buffer is static.
                 let wav = CHIME.get_or_init(chime);
-                PlaySoundW(
-                    windows::core::PCWSTR(wav.as_ptr().cast()),
-                    None,
-                    SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
-                )
+                PlaySoundW(windows::core::PCWSTR(wav.as_ptr().cast()), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT)
             }
         }
     };
@@ -152,11 +148,8 @@ fn apply(lower: bool, lowered: &mut HashMap<String, (f32, f32)>) -> Result<()> {
             windows::Win32::System::Com::CoTaskMemFree(Some(raw.0.cast_const().cast()));
             let current = volume.GetMasterVolume()?;
             if lower {
-                let matches = control
-                    .GetProcessId()
-                    .ok()
-                    .and_then(process_name)
-                    .is_some_and(|name| owns_media(&name, &sources));
+                let matches =
+                    control.GetProcessId().ok().and_then(process_name).is_some_and(|name| owns_media(&name, &sources));
                 if matches && !lowered.contains_key(&id) {
                     let target = current * DUCKED;
                     volume.SetMasterVolume(target, std::ptr::null())?;
@@ -187,8 +180,7 @@ fn process_name(pid: u32) -> Option<String> {
     let mut length = buffer.len() as u32;
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let result =
-            QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut length);
+        let result = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut length);
         let _ = CloseHandle(process);
         result.ok()?;
     }

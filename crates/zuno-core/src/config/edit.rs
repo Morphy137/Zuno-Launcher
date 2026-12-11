@@ -5,6 +5,7 @@ use std::{collections::BTreeMap, path::Path};
 use super::{Config, Item, Pinned, Set, Target, WindowLayout};
 use crate::{
     catalog::model::{AppKind, CatalogApp},
+    focus::FocusSettings,
     widgets::{DesktopWidget, Subscription, Widget, WidgetKind},
 };
 
@@ -147,6 +148,29 @@ impl Config {
         let widget = self.widgets.remove(from);
         self.widgets.insert(to, widget);
         true
+    }
+
+    /// The Focus widget's settings, when it is added.
+    pub fn focus_settings(&self) -> Option<&FocusSettings> {
+        self.widgets.iter().find_map(|w| match w {
+            Widget::Focus(settings) => Some(settings),
+            _ => None,
+        })
+    }
+
+    /// Changes the Focus settings (kept usable). False when the widget is absent or nothing changes.
+    pub fn edit_focus(&mut self, f: impl FnOnce(&mut FocusSettings)) -> bool {
+        let found = self.widgets.iter_mut().find_map(|w| match w {
+            Widget::Focus(settings) => Some(settings),
+            _ => None,
+        });
+        let Some(settings) = found else { return false };
+        let mut next = settings.clone();
+        f(&mut next);
+        let next = next.normalized();
+        let changed = *settings != next;
+        *settings = next;
+        changed
     }
 
     fn subscriptions_mut(&mut self) -> Option<&mut Vec<Subscription>> {
@@ -364,7 +388,7 @@ mod tests {
     fn widgets_are_unique_and_reorderable() {
         let mut cfg = Config::default();
         let kinds = |c: &Config| c.widgets.iter().map(Widget::kind).collect::<Vec<_>>();
-        assert_eq!(kinds(&cfg), WidgetKind::ALL);
+        assert_eq!(kinds(&cfg), [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions]);
         assert!(!cfg.add_widget(WidgetKind::Media));
         assert!(cfg.move_widget(WidgetKind::Subscriptions, 1));
         assert!(!cfg.move_widget(WidgetKind::Media, 0));

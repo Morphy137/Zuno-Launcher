@@ -808,6 +808,14 @@ impl Hub {
         cx.notify();
     }
 
+    /// The Focus timer moved: redraw while visible.
+    #[cfg(feature = "focus")]
+    pub fn focus_changed(&mut self, cx: &mut Context<Self>) {
+        if self.surface.is_visible() {
+            cx.notify();
+        }
+    }
+
     pub fn set_media(&mut self, info: Option<MediaInfo>, _window: &mut Window, cx: &mut Context<Self>) {
         if self.media == info {
             return;
@@ -1237,6 +1245,13 @@ impl Hub {
                 );
             }
             MenuSpec::Widget(kind) => {
+                #[cfg(feature = "focus")]
+                if kind == WidgetKind::Focus {
+                    entries.push(MenuEntry::new(
+                        text("widgets.focus.settings"),
+                        on(Box::new(move |hub, window, cx| hub.show_widget_settings(kind, window, cx))),
+                    ));
+                }
                 entries.push(MenuEntry::new(
                     text("widgets.desktop.place"),
                     on(Box::new(move |_, _, cx| {

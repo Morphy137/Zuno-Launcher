@@ -28,6 +28,9 @@ use zuno_ui::{
     theme::{TextSize, hsla},
 };
 
+#[cfg(feature = "focus")]
+use zuno_shell::gpui::{Role, StatefulInteractiveElement as _};
+
 use super::{Actions, Artwork, Live, body, desktop::Desktop, spec};
 use crate::{
     hub::ui::{NavTargets, window_pointer},
@@ -272,8 +275,15 @@ impl WidgetWindow {
                 }
             }
         };
-        let mut entries =
-            vec![MenuEntry::new(t(cx, "widgets.desktop.returnToPanel"), desktop(Desktop::return_to_panel))];
+        let mut entries = Vec::new();
+        #[cfg(feature = "focus")]
+        if kind == WidgetKind::Focus {
+            let inputs = cx.global::<crate::app::Inputs>().clone();
+            entries.push(MenuEntry::new(t(cx, "widgets.focus.settings"), move |_, _| {
+                inputs.send(crate::app::Input::Hub(crate::app::HubRequest::WidgetSettings(kind)));
+            }));
+        }
+        entries.push(MenuEntry::new(t(cx, "widgets.desktop.returnToPanel"), desktop(Desktop::return_to_panel)));
         let locked = self.locked(cx);
         entries.push(MenuEntry::new(
             t(cx, if locked { "widgets.desktop.unlock" } else { "widgets.desktop.lock" }),
@@ -305,8 +315,9 @@ impl WidgetWindow {
             return;
         }
         let zoom = Theme::of(cx).tokens().ui_scale;
-        // Return, lock, the two other sizes and Remove, with two separators.
-        let rows = 5.0;
+        // Return, lock, the two other sizes and Remove, with two separators; Focus adds its
+        // settings.
+        let rows = if self.kind == WidgetKind::Focus { 6.0 } else { 5.0 };
         let size = (MENU_WIDTH * zoom, (MENU_CHROME + rows * MENU_ROW + 2.0 * MENU_SEPARATOR) * zoom);
         let mut x = f32::from(at.x) - self.inset.0;
         let mut y = f32::from(at.y) - self.inset.1;
@@ -410,6 +421,54 @@ impl WidgetWindow {
     }
 }
 
+impl WidgetWindow {
+    /// The widget's card and its corner radius. Focus fills the card with its sky and takes the
+    /// menu from a right-click; the other kinds share [`WidgetCard`].
+    fn card_element(
+        &mut self,
+        label: SharedString,
+        size: WidgetSize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, f32) {
+        let view = cx.entity().downgrade();
+        #[cfg(feature = "focus")]
+        if self.kind == WidgetKind::Focus {
+            use crate::widgets::kinds::focus;
+
+            let place = focus::Place::Widget(size);
+            let snapshot = focus::snapshot(cx);
+            let card = div()
+                .id("desktop:focus")
+                .w_full()
+                .role(Role::Group)
+                .aria_label(label)
+                .on_mouse_down(MouseButton::Right, move |e, _, cx| {
+                    let _ = view.update(cx, |this, cx| this.open_menu(e.position, cx));
+                })
+                .child(focus::card(&snapshot, place, "desktop", window, cx));
+            return (card.into_any_element(), focus::card::radius(place));
+        }
+        let body: Vec<AnyElement> = match &self.view {
+            Some(view) => {
+                let live = Live { media: self.media.as_ref(), art: &mut self.art, actions: &self.actions };
+                body(view, size, live, window, cx)
+            }
+            None => Vec::new(),
+        };
+        let mut card = WidgetCard::new(SharedString::from(format!("desktop:{}", spec(self.kind).key)), label)
+            .size(size)
+            .hovered(self.card_hovered || self.menu.as_ref().is_some_and(|m| m.open))
+            .on_menu(move |at, _, cx| {
+                let _ = view.update(cx, |this, cx| this.open_menu(at, cx));
+            });
+        for child in body {
+            card = card.child(child);
+        }
+        (card.into_any_element(), 8.0)
+    }
+}
+
 impl Render for WidgetWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Bodies register arrow-key targets for the hub; a widget window takes no keys there.
@@ -437,30 +496,14 @@ impl Render for WidgetWindow {
             if window.is_window_hovered() { self.point_on_card(window.mouse_position(), cx) } else { false };
         let label = t(cx, spec(self.kind).label);
         let widget_size = self.size(cx);
-        let body: Vec<AnyElement> = match &self.view {
-            Some(view) => {
-                let live = Live { media: self.media.as_ref(), art: &mut self.art, actions: &self.actions };
-                body(view, widget_size, live, window, cx)
-            }
-            None => Vec::new(),
-        };
-        let view = cx.entity().downgrade();
-        let mut card = WidgetCard::new(SharedString::from(format!("desktop:{}", spec(self.kind).key)), label)
-            .size(widget_size)
-            .hovered(self.card_hovered || self.menu.as_ref().is_some_and(|m| m.open))
-            .on_menu(move |at, _, cx| {
-                let _ = view.update(cx, |this, cx| this.open_menu(at, cx));
-            });
-        for child in body {
-            card = card.child(child);
-        }
+        let (card, radius) = self.card_element(label, widget_size, window, cx);
         let shadow = theme.shadow(&Shadow::new(0.0, 4.0, 12.0, c.shadow_popup));
         let card = div()
             .absolute()
             .left(px(self.inset.0))
             .top(px(self.inset.1))
             .w(px(card_width))
-            .rounded(theme.px(8.0))
+            .rounded(theme.px(radius))
             // Card tints of dark themes are see-through: the desktop must not show through.
             .bg(hsla(c.card_solid))
             .shadow(vec![shadow])

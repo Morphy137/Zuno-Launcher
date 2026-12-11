@@ -11,6 +11,8 @@
 
 mod bake;
 mod card;
+#[cfg(feature = "focus")]
+mod focus;
 mod images;
 pub(crate) use images::cover;
 mod layout;
@@ -105,6 +107,7 @@ pub(crate) const TIMER_TIP: usize = 9;
 pub(crate) const TIMER_GRACE: usize = 10;
 pub(crate) const TIMER_CARD: usize = 11;
 const TIMER_SWITCH: usize = 12;
+const TIMER_FOCUS_PREVIEW: usize = 14;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -114,6 +117,7 @@ pub enum Mode {
 
 /// A control of the dock row: what the pointer is on, what a label describes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(not(feature = "focus"), allow(dead_code))]
 pub enum Control {
     Open,
     Dot(usize),
@@ -126,6 +130,17 @@ pub enum Control {
     Previous,
     PlayPause,
     Next,
+    /// The Focus well and its buttons.
+    Focus,
+    FocusToggle,
+    FocusStop,
+}
+
+#[cfg(feature = "focus")]
+impl Control {
+    pub(super) fn is_focus(self) -> bool {
+        matches!(self, Self::Focus | Self::FocusToggle | Self::FocusStop)
+    }
 }
 
 /// While the dock grows or shrinks no control reacts to the pointer; afterwards it stays off
@@ -197,6 +212,8 @@ pub struct Dock {
     presses: Vec<(Control, Instant)>,
     images: Images,
     card: Option<card::Card>,
+    /// The Focus preview card, since it opened.
+    focus_preview: Option<Instant>,
     /// The pointer is over the window (GPUI reports leaving only as a window hover change).
     window_hovered: bool,
     /// Hit areas of the controls, logical px, from the last render.
@@ -285,6 +302,7 @@ impl Dock {
             presses: Vec::new(),
             images: Images::default(),
             card: None,
+            focus_preview: None,
             window_hovered: false,
             hits: Vec::new(),
             left_part: None,
@@ -349,7 +367,13 @@ impl Dock {
         self.monitor = Monitor { scale: screen.scale * zoom, ..screen };
         self.body_height = geometry::dock_height(platform::taskbar_thickness(), screen.scale) as f32;
         let m = screen.rect;
-        let height = phys(f64::from(window_height(Store::of(cx).config.dock.rich_card)) * zoom, screen.scale);
+        #[allow(unused_mut)]
+        let mut page_height = window_height(Store::of(cx).config.dock.rich_card);
+        #[cfg(feature = "focus")]
+        if self.view.focus.is_some() {
+            page_height = page_height.max(focus::WINDOW_HEIGHT);
+        }
+        let height = phys(f64::from(page_height) * zoom, screen.scale);
         let want = Rect { left: m.left, top: m.top, right: m.right, bottom: m.top + height };
         if self.client_rect() != Some(want) {
             self.surface.place(want.left, want.top, want.width(), want.height());
@@ -671,7 +695,8 @@ impl Dock {
         };
         let active_open = model::active_set(&store.config).map_or(0, open_in);
         let running = model::running_set(&store.config, open_in);
-        let view = model::build(ViewInputs {
+        #[allow(unused_mut)]
+        let mut view = model::build(ViewInputs {
             config: &store.config,
             apps: &store.apps,
             pinned_name: &pinned_name,
@@ -683,6 +708,10 @@ impl Dock {
             running,
             today: widgets::today(),
         });
+        #[cfg(feature = "focus")]
+        {
+            view.focus = crate::widgets::kinds::focus::dock_well(cx);
+        }
         if view != self.view {
             self.view = view;
             cx.notify();
@@ -692,6 +721,23 @@ impl Dock {
     fn schedule_rescan(&self) {
         if self.mode != Mode::Hidden {
             self.notch.set_timer(TIMER_RESCAN, RESCAN_DELAY_MS);
+        }
+    }
+
+    /// The Focus timer moved. The window grows while its well is there, for the preview.
+    #[cfg(feature = "focus")]
+    pub fn focus_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let well = crate::widgets::kinds::focus::dock_well(cx);
+        let resize = well.is_some() != self.view.focus.is_some();
+        let changed = well != self.view.focus;
+        self.view.focus = well;
+        if resize {
+            if self.view.focus.is_none() {
+                self.focus_preview = None;
+            }
+            self.layout(window, cx);
+        } else if (changed || self.focus_preview.is_some()) && (self.mode != Mode::Hidden || self.leaving) {
+            cx.notify();
         }
     }
 
@@ -909,6 +955,8 @@ impl Dock {
                 self.hide_tooltip(cx);
             }
             NotchEvent::Timer(TIMER_CARD) => self.card_delay_elapsed(window, cx),
+            #[cfg(feature = "focus")]
+            NotchEvent::Timer(TIMER_FOCUS_PREVIEW) => self.focus_preview_delay_elapsed(cx),
             NotchEvent::Timer(card::TIMER_PREVIEWS) => self.show_previews(window),
             NotchEvent::Timer(_) => {}
             NotchEvent::DisplayChanged => self.layout(window, cx),
@@ -1098,7 +1146,18 @@ impl Dock {
             Control::Previous => self.media_command(MediaCommand::Previous),
             Control::PlayPause => self.media_command(MediaCommand::TogglePlayPause),
             Control::Next => self.media_command(MediaCommand::Next),
-            Control::Renewal | Control::Running | Control::Track => {}
+            #[cfg(feature = "focus")]
+            Control::FocusToggle => {
+                crate::widgets::kinds::focus::command(crate::widgets::kinds::focus::Command::Toggle, cx)
+            }
+            #[cfg(feature = "focus")]
+            Control::FocusStop => {
+                self.hide_tooltip(cx);
+                crate::widgets::kinds::focus::command(crate::widgets::kinds::focus::Command::Stop, cx)
+            }
+            #[cfg(not(feature = "focus"))]
+            Control::FocusToggle | Control::FocusStop => {}
+            Control::Renewal | Control::Running | Control::Track | Control::Focus => {}
         }
         cx.notify();
     }
@@ -1115,6 +1174,7 @@ fn empty_view() -> DockView {
         media: None,
         renewal: None,
         running_set: None,
+        focus: None,
         animations: true,
         tooltip: Default::default(),
         rich_card: false,

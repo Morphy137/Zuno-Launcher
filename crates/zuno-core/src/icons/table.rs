@@ -67,4 +67,9 @@ pub(super) const GLYPHS: &[(&str, &str, &[u8])] = &[
     ("fluent-color", "music", include_bytes!("../../../../resources/icons/fluent-color/music.svg")),
     ("fluent-color", "calendar", include_bytes!("../../../../resources/icons/fluent-color/calendar.svg")),
     ("fluent-color", "link", include_bytes!("../../../../resources/icons/fluent-color/link.svg")),
+    ("solar", "focusStop", include_bytes!("../../../../resources/icons/solar/focusStop.svg")),
+    ("solar", "focusCup", include_bytes!("../../../../resources/icons/solar/focusCup.svg")),
+    ("solar", "focusMoon", include_bytes!("../../../../resources/icons/solar/focusMoon.svg")),
+    ("solar", "focusCloud", include_bytes!("../../../../resources/icons/solar/focusCloud.svg")),
+    ("solar", "focusDiscord", include_bytes!("../../../../resources/icons/solar/focusDiscord.svg")),
 ];

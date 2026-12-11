@@ -49,6 +49,9 @@ pub enum Input {
     StoreEdited(Changes),
     /// Open, close or toggle the hub (dock buttons).
     Hub(HubRequest),
+    /// The Focus timer or its scene changed: the surfaces that show it redraw.
+    #[cfg(feature = "focus")]
+    Focus,
     /// Settings records or changes a global shortcut.
     Hotkey(HotkeyCommand),
     SetProgress(String, Progress),
@@ -64,6 +67,9 @@ pub enum HubRequest {
     OpenSet(String),
     /// Show the hub with the subscription dialog (a desktop Subscriptions widget).
     EditSubscription(Option<SubscriptionView>),
+    /// Show the hub with a widget's settings page (a desktop widget's menu).
+    #[cfg(feature = "focus")]
+    WidgetSettings(zuno_core::widgets::WidgetKind),
 }
 
 /// Where the outside world sends [`Input`]s.
@@ -154,6 +160,8 @@ pub fn run(
             Err(e) => eprintln!("hub not opened: {e:?}"),
         }
         modules.desktop = Some(cx.update(Desktop::start));
+        #[cfg(feature = "focus")]
+        cx.update(crate::widgets::kinds::focus::sync);
         cx.update(|cx| {
             catalog::start(cx);
             if Store::of(cx).first_run {
@@ -186,6 +194,9 @@ pub fn run(
             }
             let quit = cx.update(|cx| handle(&modules, &service, &mut hotkeys, input, cx));
             if quit {
+                // Gives media apps their volume back.
+                #[cfg(feature = "focus")]
+                cx.update(crate::widgets::kinds::focus::shutdown);
                 cx.update(|cx| modules.hub(cx, |h, w, cx| h.before_exit(w, cx)));
                 // Removes the tray icon and the hotkeys before the process ends.
                 service.take();
@@ -241,6 +252,14 @@ fn handle(
         Input::Hub(HubRequest::EditSubscription(entry)) => {
             modules.hub(cx, |h, w, cx| h.show_subscription(entry, w, cx))
         }
+        #[cfg(feature = "focus")]
+        Input::Hub(HubRequest::WidgetSettings(kind)) => modules.hub(cx, |h, w, cx| h.show_widget_settings(kind, w, cx)),
+        #[cfg(feature = "focus")]
+        Input::Focus => {
+            modules.hub(cx, |h, _, cx| h.focus_changed(cx));
+            modules.desktop(cx, |d, cx| d.focus_changed(cx));
+            modules.dock(cx, |d, w, cx| d.focus_changed(w, cx));
+        }
         Input::Shell(ShellEvent::TrayMenu(MENU_DOCK)) => modules.dock(cx, |d, w, cx| d.reveal_sticky(w, cx)),
         Input::Shell(ShellEvent::TrayMenu(MENU_QUIT)) => return true,
         Input::Shell(_) => {}
@@ -290,6 +309,10 @@ fn apply(modules: &Modules, service: &Option<ShellService>, changes: Changes, cx
     }
     if changes.themes {
         apply_themes(modules, cx);
+    }
+    #[cfg(feature = "focus")]
+    if changes.config {
+        crate::widgets::kinds::focus::sync(cx);
     }
     modules.dock(cx, |d, w, cx| d.store_changed(changes, w, cx));
     modules.hub(cx, |h, w, cx| h.store_changed(changes, w, cx));

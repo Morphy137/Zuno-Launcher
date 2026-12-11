@@ -5,6 +5,7 @@ use zuno_core::{
     hub::relative_time,
     i18n::{Language, LanguagePref},
     platform,
+    widgets::WidgetKind,
 };
 use zuno_shell::{
     gpui::{
@@ -389,6 +390,20 @@ fn last_export(cx: &App) -> SharedString {
     };
     let date = platform::format_date(last.at, locale, &t(cx, "date.medium")).unwrap_or_default();
     t_with(cx, "settings.backup.info", &[("date", &date), ("file", &last.file)])
+}
+
+/// The widgets that have a page of their own.
+pub fn widgets(cx: &mut Context<Hub>) -> Vec<AnyElement> {
+    let mut cards = Vec::new();
+    if cfg!(feature = "focus") {
+        cards.push(
+            card("settings-widget-focus", "focusCup", "widgets.kind.focus", "widgets.kind.focus.desc", cx)
+                .on_click(on_hub(cx, |hub, window, cx| hub.open_widget_page(Some(WidgetKind::Focus), window, cx)))
+                .control(Glyph::new("chevronRight").size(14.0))
+                .into_any_element(),
+        );
+    }
+    cards
 }
 
 pub fn about(cx: &mut Context<Hub>) -> Vec<AnyElement> {

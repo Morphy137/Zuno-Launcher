@@ -9,6 +9,11 @@ publish.workspace = true
 name = "zuno"
 path = "src/main.rs"
 
+[features]
+default = ["focus"]
+# One feature per widget kind: a build without it leaves that kind out of the app.
+focus = []
+
 [build-dependencies]
 embed-resource = "3"
 

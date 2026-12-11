@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::focus::FocusSettings;
+
 pub mod desktop;
 
 pub use desktop::{DesktopWidget, WidgetSize};
@@ -20,6 +22,8 @@ pub enum Widget {
         #[serde(default)]
         entries: Vec<Subscription>,
     },
+    /// A Pomodoro timer with a sky that follows the time of day.
+    Focus(FocusSettings),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -28,17 +32,20 @@ pub enum WidgetKind {
     Media,
     RunningSets,
     Subscriptions,
+    Focus,
 }
 
 impl WidgetKind {
     /// The registry, in the order the add-widget picker lists it.
-    pub const ALL: [WidgetKind; 3] = [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions];
+    pub const ALL: [WidgetKind; 4] =
+        [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions, WidgetKind::Focus];
 
     pub fn create(self) -> Widget {
         match self {
             WidgetKind::Media => Widget::Media,
             WidgetKind::RunningSets => Widget::RunningSets,
             WidgetKind::Subscriptions => Widget::Subscriptions { entries: Vec::new() },
+            WidgetKind::Focus => Widget::Focus(FocusSettings::default()),
         }
     }
 }
@@ -49,6 +56,7 @@ impl Widget {
             Widget::Media => WidgetKind::Media,
             Widget::RunningSets => WidgetKind::RunningSets,
             Widget::Subscriptions { .. } => WidgetKind::Subscriptions,
+            Widget::Focus(_) => WidgetKind::Focus,
         }
     }
 }
@@ -60,7 +68,7 @@ pub fn shows(widgets: &[Widget], kind: WidgetKind) -> bool {
 
 /// The default panel: Media, Running sets, Subscriptions.
 pub fn defaults() -> Vec<Widget> {
-    WidgetKind::ALL.iter().map(|k| k.create()).collect()
+    [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions].map(WidgetKind::create).into()
 }
 
 /// Reads the widget list skipping entries this build does not understand (a hand edit or a kind

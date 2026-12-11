@@ -24,6 +24,11 @@ use zuno_ui::{
     theme::{TextSize, hsla},
 };
 
+#[cfg(feature = "focus")]
+use zuno_shell::gpui::WeakEntity;
+#[cfg(feature = "focus")]
+use zuno_ui::actions::ShowContextMenu;
+
 use crate::widgets::{
     self,
     kinds::{running_sets, subscriptions},
@@ -155,7 +160,7 @@ fn shown(hub: &Hub) -> Vec<WidgetView> {
             .iter()
             .filter_map(|key| hub.widgets.iter().find(|w| &kind_key(w.kind()) == key).cloned())
             .collect(),
-        None => hub.widgets.clone(),
+        None => hub.widgets.iter().filter(|w| widgets::available(w.kind())).cloned().collect(),
     }
 }
 
@@ -341,6 +346,10 @@ fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Contex
     let kind = widget.kind();
     let label = t(cx, label_key(kind));
     let view = cx.entity().downgrade();
+    #[cfg(feature = "focus")]
+    if kind == WidgetKind::Focus {
+        return focus_card(label, view, window, cx);
+    }
     let actions = actions(cx);
     let live = widgets::Live { media: hub.media.as_ref(), art: &mut hub.art, actions: &actions };
     let size = WidgetSize::Medium;
@@ -354,6 +363,38 @@ fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Contex
         card = card.child(child);
     }
     card.into_any_element()
+}
+
+/// The Focus card fills its slot with the sky, so it has no card chrome of its own: right-click
+/// opens the widget menu.
+#[cfg(feature = "focus")]
+fn focus_card(label: SharedString, view: WeakEntity<Hub>, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
+    use crate::widgets::kinds::focus;
+
+    let kind = WidgetKind::Focus;
+    let snapshot = focus::snapshot(cx);
+    let body = focus::card(&snapshot, focus::Place::Widget(WidgetSize::Medium), "panel", window, cx);
+    let theme = Theme::of(cx);
+    let c = &theme.tokens().colors;
+    let mut shadows = vec![theme.ring(c.card_stroke)];
+    shadows.extend(theme.shadows(&theme.tokens().shadows.card_raised));
+    let (open, keys) = (view.clone(), view);
+    div()
+        .id("wcard:focus")
+        .w_full()
+        .rounded(theme.px(focus::card::radius(focus::Place::Widget(WidgetSize::Medium))))
+        .shadow(shadows)
+        .role(Role::Group)
+        .aria_label(label)
+        .on_mouse_down(MouseButton::Right, move |e, _, cx| {
+            let _ = open.update(cx, |hub, cx| hub.open_menu(e.position, MenuSpec::Widget(kind), cx));
+        })
+        .on_action(move |_: &ShowContextMenu, window, cx| {
+            let at = window.mouse_position();
+            let _ = keys.update(cx, |hub, cx| hub.open_menu(at, MenuSpec::Widget(kind), cx));
+        })
+        .child(body)
+        .into_any_element()
 }
 
 /// One-line live hint of a widget in the rail (its tooltip).
@@ -386,6 +427,10 @@ fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
             Some(next) => format!("{} · {}", next.name, subscriptions::renewal(next.days, cx)).into(),
             None => t(cx, "widgets.subscriptions.none"),
         },
+        #[cfg(feature = "focus")]
+        WidgetView::Focus => crate::widgets::kinds::focus::hint(&crate::widgets::kinds::focus::snapshot(cx), cx),
+        #[cfg(not(feature = "focus"))]
+        WidgetView::Focus => SharedString::default(),
     }
 }
 
@@ -491,6 +536,13 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 }
                 parts
             }
+            #[cfg(feature = "focus")]
+            WidgetView::Focus => {
+                use crate::widgets::kinds::focus;
+                vec![focus::rail_icon(&focus::snapshot(cx), &theme).into_any_element()]
+            }
+            #[cfg(not(feature = "focus"))]
+            WidgetView::Focus => Vec::new(),
         };
         let is_lifted = lifted.as_ref().is_some_and(|(k, _)| *k == kind_key(kind));
         let grow = ui::eased(
@@ -506,7 +558,10 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             window,
             cx,
         );
-        let size = 34.0 * grow;
+        // The Focus icon is its own progress ring: no card disc around it.
+        let bare = matches!(widget, WidgetView::Focus);
+        let rest = if bare { 48.0 } else { 34.0 };
+        let size = rest * if bare { 1.0 + (grow - 1.0) * 0.5 } else { grow };
         let mut shadows = vec![theme.ring(c.card_stroke)];
         shadows.extend(theme.shadows(&theme.tokens().shadows.card));
         let icon = el
@@ -516,9 +571,11 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             .items_center()
             .justify_center()
             .rounded_full()
-            .bg(theme.gradient(&theme.tokens().gradients.card))
-            .when(is_lifted, |el| el.bg(hsla(c.card_solid)))
-            .shadow(shadows)
+            .when(!bare, |el| {
+                el.bg(theme.gradient(&theme.tokens().gradients.card))
+                    .when(is_lifted, |el| el.bg(hsla(c.card_solid)))
+                    .shadow(shadows)
+            })
             .tooltip(Tooltip::text(tooltip))
             .children(content)
             .when(i.ring, |el| el.child(focus_ring(&theme, s(size / 2.0), 1.0)));
@@ -528,7 +585,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             slots.push(
                 measured(
                     div()
-                        .size(s(34.0))
+                        .size(s(rest))
                         .rounded_full()
                         .bg(hsla(c.accent_glow))
                         .shadow(vec![theme.ring(c.accent)])
@@ -549,7 +606,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 div()
                     .relative()
                     .top(offsets[index].y)
-                    .size(s(34.0))
+                    .size(s(rest))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -600,7 +657,7 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
             .child(t(cx, "widgets.add"))
             .into_any_element(),
     ];
-    for kind in WidgetKind::ALL {
+    for kind in WidgetKind::ALL.into_iter().filter(|k| widgets::available(*k)) {
         let glyph = widgets::spec(kind).glyph;
         let is_added = added.contains(&kind);
         let row_id: ElementId = SharedString::from(format!("pick-widget:{}", kind_key(kind))).into();
