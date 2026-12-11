@@ -26,7 +26,7 @@ use zuno_ui::{
 
 use crate::widgets::{
     self,
-    kinds::{running_sets, subscriptions},
+    kinds::{open_apps, running_sets, subscriptions},
 };
 
 use super::{
@@ -350,6 +350,9 @@ fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Contex
             let _ = view.update(cx, |hub, cx| hub.open_menu(at, MenuSpec::Widget(kind), cx));
         },
     );
+    if kind == WidgetKind::OpenApps {
+        card = card.without_menu_button();
+    }
     for child in body {
         card = card.child(child);
     }
@@ -386,6 +389,7 @@ fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
             Some(next) => format!("{} · {}", next.name, subscriptions::renewal(next.days, cx)).into(),
             None => t(cx, "widgets.subscriptions.none"),
         },
+        WidgetView::OpenApps => open_apps::rail_hint(cx),
     }
 }
 
@@ -491,6 +495,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 }
                 parts
             }
+            WidgetView::OpenApps => open_apps::rail(cx),
         };
         let is_lifted = lifted.as_ref().is_some_and(|(k, _)| *k == kind_key(kind));
         let grow = ui::eased(
@@ -516,9 +521,12 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             .items_center()
             .justify_center()
             .rounded_full()
-            .bg(theme.gradient(&theme.tokens().gradients.card))
-            .when(is_lifted, |el| el.bg(hsla(c.card_solid)))
-            .shadow(shadows)
+            // The Open apps ring draws its own circle.
+            .when(kind != WidgetKind::OpenApps, |el| {
+                el.bg(theme.gradient(&theme.tokens().gradients.card))
+                    .when(is_lifted, |el| el.bg(hsla(c.card_solid)))
+                    .shadow(shadows)
+            })
             .tooltip(Tooltip::text(tooltip))
             .children(content)
             .when(i.ring, |el| el.child(focus_ring(&theme, s(size / 2.0), 1.0)));
@@ -600,7 +608,7 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
             .child(t(cx, "widgets.add"))
             .into_any_element(),
     ];
-    for kind in WidgetKind::ALL {
+    for kind in WidgetKind::ALL.into_iter().filter(|k| widgets::available(*k)) {
         let glyph = widgets::spec(kind).glyph;
         let is_added = added.contains(&kind);
         let row_id: ElementId = SharedString::from(format!("pick-widget:{}", kind_key(kind))).into();

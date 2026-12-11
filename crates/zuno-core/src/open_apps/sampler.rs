@@ -1,0 +1,525 @@
+//! One sample of the machine, mapped to apps, and the thread that takes samples while someone is
+//! looking. Dropping the [`Handle`] ends the thread: nothing runs while the widget is not visible.
+
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::mpsc::{self, RecvTimeoutError},
+    time::{Duration, Instant},
+};
+
+use windows::Win32::{
+    Foundation::{CloseHandle, RECT},
+    Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
+    System::{
+        Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize},
+        Threading::{GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+    },
+    UI::WindowsAndMessaging::IsIconic,
+};
+
+use super::{Options, ProcessRef, SYSTEM_HISTORY, Snapshot, System, Usage, gpu::Gpu, group, is_protected, score, sys};
+use crate::{
+    catalog::{CatalogApp, lookup::Lookup},
+    config::Item,
+    window::{
+        desktop,
+        identity::{AppIdentity, WindowIdentity},
+    },
+};
+
+/// Gap between the first two samples: CPU and GPU are rates, so the first one shows nothing.
+const WARM_UP: Duration = Duration::from_millis(600);
+
+/// Hosts whose children are programs of their own.
+const BARRIERS: [&str; 8] = [
+    "applicationframehost.exe",
+    "explorer.exe",
+    "services.exe",
+    "sihost.exe",
+    "svchost.exe",
+    "wininit.exe",
+    "winlogon.exe",
+    "zuno.exe",
+];
+
+/// Installed apps by what their running processes look like.
+#[derive(Default)]
+struct Catalog {
+    apps: Vec<CatalogApp>,
+    by_exe: HashMap<String, usize>,
+    by_aumid: HashMap<String, usize>,
+}
+
+impl Catalog {
+    fn new(apps: Vec<CatalogApp>) -> Self {
+        let mut by_exe = HashMap::new();
+        let mut by_aumid = HashMap::new();
+        let lookup = Lookup::new(&apps);
+        for (index, app) in apps.iter().enumerate() {
+            let Some(identity) = AppIdentity::of(&Item::from_app(app), &lookup) else { continue };
+            for aumid in identity.aumids {
+                by_aumid.entry(aumid).or_insert(index);
+            }
+            // A shortcut with arguments runs a shared host (an updater, a shell), not this app.
+            if app.target.args.is_none() {
+                for exe in identity.exes {
+                    by_exe.entry(exe).or_insert(index);
+                }
+            }
+        }
+        Self { apps, by_exe, by_aumid }
+    }
+
+    fn find(&self, exe: &str, aumid: Option<&str>) -> Option<&CatalogApp> {
+        aumid.and_then(|a| self.by_aumid.get(a)).or_else(|| self.by_exe.get(exe)).map(|&i| &self.apps[i])
+    }
+}
+
+/// What a process says about itself, read once.
+#[derive(Clone, Default)]
+struct Facts {
+    path: String,
+    aumid: Option<String>,
+}
+
+#[derive(Default)]
+struct Totals {
+    name: String,
+    exe: String,
+    icon: Option<String>,
+    processes: Vec<ProcessRef>,
+    cpu: f32,
+    memory: u64,
+    gpu: f32,
+    disk: f64,
+    protected: bool,
+}
+
+pub struct Sampler {
+    catalog: Catalog,
+    buffer: Vec<u64>,
+    /// CPU time and I/O of each process at the last sample.
+    last: HashMap<ProcessRef, (u64, u64)>,
+    at: Option<Instant>,
+    facts: HashMap<ProcessRef, Facts>,
+    /// Per window handle: owner PID, the PID that runs the app, and its identity.
+    windows: HashMap<isize, (u32, Option<u32>, WindowIdentity)>,
+    descriptions: HashMap<String, Option<String>>,
+    gpu: Option<Gpu>,
+    history: HashMap<String, VecDeque<f32>>,
+    scores: HashMap<String, f32>,
+    cpu_history: VecDeque<f32>,
+    gpu_history: VecDeque<f32>,
+    processors: u32,
+    cores: u32,
+    base_mhz: u32,
+}
+
+impl Sampler {
+    /// Needs COM on the calling thread (window identities). `gpu`: read GPU counters, the most
+    /// expensive part of a sample.
+    pub fn new(apps: Vec<CatalogApp>, gpu: bool) -> Self {
+        Self {
+            catalog: Catalog::new(apps),
+            buffer: Vec::new(),
+            last: HashMap::new(),
+            at: None,
+            facts: HashMap::new(),
+            windows: HashMap::new(),
+            descriptions: HashMap::new(),
+            gpu: gpu.then(Gpu::open).flatten(),
+            history: HashMap::new(),
+            scores: HashMap::new(),
+            cpu_history: VecDeque::new(),
+            gpu_history: VecDeque::new(),
+            processors: sys::logical_processors(),
+            cores: sys::physical_cores(),
+            base_mhz: sys::base_mhz(),
+        }
+    }
+
+    pub fn sample(&mut self, history_len: usize) -> Snapshot {
+        let processes = sys::processes(&mut self.buffer);
+        let now = Instant::now();
+        let elapsed = self.at.replace(now).map(|at| now.duration_since(at).as_secs_f64()).filter(|s| *s > 0.0);
+        let gpu = self.gpu.as_mut().and_then(Gpu::read);
+        let (memory_used, memory_total) = sys::memory();
+        let ticks = elapsed.map(|s| s * 1e7 * f64::from(self.processors));
+
+        // Rates since the last sample.
+        let mut next = HashMap::with_capacity(processes.len());
+        let rates: Vec<(f32, f64)> = processes
+            .iter()
+            .map(|p| {
+                let key = ProcessRef { pid: p.pid, created: p.created };
+                next.insert(key, (p.cpu_time, p.io));
+                match (self.last.get(&key), ticks, elapsed) {
+                    (Some(&(cpu, io)), Some(ticks), Some(seconds)) => (
+                        (p.cpu_time.saturating_sub(cpu) as f64 / ticks * 100.0).clamp(0.0, 100.0) as f32,
+                        p.io.saturating_sub(io) as f64 / seconds,
+                    ),
+                    _ => (0.0, 0.0),
+                }
+            })
+            .collect();
+        self.last = next;
+
+        let own = unsafe { GetCurrentProcessId() };
+        self.facts.retain(|key, _| self.last.contains_key(key));
+        let mut nodes: Vec<group::Node> = processes
+            .iter()
+            .map(|p| {
+                let key = ProcessRef { pid: p.pid, created: p.created };
+                let facts = self.facts.entry(key).or_insert_with(|| facts(p.pid));
+                let installed = self.catalog.find(&facts.path, facts.aumid.as_deref()).map(|a| a.id.clone());
+                let name = p.name.to_ascii_lowercase();
+                group::Node {
+                    pid: p.pid,
+                    parent: p.parent,
+                    created: p.created,
+                    path: facts.path.clone(),
+                    window: None,
+                    installed,
+                    barrier: p.pid == own || BARRIERS.contains(&name.as_str()),
+                }
+            })
+            .collect();
+        let named = self.window_apps(&mut nodes);
+        let mut assigned = group::assign(&nodes);
+        // The running Zuno is its own entry, whoever started it.
+        if let Some(i) = nodes.iter().position(|n| n.pid == own) {
+            assigned[i] = None;
+        }
+
+        let mut apps: HashMap<String, Totals> = HashMap::new();
+        let mut background: HashMap<String, Totals> = HashMap::new();
+        let mut idle = 0.0;
+        for (i, process) in processes.iter().enumerate() {
+            let (cpu, disk) = rates[i];
+            if process.pid == 0 {
+                idle = cpu;
+                continue;
+            }
+            let used = gpu.as_ref().and_then(|g| g.processes.get(&process.pid)).copied().unwrap_or(0.0);
+            let protected = process.pid == own || is_protected(&process.name);
+            let totals = match &assigned[i] {
+                Some(key) => {
+                    let totals = apps.entry(key.clone()).or_default();
+                    if totals.name.is_empty()
+                        && let Some((name, icon, exe)) = named.get(key)
+                    {
+                        (totals.name, totals.icon, totals.exe) = (name.clone(), icon.clone(), exe.clone());
+                    }
+                    // Only the app's own windows decide whether End task is offered: a protected
+                    // helper is skipped when ending.
+                    totals.protected |= protected && nodes[i].window.is_some();
+                    totals
+                }
+                None => {
+                    let (key, name) = self.background_name(&process.name, &nodes[i].path);
+                    let totals = background.entry(key).or_default();
+                    if totals.name.is_empty() {
+                        totals.name = name;
+                        totals.exe = process.name.clone();
+                    }
+                    totals.protected |= protected;
+                    totals
+                }
+            };
+            totals.processes.push(ProcessRef { pid: process.pid, created: process.created });
+            totals.cpu += cpu;
+            totals.memory += process.memory;
+            totals.gpu += used;
+            totals.disk += disk;
+        }
+
+        let cpu = if elapsed.is_some() { (100.0 - idle).clamp(0.0, 100.0) } else { 0.0 };
+        push(&mut self.cpu_history, cpu, SYSTEM_HISTORY);
+        if let Some(gpu) = &gpu {
+            push(&mut self.gpu_history, gpu.total, SYSTEM_HISTORY);
+        }
+        self.history.retain(|key, _| apps.contains_key(key) || background.contains_key(key));
+        self.scores.retain(|key, _| apps.contains_key(key) || background.contains_key(key));
+        let apps = self.finish(apps, memory_total, history_len);
+        let background = self.finish(background, memory_total, history_len);
+        Snapshot {
+            system: System {
+                cpu,
+                memory_used,
+                memory_total,
+                gpu: gpu.as_ref().map(|g| g.total),
+                cores: self.cores,
+                base_mhz: self.base_mhz,
+                gpu_name: gpu.as_ref().and_then(|g| g.name.clone()),
+                gpu_memory: gpu.as_ref().and_then(|g| g.memory),
+                cpu_history: self.cpu_history.iter().copied().collect(),
+                gpu_history: self.gpu_history.iter().copied().collect(),
+            },
+            apps,
+            background,
+        }
+    }
+
+    /// Marks the processes that show a window with their app and returns each app's name, icon and
+    /// image file name.
+    fn window_apps(&mut self, nodes: &mut [group::Node]) -> HashMap<String, (String, Option<String>, String)> {
+        let by_pid: HashMap<u32, usize> = nodes.iter().enumerate().map(|(i, n)| (n.pid, i)).collect();
+        let mut named = HashMap::new();
+        let handles = desktop::app_windows();
+        self.windows.retain(|hwnd, _| handles.contains(hwnd));
+        for hwnd in handles {
+            let owner = desktop::pid_of(desktop::hwnd(hwnd));
+            let stale = self.windows.get(&hwnd).is_none_or(|w| w.0 != owner || w.1.is_none());
+            if stale {
+                let identity = desktop::identify(hwnd);
+                self.windows.insert(hwnd, (owner, desktop::app_pid(hwnd), identity));
+            }
+            let Some((_, Some(pid), identity)) = self.windows.get(&hwnd) else { continue };
+            let Some(&index) = by_pid.get(pid) else { continue };
+            let path = nodes[index].path.clone();
+            let installed = self.catalog.find(&path, identity.aumid.as_deref());
+            let file = file_name(&path);
+            let (key, name, icon) = match installed {
+                Some(app) => (app.id.clone(), app.name.clone(), app.icon.clone()),
+                None => {
+                    let key = if path.is_empty() { identity.aumid.clone().unwrap_or_default() } else { path.clone() };
+                    if key.is_empty() {
+                        continue;
+                    }
+                    let name = describe(&mut self.descriptions, &path).unwrap_or_else(|| stem(&file).to_string());
+                    (key, name, None)
+                }
+            };
+            // One process can show several apps (a browser and its installed web apps): the one
+            // that is the process' own image wins.
+            let own_image =
+                installed.is_some_and(|a| a.target.exe.as_ref().is_some_and(|e| e.eq_ignore_ascii_case(&path)));
+            if nodes[index].window.is_none() || own_image {
+                named.insert(key.clone(), (name, icon, file));
+                nodes[index].window = Some(key);
+            }
+        }
+        named
+    }
+
+    fn background_name(&mut self, image: &str, path: &str) -> (String, String) {
+        let lower = image.to_ascii_lowercase();
+        let known = match lower.as_str() {
+            "searchapp.exe"
+            | "searchfilterhost.exe"
+            | "searchhost.exe"
+            | "searchindexer.exe"
+            | "searchprotocolhost.exe" => Some("Windows Search"),
+            "vmmem" | "vmmemwsl" => Some("vmmem (WSL)"),
+            "msmpeng.exe" => Some("Antimalware Service"),
+            _ => None,
+        };
+        if let Some(name) = known {
+            return (name.to_string(), name.to_string());
+        }
+        let key = if path.is_empty() { lower } else { path.to_string() };
+        let name = describe(&mut self.descriptions, path).unwrap_or_else(|| stem(image).to_string());
+        (key, name)
+    }
+
+    fn finish(&mut self, totals: HashMap<String, Totals>, memory_total: u64, history_len: usize) -> Vec<Usage> {
+        totals
+            .into_iter()
+            .map(|(key, t)| {
+                let gpu = t.gpu.min(100.0);
+                let history = self.history.entry(key.clone()).or_default();
+                push(history, t.cpu, history_len);
+                let now = score(t.cpu, t.memory, gpu, memory_total);
+                // Smoothed, so rows do not trade places on every sample.
+                let smoothed = self.scores.get(&key).map_or(now, |last| last * 0.6 + now * 0.4);
+                self.scores.insert(key.clone(), smoothed);
+                Usage {
+                    history: history.iter().copied().collect(),
+                    key,
+                    name: t.name,
+                    exe: t.exe,
+                    icon: t.icon,
+                    processes: t.processes,
+                    cpu: t.cpu,
+                    memory: t.memory,
+                    gpu,
+                    disk: t.disk,
+                    score: smoothed,
+                    protected: t.protected,
+                }
+            })
+            .collect()
+    }
+}
+
+fn push(history: &mut VecDeque<f32>, value: f32, len: usize) {
+    history.push_back(value);
+    while history.len() > len {
+        history.pop_front();
+    }
+}
+
+fn describe(cache: &mut HashMap<String, Option<String>>, path: &str) -> Option<String> {
+    if path.is_empty() {
+        return None;
+    }
+    cache.entry(path.to_string()).or_insert_with(|| sys::description(path)).clone()
+}
+
+fn facts(pid: u32) -> Facts {
+    if pid == 0 {
+        return Facts::default();
+    }
+    unsafe {
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return Facts::default() };
+        let facts = Facts {
+            path: desktop::image_of(process).unwrap_or_default().to_lowercase(),
+            aumid: desktop::aumid_of(process).map(|a| a.to_lowercase()),
+        };
+        let _ = CloseHandle(process);
+        facts
+    }
+}
+
+fn file_name(path: &str) -> String {
+    path.rsplit('\\').next().unwrap_or(path).to_string()
+}
+
+fn stem(file: &str) -> &str {
+    match file.len().checked_sub(4) {
+        Some(end) if file.get(end..).is_some_and(|e| e.eq_ignore_ascii_case(".exe")) => &file[..end],
+        _ => file,
+    }
+}
+
+/// Whether one app window covers `card` (physical screen px), so a desktop widget there cannot be
+/// seen.
+pub fn covered(card: (i32, i32, i32, i32)) -> bool {
+    let (left, top, width, height) = card;
+    desktop::app_windows().into_iter().any(|window| {
+        let window = desktop::hwnd(window);
+        let mut frame = RECT::default();
+        unsafe {
+            !IsIconic(window).as_bool()
+                && DwmGetWindowAttribute(
+                    window,
+                    DWMWA_EXTENDED_FRAME_BOUNDS,
+                    (&mut frame as *mut RECT).cast(),
+                    size_of::<RECT>() as u32,
+                )
+                .is_ok()
+        }
+        .then_some(frame)
+        .is_some_and(|f| f.left <= left && f.top <= top && f.right >= left + width && f.bottom >= top + height)
+    })
+}
+
+/// The sampling thread; dropping this stops it.
+pub struct Handle {
+    wake: mpsc::Sender<()>,
+}
+
+impl Handle {
+    /// Asks for a sample now (a process was just ended).
+    pub fn refresh(&self) {
+        let _ = self.wake.send(());
+    }
+}
+
+/// Samples every `options.interval` while `wanted` says so, sending each result to `emit` until
+/// it returns false or the handle is dropped.
+pub fn spawn(
+    apps: Vec<CatalogApp>,
+    options: &Options,
+    wanted: impl Fn() -> bool + Send + 'static,
+    emit: impl Fn(Snapshot) -> bool + Send + 'static,
+) -> Handle {
+    let (wake, woken) = mpsc::channel::<()>();
+    let (gpu, history_len) = (options.gpu, options.history_len());
+    let interval = Duration::from_secs(u64::from(options.interval_seconds()));
+    let thread = std::thread::Builder::new().name("zuno-open-apps".into()).spawn(move || {
+        let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        {
+            let mut sampler = Sampler::new(apps, gpu);
+            sampler.sample(history_len);
+            let mut wait = WARM_UP;
+            loop {
+                match woken.recv_timeout(wait) {
+                    Err(RecvTimeoutError::Disconnected) => break,
+                    Ok(()) | Err(RecvTimeoutError::Timeout) => {}
+                }
+                wait = interval;
+                if wanted() && !emit(sampler.sample(history_len)) {
+                    break;
+                }
+            }
+        }
+        if com.is_ok() {
+            unsafe { CoUninitialize() };
+        }
+    });
+    if let Err(e) = thread {
+        eprintln!("open apps sampler not started: {e}");
+    }
+    Handle { wake }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sample_sees_this_process_and_the_machine() {
+        let mut sampler = Sampler::new(Vec::new(), true);
+        sampler.sample(15);
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_millis(200) {
+            std::hint::spin_loop();
+        }
+        let snapshot = sampler.sample(15);
+        let own = std::process::id();
+        let usage = snapshot
+            .apps
+            .iter()
+            .chain(&snapshot.background)
+            .find(|u| u.processes.iter().any(|p| p.pid == own))
+            .expect("this process is listed");
+        assert!(usage.cpu > 0.0 && usage.memory > 0, "{usage:?}");
+        assert!(usage.protected, "the running Zuno cannot be ended");
+        assert!(snapshot.system.memory_total > snapshot.system.memory_used);
+        assert!(snapshot.system.cores > 0);
+    }
+
+    /// Not part of the suite: prints what a sample sees and costs. Run with `--ignored --nocapture`.
+    #[test]
+    #[ignore = "diagnostic"]
+    fn print_a_sample() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        for gpu in [false, true] {
+            let mut sampler = Sampler::new(Vec::new(), gpu);
+            sampler.sample(15);
+            let mut total = Duration::ZERO;
+            let mut snapshot = Snapshot::default();
+            for _ in 0..5 {
+                std::thread::sleep(Duration::from_millis(500));
+                let started = Instant::now();
+                snapshot = sampler.sample(15);
+                total += started.elapsed();
+            }
+            println!("gpu={gpu}: {:.1} ms per sample", total.as_secs_f64() * 200.0);
+            println!("{:?}", snapshot.system);
+            let mut apps: Vec<&Usage> = snapshot.apps.iter().collect();
+            super::super::order(&mut apps, super::super::Sort::Usage);
+            for u in apps.iter().take(8) {
+                println!(
+                    "{:30} {:5.1}% {:6} MB gpu {:4.1} x{}",
+                    u.name,
+                    u.cpu,
+                    u.memory >> 20,
+                    u.gpu,
+                    u.processes.len()
+                );
+            }
+        }
+    }
+}

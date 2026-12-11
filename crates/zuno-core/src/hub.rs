@@ -385,8 +385,14 @@ pub struct RunningSetView {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum WidgetView {
     Media,
-    RunningSets { sets: Vec<RunningSetView> },
-    Subscriptions { entries: Vec<SubscriptionView> },
+    RunningSets {
+        sets: Vec<RunningSetView>,
+    },
+    Subscriptions {
+        entries: Vec<SubscriptionView>,
+    },
+    /// Live readings do not travel with the view: the app samples them while the widget shows.
+    OpenApps,
 }
 
 impl WidgetView {
@@ -395,6 +401,7 @@ impl WidgetView {
             Self::Media => WidgetKind::Media,
             Self::RunningSets { .. } => WidgetKind::RunningSets,
             Self::Subscriptions { .. } => WidgetKind::Subscriptions,
+            Self::OpenApps => WidgetKind::OpenApps,
         }
     }
 }
@@ -440,6 +447,7 @@ fn view_of(widget: &Widget, apps: &[CatalogApp], running: &[RunningSetView], tod
     match widget {
         Widget::Media => WidgetView::Media,
         Widget::RunningSets => WidgetView::RunningSets { sets: running.to_vec() },
+        Widget::OpenApps { .. } => WidgetView::OpenApps,
         Widget::Subscriptions { entries } => {
             let mut entries: Vec<SubscriptionView> =
                 entries.iter().map(|e| subscription_view(e, apps, today)).collect();

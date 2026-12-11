@@ -30,8 +30,15 @@ use super::{
 };
 
 /// Parts that slide to their new place when the section changes (the apps fade in instead).
-pub const FLIP_PARTS: [PartKind; 6] =
-    [PartKind::Left, PartKind::Divider, PartKind::WellsDivider, PartKind::Renewal, PartKind::Running, PartKind::Media];
+pub const FLIP_PARTS: [PartKind; 7] = [
+    PartKind::Left,
+    PartKind::Divider,
+    PartKind::WellsDivider,
+    PartKind::Renewal,
+    PartKind::Running,
+    PartKind::OpenApps,
+    PartKind::Media,
+];
 
 /// Longest stagger of the controls' entrance.
 const STAGGER_MAX: Duration = Duration::from_millis(130);
@@ -112,6 +119,7 @@ pub fn content(view: &DockView, window: &Window, cx: &App) -> Content {
             let detail = t_with(cx, "widgets.running.detail", &[("open", &r.open), ("total", &r.total)]);
             w(&r.name, 11.0, true).max(10.0 + w(&detail, 10.0, false))
         }),
+        open_apps: super::open_apps::well_width(window, cx),
         media: view
             .media
             .as_ref()
@@ -175,7 +183,8 @@ impl Dock {
             self.clear_tip(old, cx);
         }
         self.pointer_on = hit;
-        if let Some(control) = hit {
+        self.apps_hover(hit, cx);
+        if let Some(control) = hit.filter(|c| *c != Control::OpenApps) {
             let anchor = self.hits.iter().find(|(c, _)| *c == control).map_or(0.0, |(_, b)| f32::from(b.center().x));
             self.show_tip(control, anchor, cx);
         }
@@ -825,6 +834,12 @@ impl Render for Dock {
             );
             hits.push((Control::Running, rect(x, well_y, w, u(layout::WELL_H))));
         }
+        if let Some((x, w)) = x_of(PartKind::OpenApps, self) {
+            let e = self.entrance(Duration::from_millis(75), &theme, now);
+            let base = well(x, w, e, &theme).child(carve());
+            parts.push(self.open_apps_well(base, &theme, window, cx));
+            hits.push((Control::OpenApps, rect(x, well_y, w, u(layout::WELL_H))));
+        }
         if let (Some(media), Some((x, w))) = (self.view.media.clone(), x_of(PartKind::Media, self)) {
             let e = self.entrance(Duration::from_millis(80), &theme, now);
             let content_media = content(&self.view, window, cx).media.unwrap_or_default();
@@ -980,7 +995,15 @@ impl Render for Dock {
         // ---- Label or card ----
         let mut extra = None;
         let mut overlay_animating = false;
-        if self.mode == Mode::Expanded && self.card.is_some() {
+        let apps_anchor = row.part(PartKind::OpenApps).map(|p| content_left + u(p.x + p.width / 2.0));
+        let apps = apps_anchor
+            .filter(|_| self.mode == Mode::Expanded)
+            .and_then(|x| self.render_apps_preview(x, full.bottom(), &theme, window, cx));
+        if let Some((el, bounds, animating)) = apps {
+            children.push(el);
+            extra = Some(bounds);
+            overlay_animating = animating;
+        } else if self.mode == Mode::Expanded && self.card.is_some() {
             let anchor = match self.card_item() {
                 Some(i) => content_left + u(row.slot_center(i)),
                 None => content_left,

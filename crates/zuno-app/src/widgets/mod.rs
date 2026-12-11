@@ -33,7 +33,13 @@ pub fn spec(kind: WidgetKind) -> Spec {
         WidgetKind::Media => kinds::media::SPEC,
         WidgetKind::RunningSets => kinds::running_sets::SPEC,
         WidgetKind::Subscriptions => kinds::subscriptions::SPEC,
+        WidgetKind::OpenApps => kinds::open_apps::SPEC,
     }
+}
+
+/// Whether the kind was built in (each one sits behind its own Cargo feature).
+pub fn available(kind: WidgetKind) -> bool {
+    kind != WidgetKind::OpenApps || kinds::open_apps::ENABLED
 }
 
 type SetAction = Rc<dyn Fn(String, &mut Window, &mut App)>;
@@ -62,5 +68,6 @@ pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window
         WidgetView::Media => kinds::media::body(live.media, size, live.art, window, cx),
         WidgetView::RunningSets { sets } => kinds::running_sets::body(sets, size, live.actions, window, cx),
         WidgetView::Subscriptions { entries } => kinds::subscriptions::body(entries, size, live.actions, window, cx),
+        WidgetView::OpenApps => kinds::open_apps::body(size, window, cx),
     }
 }

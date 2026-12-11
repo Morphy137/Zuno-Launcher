@@ -15,6 +15,8 @@ mod images;
 pub(crate) use images::cover;
 mod layout;
 mod motion;
+#[cfg_attr(not(feature = "open-apps"), path = "open_apps_off.rs")]
+mod open_apps;
 mod shape;
 mod tip;
 mod view;
@@ -126,6 +128,8 @@ pub enum Control {
     Previous,
     PlayPause,
     Next,
+    /// The Open apps well.
+    OpenApps,
 }
 
 /// While the dock grows or shrinks no control reacts to the pointer; afterwards it stays off
@@ -197,6 +201,8 @@ pub struct Dock {
     presses: Vec<(Control, Instant)>,
     images: Images,
     card: Option<card::Card>,
+    #[cfg_attr(not(feature = "open-apps"), allow(dead_code))]
+    apps_preview: open_apps::Preview,
     /// The pointer is over the window (GPUI reports leaving only as a window hover change).
     window_hovered: bool,
     /// Hit areas of the controls, logical px, from the last render.
@@ -285,6 +291,7 @@ impl Dock {
             presses: Vec::new(),
             images: Images::default(),
             card: None,
+            apps_preview: Default::default(),
             window_hovered: false,
             hits: Vec::new(),
             left_part: None,
@@ -304,6 +311,7 @@ impl Dock {
         };
         dock.rebuild_view(true, cx);
         dock.layout(window, cx);
+        Self::observe_open_apps(cx);
         dock
     }
 
@@ -349,7 +357,9 @@ impl Dock {
         self.monitor = Monitor { scale: screen.scale * zoom, ..screen };
         self.body_height = geometry::dock_height(platform::taskbar_thickness(), screen.scale) as f32;
         let m = screen.rect;
-        let height = phys(f64::from(window_height(Store::of(cx).config.dock.rich_card)) * zoom, screen.scale);
+        let page =
+            window_height(Store::of(cx).config.dock.rich_card).max(open_apps::window_height(self.body_height, cx));
+        let height = phys(f64::from(page) * zoom, screen.scale);
         let want = Rect { left: m.left, top: m.top, right: m.right, bottom: m.top + height };
         if self.client_rect() != Some(want) {
             self.surface.place(want.left, want.top, want.width(), want.height());
@@ -745,6 +755,7 @@ impl Dock {
             self.tracker.rescan();
             self.rebuild_view(true, cx);
         }
+        self.sync_open_apps(cx);
         // Also re-asserts the z-order over other topmost windows.
         self.surface.show(window);
         let row = self.row(window, cx);
@@ -784,6 +795,8 @@ impl Dock {
         let animate = animate && self.animations(cx);
         self.gate = Gate::Closed;
         self.close_card(cx);
+        self.close_apps_preview(cx);
+        self.sync_open_apps(cx);
         self.reset_hover(cx);
         self.pressed = None;
         let m = self.theme(cx).tokens().motion.clone();
@@ -910,6 +923,7 @@ impl Dock {
             }
             NotchEvent::Timer(TIMER_CARD) => self.card_delay_elapsed(window, cx),
             NotchEvent::Timer(card::TIMER_PREVIEWS) => self.show_previews(window),
+            NotchEvent::Timer(open_apps::TIMER_PREVIEW) => self.apps_timer(cx),
             NotchEvent::Timer(_) => {}
             NotchEvent::DisplayChanged => self.layout(window, cx),
             // Theme-wide: handled by the app, which then calls `theme_changed`.
@@ -966,6 +980,7 @@ impl Dock {
             self.images.clear_icons();
             self.rebuild_view(false, cx);
             self.paint_notch(window, cx);
+            self.sync_open_apps(cx);
         }
     }
 
@@ -1098,7 +1113,7 @@ impl Dock {
             Control::Previous => self.media_command(MediaCommand::Previous),
             Control::PlayPause => self.media_command(MediaCommand::TogglePlayPause),
             Control::Next => self.media_command(MediaCommand::Next),
-            Control::Renewal | Control::Running | Control::Track => {}
+            Control::Renewal | Control::Running | Control::Track | Control::OpenApps => {}
         }
         cx.notify();
     }

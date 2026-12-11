@@ -149,6 +149,15 @@ fn hosted_child_pid(window: HWND) -> Option<u32> {
     (state.1 != 0).then_some(state.1)
 }
 
+/// The process that runs the app behind a window: the owner, or the hosted app for a UWP frame
+/// (`None` while that app is suspended).
+pub(crate) fn app_pid(window: isize) -> Option<u32> {
+    let window = hwnd(window);
+    let pid = pid_of(window);
+    let host = exe_path(pid).is_some_and(|p| p.to_lowercase().ends_with("\\applicationframehost.exe"));
+    if host { hosted_child_pid(window) } else { Some(pid) }
+}
+
 /// Process image and AUMID of a window (~150 µs); callers cache it per window handle.
 pub fn identify(window: isize) -> WindowIdentity {
     let window = hwnd(window);

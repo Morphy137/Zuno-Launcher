@@ -16,6 +16,7 @@ pub mod i18n;
 pub mod icons;
 #[cfg(windows)]
 pub mod launch;
+pub mod open_apps;
 pub mod personalize;
 pub mod placement;
 #[cfg(windows)]

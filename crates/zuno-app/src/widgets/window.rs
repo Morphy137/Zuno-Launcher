@@ -28,8 +28,9 @@ use zuno_ui::{
     theme::{TextSize, hsla},
 };
 
-use super::{Actions, Artwork, Live, body, desktop::Desktop, spec};
+use super::{Actions, Artwork, Live, body, desktop::Desktop, kinds::open_apps, spec};
 use crate::{
+    app::{HubRequest, Input, Inputs},
     hub::ui::{NavTargets, window_pointer},
     state::Store,
 };
@@ -133,6 +134,10 @@ impl WidgetWindow {
         if ghost {
             surface.set_floating(true);
         }
+        if kind == WidgetKind::OpenApps {
+            open_apps::observe(|_: &Self| true, cx);
+            cx.on_release(|_, cx| open_apps::on_desktop(None, cx)).detach();
+        }
         // Placed once GPUI has finished creating the window (it ignores a resize before that).
         cx.defer_in(window, |this, _, cx| this.relayout(cx));
         Self {
@@ -202,7 +207,7 @@ impl WidgetWindow {
     }
 
     fn card_width(&self, cx: &App) -> f32 {
-        self.size(cx).width() * Theme::of(cx).tokens().ui_scale
+        self.size(cx).width_for(self.kind) * Theme::of(cx).tokens().ui_scale
     }
 
     fn point_on_card(&self, pos: Point<Pixels>, cx: &App) -> bool {
@@ -249,6 +254,10 @@ impl WidgetWindow {
             let surface = self.surface.clone();
             cx.spawn(async move |_, _| surface.place_exact(rect.0, rect.1, rect.2, rect.3)).detach();
         }
+        if self.kind == WidgetKind::OpenApps {
+            let card = self.card_rect(cx);
+            open_apps::on_desktop(Some((card.x, card.y, card.width, card.height)), cx);
+        }
         cx.notify();
     }
 
@@ -293,6 +302,12 @@ impl WidgetWindow {
             });
             entries.push(if i == 0 { entry.separated() } else { entry });
         }
+        if kind == WidgetKind::OpenApps {
+            let open = move |_: &mut Window, cx: &mut App| {
+                cx.global::<Inputs>().send(Input::Hub(HubRequest::WidgetSettings(kind)));
+            };
+            entries.push(MenuEntry::new(t(cx, "widgets.openApps.settings"), open).separated());
+        }
         entries.push(MenuEntry::new(t(cx, "widgets.remove"), desktop(Desktop::remove)).danger().separated());
         entries
     }
@@ -305,9 +320,10 @@ impl WidgetWindow {
             return;
         }
         let zoom = Theme::of(cx).tokens().ui_scale;
-        // Return, lock, the two other sizes and Remove, with two separators.
-        let rows = 5.0;
-        let size = (MENU_WIDTH * zoom, (MENU_CHROME + rows * MENU_ROW + 2.0 * MENU_SEPARATOR) * zoom);
+        // Return, lock, the two other sizes and Remove, with two separators; Open apps adds its
+        // settings.
+        let (rows, separators) = if self.kind == WidgetKind::OpenApps { (6.0, 3.0) } else { (5.0, 2.0) };
+        let size = (MENU_WIDTH * zoom, (MENU_CHROME + rows * MENU_ROW + separators * MENU_SEPARATOR) * zoom);
         let mut x = f32::from(at.x) - self.inset.0;
         let mut y = f32::from(at.y) - self.inset.1;
         let scale = self.surface.scale();
@@ -451,6 +467,9 @@ impl Render for WidgetWindow {
             .on_menu(move |at, _, cx| {
                 let _ = view.update(cx, |this, cx| this.open_menu(at, cx));
             });
+        if self.kind == WidgetKind::OpenApps {
+            card = card.without_menu_button();
+        }
         for child in body {
             card = card.child(child);
         }

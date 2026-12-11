@@ -5,6 +5,7 @@ use zuno_core::{
     hub::relative_time,
     i18n::{Language, LanguagePref},
     platform,
+    widgets::WidgetKind,
 };
 use zuno_shell::{
     gpui::{
@@ -43,6 +44,23 @@ const TOOLTIP_STYLES: [(TooltipStyle, &str); 3] = [
 
 fn card(id: &'static str, glyph: &'static str, title: &str, description: &str, cx: &App) -> SettingCard {
     SettingCard::new(id, glyph, t(cx, title)).description(t(cx, description))
+}
+
+/// Settings › Widgets: the widgets that have settings of their own.
+pub fn widgets(cx: &mut Context<Hub>) -> Vec<AnyElement> {
+    let chevron = hsla(Theme::of(cx).tokens().colors.text_secondary);
+    let kinds = [(WidgetKind::OpenApps, "settings-widget-open-apps")];
+    kinds
+        .into_iter()
+        .filter(|(kind, _)| crate::widgets::available(*kind))
+        .map(|(kind, id)| {
+            let spec = crate::widgets::spec(kind);
+            card(id, spec.glyph, spec.label, &format!("{}.desc", spec.label), cx)
+                .control(Glyph::new("chevronRight").size(12.0).color(chevron))
+                .on_click(on_hub(cx, move |hub, window, cx| hub.set_widget_page(Some(kind), window, cx)))
+                .into_any_element()
+        })
+        .collect()
 }
 
 pub fn general(hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {

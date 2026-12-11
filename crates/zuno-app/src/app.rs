@@ -8,6 +8,7 @@ use zuno_core::{
     dock::{media::MediaInfo, notch::NotchEvent, winevents::WinEvent},
     hub::SubscriptionView,
     placement::session::{Progress, Report},
+    widgets::WidgetKind,
 };
 use zuno_shell::{
     InstanceGuard, ShellEvent, ShellService, TrayIcon, TrayItem, TrayOptions,
@@ -64,6 +65,8 @@ pub enum HubRequest {
     OpenSet(String),
     /// Show the hub with the subscription dialog (a desktop Subscriptions widget).
     EditSubscription(Option<SubscriptionView>),
+    /// Show the hub on a widget's settings page (a desktop widget's menu).
+    WidgetSettings(WidgetKind),
 }
 
 /// Where the outside world sends [`Input`]s.
@@ -241,6 +244,7 @@ fn handle(
         Input::Hub(HubRequest::EditSubscription(entry)) => {
             modules.hub(cx, |h, w, cx| h.show_subscription(entry, w, cx))
         }
+        Input::Hub(HubRequest::WidgetSettings(kind)) => modules.hub(cx, |h, w, cx| h.show_widget_settings(kind, w, cx)),
         Input::Shell(ShellEvent::TrayMenu(MENU_DOCK)) => modules.dock(cx, |d, w, cx| d.reveal_sticky(w, cx)),
         Input::Shell(ShellEvent::TrayMenu(MENU_QUIT)) => return true,
         Input::Shell(_) => {}

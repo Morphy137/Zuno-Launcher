@@ -31,6 +31,14 @@ impl WidgetSize {
             WidgetSize::Large => 300.0,
         }
     }
+
+    /// Card width of a `kind` widget: Open apps' large card is a table and needs more room.
+    pub fn width_for(self, kind: WidgetKind) -> f32 {
+        match (kind, self) {
+            (WidgetKind::OpenApps, WidgetSize::Large) => 500.0,
+            _ => self.width(),
+        }
+    }
 }
 
 /// One widget on the desktop. A kind appears at most once (it left the panel).

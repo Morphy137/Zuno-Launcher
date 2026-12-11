@@ -20,6 +20,11 @@ pub enum Widget {
         #[serde(default)]
         entries: Vec<Subscription>,
     },
+    /// CPU, memory and GPU use of the running apps.
+    OpenApps {
+        #[serde(default)]
+        options: crate::open_apps::Options,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -28,17 +33,22 @@ pub enum WidgetKind {
     Media,
     RunningSets,
     Subscriptions,
+    OpenApps,
 }
 
 impl WidgetKind {
     /// The registry, in the order the add-widget picker lists it.
-    pub const ALL: [WidgetKind; 3] = [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions];
+    pub const ALL: [WidgetKind; 4] =
+        [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions, WidgetKind::OpenApps];
+    /// The panel of a new install; the other kinds are added from the picker.
+    pub const DEFAULT: [WidgetKind; 3] = [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions];
 
     pub fn create(self) -> Widget {
         match self {
             WidgetKind::Media => Widget::Media,
             WidgetKind::RunningSets => Widget::RunningSets,
             WidgetKind::Subscriptions => Widget::Subscriptions { entries: Vec::new() },
+            WidgetKind::OpenApps => Widget::OpenApps { options: Default::default() },
         }
     }
 }
@@ -49,6 +59,7 @@ impl Widget {
             Widget::Media => WidgetKind::Media,
             Widget::RunningSets => WidgetKind::RunningSets,
             Widget::Subscriptions { .. } => WidgetKind::Subscriptions,
+            Widget::OpenApps { .. } => WidgetKind::OpenApps,
         }
     }
 }
@@ -60,7 +71,7 @@ pub fn shows(widgets: &[Widget], kind: WidgetKind) -> bool {
 
 /// The default panel: Media, Running sets, Subscriptions.
 pub fn defaults() -> Vec<Widget> {
-    WidgetKind::ALL.iter().map(|k| k.create()).collect()
+    WidgetKind::DEFAULT.iter().map(|k| k.create()).collect()
 }
 
 /// Reads the widget list skipping entries this build does not understand (a hand edit or a kind
