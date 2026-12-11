@@ -82,9 +82,8 @@ impl ConfigStore {
     }
 
     fn recover(&self, path: &Path, reason: String) -> Loaded {
-        let backup = path.with_extension("invalid.json");
-        // Best effort: if the rename fails the next save simply replaces the broken file.
-        let _ = fs::rename(path, &backup);
+        // Best effort: if the move fails, `edit` refuses to replace the broken file.
+        let backup = move_aside(path).unwrap_or_else(|_| backup_name(path, 0));
         Loaded { config: Config::default(), status: LoadStatus::Recovered { backup, reason } }
     }
 
@@ -101,24 +100,28 @@ impl ConfigStore {
     }
 
     /// Read-modify-write, safe while another process (a second Zuno, the user's editor) edits
-    /// the same file: under a cross-process lock, `config` is first
-    /// refreshed from the file (kept as is when the file is missing or unreadable), then `f`
-    /// runs on it and the result is written atomically if it changed. A file written by a newer
-    /// Zuno is never overwritten: the change then only lives in memory.
+    /// the same file: under a cross-process lock, `config` is first refreshed from the file, then
+    /// `f` runs on it and the result is written atomically if it changed. A file written by a
+    /// newer Zuno is never overwritten: the change then only lives in memory. A file that cannot
+    /// be read (a syntax error, a permission problem) is first moved aside to a
+    /// `config.invalid-<time>.json` backup, like [`Self::load`] does, and `config` is written in
+    /// its place; if it cannot be moved aside it is left alone and the change lives in memory.
     ///
     /// Returns `f`'s result and whether the file was written.
     pub fn edit<R>(&self, config: &mut Config, f: impl FnOnce(&mut Config) -> R) -> (R, Result<bool, ConfigError>) {
         let _lock = FileLock::acquire(&self.path());
-        let mut writable = true;
+        let mut refusal = None;
         match fs::read_to_string(self.path()).map_err(ConfigError::from).and_then(|text| parse(&text)) {
             Ok(fresh) => *config = fresh,
-            Err(ConfigError::NewerVersion { .. }) => writable = false,
-            Err(_) => {}
+            Err(e @ ConfigError::NewerVersion { .. }) => refusal = Some(e),
+            Err(ConfigError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {}
+            // Unreadable: keep it as a backup, then write ours. If it cannot be kept, leave it.
+            Err(_) => refusal = move_aside(&self.path()).err().map(ConfigError::Io),
         }
         let before = config.clone();
         let result = f(config);
-        if !writable {
-            return (result, Err(ConfigError::NewerVersion { found: 0 }));
+        if let Some(refusal) = refusal {
+            return (result, Err(refusal));
         }
         if *config == before && self.path().exists() {
             return (result, Ok(false));
@@ -135,6 +138,23 @@ impl ConfigStore {
     pub fn import(src: &Path, env: &PathEnv) -> Result<Config, ConfigError> {
         Ok(parse(&fs::read_to_string(src)?)?.from_portable(env))
     }
+}
+
+/// `config.invalid-<unix seconds>.json` next to `path`; `attempt` > 0 adds a counter.
+fn backup_name(path: &Path, attempt: u32) -> PathBuf {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let counter = if attempt == 0 { String::new() } else { format!("-{attempt}") };
+    path.with_file_name(format!("{stem}.invalid-{secs}{counter}.json"))
+}
+
+/// Moves an unusable file to a backup name that no earlier backup uses, so a second failure
+/// never overwrites the first. Returns the backup's path.
+fn move_aside(path: &Path) -> std::io::Result<PathBuf> {
+    let backup = (0..).map(|attempt| backup_name(path, attempt)).find(|candidate| !candidate.exists());
+    let backup = backup.expect("unbounded range");
+    fs::rename(path, &backup)?;
+    Ok(backup)
 }
 
 #[cfg(test)]
@@ -165,7 +185,69 @@ mod tests {
         let loaded = store.load();
         assert!(matches!(loaded.status, LoadStatus::Recovered { .. }));
         assert_eq!(loaded.config, Config::default());
-        assert!(store.path().with_extension("invalid.json").exists());
+        let LoadStatus::Recovered { backup, .. } = loaded.status else { unreachable!() };
+        assert_eq!(fs::read_to_string(backup).unwrap(), "{ not json");
+    }
+
+    fn backups(dir: &Path) -> Vec<PathBuf> {
+        let mut found: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().contains(".invalid-")))
+            .collect();
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn a_second_corrupt_file_does_not_overwrite_the_first_backup() {
+        let tmp = TempDir::new("corrupt-twice");
+        let store = ConfigStore::new(&tmp.0);
+        for text in ["{ first", "{ second"] {
+            fs::write(store.path(), text).unwrap();
+            assert!(matches!(store.load().status, LoadStatus::Recovered { .. }));
+        }
+        let contents: Vec<_> = backups(&tmp.0).iter().map(|p| fs::read_to_string(p).unwrap()).collect();
+        assert_eq!(contents.len(), 2);
+        assert!(contents.contains(&"{ first".to_string()) && contents.contains(&"{ second".to_string()));
+    }
+
+    #[test]
+    fn edit_backs_up_an_unreadable_file_before_replacing_it() {
+        let tmp = TempDir::new("edit-corrupt");
+        let store = ConfigStore::new(&tmp.0);
+        fs::write(store.path(), "{ half a file").unwrap();
+        let mut config = Config::default();
+        let (_, saved) = store.edit(&mut config, |c| c.hide_app("A"));
+        assert!(saved.unwrap());
+        let kept = backups(&tmp.0);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(fs::read_to_string(&kept[0]).unwrap(), "{ half a file");
+        assert!(store.load().config.is_hidden("A"));
+        // A second broken file is kept too.
+        fs::write(store.path(), "not json either").unwrap();
+        let (_, saved) = store.edit(&mut config, |c| c.hide_app("B"));
+        assert!(saved.unwrap());
+        assert_eq!(backups(&tmp.0).len(), 2);
+    }
+
+    #[test]
+    fn edit_leaves_a_file_it_cannot_move_aside() {
+        let tmp = TempDir::new("edit-stuck");
+        let store = ConfigStore::new(&tmp.0);
+        fs::write(store.path(), "{ broken").unwrap();
+        // Holding the file open without sharing makes the rename fail on Windows.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let _held = fs::OpenOptions::new().read(true).share_mode(0).open(store.path()).unwrap();
+            let mut config = Config::default();
+            let (_, saved) = store.edit(&mut config, |c| c.hide_app("A"));
+            assert!(saved.is_err());
+            assert!(config.is_hidden("A"));
+        }
+        assert_eq!(fs::read_to_string(store.path()).ok().as_deref(), Some("{ broken"));
     }
 
     #[test]
