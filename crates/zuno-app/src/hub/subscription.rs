@@ -85,7 +85,14 @@ fn date_text(d: Date) -> String {
 }
 
 impl Hub {
-    fn save_subscription(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    /// Closes the dialog and returns the focus to the search field, as closing a set does.
+    pub(super) fn close_subscription(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sub.close();
+        self.focus_search(window, cx);
+        cx.notify();
+    }
+
+    fn save_subscription(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let sub = &self.sub;
         let name = sub.name.read(cx).value().trim().to_string();
         let text = sub.date.read(cx).value().trim().to_string();
@@ -103,11 +110,11 @@ impl Hub {
             repeat: sub.repeat,
         };
         if edit(cx, |c| c.save_subscription(entry)).is_some() {
-            self.sub.close();
+            self.close_subscription(window, cx);
         } else {
             self.sub.failed = true;
+            cx.notify();
         }
-        cx.notify();
     }
 }
 
@@ -304,10 +311,9 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
         let id = initial.id.clone();
         actions.push(
             Button::icon("sub-delete", "trash", t(cx, "widgets.subscriptions.delete"))
-                .on_click(on_hub(cx, move |hub, _, cx| {
+                .on_click(on_hub(cx, move |hub, window, cx| {
                     edit(cx, |c| c.remove_subscription(&id));
-                    hub.sub.close();
-                    cx.notify();
+                    hub.close_subscription(window, cx);
                 }))
                 .into_any_element(),
         );
@@ -315,10 +321,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
     actions.push(
         Button::secondary("sub-cancel", t(cx, "widgets.subscriptions.cancel"))
             .wide()
-            .on_click(on_hub(cx, |hub, _, cx| {
-                hub.sub.close();
-                cx.notify();
-            }))
+            .on_click(on_hub(cx, |hub, window, cx| hub.close_subscription(window, cx)))
             .into_any_element(),
     );
     actions.push(
@@ -334,10 +337,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
             "sub-dialog",
             open,
             title,
-            on_hub(cx, |hub, _, cx| {
-                hub.sub.close();
-                cx.notify();
-            }),
+            on_hub(cx, |hub, window, cx| hub.close_subscription(window, cx)),
         )
         .width(360.0)
         .child(body)

@@ -1351,8 +1351,7 @@ impl Hub {
                 self.close_set(window, cx);
             }
         } else if self.sub.is_open() {
-            self.sub.close();
-            cx.notify();
+            self.close_subscription(window, cx);
         } else if self.settings.quick.open {
             self.settings.quick.close();
             self.focus_search(window, cx);
