@@ -3,7 +3,7 @@
 //! [`time`] holds the reset rules, [`engine`] what shows and when something is due, [`presets`]
 //! the starting points of popular games.
 
-use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{Date, Widget};
 use crate::config::Config;
@@ -19,7 +19,7 @@ pub use time::{Clock, Region};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GameReminders {
-    #[serde(deserialize_with = "lenient_list")]
+    #[serde(deserialize_with = "lenient_games")]
     pub games: Vec<Game>,
     /// Seconds each reminder stays before the widget shows the next one.
     pub rotate_seconds: u32,
@@ -66,7 +66,7 @@ pub struct Game {
     pub banner: Option<String>,
     /// `#RRGGBB`.
     pub accent: Option<String>,
-    #[serde(deserialize_with = "lenient_list")]
+    #[serde(deserialize_with = "crate::config::lenient::strict_list")]
     pub reminders: Vec<Reminder>,
 }
 
@@ -239,10 +239,14 @@ impl Reminder {
     }
 }
 
-/// Skips entries this build does not understand, so one bad entry never drops the whole widget.
-fn lenient_list<'de, D: Deserializer<'de>, T: DeserializeOwned>(deserializer: D) -> Result<Vec<T>, D::Error> {
-    let raw = Vec::<serde_json::Value>::deserialize(deserializer)?;
-    Ok(raw.into_iter().filter_map(|value| serde_json::from_value(value).ok()).collect())
+/// A game as stored: a bad field (an unknown region, a wrong type) falls back to its default.
+pub(crate) fn parse_game(value: &serde_json::Value) -> Option<Game> {
+    crate::config::lenient::repair(value, &[])
+}
+
+/// Leaves out what is not a game; the config keeps it raw ([`crate::config::Unparsed`]).
+fn lenient_games<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Game>, D::Error> {
+    crate::config::lenient::list(deserializer, parse_game)
 }
 
 fn next_id<'a>(prefix: &str, taken: impl Iterator<Item = &'a str> + Clone) -> String {

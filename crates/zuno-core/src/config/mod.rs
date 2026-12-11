@@ -1,12 +1,14 @@
 //! User configuration: schema, migrations, local storage and portable export/import.
 
 mod edit;
+pub(crate) mod lenient;
 mod portable;
 mod schema;
 mod store;
 
 use std::fmt;
 
+pub use lenient::Unparsed;
 pub use portable::PathEnv;
 pub use schema::*;
 pub use store::{ConfigStore, LoadStatus, Loaded};
@@ -185,6 +187,7 @@ impl Config {
         out.backup = BackupInfo::default();
         out.main_window = None;
         out.desktop_widgets.clear();
+        out.unparsed = out.unparsed.portable();
         out.paths_mut().for_each(|p| *p = env.contract(p));
         out
     }
