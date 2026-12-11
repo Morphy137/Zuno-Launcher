@@ -10,7 +10,6 @@ use std::{
 use zuno_core::{
     agent_usage::{
         alerts::{self, Alert, Sent},
-        notify,
         report::{self, Snapshot},
         store::{Roots, Store as Logs, local_seconds, unix_now},
     },
@@ -170,7 +169,7 @@ fn alert(snapshot: &Snapshot, settings: &AgentUsageSettings, cx: &mut App) {
             sent.save();
         }
         for (title, body) in texts {
-            if let Err(e) = notify::toast(&title, &body) {
+            if let Err(e) = crate::toast::show(&title, &body) {
                 eprintln!("agent usage alert not shown: {e:?}");
             }
         }

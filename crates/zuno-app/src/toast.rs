@@ -1,5 +1,5 @@
-//! A Windows toast. An unpackaged app shows them under an AppUserModelID registered for the user,
-//! written the first time one is sent.
+//! Windows toasts for every widget that notifies. An unpackaged app shows them under one
+//! AppUserModelID registered for the user, written the first time one is sent.
 
 use windows::{
     Data::Xml::Dom::XmlDocument,
@@ -8,7 +8,7 @@ use windows::{
     core::{HSTRING, w},
 };
 
-const APP_ID: &str = "Zuno.Launcher";
+const APP_ID: &str = "Morphy137.Zuno";
 
 fn register() {
     let name: Vec<u16> = "Zuno".encode_utf16().chain([0]).collect();
@@ -16,7 +16,7 @@ fn register() {
     let _ = unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
-            w!("Software\\Classes\\AppUserModelId\\Zuno.Launcher"),
+            w!("Software\\Classes\\AppUserModelId\\Morphy137.Zuno"),
             w!("DisplayName"),
             REG_SZ.0,
             Some(name.as_ptr().cast()),
@@ -37,6 +37,7 @@ fn document(title: &str, body: &str) -> String {
     )
 }
 
+#[cfg_attr(not(any(feature = "agent-usage", feature = "game-reminders")), allow(dead_code))]
 pub fn show(title: &str, body: &str) -> windows::core::Result<()> {
     register();
     let xml = XmlDocument::new()?;

@@ -7,7 +7,6 @@ mod board;
 pub mod dock;
 pub mod rail;
 pub mod ticker;
-mod toast;
 
 use zuno_core::{
     tokens::Rgba,

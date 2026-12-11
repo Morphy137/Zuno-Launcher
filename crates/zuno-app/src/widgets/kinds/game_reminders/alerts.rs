@@ -7,7 +7,8 @@ use zuno_core::widgets::games::engine;
 use zuno_shell::gpui::{App, Global, Task};
 use zuno_ui::i18n::{t, t_with};
 
-use super::{clock, duration, edit, toast};
+use super::{clock, duration, edit};
+use crate::toast;
 use crate::state::Store;
 
 #[derive(Default)]

@@ -7,7 +7,7 @@ publish.workspace = true
 
 [features]
 # Local log reading of the Agent usage widget (enabled by the app's feature of the same name).
-agent-usage = ["dep:ruzstd", "windows/Data_Xml_Dom", "windows/UI_Notifications"]
+agent-usage = ["dep:ruzstd"]
 
 [dependencies]
 serde.workspace = true

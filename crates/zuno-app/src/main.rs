@@ -17,6 +17,8 @@ mod perf;
 #[cfg(windows)]
 mod state;
 #[cfg(windows)]
+mod toast;
+#[cfg(windows)]
 mod watch;
 #[cfg(windows)]
 mod widgets;

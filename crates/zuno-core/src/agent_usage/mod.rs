@@ -6,7 +6,6 @@
 
 pub mod alerts;
 #[cfg(windows)]
-pub mod notify;
 pub mod parse;
 pub mod pricing;
 pub mod report;
