@@ -274,11 +274,11 @@ unsafe fn adjust(
                 .find(|(_, l)| !exe.is_empty() && l.exe.eq_ignore_ascii_case(exe) && untouched(current, l.set))
                 .map(|(key, _)| key.clone())
         };
-        if let Some(entry) = key.as_ref().and_then(|k| lowered.get(k)).filter(|l| untouched(current, l.set)) {
-            if let Err(e) = volume.SetMasterVolume(entry.before, std::ptr::null()) {
-                failed.extend(key);
-                return Err(e);
-            }
+        if let Some(entry) = key.as_ref().and_then(|k| lowered.get(k)).filter(|l| untouched(current, l.set))
+            && let Err(e) = volume.SetMasterVolume(entry.before, std::ptr::null())
+        {
+            failed.extend(key);
+            return Err(e);
         }
         // Restored, or no longer ours: the entry is done either way.
         if let Some(key) = key {
