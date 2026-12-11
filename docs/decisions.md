@@ -303,6 +303,20 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     foreign native code.
   - Delivery: a foundation task first (features, lazy start/stop, shared HTTP and credential helpers, the
     settings window's per-widget page), then one task branch per widget from `development`.
+- **Zuno actions** (1.0 widget, feature `zuno-actions`): a grid of bare keys, mostly for the dock. Not added by
+  default. Keys and options are the widget's entry in the config (additive, no version bump); keys show the
+  config's own state, so the widget has no source, timer or listener.
+  - Keys reuse what exists: Auto-hide, Show over fullscreen and Shape edit the dock settings; Next / Previous
+    set (wrapping) and Hide dock now call the dock; Theme toggles light and dark and remembers the theme it left;
+    Open Zuno, Search, Settings and Run a set call the hub; Open folder, URL (https) and script launch.
+  - **Move to edge, Lock and New dock are drawn but unavailable** (dimmed): the dock is single, top-only and has
+    no lock. Their options are stored, and "Confirm before New dock" waits for them.
+  - Surfaces: panel card (right-click: widget menu; no menu button), rail 2 × 2, desktop card S/M/L, dock well
+    (the first 2/3/4/6 keys marked for it) with a hover preview of every key, and Settings › Widgets › Zuno
+    actions. Right-clicking a key anywhere edits it; in the settings grid it removes it.
+  - **Per-key global shortcuts**, registered only while the widget is added; one already used by Zuno or refused
+    by Windows is rejected and the old one stays.
+  - Glyphs come from the design (Solar Linear) in `resources/icons/actions/`.
 
 ## Interface size
 - Settings › Personalization › Interface size: 50, 75, 100 (default), 125, 150 % (`appearance.uiScale`, config
