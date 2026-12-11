@@ -1164,6 +1164,11 @@ impl Hub {
         if self.pin_drag.as_ref().is_some_and(|d| d.active) || self.widget_drag.as_ref().is_some_and(|d| d.active) {
             return;
         }
+        // The opener's click after the press that closed this same menu toggles it closed.
+        let same = self.menu.as_ref().is_some_and(|m| !m.open && format!("{:?}", m.spec) == format!("{spec:?}"));
+        if zuno_ui::components::just_dismissed(&"hub-menu".into(), cx) && same {
+            return;
+        }
         self.menu = Some(Menu { open: true, at, spec, return_to: None });
         cx.notify();
     }

@@ -42,7 +42,7 @@ pub use dropdown::Dropdown;
 pub use glyph::Glyph;
 pub use hotkey_card::HotkeyCard;
 pub use info_bar::InfoBar;
-pub use menu::{ContextMenu, MenuEntry};
+pub use menu::{ContextMenu, MenuEntry, just_dismissed};
 pub use page_header::PageHeader;
 pub use popover::Popover;
 pub use scroll::ScrollArea;

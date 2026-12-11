@@ -345,6 +345,10 @@ impl WidgetWindow {
     /// the card that has room on screen, and takes the foreground so keys and a click elsewhere
     /// reach the menu.
     fn open_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        // The ⋯ click after the press that closed the menu toggles it closed.
+        if zuno_ui::components::just_dismissed(&"desktop-menu".into(), cx) {
+            return;
+        }
         if self.ghost || self.drag.as_ref().is_some_and(|d| d.active) {
             return;
         }

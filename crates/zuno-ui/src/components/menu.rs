@@ -1,12 +1,15 @@
 //! Context menu (`ContextMenu.svelte`): opens at the pointer, kept inside the window, first entry
 //! focused. Up/Down/Home/End move, Enter/Space run, Esc, Tab or a click outside close.
 
-use std::rc::Rc;
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use zuno_shell::gpui::{
-    self, AnyElement, App, ElementId, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    Pixels, Point, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored,
-    deferred, div, prelude::FluentBuilder as _, px,
+    self, AnyElement, App, ElementId, Entity, Global, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Pixels, Point, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, anchored, deferred, div, prelude::FluentBuilder as _, px,
 };
 
 use super::Handler;
@@ -39,6 +42,24 @@ impl MenuEntry {
         self.separated = true;
         self
     }
+}
+
+/// A press closes a menu on mouse down; the click that follows on the button that opened it
+/// must not open it again. Longer than any click, shorter than a deliberate second press.
+const REOPEN_GUARD: Duration = Duration::from_millis(400);
+
+/// The menu last closed by a press outside it, and when.
+#[derive(Default)]
+struct Dismissed(Option<(ElementId, Instant)>);
+
+impl Global for Dismissed {}
+
+/// True (once) when menu `id` was just closed by a press outside it: the opener that took that
+/// press toggles the menu closed instead of reopening it.
+pub fn just_dismissed(id: &ElementId, cx: &mut App) -> bool {
+    let Some((dismissed, at)) = cx.try_global::<Dismissed>().and_then(|d| d.0.clone()) else { return false };
+    cx.set_global(Dismissed(None));
+    dismissed == *id && at.elapsed() < REOPEN_GUARD
 }
 
 #[derive(IntoElement)]
@@ -198,7 +219,13 @@ impl RenderOnce for ContextMenu {
             let run_close = on_close.clone();
             panel = panel
                 .occlude()
-                .on_mouse_down_out(move |_, window, cx| c1(window, cx))
+                .on_mouse_down_out({
+                    let id = id.clone();
+                    move |_, window, cx| {
+                        cx.set_global(Dismissed(Some((id.clone(), Instant::now()))));
+                        c1(window, cx)
+                    }
+                })
                 .on_action(move |_: &Cancel, window, cx| c2(window, cx))
                 .on_action(move |_: &FocusNext, window, cx| c3(window, cx))
                 .on_action(move |_: &FocusPrev, window, cx| c4(window, cx))
