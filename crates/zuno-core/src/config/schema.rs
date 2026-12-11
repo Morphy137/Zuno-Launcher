@@ -523,9 +523,21 @@ impl Config {
             Pinned::Item(item) => Some(item),
             Pinned::Set { .. } => None,
         });
-        let keys = self.widgets.iter_mut().filter_map(|w| match w {
-            Widget::ZunoActions(settings) => Some(settings.keys.iter_mut()),
-            _ => None,
+        let widget_paths = self.widgets.iter_mut().flat_map(|w| -> Vec<&mut String> {
+            match w {
+                Widget::ZunoActions(settings) => settings
+                    .keys
+                    .iter_mut()
+                    .filter_map(|key| match &mut key.action {
+                        Action::OpenFolder { path } | Action::RunScript { path } => Some(path),
+                        _ => None,
+                    })
+                    .collect(),
+                Widget::GameReminders(data) => {
+                    data.games.iter_mut().flat_map(|g| g.icon.iter_mut().chain(g.banner.iter_mut())).collect()
+                }
+                _ => Vec::new(),
+            }
         });
         pinned
             .chain(self.sets.iter_mut().flat_map(|s| s.items.iter_mut()))
@@ -533,9 +545,6 @@ impl Config {
                 Target::StoreApp { .. } => None,
                 Target::Win32App { path, .. } | Target::Folder { path } | Target::Script { path } => Some(path),
             })
-            .chain(keys.flatten().filter_map(|key| match &mut key.action {
-                Action::OpenFolder { path } | Action::RunScript { path } => Some(path),
-                _ => None,
-            }))
+            .chain(widget_paths)
     }
 }

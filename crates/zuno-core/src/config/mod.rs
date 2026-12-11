@@ -591,6 +591,29 @@ mod tests {
     }
 
     #[test]
+    fn game_images_travel_with_portable_paths() {
+        use crate::widgets::{Widget, games::Game};
+        let ana = PathEnv::from_pairs([("USERPROFILE".into(), r"C:\Users\ana".into())]);
+        let bob = PathEnv::from_pairs([("USERPROFILE".into(), r"E:\Home\bob".into())]);
+        let mut cfg = Config::default();
+        cfg.widgets = vec![Widget::GameReminders(crate::widgets::games::GameReminders {
+            games: vec![Game {
+                id: "game-1".into(),
+                icon: Some(r"C:\Users\ana\Pictures\icon.png".into()),
+                banner: Some(r"C:\Users\ana\Pictures\banner.png".into()),
+                ..Game::default()
+            }],
+            ..Default::default()
+        })];
+        let exported = cfg.to_portable(&ana);
+        let text = serde_json::to_string(&exported).unwrap();
+        assert!(!text.contains("ana"), "no user name leaks into the export: {text}");
+        let Widget::GameReminders(data) = &exported.from_portable(&bob).widgets[0] else { panic!("kind") };
+        assert_eq!(data.games[0].icon.as_deref(), Some(r"E:\Home\bob\Pictures\icon.png"));
+        assert_eq!(data.games[0].banner.as_deref(), Some(r"E:\Home\bob\Pictures\banner.png"));
+    }
+
+    #[test]
     fn portable_paths_move_between_pcs() {
         let ana = PathEnv::from_pairs([
             ("USERPROFILE".into(), r"C:\Users\ana".into()),
