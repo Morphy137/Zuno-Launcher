@@ -1773,8 +1773,6 @@ impl Render for Hub {
         } else {
             &tokens.gradients.window_backdrop
         };
-        let maximized = window.is_maximized();
-        let radius = if maximized { px(0.) } else { theme.radius_window() };
         let stage = div()
             .relative()
             .w_full()
@@ -1786,8 +1784,6 @@ impl Render for Hub {
             })
             .child(titlebar)
             .child(workspace);
-        let mut stroke = vec![theme.ring(c.window_stroke)];
-        stroke.push(theme.shadow(&zuno_core::tokens::Shadow::inset(0.0, 1.0, 0.0, c.highlight)));
         let gate = self.motion.gate;
         div()
             .id("hub-root")
@@ -1799,8 +1795,8 @@ impl Render for Hub {
             .font_family(theme.font_family())
             .text_size(theme.text_size(TextSize::Body))
             .text_color(hsla(c.text_primary))
+            // No edge or corner radius of its own: DWM clips the window to the Windows corners.
             .bg(theme.gradient(backdrop))
-            .rounded(radius)
             .on_action(cx.listener(Self::escape))
             .on_action(cx.listener(|hub, _: &NavUp, window, cx| hub.navigate((0.0, -1.0), window, cx)))
             .on_action(cx.listener(|hub, _: &NavDown, window, cx| hub.navigate((0.0, 1.0), window, cx)))
@@ -1822,8 +1818,6 @@ impl Render for Hub {
             .children(settings_overlays)
             .children(quick)
             .children(menu)
-            // The window stroke and top light edge, over everything, taking no layout room.
-            .child(div().absolute().inset_0().rounded(radius).shadow(stroke))
             // No hover or clicks while the window opens or closes, until the pointer moves.
             .when(gate, |el| {
                 // Keep scroll wheel working once revealed, while still gating hover and clicks.
