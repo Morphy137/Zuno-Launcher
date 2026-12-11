@@ -28,7 +28,7 @@ use zuno_ui::{
     theme::{TextSize, hsla},
 };
 
-use super::{Actions, Artwork, Live, body, desktop::Desktop, spec};
+use super::{Actions, Artwork, Live, body, desktop::Desktop, kinds::zuno_actions, spec};
 use crate::{
     hub::ui::{NavTargets, window_pointer},
     state::Store,
@@ -274,6 +274,9 @@ impl WidgetWindow {
         };
         let mut entries =
             vec![MenuEntry::new(t(cx, "widgets.desktop.returnToPanel"), desktop(Desktop::return_to_panel))];
+        if kind == WidgetKind::ZunoActions {
+            entries.push(MenuEntry::new(t(cx, "widgets.settings"), |_, cx| zuno_actions::edit(None, cx)));
+        }
         let locked = self.locked(cx);
         entries.push(MenuEntry::new(
             t(cx, if locked { "widgets.desktop.unlock" } else { "widgets.desktop.lock" }),
@@ -305,8 +308,8 @@ impl WidgetWindow {
             return;
         }
         let zoom = Theme::of(cx).tokens().ui_scale;
-        // Return, lock, the two other sizes and Remove, with two separators.
-        let rows = 5.0;
+        // Return, lock, the two other sizes and Remove, with two separators; some add Settings.
+        let rows = if self.kind == WidgetKind::ZunoActions { 6.0 } else { 5.0 };
         let size = (MENU_WIDTH * zoom, (MENU_CHROME + rows * MENU_ROW + 2.0 * MENU_SEPARATOR) * zoom);
         let mut x = f32::from(at.x) - self.inset.0;
         let mut y = f32::from(at.y) - self.inset.1;
@@ -445,22 +448,42 @@ impl Render for WidgetWindow {
             None => Vec::new(),
         };
         let view = cx.entity().downgrade();
-        let mut card = WidgetCard::new(SharedString::from(format!("desktop:{}", spec(self.kind).key)), label)
-            .size(widget_size)
-            .hovered(self.card_hovered || self.menu.as_ref().is_some_and(|m| m.open))
-            .on_menu(move |at, _, cx| {
-                let _ = view.update(cx, |this, cx| this.open_menu(at, cx));
-            });
-        for child in body {
-            card = card.child(child);
-        }
+        let on_menu = move |at, _: &mut Window, cx: &mut App| {
+            let _ = view.update(cx, |this, cx| this.open_menu(at, cx));
+        };
+        let (card, radius): (AnyElement, f32) = match &self.view {
+            // Draws its own card: no shared title row, no menu button.
+            Some(WidgetView::ZunoActions(view)) => (
+                zuno_actions::card(
+                    "desktop-actions",
+                    view,
+                    widget_size,
+                    true,
+                    zuno_actions::press(),
+                    std::rc::Rc::new(on_menu),
+                    window,
+                    cx,
+                ),
+                zuno_actions::radius(widget_size),
+            ),
+            _ => {
+                let mut card = WidgetCard::new(SharedString::from(format!("desktop:{}", spec(self.kind).key)), label)
+                    .size(widget_size)
+                    .hovered(self.card_hovered || self.menu.as_ref().is_some_and(|m| m.open))
+                    .on_menu(on_menu);
+                for child in body {
+                    card = card.child(child);
+                }
+                (card.into_any_element(), 8.0)
+            }
+        };
         let shadow = theme.shadow(&Shadow::new(0.0, 4.0, 12.0, c.shadow_popup));
         let card = div()
             .absolute()
             .left(px(self.inset.0))
             .top(px(self.inset.1))
             .w(px(card_width))
-            .rounded(theme.px(8.0))
+            .rounded(theme.px(radius))
             // Card tints of dark themes are see-through: the desktop must not show through.
             .bg(hsla(c.card_solid))
             .shadow(vec![shadow])

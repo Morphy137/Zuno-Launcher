@@ -6,6 +6,8 @@ mod commands;
 mod pages;
 mod personalization;
 mod quick;
+#[cfg_attr(not(feature = "zuno-actions"), path = "zuno_actions_off.rs")]
+mod zuno_actions;
 
 use gpui_base::input::InputEvent;
 use zuno_core::{
@@ -14,6 +16,7 @@ use zuno_core::{
     theme::{self, Material, ThemeChoice},
     tokens::{Colors, ResolvedTheme, Rgba},
     user_themes::UserTheme,
+    widgets::WidgetKind,
 };
 use zuno_shell::{
     gpui::{
@@ -25,7 +28,7 @@ use zuno_shell::{
 };
 use zuno_ui::{
     InputState, Theme,
-    components::{Button, Dropdown, Glyph, ScrollArea, SearchInput, Toggle},
+    components::{Button, Dropdown, Glyph, ScrollArea, SearchInput, SettingCard, Toggle},
     i18n::{t, t_with},
     motion::{Transition, animate, animate_from},
     style::{focus_ring, mix},
@@ -52,19 +55,22 @@ pub enum Page {
     General,
     Personalization,
     Dock,
+    Widgets,
     Apps,
     Backup,
     About,
 }
 
 impl Page {
-    const ALL: [Self; 6] = [Self::General, Self::Personalization, Self::Dock, Self::Apps, Self::Backup, Self::About];
+    const ALL: [Self; 7] =
+        [Self::General, Self::Personalization, Self::Dock, Self::Widgets, Self::Apps, Self::Backup, Self::About];
 
     fn title_key(self) -> &'static str {
         match self {
             Self::General => "settings.nav.general",
             Self::Personalization => "settings.nav.personalization",
             Self::Dock => "settings.nav.dock",
+            Self::Widgets => "settings.nav.widgets",
             Self::Apps => "settings.nav.apps",
             Self::Backup => "settings.nav.backup",
             Self::About => "settings.nav.about",
@@ -76,6 +82,7 @@ impl Page {
             Self::General => "settings",
             Self::Personalization => "palette",
             Self::Dock => "dock",
+            Self::Widgets => "layers",
             Self::Apps => "apps",
             Self::Backup => "backup",
             Self::About => "info",
@@ -137,6 +144,9 @@ pub struct SettingsUi {
     page: Page,
     /// Dock › Sections drill-in.
     sections_open: bool,
+    /// Widgets › one widget drill-in.
+    widget: Option<WidgetKind>,
+    zuno_actions: zuno_actions::Ui,
     confirm_reset: bool,
     /// Kept while closed so the dialog can play its exit.
     theme_dialog: Option<ThemeDialog>,
@@ -183,6 +193,8 @@ impl SettingsUi {
             open: false,
             page: Page::default(),
             sections_open: false,
+            widget: None,
+            zuno_actions: zuno_actions::Ui::new(window, cx),
             confirm_reset: false,
             theme_dialog: None,
             theme_dialog_open: false,
@@ -277,6 +289,8 @@ impl Hub {
         let ui = &mut self.settings;
         ui.open = false;
         ui.sections_open = false;
+        ui.widget = None;
+        ui.zuno_actions.reset(cx);
         ui.confirm_reset = false;
         ui.theme_dialog = None;
         ui.theme_dialog_open = false;
@@ -290,11 +304,43 @@ impl Hub {
         let ui = &mut self.settings;
         ui.page = page;
         ui.sections_open = false;
+        ui.widget = None;
+        ui.zuno_actions.reset(cx);
         ui.backup_notice = None;
         ui.theme_notice = None;
         ui.startup_failed = false;
         ui.hotkey_failure = [None, None];
         self.focus_settings(window, cx);
+    }
+
+    /// Settings › Widgets › `kind`.
+    pub fn open_widget_settings(&mut self, kind: WidgetKind, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.settings.open {
+            self.open_settings(window, cx);
+        }
+        self.go_settings(Page::Widgets, window, cx);
+        self.settings.widget = Some(kind);
+    }
+
+    /// An action key was right-clicked (or a widget's Settings chosen), maybe on the desktop.
+    pub fn show_widget_settings(
+        &mut self,
+        kind: WidgetKind,
+        key: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show(window, cx);
+        self.set.open = None;
+        self.sub.close();
+        self.open_widget_settings(kind, window, cx);
+        if let Some(key) = key {
+            self.select_action_key(&key, window, cx);
+        }
+    }
+
+    fn close_widget_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_settings(Page::Widgets, window, cx);
     }
 
     fn set_sections_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -318,6 +364,8 @@ impl Hub {
             self.close_theme_dialog(window, cx);
         } else if self.settings.sections_open {
             self.set_sections_open(false, window, cx);
+        } else if self.settings.widget.is_some() {
+            self.close_widget_settings(window, cx);
         } else {
             self.close_settings(window, cx);
         }
@@ -369,6 +417,7 @@ impl Hub {
     }
 
     pub(super) fn stop_recording(&mut self, cx: &mut Context<Self>) {
+        self.settings.zuno_actions.stop(cx);
         if self.settings.recording.take().is_some() {
             cx.global::<Inputs>().send(Input::Hotkey(HotkeyCommand::Record(false)));
             cx.notify();
@@ -610,6 +659,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         Page::Personalization => personalization::page(hub, window, cx),
         Page::Dock if sections => pages::sections(cx),
         Page::Dock => pages::dock(cx),
+        Page::Widgets => widget_list(cx),
         Page::Apps => pages::apps(hub, cx),
         Page::Backup => pages::backup(hub, cx),
         Page::About => pages::about(cx),
@@ -640,13 +690,16 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         .pb(s(16.0))
         .children(body);
     let nav = nav(hub, window, cx);
+    // A widget's page brings its own header and panes.
+    let widget = (page == Page::Widgets && hub.settings.widget == Some(WidgetKind::ZunoActions))
+        .then(|| zuno_actions::page(hub, window, cx));
     div()
         .id("settings")
         .track_focus(&hub.settings.focus)
         .size_full()
         .flex()
         .child(nav)
-        .child(
+        .child(widget.unwrap_or_else(|| {
             div()
                 .flex_1()
                 .min_w_0()
@@ -654,9 +707,31 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
                 .flex()
                 .flex_col()
                 .child(header)
-                .child(ScrollArea::new(SharedString::from(format!("{key}:scroll"))).flex_1().min_h_0().child(content)),
-        )
+                .child(ScrollArea::new(SharedString::from(format!("{key}:scroll"))).flex_1().min_h_0().child(content))
+                .into_any_element()
+        }))
         .into_any_element()
+}
+
+/// Settings › Widgets: one card per widget that has settings of its own.
+fn widget_list(cx: &mut Context<Hub>) -> Vec<AnyElement> {
+    [WidgetKind::ZunoActions]
+        .into_iter()
+        .filter(|kind| crate::widgets::available(*kind))
+        .map(|kind| {
+            let spec = crate::widgets::spec(kind);
+            let theme = Theme::of(cx);
+            let chevron = Glyph::new("chevronRight").size(16.0).color(hsla(theme.tokens().colors.text_secondary));
+            let entity = cx.entity();
+            SettingCard::new(SharedString::from(format!("settings-widget:{}", spec.key)), spec.glyph, t(cx, spec.label))
+                .description(t(cx, &format!("{}.desc", spec.label)))
+                .control(chevron)
+                .on_click(move |window, cx| {
+                    entity.update(cx, |hub, cx| hub.open_widget_settings(kind, window, cx));
+                })
+                .into_any_element()
+        })
+        .collect()
 }
 
 /// Dialogs and menus, children of the hub's root so they cover the whole window.

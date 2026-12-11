@@ -136,6 +136,8 @@ pub fn text(dock: &Dock, control: Control, cx: &App) -> (SharedString, Option<Sh
             None => (SharedString::default(), None),
         },
         Control::Previous => (t(cx, "dock.media.previous"), None),
+        // Never shown: the actions well has its preview.
+        Control::Action(_) => (SharedString::default(), None),
         Control::Next => (t(cx, "dock.media.next"), None),
         Control::PlayPause => {
             let playing = view.media.as_ref().is_some_and(|m| m.playing);

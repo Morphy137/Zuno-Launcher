@@ -8,7 +8,7 @@ use std::rc::Rc;
 use zuno_core::{
     hub::WidgetView,
     tokens::{DurationToken, EasingToken},
-    widgets::{WidgetKind, WidgetSize},
+    widgets::{WidgetKind, WidgetSize, zuno_actions::Command},
 };
 use zuno_shell::gpui::{
     AnyElement, App, Context, ElementId, FocusHandle, InteractiveElement as _, IntoElement, MouseButton, ObjectFit,
@@ -26,7 +26,7 @@ use zuno_ui::{
 
 use crate::widgets::{
     self,
-    kinds::{running_sets, subscriptions},
+    kinds::{running_sets, subscriptions, zuno_actions},
 };
 
 use super::{
@@ -339,6 +339,28 @@ fn actions(cx: &Context<Hub>) -> widgets::Actions {
 
 fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
     let kind = widget.kind();
+    // Draws its own card: no shared title row, no menu button; right-click opens the menu.
+    if let WidgetView::ZunoActions(view) = widget {
+        let (press, menu) = (cx.entity().downgrade(), cx.entity().downgrade());
+        return zuno_actions::card(
+            "panel-actions",
+            view,
+            WidgetSize::Medium,
+            false,
+            Rc::new(move |id, _, cx| {
+                // The click that ends a card drag is not a key press.
+                let dragged = press.update(cx, |hub, _| std::mem::take(&mut hub.swallow_click)).unwrap_or(false);
+                if !dragged {
+                    zuno_actions::send(Command::Run(id), cx);
+                }
+            }),
+            Rc::new(move |at, _, cx| {
+                let _ = menu.update(cx, |hub, cx| hub.open_menu(at, MenuSpec::Widget(kind), cx));
+            }),
+            window,
+            cx,
+        );
+    }
     let label = t(cx, label_key(kind));
     let view = cx.entity().downgrade();
     let actions = actions(cx);
@@ -386,6 +408,7 @@ fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
             Some(next) => format!("{} · {}", next.name, subscriptions::renewal(next.days, cx)).into(),
             None => t(cx, "widgets.subscriptions.none"),
         },
+        WidgetView::ZunoActions(view) => zuno_actions::status(&view.state, Some(false), cx),
     }
 }
 
@@ -491,6 +514,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 }
                 parts
             }
+            WidgetView::ZunoActions(view) => vec![zuno_actions::rail(view, &theme)],
         };
         let is_lifted = lifted.as_ref().is_some_and(|(k, _)| *k == kind_key(kind));
         let grow = ui::eased(
@@ -506,7 +530,10 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             window,
             cx,
         );
-        let size = 34.0 * grow;
+        // Zuno actions is a 2 x 2 of bare icons: no round card behind it.
+        let bare = kind == WidgetKind::ZunoActions;
+        let base = if bare { 36.0 } else { 34.0 };
+        let size = base * grow;
         let mut shadows = vec![theme.ring(c.card_stroke)];
         shadows.extend(theme.shadows(&theme.tokens().shadows.card));
         let icon = el
@@ -516,9 +543,8 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             .items_center()
             .justify_center()
             .rounded_full()
-            .bg(theme.gradient(&theme.tokens().gradients.card))
+            .when(!bare, |el| el.bg(theme.gradient(&theme.tokens().gradients.card)).shadow(shadows))
             .when(is_lifted, |el| el.bg(hsla(c.card_solid)))
-            .shadow(shadows)
             .tooltip(Tooltip::text(tooltip))
             .children(content)
             .when(i.ring, |el| el.child(focus_ring(&theme, s(size / 2.0), 1.0)));
@@ -528,7 +554,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             slots.push(
                 measured(
                     div()
-                        .size(s(34.0))
+                        .size(s(base))
                         .rounded_full()
                         .bg(hsla(c.accent_glow))
                         .shadow(vec![theme.ring(c.accent)])
@@ -549,7 +575,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 div()
                     .relative()
                     .top(offsets[index].y)
-                    .size(s(34.0))
+                    .size(s(base))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -600,7 +626,7 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
             .child(t(cx, "widgets.add"))
             .into_any_element(),
     ];
-    for kind in WidgetKind::ALL {
+    for kind in WidgetKind::ALL.into_iter().filter(|k| widgets::available(*k)) {
         let glyph = widgets::spec(kind).glyph;
         let is_added = added.contains(&kind);
         let row_id: ElementId = SharedString::from(format!("pick-widget:{}", kind_key(kind))).into();

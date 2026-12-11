@@ -8,6 +8,7 @@ use zuno_core::{
     dock::{media::MediaInfo, notch::NotchEvent, winevents::WinEvent},
     hub::SubscriptionView,
     placement::session::{Progress, Report},
+    widgets::zuno_actions,
 };
 use zuno_shell::{
     InstanceGuard, ShellEvent, ShellService, TrayIcon, TrayItem, TrayOptions,
@@ -22,7 +23,7 @@ use crate::{
     hub::{self, Hub},
     state::{Changes, Store},
     watch,
-    widgets::Desktop,
+    widgets::{self, Desktop},
 };
 
 /// `zuno.exe --quit` asks a running Zuno to quit as from its tray (the installer uses it).
@@ -51,6 +52,9 @@ pub enum Input {
     Hub(HubRequest),
     /// Settings records or changes a global shortcut.
     Hotkey(HotkeyCommand),
+    /// A Zuno actions key was pressed or edited.
+    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
+    ZunoActions(zuno_actions::Command),
     SetProgress(String, Progress),
     SetDone(String, Vec<Report>),
 }
@@ -87,19 +91,19 @@ pub struct Modules {
 }
 
 impl Modules {
-    fn dock(&self, cx: &mut App, f: impl FnOnce(&mut Dock, &mut Window, &mut Context<Dock>)) {
+    pub(crate) fn dock(&self, cx: &mut App, f: impl FnOnce(&mut Dock, &mut Window, &mut Context<Dock>)) {
         if let Some(dock) = &self.dock {
             let _ = dock.update(cx, f);
         }
     }
 
-    fn hub(&self, cx: &mut App, f: impl FnOnce(&mut Hub, &mut Window, &mut Context<Hub>)) {
+    pub(crate) fn hub(&self, cx: &mut App, f: impl FnOnce(&mut Hub, &mut Window, &mut Context<Hub>)) {
         if let Some(hub) = &self.hub {
             let _ = hub.update(cx, f);
         }
     }
 
-    fn desktop(&self, cx: &mut App, f: impl FnOnce(&mut Desktop, &mut Context<Desktop>)) {
+    pub(crate) fn desktop(&self, cx: &mut App, f: impl FnOnce(&mut Desktop, &mut Context<Desktop>)) {
         if let Some(desktop) = &self.desktop {
             desktop.update(cx, f);
         }
@@ -184,7 +188,13 @@ pub fn run(
                     }
                 }
             }
-            let quit = cx.update(|cx| handle(&modules, &service, &mut hotkeys, input, cx));
+            let quit = cx.update(|cx| {
+                let quit = handle(&modules, &service, &mut hotkeys, input, cx);
+                if let Some(service) = &service {
+                    hotkeys.sync_keys(service, cx);
+                }
+                quit
+            });
             if quit {
                 cx.update(|cx| modules.hub(cx, |h, w, cx| h.before_exit(w, cx)));
                 // Removes the tray icon and the hotkeys before the process ends.
@@ -243,7 +253,19 @@ fn handle(
         }
         Input::Shell(ShellEvent::TrayMenu(MENU_DOCK)) => modules.dock(cx, |d, w, cx| d.reveal_sticky(w, cx)),
         Input::Shell(ShellEvent::TrayMenu(MENU_QUIT)) => return true,
+        Input::Shell(ShellEvent::Hotkey(id)) => {
+            if let Some(key) = hotkeys.key(id) {
+                widgets::kinds::zuno_actions::handle(modules, zuno_actions::Command::Run(key), cx);
+            }
+        }
         Input::Shell(_) => {}
+        Input::ZunoActions(zuno_actions::Command::Probe(accelerator)) => {
+            if let Some(service) = service {
+                let free = hotkeys.probe(&accelerator, service);
+                modules.hub(cx, |h, _, cx| h.action_hotkey_probed(&accelerator, free, cx));
+            }
+        }
+        Input::ZunoActions(command) => widgets::kinds::zuno_actions::handle(modules, command, cx),
         Input::Notch(event) => match event {
             NotchEvent::ColorModeChanged | NotchEvent::AnimationSettingChanged => apply_themes(modules, cx),
             NotchEvent::DisplayChanged => {

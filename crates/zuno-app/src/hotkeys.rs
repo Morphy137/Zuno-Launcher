@@ -1,6 +1,7 @@
 //! The two configurable global shortcuts (Settings › General): registered at start, changed from
 //! Settings or by an import. One the other shortcut already uses is a conflict, one Windows
-//! refuses is unavailable, and either way the old one stays.
+//! refuses is unavailable, and either way the old one stays. Zuno actions keys add their own,
+//! only while that widget is added; they never take a chord already in use.
 
 use zuno_core::config::Config;
 use zuno_shell::{
@@ -16,6 +17,10 @@ use crate::{
 /// Global hotkey ids.
 pub const HOTKEY_MAIN: u32 = 1;
 pub const HOTKEY_DOCK: u32 = 2;
+/// Only held for the moment Windows is asked about a chord.
+const HOTKEY_PROBE: u32 = 99;
+/// Zuno actions keys, one id each from here.
+const HOTKEY_KEYS: u32 = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HotkeyKind {
@@ -84,6 +89,27 @@ pub enum HotkeyCommand {
 #[derive(Default)]
 pub struct Hotkeys {
     active: [Option<Accelerator>; 2],
+    /// Registered action keys: key id and chord, at [`HOTKEY_KEYS`] + index.
+    keys: Vec<(String, Accelerator)>,
+    recording: bool,
+}
+
+/// The action key shortcuts the config asks for, without clashes.
+fn wanted_keys(config: &Config) -> Vec<(String, Accelerator)> {
+    let Some(settings) = config.zuno_actions().filter(|_| cfg!(feature = "zuno-actions")) else {
+        return Vec::new();
+    };
+    let mut taken: Vec<Accelerator> = HotkeyKind::ALL.iter().filter_map(|k| k.saved(config).parse().ok()).collect();
+    let mut wanted = Vec::new();
+    for key in settings.keys.iter().filter(|k| k.action.available()) {
+        if let Some(accelerator) = key.hotkey.as_deref().and_then(|h| h.parse::<Accelerator>().ok())
+            && !taken.contains(&accelerator)
+        {
+            taken.push(accelerator);
+            wanted.push((key.id.clone(), accelerator));
+        }
+    }
+    wanted
 }
 
 fn register(service: &ShellService, id: u32, accelerator: Accelerator) -> bool {
@@ -110,6 +136,8 @@ impl Hotkeys {
                 for kind in HotkeyKind::ALL {
                     service.unregister_hotkey(kind.id());
                 }
+                self.recording = true;
+                self.unregister_keys(service);
             }
             HotkeyCommand::Record(false) => {
                 for kind in HotkeyKind::ALL {
@@ -117,6 +145,8 @@ impl Hotkeys {
                         register(service, kind.id(), accelerator);
                     }
                 }
+                self.recording = false;
+                self.sync_keys(service, cx);
             }
             HotkeyCommand::Set(kind, value) => return Some((kind, self.set(kind, value, service, cx))),
             HotkeyCommand::Reload => {
@@ -124,10 +154,50 @@ impl Hotkeys {
                 for kind in HotkeyKind::ALL {
                     service.unregister_hotkey(kind.id());
                 }
+                self.unregister_keys(service);
                 self.register_saved(service, cx);
+                self.sync_keys(service, cx);
             }
         }
         None
+    }
+
+    fn unregister_keys(&mut self, service: &ShellService) {
+        for (i, _) in std::mem::take(&mut self.keys).iter().enumerate() {
+            service.unregister_hotkey(HOTKEY_KEYS + i as u32);
+        }
+    }
+
+    /// Follows the config's action key shortcuts.
+    pub fn sync_keys(&mut self, service: &ShellService, cx: &App) {
+        if self.recording {
+            return;
+        }
+        let wanted = wanted_keys(&Store::of(cx).config);
+        if wanted == self.keys {
+            return;
+        }
+        self.unregister_keys(service);
+        for (i, (_, accelerator)) in wanted.iter().enumerate() {
+            register(service, HOTKEY_KEYS + i as u32, *accelerator);
+        }
+        self.keys = wanted;
+    }
+
+    /// The action key behind a pressed hotkey.
+    pub fn key(&self, id: u32) -> Option<String> {
+        let index = id.checked_sub(HOTKEY_KEYS)?;
+        self.keys.get(index as usize).map(|(key, _)| key.clone())
+    }
+
+    /// Whether Windows would give Zuno this chord.
+    pub fn probe(&self, accelerator: &str, service: &ShellService) -> bool {
+        let Ok(accelerator) = accelerator.parse::<Accelerator>() else { return false };
+        let free = register(service, HOTKEY_PROBE, accelerator);
+        if free {
+            service.unregister_hotkey(HOTKEY_PROBE);
+        }
+        free
     }
 
     fn register_saved(&mut self, service: &ShellService, cx: &App) {
@@ -147,7 +217,8 @@ impl Hotkeys {
     ) -> Result<(), HotkeyFailure> {
         let accelerator: Accelerator = value.parse().map_err(|_| HotkeyFailure::Unavailable)?;
         let config = &Store::of(cx).config;
-        if kind.other().saved(config).parse() == Ok(accelerator) {
+        let by_key = wanted_keys(config).iter().any(|(_, a)| *a == accelerator);
+        if by_key || kind.other().saved(config).parse() == Ok(accelerator) {
             return Err(HotkeyFailure::Conflict);
         }
         let slot = &mut self.active[kind as usize];

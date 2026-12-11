@@ -33,6 +33,15 @@ pub fn spec(kind: WidgetKind) -> Spec {
         WidgetKind::Media => kinds::media::SPEC,
         WidgetKind::RunningSets => kinds::running_sets::SPEC,
         WidgetKind::Subscriptions => kinds::subscriptions::SPEC,
+        WidgetKind::ZunoActions => kinds::zuno_actions::SPEC,
+    }
+}
+
+/// Whether this build holds the kind: a disabled one keeps its config entry and shows nowhere.
+pub fn available(kind: WidgetKind) -> bool {
+    match kind {
+        WidgetKind::ZunoActions => cfg!(feature = "zuno-actions"),
+        _ => true,
     }
 }
 
@@ -62,5 +71,7 @@ pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window
         WidgetView::Media => kinds::media::body(live.media, size, live.art, window, cx),
         WidgetView::RunningSets { sets } => kinds::running_sets::body(sets, size, live.actions, window, cx),
         WidgetView::Subscriptions { entries } => kinds::subscriptions::body(entries, size, live.actions, window, cx),
+        // Draws its own card (see [`kinds::zuno_actions::card`]).
+        WidgetView::ZunoActions(_) => Vec::new(),
     }
 }

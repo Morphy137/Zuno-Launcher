@@ -673,6 +673,28 @@ impl Hub {
         self.sub.open(entry, window, cx);
     }
 
+    /// An action key's Search: the home page with an empty, focused search box.
+    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
+    pub fn show_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(window, cx);
+        self.reset_settings_view(cx);
+        self.set.open = None;
+        self.sub.close();
+        self.page = Page::Home;
+        self.search.update(cx, |s, cx| s.set_value("", window, cx));
+        self.set_query(String::new(), cx);
+        self.focus_search(window, cx);
+    }
+
+    /// An action key's Settings.
+    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
+    pub fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(window, cx);
+        self.set.open = None;
+        self.sub.close();
+        self.open_settings(window, cx);
+    }
+
     fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
         let handle = self.search.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
@@ -773,6 +795,7 @@ impl Hub {
         self.model = model::build(&store.config, &store.apps, &store.recent, &displays::displays());
         self.running = self.runtime.running(&store.config, &store.apps);
         self.widgets = model::widget_views(&store.config, &store.apps, &self.running, widgets::today());
+        self.widgets.retain(|w| crate::widgets::available(w.kind()));
         self.results = model::search(&self.model, &self.query);
         if self.collapsed_choice == Some(store.config.hub.widgets.collapsed) {
             self.collapsed_choice = None;
@@ -1057,7 +1080,7 @@ impl Hub {
         self.model.sets.iter().find(|s| &s.id == id)
     }
 
-    fn launch_set(&mut self, set_id: &str, cx: &mut Context<Self>) {
+    pub fn launch_set(&mut self, set_id: &str, cx: &mut Context<Self>) {
         let store = Store::of(cx);
         let Some(set) = store.config.set(set_id).cloned() else { return };
         let apps = store.apps.clone();
@@ -1245,6 +1268,12 @@ impl Hub {
                         }
                     })),
                 ));
+                if kind == WidgetKind::ZunoActions {
+                    entries.push(MenuEntry::new(
+                        text("widgets.settings"),
+                        on(Box::new(move |hub, window, cx| hub.show_widget_settings(kind, None, window, cx))),
+                    ));
+                }
                 entries.push(
                     MenuEntry::new(
                         text("widgets.remove"),
@@ -1537,7 +1566,7 @@ impl MotionChannel {
 type HubAction = Box<dyn Fn(&mut Hub, &mut Window, &mut Context<Hub>)>;
 
 /// Edits the config and tells every surface (see [`Store::edit`]).
-fn edit<R>(cx: &mut App, f: impl FnOnce(&mut Config) -> R) -> R {
+pub(crate) fn edit<R>(cx: &mut App, f: impl FnOnce(&mut Config) -> R) -> R {
     let (result, changes) = cx.update_global(|store: &mut Store, _| store.edit(f));
     cx.global::<Inputs>().send(Input::StoreEdited(changes));
     result

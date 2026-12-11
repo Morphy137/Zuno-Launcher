@@ -30,8 +30,15 @@ use super::{
 };
 
 /// Parts that slide to their new place when the section changes (the apps fade in instead).
-pub const FLIP_PARTS: [PartKind; 6] =
-    [PartKind::Left, PartKind::Divider, PartKind::WellsDivider, PartKind::Renewal, PartKind::Running, PartKind::Media];
+pub const FLIP_PARTS: [PartKind; 7] = [
+    PartKind::Left,
+    PartKind::Divider,
+    PartKind::WellsDivider,
+    PartKind::Renewal,
+    PartKind::Running,
+    PartKind::Media,
+    PartKind::Actions,
+];
 
 /// Longest stagger of the controls' entrance.
 const STAGGER_MAX: Duration = Duration::from_millis(130);
@@ -116,6 +123,7 @@ pub fn content(view: &DockView, window: &Window, cx: &App) -> Content {
             .media
             .as_ref()
             .map(|m| Media { art: m.art != 0, text: w(&m.title, 11.0, true).max(w(&m.artist, 10.0, false)) }),
+        actions: super::zuno_actions::count(view),
     }
 }
 
@@ -141,7 +149,7 @@ fn contains(b: &Bounds<Pixels>, p: Point<Pixels>) -> bool {
 }
 
 impl Dock {
-    fn hot(&self, control: Control) -> bool {
+    pub(super) fn hot(&self, control: Control) -> bool {
         self.pointer_on == Some(control) || self.hovered == Some(control)
     }
 
@@ -149,7 +157,7 @@ impl Dock {
         self.pressed == Some(control) && self.pointer_on == Some(control)
     }
 
-    fn hit(&self, at: Point<Pixels>) -> Option<Control> {
+    pub(super) fn hit(&self, at: Point<Pixels>) -> Option<Control> {
         self.hits.iter().find(|(_, b)| contains(b, at)).map(|(c, _)| *c)
     }
 
@@ -168,6 +176,7 @@ impl Dock {
             return;
         }
         let hit = self.hit(at);
+        self.actions_pointer(hit, at, cx);
         if hit == self.pointer_on {
             return;
         }
@@ -175,7 +184,8 @@ impl Dock {
             self.clear_tip(old, cx);
         }
         self.pointer_on = hit;
-        if let Some(control) = hit {
+        // The actions well opens its own preview instead of a label.
+        if let Some(control) = hit.filter(|c| !matches!(c, Control::Action(_))) {
             let anchor = self.hits.iter().find(|(c, _)| *c == control).map_or(0.0, |(_, b)| f32::from(b.center().x));
             self.show_tip(control, anchor, cx);
         }
@@ -825,6 +835,10 @@ impl Render for Dock {
             );
             hits.push((Control::Running, rect(x, well_y, w, u(layout::WELL_H))));
         }
+        if let Some((x, w)) = x_of(PartKind::Actions, self) {
+            let e = self.entrance(Duration::from_millis(90), &theme, now);
+            parts.extend(self.actions_well(well(x, w, e, &theme), carve(), x, well_y, &theme, &mut hits, window, cx));
+        }
         if let (Some(media), Some((x, w))) = (self.view.media.clone(), x_of(PartKind::Media, self)) {
             let e = self.entrance(Duration::from_millis(80), &theme, now);
             let content_media = content(&self.view, window, cx).media.unwrap_or_default();
@@ -990,6 +1004,13 @@ impl Render for Dock {
                 extra = Some(bounds);
                 overlay_animating = animating;
             }
+        } else if let Some((el, bounds, animating)) = {
+            let anchor = row.part(PartKind::Actions).map(|p| content_left + u(p.x + p.width / 2.0));
+            anchor.and_then(|x| self.render_actions_preview(x, full.bottom(), &theme, window, cx))
+        } {
+            children.push(el);
+            extra = Some(bounds);
+            overlay_animating = animating;
         } else if let Some((el, bounds, animating)) = self.render_tip(&full, &theme, now, window, cx) {
             children.push(el);
             extra = (self.mode == Mode::Expanded).then_some(bounds);
@@ -1035,6 +1056,14 @@ impl Render for Dock {
                         this.click(pressed.unwrap_or(Control::Open), window, cx);
                     }
                     cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                    if this.gate == Gate::Open {
+                        this.actions_right_click(e.position, cx);
+                    }
                 }),
             )
             .on_scroll(cx.listener(|this, e: &ScrollEvent, window, cx| {

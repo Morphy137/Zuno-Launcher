@@ -23,6 +23,10 @@ pub const CONTROL: f32 = 22.0;
 pub const WELL_GAP: f32 = 7.0;
 pub const ART: f32 = 26.0;
 pub const MEDIA_ICON: f32 = 16.0;
+/// The Zuno actions well: bare icons.
+pub const ACTION_PAD: f32 = 12.0;
+pub const ACTION_ICON: f32 = 18.0;
+pub const ACTION_GAP: f32 = 14.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PartKind {
@@ -33,6 +37,7 @@ pub enum PartKind {
     Renewal,
     Running,
     Media,
+    Actions,
 }
 
 /// What the row holds; text widths are unclamped measurements.
@@ -44,6 +49,8 @@ pub struct Content {
     pub renewal: Option<f32>,
     pub running: Option<f32>,
     pub media: Option<Media>,
+    /// Keys in the Zuno actions well.
+    pub actions: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -89,6 +96,15 @@ pub fn media_width(media: &Media) -> f32 {
     4.0 + media_info_width(media) + 3.0 * (WELL_GAP + CONTROL) + 6.0
 }
 
+/// Left edge of the icon of well key `i`, from the well's left edge.
+pub fn actions_icon_x(i: usize) -> f32 {
+    ACTION_PAD + i as f32 * (ACTION_ICON + ACTION_GAP)
+}
+
+pub fn actions_width(keys: usize) -> f32 {
+    actions_icon_x(keys.max(1) - 1) + ACTION_ICON + ACTION_PAD
+}
+
 pub fn apps_width(apps: usize) -> f32 {
     let n = apps.max(1) as f32;
     n * SLOT_W + (n - 1.0) * SLOT_GAP
@@ -107,7 +123,9 @@ pub fn row(content: &Content) -> Row {
     push(PartKind::Left, LEFT);
     push(PartKind::Divider, DIVIDER);
     push(PartKind::Apps, apps_width(content.apps));
-    if content.renewal.is_some() || content.running.is_some() || content.media.is_some() {
+    let wells =
+        content.renewal.is_some() || content.running.is_some() || content.media.is_some() || content.actions.is_some();
+    if wells {
         push(PartKind::WellsDivider, DIVIDER);
     }
     if let Some(text) = content.renewal {
@@ -118,6 +136,9 @@ pub fn row(content: &Content) -> Row {
     }
     if let Some(media) = &content.media {
         push(PartKind::Media, media_width(media));
+    }
+    if let Some(keys) = content.actions {
+        push(PartKind::Actions, actions_width(keys));
     }
     Row { width: x + PAD, parts }
 }
@@ -170,8 +191,12 @@ mod tests {
 
     #[test]
     fn wells_follow_a_second_divider_and_clamp_text() {
-        let content =
-            Content { apps: 2, renewal: Some(40.2), running: None, media: Some(Media { art: true, text: 300.0 }) };
+        let content = Content {
+            apps: 2,
+            renewal: Some(40.2),
+            media: Some(Media { art: true, text: 300.0 }),
+            ..Content::default()
+        };
         let row = row(&content);
         let kinds: Vec<_> = row.parts.iter().map(|p| p.kind).collect();
         assert_eq!(
@@ -189,6 +214,14 @@ mod tests {
         assert_eq!(row.part(PartKind::Media).unwrap().width, 4.0 + 26.0 + 7.0 + 120.0 + 87.0 + 6.0);
         let last = row.parts.last().unwrap();
         assert_eq!(row.width, last.x + last.width + PAD);
+    }
+
+    #[test]
+    fn the_actions_well_is_bare_icons_with_even_gaps() {
+        assert_eq!(actions_width(4), 12.0 + 4.0 * 18.0 + 3.0 * 14.0 + 12.0);
+        let row = row(&Content { apps: 1, actions: Some(4), ..Content::default() });
+        assert!(row.part(PartKind::WellsDivider).is_some());
+        assert_eq!(row.parts.last().map(|p| p.kind), Some(PartKind::Actions));
     }
 
     #[test]

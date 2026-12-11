@@ -417,6 +417,8 @@ pub enum Command {
     Edit(Option<String>),
     /// The dock's set changed: the other surfaces read the config again.
     Refresh,
+    /// Settings recorded a shortcut: is Windows willing to give it?
+    Probe(String),
 }
 
 impl Config {

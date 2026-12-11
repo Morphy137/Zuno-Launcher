@@ -9,6 +9,11 @@ publish.workspace = true
 name = "zuno"
 path = "src/main.rs"
 
+[features]
+default = ["zuno-actions"]
+# One feature per 1.0 widget (docs/decisions.md): without it the kind shows nowhere.
+zuno-actions = []
+
 [build-dependencies]
 embed-resource = "3"
 
