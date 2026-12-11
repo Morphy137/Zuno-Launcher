@@ -58,10 +58,15 @@ enum Field {
     DayStart,
     AfternoonStart,
     NightStart,
+    /// A scene's end is the next one's start, in a box of its own: one input entity drawn twice
+    /// in a frame repeats its element ids.
+    DayEnd,
+    AfternoonEnd,
+    NightEnd,
 }
 
 impl Field {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 11] = [
         Self::Focus,
         Self::ShortBreak,
         Self::LongBreak,
@@ -70,6 +75,9 @@ impl Field {
         Self::DayStart,
         Self::AfternoonStart,
         Self::NightStart,
+        Self::DayEnd,
+        Self::AfternoonEnd,
+        Self::NightEnd,
     ];
 
     /// The stored value as the field shows it. Scene ranges come from `ranges` (the sun may set
@@ -81,9 +89,9 @@ impl Field {
             Self::LongBreak => s.long_break_min.to_string(),
             Self::Every => s.long_break_every.to_string(),
             Self::Label => s.label.clone(),
-            Self::DayStart => ranges.day.to_string(),
-            Self::AfternoonStart => ranges.afternoon.to_string(),
-            Self::NightStart => ranges.night.to_string(),
+            Self::DayStart | Self::NightEnd => ranges.day.to_string(),
+            Self::AfternoonStart | Self::DayEnd => ranges.afternoon.to_string(),
+            Self::NightStart | Self::AfternoonEnd => ranges.night.to_string(),
         }
     }
 
@@ -107,9 +115,15 @@ impl Field {
                 let label: String = text.chars().take(MAX_LABEL).collect();
                 Some(Box::new(move |s: &mut FocusSettings| s.label = label) as _)
             }
-            Self::DayStart => time().map(|v| Box::new(move |s: &mut FocusSettings| s.day_start = v) as _),
-            Self::AfternoonStart => time().map(|v| Box::new(move |s: &mut FocusSettings| s.afternoon_start = v) as _),
-            Self::NightStart => time().map(|v| Box::new(move |s: &mut FocusSettings| s.night_start = v) as _),
+            Self::DayStart | Self::NightEnd => {
+                time().map(|v| Box::new(move |s: &mut FocusSettings| s.day_start = v) as _)
+            }
+            Self::AfternoonStart | Self::DayEnd => {
+                time().map(|v| Box::new(move |s: &mut FocusSettings| s.afternoon_start = v) as _)
+            }
+            Self::NightStart | Self::AfternoonEnd => {
+                time().map(|v| Box::new(move |s: &mut FocusSettings| s.night_start = v) as _)
+            }
         };
         if let Some(change) = change {
             edit(cx, |c| c.edit_focus(change));
@@ -374,7 +388,7 @@ impl Page<'_> {
                 Scene::Day,
                 "settings.focus.scene.day",
                 Field::DayStart,
-                Field::AfternoonStart,
+                Field::DayEnd,
                 window,
                 cx,
             ))
@@ -382,7 +396,7 @@ impl Page<'_> {
                 Scene::Afternoon,
                 "settings.focus.scene.afternoon",
                 Field::AfternoonStart,
-                Field::NightStart,
+                Field::AfternoonEnd,
                 window,
                 cx,
             ))
@@ -390,7 +404,7 @@ impl Page<'_> {
                 Scene::Night,
                 "settings.focus.scene.night",
                 Field::NightStart,
-                Field::DayStart,
+                Field::NightEnd,
                 window,
                 cx,
             ));
@@ -587,4 +601,22 @@ pub fn page(window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
         div().flex().flex_col().gap(s(16.0)).child(sessions).child(scenes).child(quiet)
     };
     vec![header, columns.into_any_element()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_scene_end_has_its_own_box_showing_the_next_start() {
+        let ranges = Ranges { day: Clock::new(7, 0), afternoon: Clock::new(12, 30), night: Clock::new(19, 0) };
+        let settings = FocusSettings::default();
+        let text = |field: Field| field.text(&settings, ranges);
+        assert_eq!(text(Field::DayEnd), text(Field::AfternoonStart));
+        assert_eq!(text(Field::AfternoonEnd), text(Field::NightStart));
+        assert_eq!(text(Field::NightEnd), text(Field::DayStart));
+        let mut fields = Field::ALL.to_vec();
+        fields.dedup();
+        assert_eq!(fields.len(), Field::ALL.len(), "one input entity per box");
+    }
 }
