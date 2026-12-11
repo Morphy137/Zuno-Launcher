@@ -4,15 +4,17 @@
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub mod desktop;
+pub mod media;
 
 pub use desktop::{DesktopWidget, WidgetSize};
+pub use media::MediaSettings;
 
 /// One widget of the panel with its settings. A kind appears at most once.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Widget {
-    /// The Windows media session (SMTC).
-    Media,
+    /// Music: the Windows media sessions (SMTC).
+    Media(MediaSettings),
     /// Sets with open windows.
     RunningSets,
     /// Manual renewals, local only.
@@ -36,7 +38,7 @@ impl WidgetKind {
 
     pub fn create(self) -> Widget {
         match self {
-            WidgetKind::Media => Widget::Media,
+            WidgetKind::Media => Widget::Media(MediaSettings::default()),
             WidgetKind::RunningSets => Widget::RunningSets,
             WidgetKind::Subscriptions => Widget::Subscriptions { entries: Vec::new() },
         }
@@ -46,7 +48,7 @@ impl WidgetKind {
 impl Widget {
     pub fn kind(&self) -> WidgetKind {
         match self {
-            Widget::Media => WidgetKind::Media,
+            Widget::Media(_) => WidgetKind::Media,
             Widget::RunningSets => WidgetKind::RunningSets,
             Widget::Subscriptions { .. } => WidgetKind::Subscriptions,
         }

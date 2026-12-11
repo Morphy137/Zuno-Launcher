@@ -11,7 +11,7 @@ use zuno_core::{
 };
 use zuno_shell::gpui::RenderImage;
 
-use super::{Artwork, bake};
+use super::bake;
 
 /// A baked drop shadow and its margin in device px.
 type BakedShadow = (Arc<RenderImage>, u32);
@@ -21,8 +21,6 @@ pub struct Images {
     glows: HashMap<([u8; 4], u32, u32), Arc<RenderImage>>,
     /// Per icon stem, device size and hover: the shadow image and its margin in device px.
     shadows: HashMap<(String, u32, bool), Option<BakedShadow>>,
-    art: Option<((u32, u32), Arc<RenderImage>)>,
-    art_glow: Option<((u32, u32, u32), Arc<RenderImage>)>,
 }
 
 impl Images {
@@ -37,11 +35,6 @@ impl Images {
 
     pub fn clear_icons(&mut self) {
         self.shadows.clear();
-    }
-
-    pub fn clear_artwork(&mut self) {
-        self.art = None;
-        self.art_glow = None;
     }
 
     /// The ambient glow behind a hovered control, `width` × `height` device px.
@@ -71,44 +64,6 @@ impl Images {
             })
             .clone()
     }
-
-    /// The artwork as a `size` device px square (cover crop), sharp at its drawn size.
-    pub fn artwork(&mut self, art: &Artwork, size: u32) -> Arc<RenderImage> {
-        let key = (art.generation, size);
-        if let Some((k, image)) = &self.art
-            && *k == key
-        {
-            return image.clone();
-        }
-        let image = cover(&art.image, size);
-        let mut bgra = image;
-        for p in bgra.pixels_mut() {
-            p.0.swap(0, 2);
-        }
-        let image = Arc::new(RenderImage::new([image::Frame::new(bgra)]));
-        self.art = Some((key, image.clone()));
-        image
-    }
-
-    /// The media well's blurred artwork glow, `width` × `height` CSS px at `scale`.
-    pub fn artwork_glow(
-        &mut self,
-        art: &Artwork,
-        opacity: f32,
-        width: f32,
-        height: f32,
-        scale: f32,
-    ) -> Arc<RenderImage> {
-        let key = (art.generation, (width * scale).round() as u32, (opacity * 1000.0) as u32 ^ (scale * 100.0) as u32);
-        if let Some((k, image)) = &self.art_glow
-            && *k == key
-        {
-            return image.clone();
-        }
-        let image = bake::artwork_glow(&art.image, opacity, width, height, 8.0, scale);
-        self.art_glow = Some((key, image.clone()));
-        image
-    }
 }
 
 fn icons_dir() -> Option<PathBuf> {
@@ -123,12 +78,4 @@ fn load_icon(stem: &str, scheme: Scheme, size: u32) -> Option<RgbaImage> {
     let file = scheme.app_icon_file(stem, px);
     let plain = format!("{stem}-{px}.png");
     [file, plain].iter().find_map(|f| image::open(dir.join(f)).ok()).map(|i| i.into_rgba8())
-}
-
-/// `size` × `size` cover crop of `image` (CSS `object-fit: cover`).
-pub(crate) fn cover(image: &RgbaImage, size: u32) -> RgbaImage {
-    let (w, h) = (image.width().max(1), image.height().max(1));
-    let side = w.min(h);
-    let cropped = image::imageops::crop_imm(image, (w - side) / 2, (h - side) / 2, side, side).to_image();
-    image::imageops::resize(&cropped, size.max(1), size.max(1), image::imageops::FilterType::CatmullRom)
 }

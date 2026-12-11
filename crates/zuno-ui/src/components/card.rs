@@ -27,6 +27,7 @@ pub struct WidgetCard {
     hovered: bool,
     children: Vec<AnyElement>,
     on_menu: Option<ContextHandler>,
+    bare: Option<f32>,
 }
 
 impl WidgetCard {
@@ -39,6 +40,7 @@ impl WidgetCard {
             hovered: false,
             children: Vec::new(),
             on_menu: None,
+            bare: None,
         }
     }
 
@@ -51,6 +53,13 @@ impl WidgetCard {
     /// Forces the menu button visible (e.g. from window-level hover tracking).
     pub fn hovered(mut self, hovered: bool) -> Self {
         self.hovered = hovered;
+        self
+    }
+
+    /// A card whose content draws its own padding and background: corners of `radius` px, no
+    /// padding or gap, and no menu button (right-click and the menu key still open the menu).
+    pub fn bare(mut self, radius: f32) -> Self {
+        self.bare = Some(radius);
         self
     }
 
@@ -100,6 +109,10 @@ impl RenderOnce for WidgetCard {
             WidgetSize::Medium => (12.0, 8.0, 7.0),
             WidgetSize::Large => (16.0, 12.0, 10.0),
         };
+        let (pad, gap, corner) = match self.bare {
+            Some(radius) => (0.0, 0.0, radius),
+            None => (pad, gap, 8.0),
+        };
         // `scale(0.9)` at rest: the 24 px button is drawn 21.6 px around its centre.
         let btn_size = 24.0 * (0.9 + 0.1 * pop);
         let inset = btn_inset + (24.0 - btn_size) / 2.0;
@@ -133,7 +146,7 @@ impl RenderOnce for WidgetCard {
             .flex_col()
             .gap(s(gap))
             .p(s(pad))
-            .rounded(s(8.0))
+            .rounded(s(corner))
             .bg(theme.gradient(&theme.tokens().gradients.card))
             .shadow(shadows)
             .text_color(hsla(c.text_primary))
@@ -159,6 +172,9 @@ impl RenderOnce for WidgetCard {
             card = card
                 .on_mouse_down(MouseButton::Right, move |e, window, cx| right(e.position, window, cx))
                 .on_action(move |_: &ShowContextMenu, window, cx| k2(window.mouse_position(), window, cx));
+        }
+        if self.bare.is_some() {
+            return card;
         }
         card.child(div().absolute().top(s(inset)).right(s(inset)).child(measured(button, &anchor)))
     }

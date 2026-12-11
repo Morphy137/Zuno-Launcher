@@ -28,7 +28,7 @@ use zuno_ui::{
     theme::{TextSize, hsla},
 };
 
-use super::{Actions, Artwork, Live, body, desktop::Desktop, spec};
+use super::{Actions, Artwork, Host, Live, body, desktop::Desktop, kinds::media, spec};
 use crate::{
     hub::ui::{NavTargets, window_pointer},
     state::Store,
@@ -439,7 +439,8 @@ impl Render for WidgetWindow {
         let widget_size = self.size(cx);
         let body: Vec<AnyElement> = match &self.view {
             Some(view) => {
-                let live = Live { media: self.media.as_ref(), art: &mut self.art, actions: &self.actions };
+                let host = Host::Desktop(self.surface.raw_handle());
+                let live = Live { media: self.media.as_ref(), art: &mut self.art, host, actions: &self.actions };
                 body(view, widget_size, live, window, cx)
             }
             None => Vec::new(),
@@ -451,6 +452,11 @@ impl Render for WidgetWindow {
             .on_menu(move |at, _, cx| {
                 let _ = view.update(cx, |this, cx| this.open_menu(at, cx));
             });
+        let mut radius = 8.0;
+        if self.kind == WidgetKind::Media {
+            radius = media::card_radius(Host::Desktop(self.surface.raw_handle()), self.media.as_ref(), cx);
+            card = card.bare(radius);
+        }
         for child in body {
             card = card.child(child);
         }
@@ -460,7 +466,7 @@ impl Render for WidgetWindow {
             .left(px(self.inset.0))
             .top(px(self.inset.1))
             .w(px(card_width))
-            .rounded(theme.px(8.0))
+            .rounded(theme.px(radius))
             // Card tints of dark themes are see-through: the desktop must not show through.
             .bg(hsla(c.card_solid))
             .shadow(vec![shadow])

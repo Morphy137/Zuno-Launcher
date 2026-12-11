@@ -18,11 +18,17 @@ pub const SLOT_GAP: f32 = 6.0;
 pub const WELL_H: f32 = 34.0;
 /// Longest title or subtitle line in a well.
 pub const TEXT_MAX: f32 = 120.0;
-pub const CONTROL: f32 = 22.0;
+/// Width of a media button slot.
+pub const CONTROL: f32 = 21.0;
 /// Gap inside a well.
 pub const WELL_GAP: f32 = 7.0;
 pub const ART: f32 = 26.0;
-pub const MEDIA_ICON: f32 = 16.0;
+/// Gap and shortest text column of the media well.
+pub const MEDIA_GAP: f32 = 8.0;
+pub const MEDIA_TEXT_MIN: f32 = 84.0;
+/// Room between the text and the first button slot, and after the last one.
+pub const CONTROLS_LEAD: f32 = 4.0;
+pub const CONTROLS_TRAIL: f32 = 6.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PartKind {
@@ -48,9 +54,9 @@ pub struct Content {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Media {
-    /// Artwork (26 px) rather than an app icon or glyph (16 px).
-    pub art: bool,
+    /// Widest text line; 0: the well shows no text.
     pub text: f32,
+    pub buttons: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -80,13 +86,18 @@ pub fn running_width(text: f32) -> f32 {
     8.0 + 22.0 + WELL_GAP + text_width(text) + 9.0
 }
 
-/// The track column (artwork or icon, gap, text) of the media well.
+/// The track column (artwork, gap, text) of the media well.
 pub fn media_info_width(media: &Media) -> f32 {
-    (if media.art { ART } else { MEDIA_ICON }) + WELL_GAP + text_width(media.text)
+    ART + if media.text > 0.0 { MEDIA_GAP + text_width(media.text) } else { 0.0 }
 }
 
 pub fn media_width(media: &Media) -> f32 {
-    4.0 + media_info_width(media) + 3.0 * (WELL_GAP + CONTROL) + 6.0
+    let end = match media.buttons {
+        0 if media.text > 0.0 => 10.0,
+        0 => 4.0,
+        n => CONTROLS_LEAD + n as f32 * CONTROL + CONTROLS_TRAIL,
+    };
+    4.0 + media_info_width(media) + end
 }
 
 pub fn apps_width(apps: usize) -> f32 {
@@ -171,7 +182,7 @@ mod tests {
     #[test]
     fn wells_follow_a_second_divider_and_clamp_text() {
         let content =
-            Content { apps: 2, renewal: Some(40.2), running: None, media: Some(Media { art: true, text: 300.0 }) };
+            Content { apps: 2, renewal: Some(40.2), running: None, media: Some(Media { text: 300.0, buttons: 3 }) };
         let row = row(&content);
         let kinds: Vec<_> = row.parts.iter().map(|p| p.kind).collect();
         assert_eq!(
@@ -186,7 +197,7 @@ mod tests {
             ]
         );
         assert_eq!(row.part(PartKind::Renewal).unwrap().width, 50.0 + 41.0);
-        assert_eq!(row.part(PartKind::Media).unwrap().width, 4.0 + 26.0 + 7.0 + 120.0 + 87.0 + 6.0);
+        assert_eq!(row.part(PartKind::Media).unwrap().width, 4.0 + 26.0 + 8.0 + 120.0 + 4.0 + 63.0 + 6.0);
         let last = row.parts.last().unwrap();
         assert_eq!(row.width, last.x + last.width + PAD);
     }

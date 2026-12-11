@@ -17,6 +17,13 @@ use zuno_shell::gpui::{AnyElement, App, Window};
 
 pub use self::{desktop::Desktop, kinds::media::Artwork};
 
+/// Where a body is drawn, with the handle of that window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Host {
+    Panel(isize),
+    Desktop(isize),
+}
+
 /// What every place needs to know about a kind.
 #[derive(Clone, Copy, Debug)]
 pub struct Spec {
@@ -53,13 +60,14 @@ pub struct Actions {
 pub struct Live<'a> {
     pub media: Option<&'a MediaInfo>,
     pub art: &'a mut Artwork,
+    pub host: Host,
     pub actions: &'a Actions,
 }
 
 /// The inside of a widget card.
 pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     match view {
-        WidgetView::Media => kinds::media::body(live.media, size, live.art, window, cx),
+        WidgetView::Media => kinds::media::body(live.media, live.host, size, live.art, window, cx),
         WidgetView::RunningSets { sets } => kinds::running_sets::body(sets, size, live.actions, window, cx),
         WidgetView::Subscriptions { entries } => kinds::subscriptions::body(entries, size, live.actions, window, cx),
     }

@@ -8,4 +8,5 @@ pub mod media;
 pub mod notch;
 pub mod thumbnails;
 pub mod view;
+pub mod volume;
 pub mod winevents;

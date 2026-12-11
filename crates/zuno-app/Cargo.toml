@@ -9,6 +9,11 @@ publish.workspace = true
 name = "zuno"
 path = "src/main.rs"
 
+[features]
+# One feature per widget kind, all on by default (docs/decisions.md, "Widget model for 1.0").
+default = ["media"]
+media = []
+
 [build-dependencies]
 embed-resource = "3"
 

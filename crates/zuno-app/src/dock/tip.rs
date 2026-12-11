@@ -137,6 +137,8 @@ pub fn text(dock: &Dock, control: Control, cx: &App) -> (SharedString, Option<Sh
         },
         Control::Previous => (t(cx, "dock.media.previous"), None),
         Control::Next => (t(cx, "dock.media.next"), None),
+        // Media controls show the preview instead of a label.
+        Control::Shuffle | Control::Repeat => (SharedString::default(), None),
         Control::PlayPause => {
             let playing = view.media.as_ref().is_some_and(|m| m.playing);
             (t(cx, if playing { "dock.media.pause" } else { "dock.media.play" }), None)
@@ -324,6 +326,22 @@ impl Dock {
         self.notch.kill_timer(TIMER_GRACE);
         self.hovered = Some(control);
         let was_visible = self.tip.visible;
+        if control.is_media() {
+            // The media well has its preview instead of labels.
+            self.notch.kill_timer(TIMER_TIP);
+            self.notch.kill_timer(TIMER_CARD);
+            if self.card.is_some() {
+                self.close_card(cx);
+            }
+            self.tip.visible = false;
+            self.tip.tip = None;
+            self.hover_media();
+            cx.notify();
+            return;
+        }
+        if self.preview_open() {
+            self.close_preview();
+        }
         self.tip.tip = Some(Tip { control, anchor_x });
         self.notch.kill_timer(TIMER_TIP);
         self.notch.kill_timer(TIMER_CARD);
@@ -357,6 +375,9 @@ impl Dock {
             return;
         }
         self.notch.kill_timer(TIMER_CARD);
+        if control.is_media() && !self.preview_open() {
+            self.close_preview();
+        }
         let inline_item = self.tip_style() == TooltipStyle::Inline && matches!(control, Control::Item(_));
         self.start_grace(if self.card_open() || inline_item { LEAVE_GRACE_MS } else { TIP_GRACE_MS });
         cx.notify();
@@ -373,6 +394,7 @@ impl Dock {
         self.tip.visible = false;
         self.tip.tip = None;
         self.close_card(cx);
+        self.close_preview();
         cx.notify();
     }
 
@@ -573,8 +595,9 @@ impl Dock {
 
     // ---- Rich hover card (v12 T5) ---------------------------------------------------------------
 
+    /// A hover card (an app's, or the media preview) the pointer may travel into.
     pub(super) fn card_open(&self) -> bool {
-        self.card.is_some()
+        self.card.is_some() || self.preview_open()
     }
 }
 
