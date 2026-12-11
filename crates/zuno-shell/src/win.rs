@@ -12,11 +12,12 @@ use windows::{
         Graphics::{
             Dwm::{
                 DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY, DWMWA_TRANSITIONS_FORCEDISABLED,
-                DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
+                DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
             },
             Gdi::ClientToScreen,
         },
         UI::{
+            Controls::MARGINS,
             HiDpi::GetDpiForWindow,
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::*,
@@ -50,6 +51,8 @@ pub(crate) struct Behavior {
     /// Smallest client size the user can resize to, logical px; changeable at run time (GPUI's
     /// own minimum is fixed when the window opens).
     pub min_size: Option<(f32, f32)>,
+    /// The client area is the whole window, with no non-client frame (see [`remove_side_frame`]).
+    pub frameless: bool,
 }
 
 thread_local! {
@@ -119,6 +122,25 @@ unsafe extern "system" fn subclass_proc(
             }
             return result;
         }
+        WM_NCCALCSIZE if wparam.0 != 0 && is_frameless(key) => {
+            let params = unsafe { &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS) };
+            let outer = params.rgrc[0];
+            let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+            // Maximized, the frame is off screen and GPUI's own calculation stands.
+            if !unsafe { IsZoomed(hwnd) }.as_bool() {
+                params.rgrc[0] = outer;
+            }
+            return result;
+        }
+        // With no frame outside the visible window, the resize border is inside it.
+        WM_NCHITTEST if is_frameless(key) && !unsafe { IsZoomed(hwnd) }.as_bool() => {
+            let mut window = RECT::default();
+            let _ = unsafe { GetWindowRect(hwnd, &mut window) };
+            let point = POINT { x: i32::from(lparam.0 as i16), y: i32::from((lparam.0 >> 16) as i16) };
+            if let Some(code) = resize_hit(window, point, dpi::to_physical(RESIZE_BORDER, scale(hwnd))) {
+                return LRESULT(code as isize);
+            }
+        }
         WM_NCDESTROY => {
             BEHAVIORS.with(|map| map.borrow_mut().remove(&key));
             unsafe {
@@ -128,6 +150,46 @@ unsafe extern "system" fn subclass_proc(
         _ => {}
     }
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
+
+/// Width of the resize border of a frameless window, logical px.
+const RESIZE_BORDER: f32 = 6.0;
+
+/// Windows 11 paints the backdrop on a 1 px strip outside the left, right and bottom of the client
+/// area, which reads as an outline once the border color is off. Making the client area the whole
+/// window (as GPUI already does for the top) removes it; DWM still rounds the corners.
+pub(crate) fn remove_side_frame(hwnd: HWND) {
+    with_behavior(hwnd, |b| b.frameless = true);
+    unsafe {
+        // Without a frame margin DWM drops the shadow of a square-cornered window.
+        let margins = MARGINS { cyBottomHeight: 1, ..Default::default() };
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+        let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, flags);
+    }
+}
+
+fn is_frameless(key: isize) -> bool {
+    BEHAVIORS.with(|map| map.borrow().get(&key).is_some_and(|b| b.frameless))
+}
+
+/// The resize hit code for `point`, `None` away from the window's edges. The top edge alone is
+/// left to GPUI, which also hit-tests the caption there.
+fn resize_hit(window: RECT, point: POINT, border: i32) -> Option<u32> {
+    let left = point.x < window.left + border;
+    let right = point.x >= window.right - border;
+    let top = point.y < window.top + border;
+    let bottom = point.y >= window.bottom - border;
+    Some(match (left, right, top, bottom) {
+        (true, _, true, _) => HTTOPLEFT,
+        (_, true, true, _) => HTTOPRIGHT,
+        (true, _, _, true) => HTBOTTOMLEFT,
+        (_, true, _, true) => HTBOTTOMRIGHT,
+        (true, ..) => HTLEFT,
+        (_, true, ..) => HTRIGHT,
+        (_, _, _, true) => HTBOTTOM,
+        _ => return None,
+    })
 }
 
 /// Only a position change that asks for a z-order change is sent to the bottom. Turning a plain
@@ -316,6 +378,21 @@ pub(crate) fn is_visible(hwnd: HWND) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_frameless_window_resizes_from_inside_its_edges() {
+        let window = RECT { left: 100, top: 100, right: 500, bottom: 400 };
+        let hit = |x, y| resize_hit(window, POINT { x, y }, 6);
+        assert_eq!(hit(100, 200), Some(HTLEFT));
+        assert_eq!(hit(499, 200), Some(HTRIGHT));
+        assert_eq!(hit(300, 399), Some(HTBOTTOM));
+        assert_eq!(hit(102, 102), Some(HTTOPLEFT));
+        assert_eq!(hit(497, 102), Some(HTTOPRIGHT));
+        assert_eq!(hit(102, 397), Some(HTBOTTOMLEFT));
+        assert_eq!(hit(497, 397), Some(HTBOTTOMRIGHT));
+        assert_eq!(hit(106, 200), None);
+        assert_eq!(hit(300, 102), None);
+    }
 
     #[test]
     fn plain_moves_and_resizes_keep_their_z_order() {
