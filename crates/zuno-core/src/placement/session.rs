@@ -327,7 +327,8 @@ pub fn apply(requests: Vec<Request>, mut progress: impl FnMut(Progress)) -> Vec<
 
 /// Runs a launch so a panic becomes a failure instead of a result that never arrives.
 fn guarded(launch: impl FnOnce() -> Result<Launched, String>) -> Result<Launched, String> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(launch)).unwrap_or_else(|_| Err("launch thread panicked".into()))
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(launch))
+        .unwrap_or_else(|_| Err("launch thread panicked".into()))
 }
 
 fn is_multi_window(identity: &Option<AppIdentity>) -> bool {
