@@ -37,7 +37,7 @@ use zuno_shell::{
 };
 use zuno_ui::{
     InputState, Theme,
-    components::{Button, Dropdown, Glyph, ScrollArea, SearchInput, Toggle},
+    components::{Button, Dropdown, Glyph, PageHeader, ScrollArea, SearchInput, Toggle},
     i18n::{t, t_with},
     motion::{Transition, animate, animate_from},
     style::{focus_ring, mix},
@@ -668,14 +668,45 @@ fn heading(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Div {
         .child(t(cx, here))
 }
 
+/// The header every widget page opens with: breadcrumb back to the list, the widget's name, what
+/// the page is about and, on the right, the card of options that apply to the whole widget.
+fn widget_header(
+    kind: WidgetKind,
+    description: &str,
+    options: Option<AnyElement>,
+    cx: &mut Context<Hub>,
+) -> AnyElement {
+    let label = t(cx, crate::widgets::spec(kind).label);
+    let header = PageHeader::new(
+        "widget-crumb",
+        t(cx, "settings.nav.widgets"),
+        t(cx, "settings.widgets.back"),
+        label,
+        t(cx, description),
+    )
+    .on_back(on_hub(cx, |hub, window, cx| hub.set_widget_page(None, window, cx)));
+    match options {
+        Some(options) => header.options(options),
+        None => header,
+    }
+    .into_any_element()
+}
+
 /// Settings › Widgets: the list of widgets with settings, or one widget's page.
 fn widgets_page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
     match hub.settings.widget {
         Some(WidgetKind::Media) => {
-            return vec![media::page(hub, |hub, window, cx| hub.set_widget_page(None, window, cx), window, cx)];
+            return vec![media::page(hub, window, cx)];
         }
         #[cfg(feature = "agent-usage")]
-        Some(WidgetKind::AgentUsage) => return crate::widgets::kinds::agent_usage::settings::panes(window, cx),
+        Some(WidgetKind::AgentUsage) => {
+            let Some((options, columns)) = crate::widgets::kinds::agent_usage::settings::panes(window, cx) else {
+                return Vec::new();
+            };
+            let header =
+                widget_header(WidgetKind::AgentUsage, "widgets.agentUsage.settings.subtitle", Some(options), cx);
+            return vec![header, columns];
+        }
         Some(WidgetKind::OpenApps) => return open_apps::page(hub, window, cx),
         #[cfg(feature = "focus")]
         Some(WidgetKind::Focus) => return focus::page(window, cx),
@@ -700,8 +731,8 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
     let page = hub.settings.page;
     let sections = hub.settings.sections_open && page == Page::Dock;
     let widget = hub.settings.widget.filter(|_| page == Page::Widgets);
-    // Most widget pages draw their own header; the others keep the breadcrumb.
-    let own_header = widget.is_some_and(|kind| !matches!(kind, WidgetKind::AgentUsage | WidgetKind::GameReminders));
+    // Every widget page draws the shared widget header; the other pages keep the title bar.
+    let own_header = widget.is_some();
     let body = match page {
         Page::General => pages::general(hub, cx),
         Page::Personalization => personalization::page(hub, window, cx),

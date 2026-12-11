@@ -335,8 +335,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
       (`menu_button(bool)`, `radius`, `bare`) and `hub::has_settings`, which adds **Settings** as the first entry
       of every widget menu (panel and desktop) for kinds with a page.
     - One **Settings › Widgets** page: a row per kind with settings (Add when it is not placed) that drills into
-      that kind's page; Esc or the breadcrumb goes back. Agent usage and Game reminders use the shared breadcrumb
-      header; the others draw their own.
+      that kind's page; Esc or the breadcrumb goes back. Every page opens with the shared `PageHeader` (small breadcrumb,
+      title, one-line description and the widget-wide options card on the right), then its panes.
     - One dock window rule: its height is the tallest card any added widget can open, and a height change is
       applied from a spawned task outside the update (else GPUI keeps clipping at the old height). Dock timer
       ids are unique per widget preview.

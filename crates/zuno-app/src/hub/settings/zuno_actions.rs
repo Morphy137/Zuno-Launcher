@@ -24,7 +24,7 @@ use zuno_ui::{
     components::{Button, Dropdown, ScrollArea, SearchInput, Toggle},
     i18n::{t, t_with},
     style::focus_ring,
-    theme::{TextSize, hsla},
+    theme::hsla,
 };
 
 use super::super::{
@@ -1073,7 +1073,6 @@ fn options_card(settings: &Settings, theme: &Theme, cx: &mut Context<Hub>) -> Di
 /// The right side of Settings for this widget: its own header, then the three panes.
 pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
     let theme = Theme::of(cx).clone();
-    let c = theme.tokens().colors.clone();
     let s = |v: f32| theme.px(v);
     if let Some((Some(focus), _)) = &hub.settings.zuno_actions.recording
         && !focus.is_focused(window)
@@ -1082,47 +1081,12 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyEle
     }
     let settings = settings(cx);
 
-    let entity = cx.entity();
-    let crumb = link(
-        "za-crumb",
-        None,
-        t(cx, "settings.nav.widgets"),
-        hsla(c.text_tertiary),
-        &theme,
-        window,
+    let header = super::widget_header(
+        WidgetKind::ZunoActions,
+        "widgets.zunoActions.subtitle",
+        settings.as_ref().map(|settings| options_card(settings, &theme, cx).into_any_element()),
         cx,
-        move |window, cx| entity.update(cx, |hub, cx| hub.set_widget_page(None, window, cx)),
     );
-    let title = div()
-        .flex()
-        .flex_col()
-        .gap(s(3.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(s(6.0))
-                .child(crumb)
-                .child(caption("›".into(), &theme))
-                .child(caption(t(cx, kind::SPEC.label), &theme)),
-        )
-        .child(
-            div()
-                .text_size(theme.text_size(TextSize::Subtitle))
-                .font_weight(gpui::FontWeight::BOLD)
-                .child(t(cx, kind::SPEC.label)),
-        )
-        .child(
-            div().text_size(s(11.0)).text_color(hsla(c.text_secondary)).child(t(cx, "widgets.zunoActions.subtitle")),
-        );
-    let header = div()
-        .flex()
-        .flex_wrap()
-        .items_end()
-        .justify_between()
-        .gap(s(16.0))
-        .child(title)
-        .children(settings.as_ref().map(|settings| options_card(settings, &theme, cx)));
 
     let body: AnyElement = match settings {
         None => {
@@ -1195,8 +1159,8 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyEle
                     .flex()
                     .flex_col()
                     .gap(s(16.0))
-                    .pt(s(18.0))
-                    .pl(s(8.0))
+                    .pt(s(24.0))
+                    .pl(s(16.0))
                     .pr(s(24.0))
                     .pb(s(24.0))
                     .child(header)
