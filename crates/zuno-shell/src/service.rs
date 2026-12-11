@@ -227,7 +227,27 @@ unsafe fn create_window(class: &str) -> windows::core::Result<HWND> {
         // A hidden top-level window rather than a message-only one: only top-level windows get
         // the TaskbarCreated broadcast (re-add the tray icon after Explorer restarts) and can
         // own a tray menu.
-        CreateWindowExW(WS_EX_TOOLWINDOW, &class, &class, WS_POPUP, 0, 0, 0, 0, None, None, Some(instance.into()), None)
+        let hwnd = CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            &class,
+            &class,
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )?;
+        // An elevated primary still takes activation requests from a normal launch (UIPI drops
+        // WM_COPYDATA from lower integrity otherwise). It carries only launch arguments, which
+        // that process could pass by starting Zuno anyway.
+        if let Err(e) = ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, None) {
+            eprintln!("activation from non-elevated launches unavailable: {e:?}");
+        }
+        Ok(hwnd)
     }
 }
 
