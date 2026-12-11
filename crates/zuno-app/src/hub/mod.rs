@@ -1465,8 +1465,16 @@ impl Hub {
         if to < 0 || to as usize >= kinds.len() {
             return;
         }
-        let kind = kinds[index];
-        edit(cx, |c| c.move_widget(kind, to as usize));
+        self.move_widget_to(kinds[index], to as usize, cx);
+    }
+
+    /// Moves `kind` to `to` among the panel's widgets, which are not the whole config list.
+    fn move_widget_to(&mut self, kind: WidgetKind, to: usize, cx: &mut Context<Self>) {
+        let visible: Vec<WidgetKind> = self.widgets.iter().map(|w| w.kind()).collect();
+        let all: Vec<WidgetKind> = Store::of(cx).config.widgets.iter().map(|w| w.kind()).collect();
+        if let Some(index) = panel::config_index(&all, &visible, kind, to) {
+            edit(cx, |c| c.move_widget(kind, index));
+        }
     }
 
     /// Typing anywhere focuses the search with that character.
@@ -1578,7 +1586,7 @@ impl Hub {
                 if let Some(kind) = kind
                     && to != drag.from
                 {
-                    edit(cx, |c| c.move_widget(kind, to));
+                    self.move_widget_to(kind, to, cx);
                 }
             }
             cx.notify();

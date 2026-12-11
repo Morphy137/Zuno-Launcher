@@ -800,3 +800,60 @@ pub fn drag_widget(hub: &mut Hub, position: Point<Pixels>, cx: &mut Context<Hub>
     drag.place(list_slot(&heights, gap, centre));
     cx.notify();
 }
+
+/// The `Config::move_widget` index that lands `kind` at `to` among the panel's `visible` widgets.
+/// The config list also holds desktop-placed widgets and kinds this build lacks, so a visible index
+/// is not a config index: the widget goes before the visible widget it takes the place of, or after
+/// the last one.
+pub(super) fn config_index(
+    all: &[WidgetKind],
+    visible: &[WidgetKind],
+    kind: WidgetKind,
+    to: usize,
+) -> Option<usize> {
+    let rest: Vec<WidgetKind> = all.iter().copied().filter(|k| *k != kind).collect();
+    let others: Vec<WidgetKind> = visible.iter().copied().filter(|k| *k != kind).collect();
+    let position = |k: WidgetKind| rest.iter().position(|r| *r == k);
+    match others.get(to) {
+        Some(next) => position(*next),
+        None => others.last().and_then(|last| position(*last)).map(|i| i + 1),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use WidgetKind::{Focus, Media, OpenApps, RunningSets, Subscriptions};
+
+    /// Applies the move the way `Config::move_widget` does.
+    fn moved(all: &[WidgetKind], visible: &[WidgetKind], kind: WidgetKind, to: usize) -> Vec<WidgetKind> {
+        let mut list = all.to_vec();
+        let index = config_index(all, visible, kind, to).expect("a target");
+        let from = list.iter().position(|k| *k == kind).unwrap();
+        let item = list.remove(from);
+        list.insert(index.min(list.len()), item);
+        list
+    }
+
+    #[test]
+    fn moves_past_a_desktop_widget() {
+        // Running sets is on the desktop: the panel shows Media, Subscriptions, Focus.
+        let all = [Media, RunningSets, Subscriptions, Focus];
+        let visible = [Media, Subscriptions, Focus];
+        assert_eq!(moved(&all, &visible, Media, 1), [RunningSets, Subscriptions, Media, Focus]);
+        assert_eq!(moved(&all, &visible, Focus, 0), [Focus, Media, RunningSets, Subscriptions]);
+        assert_eq!(moved(&all, &visible, Subscriptions, 2), [Media, RunningSets, Focus, Subscriptions]);
+    }
+
+    #[test]
+    fn moves_to_the_visible_end_before_hidden_tail() {
+        let all = [Media, Subscriptions, OpenApps];
+        let visible = [Media, Subscriptions];
+        assert_eq!(moved(&all, &visible, Media, 1), [Subscriptions, Media, OpenApps]);
+    }
+
+    #[test]
+    fn nothing_to_move_against_without_other_widgets() {
+        assert_eq!(config_index(&[Media], &[Media], Media, 0), None);
+    }
+}
