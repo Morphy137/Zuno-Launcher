@@ -273,7 +273,7 @@ impl Desktop {
             let _ = handle.update(cx, |w, _, cx| {
                 w.move_to(at, cx);
                 if !shown {
-                    w.surface().hide();
+                    w.hide(cx);
                 }
             });
             if dropped {
@@ -309,7 +309,7 @@ impl Desktop {
                 let _ = handle.update(cx, |w, window, cx| {
                     w.move_to(at, cx);
                     if !w.surface().is_visible() {
-                        w.surface().show(window);
+                        w.show(window, cx);
                     }
                 });
             }
@@ -323,7 +323,7 @@ impl Desktop {
         let Some(ghost) = self.ghost.as_mut().filter(|g| g.kind == kind) else { return };
         ghost.shown = false;
         if let Some(handle) = self.windows.get(&kind) {
-            let _ = handle.update(cx, |w, _, _| w.surface().hide());
+            let _ = handle.update(cx, |w, _, cx| w.hide(cx));
         }
     }
 
