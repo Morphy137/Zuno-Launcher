@@ -56,7 +56,7 @@ impl Dropdown {
         self
     }
 
-    /// Button width, for values longer than the default 150 px holds.
+    /// Minimum button width. The control grows past it to show its longest option whole.
     pub fn width(mut self, width: f32) -> Self {
         self.width = width;
         self
@@ -82,6 +82,31 @@ impl Ctl {
         });
         self.button.focus(window, cx);
     }
+}
+
+/// Width in logical px of the button that shows the widest of `options` whole: padding, text,
+/// gap and chevron.
+fn longest_option(options: &[SharedString], theme: &Theme, window: &Window) -> f32 {
+    let size = theme.tokens().fonts.size_caption;
+    let mut font = gpui::font(theme.font_family());
+    font.weight = theme.regular();
+    let widest = options
+        .iter()
+        .filter(|label| !label.is_empty())
+        .map(|label| {
+            let run = gpui::TextRun {
+                len: label.len(),
+                font: font.clone(),
+                color: gpui::Hsla::default(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            f32::from(window.text_system().layout_line(label.clone(), gpui::px(size), &[run], None).width)
+        })
+        .fold(0.0_f32, f32::max);
+    // 11 px padding each side, an 8 px gap, the 12 px chevron and a pixel of slack for rounding.
+    widest.ceil() + 11.0 * 2.0 + 8.0 + 12.0 + 1.0
 }
 
 impl RenderOnce for Dropdown {
@@ -133,13 +158,14 @@ impl RenderOnce for Dropdown {
         let s = |v: f32| theme.px(v);
         let radius = theme.radius_control();
         let value = self.options.get(self.selected).cloned().unwrap_or_default();
+        let width = self.width.max(longest_option(&self.options, theme, window));
         let mut shadows = vec![theme.ring(c.stroke_strong)];
         shadows.extend(theme.shadows(&theme.tokens().shadows.control));
         let mut button = div()
             .id(id.clone())
             .relative()
             .flex_none()
-            .w(s(self.width))
+            .w(s(width))
             .h(s(32.0))
             .flex()
             .items_center()
