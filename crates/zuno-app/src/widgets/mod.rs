@@ -62,6 +62,7 @@ pub fn spec(kind: WidgetKind) -> Spec {
         #[cfg(not(feature = "focus"))]
         WidgetKind::Focus => Spec { key: "focus", label: "widgets.kind.focus", glyph: "focusCup" },
         WidgetKind::GameReminders => GAME_REMINDERS,
+        WidgetKind::ZunoActions => kinds::zuno_actions::SPEC,
     }
 }
 
@@ -74,6 +75,7 @@ pub fn available(kind: WidgetKind) -> bool {
         WidgetKind::OpenApps => cfg!(feature = "open-apps"),
         WidgetKind::Focus => cfg!(feature = "focus"),
         WidgetKind::GameReminders => cfg!(feature = "game-reminders"),
+        WidgetKind::ZunoActions => cfg!(feature = "zuno-actions"),
         WidgetKind::RunningSets | WidgetKind::Subscriptions => true,
     }
 }
@@ -82,7 +84,7 @@ pub fn available(kind: WidgetKind) -> bool {
 #[derive(Clone, Copy, Debug)]
 pub enum CardPlace {
     Panel,
-    Desktop(#[cfg_attr(not(any(feature = "agent-usage", feature = "focus")), allow(dead_code))] WidgetSize),
+    Desktop(WidgetSize),
 }
 
 /// The whole card of a kind that has its own look instead of [`zuno_ui::components::WidgetCard`].
@@ -102,6 +104,20 @@ pub fn own_card(
         }),
         #[cfg(feature = "focus")]
         WidgetView::Focus => Some(kinds::focus::own_card(place, on_menu, window, cx)),
+        // The panel draws its own, with the hub's drag-aware press (`hub::panel`).
+        WidgetView::ZunoActions(view) => match place {
+            CardPlace::Panel => None,
+            CardPlace::Desktop(size) => Some(kinds::zuno_actions::card(
+                "desktop-actions",
+                view,
+                size,
+                true,
+                kinds::zuno_actions::press(),
+                on_menu,
+                window,
+                cx,
+            )),
+        },
         _ => {
             let _ = (place, on_menu, window, cx);
             None
@@ -122,6 +138,7 @@ pub fn own_radius(kind: WidgetKind, size: WidgetSize) -> f32 {
     match kind {
         #[cfg(feature = "focus")]
         WidgetKind::Focus => kinds::focus::card::radius(kinds::focus::Place::Widget(size)),
+        WidgetKind::ZunoActions => kinds::zuno_actions::radius(size),
         _ if size == WidgetSize::Small => 8.0,
         _ => 14.0,
     }
@@ -156,7 +173,7 @@ pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window
         WidgetView::RunningSets { sets } => kinds::running_sets::body(sets, size, live.actions, window, cx),
         WidgetView::Subscriptions { entries } => kinds::subscriptions::body(entries, size, live.actions, window, cx),
         // Draw their own card ([`own_card`]).
-        WidgetView::AgentUsage { .. } | WidgetView::Focus => Vec::new(),
+        WidgetView::AgentUsage { .. } | WidgetView::Focus | WidgetView::ZunoActions(_) => Vec::new(),
         WidgetView::OpenApps => kinds::open_apps::body(size, window, cx),
         #[cfg(feature = "game-reminders")]
         WidgetView::GameReminders { data } => kinds::game_reminders::body(data, size, live.host.key(), window, cx),

@@ -8,7 +8,7 @@ use crate::{
     catalog::{CatalogApp, lookup::Lookup},
     config::{Config, Item, Pinned, Set, Target, TooltipStyle},
     dock::media::MediaInfo,
-    widgets::{self, Date, Widget, WidgetKind, games::GameReminders},
+    widgets::{self, Date, Widget, WidgetKind, games::GameReminders, zuno_actions},
     window::{
         identity::{AppIdentity, app_for_source},
         tracker::Tracker,
@@ -37,6 +37,8 @@ pub struct DockView {
     pub tooltip: TooltipStyle,
     /// Resting on an app opens the rich card.
     pub rich_card: bool,
+    /// The Zuno actions well (only when the widget is added).
+    pub actions: Option<zuno_actions::View>,
 }
 
 impl DockView {
@@ -247,6 +249,9 @@ pub fn build(input: Inputs<'_>) -> DockView {
         animations,
         tooltip: config.dock.tooltip_style,
         rich_card: config.dock.rich_card,
+        actions: config
+            .zuno_actions()
+            .map(|settings| zuno_actions::View { settings: settings.clone(), state: zuno_actions::State::of(config) }),
     }
 }
 

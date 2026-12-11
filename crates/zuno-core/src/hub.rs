@@ -10,7 +10,7 @@ use crate::{
     config::{Config, Item, Pinned, Target},
     placement::layout::Display,
     recent::RecentList,
-    widgets::{self, AgentUsageSettings, Date, Repeat, Subscription, Widget, WidgetKind, games::GameReminders},
+    widgets::{self, AgentUsageSettings, Date, Repeat, Subscription, Widget, WidgetKind, games::GameReminders, zuno_actions},
 };
 
 /// Mini icons shown on a set tile (2×2).
@@ -403,6 +403,7 @@ pub enum WidgetView {
     GameReminders {
         data: GameReminders,
     },
+    ZunoActions(Box<zuno_actions::View>),
 }
 
 impl WidgetView {
@@ -415,6 +416,7 @@ impl WidgetView {
             Self::OpenApps => WidgetKind::OpenApps,
             Self::Focus => WidgetKind::Focus,
             Self::GameReminders { .. } => WidgetKind::GameReminders,
+            Self::ZunoActions(_) => WidgetKind::ZunoActions,
         }
     }
 }
@@ -441,7 +443,7 @@ pub fn widget_views(config: &Config, apps: &[CatalogApp], running: &[RunningSetV
         .widgets
         .iter()
         .filter(|w| config.desktop_widget(w.kind()).is_none())
-        .map(|widget| view_of(widget, apps, running, today))
+        .map(|widget| view_of(config, widget, apps, running, today))
         .collect()
 }
 
@@ -453,10 +455,16 @@ pub fn widget_view(
     running: &[RunningSetView],
     today: Date,
 ) -> Option<WidgetView> {
-    config.widgets.iter().find(|w| w.kind() == kind).map(|w| view_of(w, apps, running, today))
+    config.widgets.iter().find(|w| w.kind() == kind).map(|w| view_of(config, w, apps, running, today))
 }
 
-fn view_of(widget: &Widget, apps: &[CatalogApp], running: &[RunningSetView], today: Date) -> WidgetView {
+fn view_of(
+    config: &Config,
+    widget: &Widget,
+    apps: &[CatalogApp],
+    running: &[RunningSetView],
+    today: Date,
+) -> WidgetView {
     match widget {
         Widget::Media(_) => WidgetView::Media,
         Widget::RunningSets => WidgetView::RunningSets { sets: running.to_vec() },
@@ -470,6 +478,10 @@ fn view_of(widget: &Widget, apps: &[CatalogApp], running: &[RunningSetView], tod
         }
         Widget::AgentUsage(settings) => WidgetView::AgentUsage { settings: settings.clone() },
         Widget::GameReminders(data) => WidgetView::GameReminders { data: data.clone() },
+        Widget::ZunoActions(settings) => WidgetView::ZunoActions(Box::new(zuno_actions::View {
+            settings: settings.clone(),
+            state: zuno_actions::State::of(config),
+        })),
     }
 }
 

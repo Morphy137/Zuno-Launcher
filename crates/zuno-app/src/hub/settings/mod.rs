@@ -14,6 +14,8 @@ mod open_apps;
 mod pages;
 mod personalization;
 mod quick;
+#[cfg_attr(not(feature = "zuno-actions"), path = "zuno_actions_off.rs")]
+mod zuno_actions;
 
 use gpui_base::input::InputEvent;
 use zuno_core::{
@@ -157,6 +159,7 @@ pub struct SettingsUi {
     music: media::PageState,
     #[cfg_attr(not(feature = "open-apps"), allow(dead_code))]
     open_apps: open_apps::PageUi,
+    zuno_actions: zuno_actions::Ui,
     confirm_reset: bool,
     /// Kept while closed so the dialog can play its exit.
     theme_dialog: Option<ThemeDialog>,
@@ -208,6 +211,7 @@ impl SettingsUi {
             widget: None,
             music: media::PageState::default(),
             open_apps: Default::default(),
+            zuno_actions: zuno_actions::Ui::new(window, cx),
             confirm_reset: false,
             theme_dialog: None,
             theme_dialog_open: false,
@@ -326,6 +330,7 @@ impl Hub {
         ui.open = false;
         ui.sections_open = false;
         ui.widget = None;
+        ui.zuno_actions.reset(cx);
         ui.confirm_reset = false;
         ui.theme_dialog = None;
         ui.theme_dialog_open = false;
@@ -342,6 +347,7 @@ impl Hub {
         ui.page = page;
         ui.sections_open = false;
         ui.widget = None;
+        ui.zuno_actions.reset(cx);
         ui.backup_notice = None;
         ui.theme_notice = None;
         ui.startup_failed = false;
@@ -425,6 +431,7 @@ impl Hub {
     }
 
     pub(super) fn stop_recording(&mut self, cx: &mut Context<Self>) {
+        self.settings.zuno_actions.stop(cx);
         if self.settings.recording.take().is_some() {
             cx.global::<Inputs>().send(Input::Hotkey(HotkeyCommand::Record(false)));
             cx.notify();
@@ -673,6 +680,8 @@ fn widgets_page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Ve
         Some(WidgetKind::Focus) => return focus::page(window, cx),
         #[cfg(feature = "game-reminders")]
         Some(WidgetKind::GameReminders) => return game_reminders::page(hub, window, cx),
+        // Drawn in place of the whole page (see `render`).
+        Some(WidgetKind::ZunoActions) => return Vec::new(),
         _ => {}
     }
     pages::widgets(cx)
@@ -730,13 +739,16 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         .when(own_header, |el| el.pt(s(24.0)).pl(s(16.0)))
         .children(body);
     let nav = nav(hub, window, cx);
+    // The Zuno actions page brings its own header and panes, outside the shared scroll.
+    let widget = (page == Page::Widgets && hub.settings.widget == Some(WidgetKind::ZunoActions))
+        .then(|| zuno_actions::page(hub, window, cx));
     div()
         .id("settings")
         .track_focus(&hub.settings.focus)
         .size_full()
         .flex()
         .child(nav)
-        .child(
+        .child(widget.unwrap_or_else(|| {
             div()
                 .flex_1()
                 .min_w_0()
@@ -744,8 +756,9 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
                 .flex()
                 .flex_col()
                 .children(header)
-                .child(ScrollArea::new(SharedString::from(format!("{key}:scroll"))).flex_1().min_h_0().child(content)),
-        )
+                .child(ScrollArea::new(SharedString::from(format!("{key}:scroll"))).flex_1().min_h_0().child(content))
+                .into_any_element()
+        }))
         .into_any_element()
 }
 

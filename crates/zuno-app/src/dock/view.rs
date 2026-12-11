@@ -30,7 +30,7 @@ use super::{
 };
 
 /// Parts that slide to their new place when the section changes (the apps fade in instead).
-pub const FLIP_PARTS: [PartKind; 9] = [
+pub const FLIP_PARTS: [PartKind; 10] = [
     PartKind::Left,
     PartKind::Divider,
     PartKind::WellsDivider,
@@ -40,6 +40,7 @@ pub const FLIP_PARTS: [PartKind; 9] = [
     PartKind::Usage,
     PartKind::OpenApps,
     PartKind::Media,
+    PartKind::Actions,
 ];
 
 /// Longest stagger of the controls' entrance.
@@ -132,6 +133,7 @@ pub fn content(view: &DockView, window: &Window, cx: &App) -> Content {
         usage: usage_width(window, cx),
         open_apps: super::open_apps::well_width(window, cx),
         media: super::media::measure(view.media.as_ref(), w, cx),
+        actions: super::zuno_actions::count(view),
     }
 }
 
@@ -180,7 +182,7 @@ impl Dock {
         self.pressed == Some(control) && self.pointer_on == Some(control)
     }
 
-    fn hit(&self, at: Point<Pixels>) -> Option<Control> {
+    pub(super) fn hit(&self, at: Point<Pixels>) -> Option<Control> {
         self.hits.iter().find(|(_, b)| contains(b, at)).map(|(c, _)| *c)
     }
 
@@ -201,6 +203,7 @@ impl Dock {
         #[cfg(feature = "game-reminders")]
         self.games_pointer(at);
         let hit = self.hit(at);
+        self.actions_pointer(hit, at, cx);
         if hit == self.pointer_on {
             return;
         }
@@ -209,7 +212,8 @@ impl Dock {
         }
         self.pointer_on = hit;
         self.apps_hover(hit, cx);
-        if let Some(control) = hit.filter(|c| *c != Control::OpenApps) {
+        // The Open apps and actions wells open their own preview instead of a label.
+        if let Some(control) = hit.filter(|c| !matches!(c, Control::OpenApps | Control::Action(_))) {
             let anchor = self.hits.iter().find(|(c, _)| *c == control).map_or(0.0, |(_, b)| f32::from(b.center().x));
             self.show_tip(control, anchor, cx);
         }
@@ -969,6 +973,10 @@ impl Render for Dock {
                 parts.push(el.child(carve()).into_any_element());
             }
         }
+        if let Some((x, w)) = x_of(PartKind::Actions, self) {
+            let e = self.entrance(Duration::from_millis(90), &theme, now);
+            parts.extend(self.actions_well(well(x, w, e, &theme), carve(), x, well_y, &theme, &mut hits, window, cx));
+        }
 
         let content_alpha = self.content.at(now);
         children.push(
@@ -1028,6 +1036,13 @@ impl Render for Dock {
         } else if let Some((el, bounds)) = self.usage_preview(content_left, &row, full.bottom(), &theme, window, cx) {
             children.push(el);
             extra = Some(bounds);
+        } else if let Some((el, bounds, animating)) = {
+            let anchor = row.part(PartKind::Actions).map(|p| content_left + u(p.x + p.width / 2.0));
+            anchor.and_then(|x| self.render_actions_preview(x, full.bottom(), &theme, window, cx))
+        } {
+            children.push(el);
+            extra = Some(bounds);
+            overlay_animating = animating;
         } else if let Some((el, bounds, animating)) = self.render_tip(&full, &theme, now, window, cx) {
             children.push(el);
             extra = (self.mode == Mode::Expanded).then_some(bounds);
@@ -1079,6 +1094,14 @@ impl Render for Dock {
                         this.click(pressed.unwrap_or(Control::Open), window, cx);
                     }
                     cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                    if this.gate == Gate::Open {
+                        this.actions_right_click(e.position, cx);
+                    }
                 }),
             )
             .on_scroll(cx.listener(|this, e: &ScrollEvent, window, cx| {

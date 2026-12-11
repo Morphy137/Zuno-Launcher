@@ -25,6 +25,8 @@ mod open_apps;
 mod shape;
 mod tip;
 mod view;
+#[cfg_attr(not(feature = "zuno-actions"), path = "zuno_actions_off.rs")]
+mod zuno_actions;
 
 use std::time::{Duration, Instant};
 
@@ -152,6 +154,9 @@ pub enum Control {
     Focus,
     FocusToggle,
     FocusStop,
+    /// Key of the Zuno actions well by position.
+    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
+    Action(usize),
 }
 
 #[cfg(feature = "focus")]
@@ -216,6 +221,8 @@ pub struct Dock {
     last_switch: Option<Instant>,
     gate: Gate,
     tip: TipState,
+    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
+    actions: zuno_actions::Preview,
     /// The control under the pointer now.
     pointer_on: Option<Control>,
     /// The control a label belongs to; outlives `pointer_on` for a short grace.
@@ -273,7 +280,9 @@ pub fn open(cx: &mut App) -> Task<anyhow::Result<WindowHandle<Dock>>> {
 fn window_height(cx: &App) -> f32 {
     let config = &Store::of(cx).config;
     let mut height = DOCK_WINDOW_HEIGHT as f32;
-    let rich = config.dock.rich_card || (cfg!(feature = "game-reminders") && config.game_reminders().is_some());
+    let rich = config.dock.rich_card
+        || (cfg!(feature = "game-reminders") && config.game_reminders().is_some())
+        || zuno_actions::needs_room(config);
     if rich {
         height = height.max(DOCK_WINDOW_HEIGHT_RICH as f32);
     }
@@ -325,6 +334,7 @@ impl Dock {
             last_switch: None,
             gate: Gate::Open,
             tip: TipState::default(),
+            actions: Default::default(),
             pointer_on: None,
             hovered: None,
             pressed: None,
@@ -408,10 +418,14 @@ impl Dock {
         }
         let height = phys(f64::from(page) * zoom, screen.scale);
         let want = Rect { left: m.left, top: m.top, right: m.right, bottom: m.top + height };
-        if self.client_rect() != Some(want) {
-            // Outside this update, or GPUI misses a new size (see `Surface::place_exact`).
+        let current = self.client_rect();
+        if current.is_some_and(|r| r.height() != want.height()) {
+            // Outside this update, or GPUI misses the new height and keeps clipping at the old one
+            // (see `Surface::place_exact`).
             let surface = self.surface.clone();
             cx.spawn(async move |_, _| surface.place(want.left, want.top, want.width(), want.height())).detach();
+        } else if current != Some(want) {
+            self.surface.place(want.left, want.top, want.width(), want.height());
         }
         self.notch_key = None;
         self.shadow_cache = None;
@@ -873,6 +887,7 @@ impl Dock {
         self.close_card(cx);
         self.close_apps_preview(cx);
         self.sync_open_apps(cx);
+        self.actions_close(cx);
         self.reset_hover(cx);
         self.pressed = None;
         let m = self.theme(cx).tokens().motion.clone();
@@ -928,6 +943,7 @@ impl Dock {
             }
         } else {
             self.pointer_on = None;
+            self.actions_leave(cx);
             self.reset_hover(cx);
             if self.mode != Mode::Hidden {
                 self.notch.set_timer(TIMER_LEAVE, LEAVE_DELAY_MS);
@@ -1003,6 +1019,7 @@ impl Dock {
             NotchEvent::Timer(TIMER_CARD) => self.card_delay_elapsed(window, cx),
             #[cfg(feature = "focus")]
             NotchEvent::Timer(TIMER_FOCUS_PREVIEW) => self.focus_preview_delay_elapsed(cx),
+            NotchEvent::Timer(zuno_actions::TIMER_PREVIEW) => self.actions_timer(cx),
             NotchEvent::Timer(card::TIMER_PREVIEWS) => self.show_previews(window),
             NotchEvent::Timer(media::TIMER_PREVIEW) => self.open_preview(cx),
             NotchEvent::Timer(open_apps::TIMER_PREVIEW) => self.apps_timer(cx),
@@ -1113,6 +1130,7 @@ impl Dock {
         let old_row = self.row(window, cx);
         let old_full = self.full_outline(&old_row, window, cx);
         cx.update_global(|store: &mut Store, _| store.edit(|c| c.dock.active_section = Some(id)));
+        zuno_actions::section_changed(cx);
         self.tracker.rescan();
         self.rebuild_view(true, cx);
         let row = self.row(window, cx);
@@ -1139,6 +1157,34 @@ impl Dock {
         self.settled = false;
         self.notch.set_timer(TIMER_SWITCH, ms(fast) + 20);
         cx.notify();
+    }
+
+    /// The next (`1`) or previous (`-1`) set, wrapping around; also while the dock is hidden.
+    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
+    pub fn step_section(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        self.rebuild_view(true, cx);
+        let count = self.view.sections.len() as isize;
+        if count < 2 {
+            return;
+        }
+        let next = (self.view.active as isize + delta).rem_euclid(count) as usize;
+        if self.mode == Mode::Expanded {
+            self.switch_to(next, window, cx);
+            return;
+        }
+        let id = self.view.sections[next].id.clone();
+        cx.update_global(|store: &mut Store, _| store.edit(|c| c.dock.active_section = Some(id)));
+        zuno_actions::section_changed(cx);
+        self.rebuild_view(true, cx);
+        self.paint_notch(window, cx);
+    }
+
+    /// Back into the notch until the pointer or the shortcut calls it again.
+    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
+    pub fn hide_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The pointer may still be where the dock was: do not reveal under it.
+        self.parked_cursor = platform::cursor_pos();
+        self.collapse(true, window, cx);
     }
 
     fn wheel(&mut self, delta_y: f32, window: &mut Window, cx: &mut Context<Self>) {
@@ -1221,6 +1267,12 @@ impl Dock {
             Control::GamesDone => self.games_done(cx),
             #[cfg(not(feature = "game-reminders"))]
             Control::GamesDone => {}
+            Control::Action(i) => {
+                if self.animations(cx) {
+                    self.press(control);
+                }
+                self.actions_click(i, cx);
+            }
             Control::Renewal
             | Control::Running
             | Control::Usage
@@ -1248,5 +1300,6 @@ fn empty_view() -> DockView {
         animations: true,
         tooltip: Default::default(),
         rich_card: false,
+        actions: None,
     }
 }

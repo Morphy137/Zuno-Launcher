@@ -675,6 +675,8 @@ impl Hub {
     /// A desktop widget's Settings: the hub shows on that widget's page.
     pub fn show_widget_settings(&mut self, kind: WidgetKind, window: &mut Window, cx: &mut Context<Self>) {
         self.show(window, cx);
+        self.set.open = None;
+        self.sub.close();
         self.open_widget_settings(kind, window, cx);
     }
 
@@ -682,6 +684,28 @@ impl Hub {
         self.show(window, cx);
         self.reset_settings_view(cx);
         self.sub.open(entry, window, cx);
+    }
+
+    /// An action key's Search: the home page with an empty, focused search box.
+    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
+    pub fn show_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(window, cx);
+        self.reset_settings_view(cx);
+        self.set.open = None;
+        self.sub.close();
+        self.page = Page::Home;
+        self.search.update(cx, |s, cx| s.set_value("", window, cx));
+        self.set_query(String::new(), cx);
+        self.focus_search(window, cx);
+    }
+
+    /// An action key's Settings.
+    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
+    pub fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(window, cx);
+        self.set.open = None;
+        self.sub.close();
+        self.open_settings(window, cx);
     }
 
     fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1100,7 +1124,7 @@ impl Hub {
         self.model.sets.iter().find(|s| &s.id == id)
     }
 
-    fn launch_set(&mut self, set_id: &str, cx: &mut Context<Self>) {
+    pub fn launch_set(&mut self, set_id: &str, cx: &mut Context<Self>) {
         let store = Store::of(cx);
         let Some(set) = store.config.set(set_id).cloned() else { return };
         let apps = store.apps.clone();
@@ -1585,7 +1609,6 @@ impl MotionChannel {
 /// A deferred hub command (menu entries).
 type HubAction = Box<dyn Fn(&mut Hub, &mut Window, &mut Context<Hub>)>;
 
-/// Edits the config and tells every surface (see [`Store::edit`]).
 /// Whether the kind has a page under Settings › Widgets.
 pub(crate) fn has_settings(kind: WidgetKind) -> bool {
     matches!(
@@ -1595,9 +1618,11 @@ pub(crate) fn has_settings(kind: WidgetKind) -> bool {
             | WidgetKind::OpenApps
             | WidgetKind::Focus
             | WidgetKind::GameReminders
+            | WidgetKind::ZunoActions
     ) && crate::widgets::available(kind)
 }
 
+/// Edits the config and tells every surface (see [`Store::edit`]).
 pub(crate) fn edit<R>(cx: &mut App, f: impl FnOnce(&mut Config) -> R) -> R {
     let (result, changes) = cx.update_global(|store: &mut Store, _| store.edit(f));
     cx.global::<Inputs>().send(Input::StoreEdited(changes));

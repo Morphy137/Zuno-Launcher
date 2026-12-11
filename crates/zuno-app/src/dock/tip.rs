@@ -142,6 +142,8 @@ pub fn text(dock: &Dock, control: Control, cx: &App) -> (SharedString, Option<Sh
         // The preview says it all.
         Control::Games | Control::GamesDone => (SharedString::default(), None),
         Control::Previous => (t(cx, "dock.media.previous"), None),
+        // Never shown: the actions well has its preview.
+        Control::Action(_) => (SharedString::default(), None),
         Control::Next => (t(cx, "dock.media.next"), None),
         // Media controls show the preview instead of a label.
         Control::Shuffle | Control::Repeat => (SharedString::default(), None),

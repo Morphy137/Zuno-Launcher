@@ -69,6 +69,10 @@ pub fn asset(path: &str) -> Option<&'static [u8]> {
     if let Some(svg) = usage::asset(path) {
         return Some(svg);
     }
+    // Glyphs the Zuno actions widget brings with it, outside the two sets.
+    if let Some(bytes) = crate::widgets::zuno_actions::icons::asset(path) {
+        return Some(bytes);
+    }
     let rest = path.strip_prefix(ASSET_ROOT)?.strip_prefix('/')?;
     let (dir, file) = rest.split_once('/')?;
     let set = IconSet::ALL.into_iter().find(|s| s.dir() == dir)?;

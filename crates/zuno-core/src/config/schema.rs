@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     i18n::LanguagePref,
-    widgets::{self, DesktopWidget, Widget},
+    widgets::{self, DesktopWidget, Widget, zuno_actions::Action},
 };
 
 /// Bump when a change needs a migration step in [`super::migrate`].
@@ -523,9 +523,19 @@ impl Config {
             Pinned::Item(item) => Some(item),
             Pinned::Set { .. } => None,
         });
-        pinned.chain(self.sets.iter_mut().flat_map(|s| s.items.iter_mut())).filter_map(|item| match &mut item.target {
-            Target::StoreApp { .. } => None,
-            Target::Win32App { path, .. } | Target::Folder { path } | Target::Script { path } => Some(path),
-        })
+        let keys = self.widgets.iter_mut().filter_map(|w| match w {
+            Widget::ZunoActions(settings) => Some(settings.keys.iter_mut()),
+            _ => None,
+        });
+        pinned
+            .chain(self.sets.iter_mut().flat_map(|s| s.items.iter_mut()))
+            .filter_map(|item| match &mut item.target {
+                Target::StoreApp { .. } => None,
+                Target::Win32App { path, .. } | Target::Folder { path } | Target::Script { path } => Some(path),
+            })
+            .chain(keys.flatten().filter_map(|key| match &mut key.action {
+                Action::OpenFolder { path } | Action::RunScript { path } => Some(path),
+                _ => None,
+            }))
     }
 }

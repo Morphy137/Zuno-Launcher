@@ -8,7 +8,7 @@ use std::rc::Rc;
 use zuno_core::{
     hub::WidgetView,
     tokens::{DurationToken, EasingToken},
-    widgets::{WidgetKind, WidgetSize},
+    widgets::{WidgetKind, WidgetSize, zuno_actions::Command},
 };
 use zuno_shell::gpui::{
     AnyElement, App, Context, ElementId, FocusHandle, InteractiveElement as _, IntoElement, MouseButton,
@@ -27,7 +27,7 @@ use zuno_ui::{
 use crate::widgets::{
     self,
     kinds::media,
-    kinds::{open_apps, running_sets, subscriptions},
+    kinds::{open_apps, running_sets, subscriptions, zuno_actions},
 };
 
 use super::{
@@ -343,6 +343,28 @@ fn actions(cx: &Context<Hub>) -> widgets::Actions {
 
 fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
     let kind = widget.kind();
+    // Draws its own card: no shared title row, no menu button; right-click opens the menu.
+    if let WidgetView::ZunoActions(view) = widget {
+        let (press, menu) = (cx.entity().downgrade(), cx.entity().downgrade());
+        return zuno_actions::card(
+            "panel-actions",
+            view,
+            WidgetSize::Medium,
+            false,
+            Rc::new(move |id, _, cx| {
+                // The click that ends a card drag is not a key press.
+                let dragged = press.update(cx, |hub, _| std::mem::take(&mut hub.swallow_click)).unwrap_or(false);
+                if !dragged {
+                    zuno_actions::send(Command::Run(id), cx);
+                }
+            }),
+            Rc::new(move |at, _, cx| {
+                let _ = menu.update(cx, |hub, cx| hub.open_menu(at, MenuSpec::Widget(kind), cx));
+            }),
+            window,
+            cx,
+        );
+    }
     let label = t(cx, label_key(kind));
     let view = cx.entity().downgrade();
     let on_menu: widgets::MenuAction = Rc::new(move |at, _, cx| {
@@ -407,6 +429,7 @@ fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
         WidgetView::Focus => SharedString::default(),
         // The rail builds this one's hint with its icon.
         WidgetView::GameReminders { .. } => SharedString::default(),
+        WidgetView::ZunoActions(view) => zuno_actions::status(&view.state, Some(false), cx),
     }
 }
 
@@ -536,6 +559,10 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 }
                 None => Vec::new(),
             },
+            WidgetView::ZunoActions(view) => {
+                live_icon = true;
+                vec![zuno_actions::rail(view, &theme)]
+            }
         };
         let is_lifted = lifted.as_ref().is_some_and(|(k, _)| *k == kind_key(kind));
         let grow = ui::eased(
