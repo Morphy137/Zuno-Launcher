@@ -954,13 +954,17 @@ fn banner(game: &Game, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             linear_color_stop(color.opacity(0.30), 1.0),
         ))
         .when_some(art, |el, path| {
-            el.child(img(path).absolute().top_0().left_0().size_full().rounded(s(8.0)).object_fit(ObjectFit::Cover))
-                // Keeps the name readable over any picture.
-                .child(div().absolute().bottom_0().left_0().w_full().h(s(70.0)).rounded_b(s(8.0)).bg(linear_gradient(
+            el.child(
+                img(path), // A picture is never shorter than its width over its ratio: any very flat ratio frees the height..aspect_ratio(1000.0).absolute().top_0().left_0().w_full().h(s(120.0)).rounded(s(8.0)).object_fit(ObjectFit::Cover),
+            )
+            // Keeps the name readable over any picture.
+            .child(div().absolute().bottom_0().left_0().w_full().h(s(70.0)).rounded_b(s(8.0)).bg(
+                linear_gradient(
                     180.0,
                     linear_color_stop(hsla(c.scrim).opacity(0.0), 0.0),
                     linear_color_stop(zuno_shell::gpui::black().opacity(0.6), 1.0),
-                )))
+                ),
+            ))
         })
         .on_drop(cx.listener(|hub, paths: &ExternalPaths, _, cx| {
             if let Some(path) = paths.paths().first() {
@@ -1018,7 +1022,13 @@ fn game_column(
 
     let icon_art = widget::game_icon(&theme, game, 32.0, 8.0, cx);
     let banner_art = match game.banner.as_ref().map(PathBuf::from).filter(|p| p.is_file()) {
-        Some(path) => img(path).w(s(48.0)).h(s(32.0)).rounded(s(6.0)).object_fit(ObjectFit::Cover).into_any_element(),
+        Some(path) => img(path)
+            .aspect_ratio(1.5)
+            .w(s(48.0))
+            .h(s(32.0))
+            .rounded(s(6.0))
+            .object_fit(ObjectFit::Cover)
+            .into_any_element(),
         None => div().w(s(48.0)).h(s(32.0)).rounded(s(6.0)).bg(hsla(c.subtle)).into_any_element(),
     };
     let color = widget::accent(game, &theme);

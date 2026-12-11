@@ -16,8 +16,8 @@ use zuno_ui::{
 };
 
 use super::{
-    Now, accent, bar, check, detail, duration, edits_on_right_click, fraction, game_icon, marks, short_date, ticker,
-    time_of_day, time_text, type_glyph, type_key, weekday_name,
+    Now, accent, bar, check, detail, duration, edits_on_right_click, fraction, game_icon, marks, marks_in, short_date,
+    ticker, time_of_day, time_text, type_glyph, type_key, weekday_name,
 };
 use crate::hub::ui::{self, handler, interactive};
 
@@ -42,7 +42,29 @@ pub fn render(data: &GameReminders, now: &Now<'_>, key: &str, window: &mut Windo
     }
     out.extend(energy_tiles(&entries, cx));
     out.extend(agenda(key, &entries, now, window, cx));
-    out
+    vec![frame(spotlight.map(|(e, ..)| e.game), out, cx)]
+}
+
+/// The board's own margin inside the card, and the soft wash of the spotlit game's colour behind
+/// its top-left corner.
+fn frame(game: Option<&Game>, content: Vec<AnyElement>, cx: &App) -> AnyElement {
+    let theme = Theme::of(cx);
+    let s = |v: f32| theme.px(v);
+    let color = game.map_or_else(|| hsla(theme.tokens().colors.accent), |g| accent(g, theme));
+    // The card's own padding, which the wash reaches across.
+    let edge = s(-16.0);
+    // Square, so the diagonal has faded out before the right and bottom edges.
+    let wash = div().absolute().top(edge).left(edge).size(s(260.0)).rounded_tl(s(14.0)).bg(linear_gradient(
+        135.0,
+        linear_color_stop(color.opacity(0.12), 0.0),
+        linear_color_stop(color.opacity(0.0), 0.4),
+    ));
+    div()
+        .relative()
+        .w_full()
+        .child(wash)
+        .child(div().relative().w_full().flex().flex_col().gap(s(14.0)).p(s(4.0)).children(content))
+        .into_any_element()
 }
 
 fn header(
@@ -155,7 +177,6 @@ fn hero(
     let theme = Theme::of(cx).clone();
     let done = check(&theme, &format!("{key}:hero"), entry, 20.0, 28.0, true, window, cx);
     let icon = game_icon(&theme, entry.game, 40.0, 10.0, cx);
-    let marks = marks(&theme, count, index, 10.0, 4.0);
     let kind = SharedString::from(format!("{} · {}", entry.game.name, t(cx, type_key(&entry.reminder.schedule))));
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
@@ -203,9 +224,28 @@ fn hero(
     };
     let banner = entry.game.banner.as_ref().map(std::path::PathBuf::from).filter(|p| p.is_file());
     let surface = hsla(c.card_solid);
+    // Over a picture the marks turn white.
+    let marks = match &banner {
+        Some(_) => {
+            let white = hsla(c.text_on_accent);
+            marks_in(&theme, count, index, 10.0, 4.0, white, white.opacity(0.5))
+        }
+        None => marks(&theme, count, index, 10.0, 4.0),
+    };
+    let stroke = zuno_core::tokens::Rgba::parse(entry.game.accent.as_deref().unwrap_or(""))
+        .map_or(c.card_stroke, |a| a.with_opacity(0.15));
     let art = div().absolute().top_0().right_0().h_full().w(s(260.0)).map(|el| match banner {
         Some(path) => el
-            .child(img(path).size_full().rounded_tr(s(10.0)).rounded_br(s(10.0)).object_fit(ObjectFit::Cover))
+            .child(
+                // A picture is never shorter than its width over its ratio, so the box's ratio is given.
+                img(path)
+                    .aspect_ratio(260.0 / 112.0)
+                    .w(s(260.0))
+                    .h(s(112.0))
+                    .rounded_tr(s(10.0))
+                    .rounded_br(s(10.0))
+                    .object_fit(ObjectFit::Cover),
+            )
             .child(div().absolute().top_0().left_0().size_full().bg(linear_gradient(
                 90.0,
                 linear_color_stop(surface, 0.1),
@@ -224,12 +264,6 @@ fn hero(
         .h(s(112.0))
         .rounded(s(10.0))
         .bg(surface)
-        .shadow(vec![
-            theme.ring(
-                zuno_core::tokens::Rgba::parse(entry.game.accent.as_deref().unwrap_or(""))
-                    .map_or(c.card_stroke, |a| a.with_opacity(0.15)),
-            ),
-        ])
         .child(art)
         .child(
             div()
@@ -240,7 +274,7 @@ fn hero(
                 .flex()
                 .items_center()
                 .gap(s(12.0))
-                .child(icon)
+                .child(div().flex_none().p(s(2.0)).rounded(s(12.0)).bg(hsla(c.text_on_accent)).child(icon))
                 .child(
                     div()
                         .flex_1()
@@ -280,6 +314,8 @@ fn hero(
             color,
         )))
         .child(div().absolute().top(s(14.0)).right(s(14.0)).child(marks))
+        // Drawn over the picture so the outline closes all around.
+        .child(div().absolute().top_0().left_0().size_full().rounded(s(10.0)).border_1().border_color(hsla(stroke)))
         .child(
             div()
                 .absolute()

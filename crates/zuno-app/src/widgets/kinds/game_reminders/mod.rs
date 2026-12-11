@@ -186,7 +186,13 @@ pub fn game_icon(theme: &Theme, game: &Game, size: f32, radius: f32, cx: &App) -
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     if let Some(path) = game.icon.as_ref().map(std::path::PathBuf::from).filter(|p| p.is_file()) {
-        return img(path).flex_none().size(s(size)).rounded(s(radius)).object_fit(ObjectFit::Cover).into_any_element();
+        return img(path)
+            .flex_none()
+            .aspect_square()
+            .size(s(size))
+            .rounded(s(radius))
+            .object_fit(ObjectFit::Cover)
+            .into_any_element();
     }
     if let Some(icon) = catalog_icon(game, cx) {
         return div()
@@ -224,6 +230,11 @@ pub fn bar(theme: &Theme, fraction: f32, height: f32, color: Hsla) -> AnyElement
 /// The rotation marks: one dash per reminder, the shown one wider.
 pub fn marks(theme: &Theme, count: usize, active: usize, wide: f32, narrow: f32) -> AnyElement {
     let c = &theme.tokens().colors;
+    marks_in(theme, count, active, wide, narrow, hsla(c.text_primary), hsla(c.stroke_strong))
+}
+
+/// [`marks`] in the given colours, for marks drawn over a picture.
+pub fn marks_in(theme: &Theme, count: usize, active: usize, wide: f32, narrow: f32, on: Hsla, off: Hsla) -> AnyElement {
     let shown = count.min(MARKS);
     // A long rotation scrolls the marks so the active one stays in view.
     let first = if count > MARKS { active.saturating_sub(MARKS - 1).min(count - MARKS) } else { 0 };
@@ -233,11 +244,11 @@ pub fn marks(theme: &Theme, count: usize, active: usize, wide: f32, narrow: f32)
         .items_center()
         .gap(theme.px(2.0))
         .children((first..first + shown).map(|i| {
-            div().w(theme.px(if i == active { wide } else { narrow })).h(theme.px(2.0)).bg(hsla(if i == active {
-                c.text_primary
+            div().w(theme.px(if i == active { wide } else { narrow })).h(theme.px(2.0)).bg(if i == active {
+                on
             } else {
-                c.stroke_strong
-            }))
+                off
+            })
         }))
         .into_any_element()
 }
