@@ -89,6 +89,10 @@ unsafe fn is_color_set(lparam: LPARAM) -> bool {
 }
 
 unsafe extern "system" fn wnd_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    crate::ffi::guard("notch window", || LRESULT(0), || unsafe { notch_proc(window, msg, wparam, lparam) })
+}
+
+unsafe fn notch_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_MOUSEMOVE => dispatch(NotchEvent::Hover),
         WM_LBUTTONDOWN => dispatch(NotchEvent::Click),

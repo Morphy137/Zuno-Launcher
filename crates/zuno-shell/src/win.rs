@@ -84,6 +84,16 @@ unsafe extern "system" fn subclass_proc(
     id: usize,
     _data: usize,
 ) -> LRESULT {
+    // GPUI's own window procedure runs inside DefSubclassProc and has its own boundary; this
+    // keeps a panic in Zuno's handling from aborting.
+    zuno_core::ffi::guard(
+        "window subclass",
+        || unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) },
+        || unsafe { subclass(hwnd, msg, wparam, lparam, id) },
+    )
+}
+
+unsafe fn subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, id: usize) -> LRESULT {
     let key = hwnd.0 as isize;
     let flags = BEHAVIORS.with(|map| map.borrow().get(&key).map(|b| (b.no_activate, b.bottom)));
     let (no_activate, bottom) = flags.unwrap_or_default();

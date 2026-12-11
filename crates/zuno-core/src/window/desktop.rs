@@ -63,10 +63,16 @@ pub fn app_windows() -> Vec<isize> {
         let out = unsafe { &mut *(out.0 as *mut Vec<isize>) };
         // Zuno's own windows are never a launched app; querying them from a worker thread would
         // also wait on the UI thread.
-        if pid_of(window) != unsafe { GetCurrentProcessId() } && is_app_window(window) {
-            out.push(window.0 as isize);
-        }
-        BOOL(1)
+        crate::ffi::guard(
+            "window enumeration",
+            || BOOL(1),
+            || {
+                if pid_of(window) != unsafe { GetCurrentProcessId() } && is_app_window(window) {
+                    out.push(window.0 as isize);
+                }
+                BOOL(1)
+            },
+        )
     }
     let mut out = Vec::new();
     unsafe {
@@ -135,12 +141,18 @@ fn window_prop_aumid(window: HWND) -> Option<String> {
 fn hosted_child_pid(window: HWND) -> Option<u32> {
     unsafe extern "system" fn find(child: HWND, state: LPARAM) -> BOOL {
         let state = unsafe { &mut *(state.0 as *mut (u32, u32)) };
-        let pid = pid_of(child);
-        if pid != state.0 {
-            state.1 = pid;
-            return BOOL(0);
-        }
-        BOOL(1)
+        crate::ffi::guard(
+            "child window enumeration",
+            || BOOL(0),
+            || {
+                let pid = pid_of(child);
+                if pid != state.0 {
+                    state.1 = pid;
+                    return BOOL(0);
+                }
+                BOOL(1)
+            },
+        )
     }
     let mut state = (pid_of(window), 0u32);
     unsafe {

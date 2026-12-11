@@ -260,6 +260,10 @@ fn emit(event: ShellEvent) {
 }
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    zuno_core::ffi::guard("shell service window", || LRESULT(0), || unsafe { service_proc(hwnd, msg, wparam, lparam) })
+}
+
+unsafe fn service_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_COMMAND_READY => {
             drain_commands(hwnd);

@@ -176,11 +176,17 @@ unsafe extern "system" fn on_event(
     if id_object != OBJID_WINDOW.0 || id_child != CHILDID_SELF as i32 || window.is_invalid() {
         return;
     }
-    QUEUE.with(|q| {
-        if let Ok(mut q) = q.try_borrow_mut() {
-            q.push((event, window.0 as isize));
-        }
-    });
+    crate::ffi::guard(
+        "set launch event",
+        || (),
+        || {
+            QUEUE.with(|q| {
+                if let Ok(mut q) = q.try_borrow_mut() {
+                    q.push((event, window.0 as isize));
+                }
+            })
+        },
+    );
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

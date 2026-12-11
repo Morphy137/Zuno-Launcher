@@ -137,6 +137,10 @@ unsafe extern "system" fn on_event(
     _thread: u32,
     _time: u32,
 ) {
+    crate::ffi::guard("window event", || (), || dispatch_event(event, window, id_object, id_child));
+}
+
+fn dispatch_event(event: u32, window: HWND, id_object: i32, id_child: i32) {
     let is_window = id_object == OBJID_WINDOW.0 && id_child == CHILDID_SELF as i32;
     match event {
         EVENT_SYSTEM_FOREGROUND => {
