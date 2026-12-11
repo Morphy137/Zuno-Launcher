@@ -364,7 +364,12 @@ impl Dock {
         let m = screen.rect;
         let height = phys(f64::from(window_height(needs_card_room(cx))) * zoom, screen.scale);
         let want = Rect { left: m.left, top: m.top, right: m.right, bottom: m.top + height };
-        if self.client_rect() != Some(want) {
+        let current = self.client_rect();
+        if current.is_some_and(|r| r.height() != want.height()) {
+            // Outside this update, or GPUI misses the new height and keeps clipping at the old one.
+            let surface = self.surface.clone();
+            cx.spawn(async move |_, _| surface.place(want.left, want.top, want.width(), want.height())).detach();
+        } else if current != Some(want) {
             self.surface.place(want.left, want.top, want.width(), want.height());
         }
         self.notch_key = None;
