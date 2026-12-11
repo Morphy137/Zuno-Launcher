@@ -3,6 +3,8 @@
 //! [`ConfigStore::edit`](zuno_core::config::ConfigStore::edit) and applies live.
 
 mod commands;
+#[cfg(feature = "game-reminders")]
+mod game_reminders;
 mod pages;
 mod personalization;
 mod quick;
@@ -52,19 +54,23 @@ pub enum Page {
     General,
     Personalization,
     Dock,
+    /// Per-widget settings.
+    Widgets,
     Apps,
     Backup,
     About,
 }
 
 impl Page {
-    const ALL: [Self; 6] = [Self::General, Self::Personalization, Self::Dock, Self::Apps, Self::Backup, Self::About];
+    const ALL: [Self; 7] =
+        [Self::General, Self::Personalization, Self::Dock, Self::Widgets, Self::Apps, Self::Backup, Self::About];
 
     fn title_key(self) -> &'static str {
         match self {
             Self::General => "settings.nav.general",
             Self::Personalization => "settings.nav.personalization",
             Self::Dock => "settings.nav.dock",
+            Self::Widgets => "settings.nav.widgets",
             Self::Apps => "settings.nav.apps",
             Self::Backup => "settings.nav.backup",
             Self::About => "settings.nav.about",
@@ -76,6 +82,7 @@ impl Page {
             Self::General => "settings",
             Self::Personalization => "palette",
             Self::Dock => "dock",
+            Self::Widgets => "widgetsLine",
             Self::Apps => "apps",
             Self::Backup => "backup",
             Self::About => "info",
@@ -152,6 +159,8 @@ pub struct SettingsUi {
     recording: Option<Recording>,
     hotkey_failure: [Option<HotkeyFailure>; 2],
     pub quick: quick::QuickUi,
+    #[cfg(feature = "game-reminders")]
+    games: game_reminders::GamesUi,
     data: Data,
     focus: FocusHandle,
 }
@@ -196,6 +205,8 @@ impl SettingsUi {
             recording: None,
             hotkey_failure: [None, None],
             quick: quick::QuickUi::new(cx.focus_handle()),
+            #[cfg(feature = "game-reminders")]
+            games: game_reminders::GamesUi::new(window, cx),
             data: Data::default(),
             focus: cx.focus_handle(),
         }
@@ -283,6 +294,8 @@ impl Hub {
         ui.theme_menu = None;
         ui.transparency_draft = None;
         ui.quick.close();
+        #[cfg(feature = "game-reminders")]
+        ui.games.reset();
     }
 
     fn go_settings(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
@@ -294,12 +307,22 @@ impl Hub {
         ui.theme_notice = None;
         ui.startup_failed = false;
         ui.hotkey_failure = [None, None];
+        #[cfg(feature = "game-reminders")]
+        ui.games.reset();
         self.focus_settings(window, cx);
     }
 
     fn set_sections_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.sections_open = open;
         self.focus_settings(window, cx);
+    }
+
+    /// Drilled into a widget's own page.
+    fn widget_page_open(&self) -> bool {
+        #[cfg(feature = "game-reminders")]
+        return self.settings.page == Page::Widgets && self.settings.games.open;
+        #[cfg(not(feature = "game-reminders"))]
+        false
     }
 
     /// Focus goes to the view, not a control, so no ring shows; Tab then starts at Back.
@@ -316,6 +339,8 @@ impl Hub {
             self.focus_settings(window, cx);
         } else if self.settings.theme_dialog_open {
             self.close_theme_dialog(window, cx);
+        } else if self.widget_page_open() {
+            self.go_settings(Page::Widgets, window, cx);
         } else if self.settings.sections_open {
             self.set_sections_open(false, window, cx);
         } else {
@@ -572,26 +597,29 @@ fn heading(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Div {
         .text_size(theme.text_size(TextSize::Subtitle))
         .line_height(s(27.0))
         .font_weight(theme.semibold());
-    if hub.settings.page != Page::Dock || !hub.settings.sections_open {
+    let widget = hub.widget_page_open();
+    if !widget && (hub.settings.page != Page::Dock || !hub.settings.sections_open) {
         return title.child(t(cx, hub.settings.page.title_key()));
     }
     let id: ElementId = "settings-crumb".into();
     let (crumb, i) = interactive(
         id.clone(),
-        t(cx, "settings.dock.sections.back"),
-        Some(handler(on_hub(cx, |hub, window, cx| hub.set_sections_open(false, window, cx)))),
+        t(cx, if widget { "settings.widgets.back" } else { "settings.dock.sections.back" }),
+        Some(handler(on_hub(cx, move |hub, window, cx| {
+            if widget { hub.go_settings(Page::Widgets, window, cx) } else { hub.set_sections_open(false, window, cx) }
+        }))),
         window,
         cx,
     );
     let crumb = crumb
         .rounded(theme.radius_control())
         .text_color(mix(hsla(c.text_secondary), hsla(c.text_primary), i.hover))
-        .child(t(cx, "settings.nav.dock"))
+        .child(t(cx, if widget { "settings.nav.widgets" } else { "settings.nav.dock" }))
         .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 1.0)));
     title
         .child(ui::measure(&id, crumb, window, cx))
         .child(Glyph::new("chevronRight").size(16.0).color(hsla(c.text_secondary)))
-        .child(t(cx, "settings.dock.sections"))
+        .child(t(cx, if widget { "widgets.gameReminders" } else { "settings.dock.sections" }))
 }
 
 /// The whole view: page list and the current page.
@@ -610,12 +638,18 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         Page::Personalization => personalization::page(hub, window, cx),
         Page::Dock if sections => pages::sections(cx),
         Page::Dock => pages::dock(cx),
+        #[cfg(feature = "game-reminders")]
+        Page::Widgets if hub.settings.games.open => game_reminders::page(hub, window, cx),
+        #[cfg(feature = "game-reminders")]
+        Page::Widgets => game_reminders::list(cx),
+        #[cfg(not(feature = "game-reminders"))]
+        Page::Widgets => Vec::new(),
         Page::Apps => pages::apps(hub, cx),
         Page::Backup => pages::backup(hub, cx),
         Page::About => pages::about(cx),
     };
     // A page glides up as it appears; its scroll starts at the top.
-    let key = format!("settings-page:{}:{sections}", page.title_key());
+    let key = format!("settings-page:{}:{sections}:{}", page.title_key(), hub.widget_page_open());
     let enter = animate_from(SharedString::from(key.clone()), 0.0, 1.0, Transition::bounce(cx), window, cx);
     let c = &theme.tokens().colors;
     let header = div()
@@ -666,5 +700,7 @@ pub fn overlays(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
     }
     let mut overlays = personalization::overlays(hub, window, cx);
     overlays.extend(pages::reset_dialog(hub, cx));
+    #[cfg(feature = "game-reminders")]
+    overlays.extend(game_reminders::overlays(hub, cx));
     overlays
 }

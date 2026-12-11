@@ -107,6 +107,10 @@ pub fn content(view: &DockView, window: &Window, cx: &App) -> Content {
     let w = |text: &str, size: f32, semibold: bool| text_width(text, size, semibold, window, cx);
     Content {
         apps: view.section().map_or(0, |s| s.items.len()),
+        #[cfg(feature = "game-reminders")]
+        games: super::games::width(view, window, cx),
+        #[cfg(not(feature = "game-reminders"))]
+        games: None,
         renewal: view.renewal.as_ref().map(|r| w(&r.name, 11.0, true).max(w(&renewal_label(r.days, cx), 10.0, false))),
         running: view.running_set.as_ref().map(|r| {
             let detail = t_with(cx, "widgets.running.detail", &[("open", &r.open), ("total", &r.total)]);
@@ -167,6 +171,8 @@ impl Dock {
         if self.mode != Mode::Expanded {
             return;
         }
+        #[cfg(feature = "game-reminders")]
+        self.games_pointer(at);
         let hit = self.hit(at);
         if hit == self.pointer_on {
             return;
@@ -825,6 +831,29 @@ impl Render for Dock {
             );
             hits.push((Control::Running, rect(x, well_y, w, u(layout::WELL_H))));
         }
+        #[cfg(feature = "game-reminders")]
+        let mut games_anchor = 0.0;
+        #[cfg(feature = "game-reminders")]
+        if let Some((x, w)) = x_of(PartKind::Games, self)
+            && let Some(inner) = self.games_well(&theme, window, cx)
+        {
+            let e = self.entrance(Duration::from_millis(75), &theme, now);
+            games_anchor = x + w / 2.0;
+            parts.push(
+                well(x, w, e, &theme)
+                    .id("games")
+                    .role(Role::Group)
+                    .aria_label(inner.label)
+                    .child(inner.content)
+                    .child(carve())
+                    .into_any_element(),
+            );
+            // The button first: the first hit wins.
+            if let Some((cx_, cy_, cw, ch)) = inner.check {
+                hits.push((Control::GamesDone, rect(x + u(cx_), well_y + u(cy_), u(cw), u(ch))));
+            }
+            hits.push((Control::Games, rect(x, well_y, w, u(layout::WELL_H))));
+        }
         if let (Some(media), Some((x, w))) = (self.view.media.clone(), x_of(PartKind::Media, self)) {
             let e = self.entrance(Duration::from_millis(80), &theme, now);
             let content_media = content(&self.view, window, cx).media.unwrap_or_default();
@@ -994,6 +1023,12 @@ impl Render for Dock {
             children.push(el);
             extra = (self.mode == Mode::Expanded).then_some(bounds);
             overlay_animating = animating;
+        }
+
+        #[cfg(feature = "game-reminders")]
+        if let Some((el, bounds)) = self.render_games(games_anchor, full.bottom(), &theme, window, cx) {
+            children.push(el);
+            extra = Some(bounds);
         }
 
         if self.mode == Mode::Expanded {

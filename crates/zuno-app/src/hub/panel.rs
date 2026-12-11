@@ -342,14 +342,16 @@ fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Contex
     let label = t(cx, label_key(kind));
     let view = cx.entity().downgrade();
     let actions = actions(cx);
-    let live = widgets::Live { media: hub.media.as_ref(), art: &mut hub.art, actions: &actions };
+    let live = widgets::Live { media: hub.media.as_ref(), art: &mut hub.art, actions: &actions, place: "panel" };
     let size = WidgetSize::Medium;
     let body = widgets::body(widget, size, live, window, cx);
-    let mut card = WidgetCard::new(SharedString::from(format!("wcard:{}", kind_key(kind))), label).size(size).on_menu(
-        move |at, _, cx| {
+    let mut card = WidgetCard::new(SharedString::from(format!("wcard:{}", kind_key(kind))), label)
+        .size(size)
+        // Game reminders has a button where the ⋯ would sit: right-click opens its menu.
+        .menu_button(kind != WidgetKind::GameReminders)
+        .on_menu(move |at, _, cx| {
             let _ = view.update(cx, |hub, cx| hub.open_menu(at, MenuSpec::Widget(kind), cx));
-        },
-    );
+        });
     for child in body {
         card = card.child(child);
     }
@@ -386,6 +388,8 @@ fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
             Some(next) => format!("{} · {}", next.name, subscriptions::renewal(next.days, cx)).into(),
             None => t(cx, "widgets.subscriptions.none"),
         },
+        // The rail builds this one's hint with its icon.
+        WidgetView::GameReminders { .. } => SharedString::default(),
     }
 }
 
@@ -425,7 +429,21 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
     for (index, widget) in items.iter().enumerate() {
         let kind = widget.kind();
         let id: ElementId = SharedString::from(format!("rail:{}", kind_key(kind))).into();
-        let hint = rail_hint(hub, widget, cx);
+        #[cfg_attr(not(feature = "game-reminders"), allow(unused_mut))]
+        let mut hint = rail_hint(hub, widget, cx);
+        // A live ring as designed: 48 px and its own surface instead of the round card.
+        #[cfg(feature = "game-reminders")]
+        let ring = match widget {
+            WidgetView::GameReminders { data } => {
+                let (content, text) = crate::widgets::kinds::game_reminders::rail::content(data, 1.0, cx);
+                hint = text;
+                Some(content)
+            }
+            _ => None,
+        };
+        #[cfg(not(feature = "game-reminders"))]
+        let ring: Option<Vec<AnyElement>> = None;
+        let base = if ring.is_some() { 48.0 } else { 34.0 };
         let label: SharedString = format!("{}: {}", t(cx, label_key(kind)), hint).into();
         let tooltip: SharedString = format!("{}\n{}", t(cx, label_key(kind)), hint).into();
         let (el, i) = interactive(
@@ -491,6 +509,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 }
                 parts
             }
+            WidgetView::GameReminders { .. } => Vec::new(),
         };
         let is_lifted = lifted.as_ref().is_some_and(|(k, _)| *k == kind_key(kind));
         let grow = ui::eased(
@@ -506,9 +525,10 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             window,
             cx,
         );
-        let size = 34.0 * grow;
+        let size = base * grow;
         let mut shadows = vec![theme.ring(c.card_stroke)];
         shadows.extend(theme.shadows(&theme.tokens().shadows.card));
+        let bare = ring.is_some();
         let icon = el
             .flex_none()
             .size(s(size))
@@ -516,11 +536,24 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             .items_center()
             .justify_center()
             .rounded_full()
-            .bg(theme.gradient(&theme.tokens().gradients.card))
+            .when(!bare, |el| el.bg(theme.gradient(&theme.tokens().gradients.card)).shadow(shadows))
             .when(is_lifted, |el| el.bg(hsla(c.card_solid)))
-            .shadow(shadows)
             .tooltip(Tooltip::text(tooltip))
-            .children(content)
+            .children(match ring {
+                // The ring is laid out at the icon's own size.
+                Some(parts) => vec![
+                    div()
+                        .relative()
+                        .flex_none()
+                        .size(s(base))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .children(parts)
+                        .into_any_element(),
+                ],
+                None => content,
+            })
             .when(i.ring, |el| el.child(focus_ring(&theme, s(size / 2.0), 1.0)));
         let icon = ui::measure(&id, icon, window, cx);
         let slot_bounds = ui::bounds(&slot_id(kind), window, cx);
@@ -528,7 +561,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             slots.push(
                 measured(
                     div()
-                        .size(s(34.0))
+                        .size(s(base))
                         .rounded_full()
                         .bg(hsla(c.accent_glow))
                         .shadow(vec![theme.ring(c.accent)])
@@ -549,7 +582,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 div()
                     .relative()
                     .top(offsets[index].y)
-                    .size(s(34.0))
+                    .size(s(base))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -600,7 +633,7 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
             .child(t(cx, "widgets.add"))
             .into_any_element(),
     ];
-    for kind in WidgetKind::ALL {
+    for kind in WidgetKind::ALL.into_iter().filter(|k| widgets::available(*k)) {
         let glyph = widgets::spec(kind).glyph;
         let is_added = added.contains(&kind);
         let row_id: ElementId = SharedString::from(format!("pick-widget:{}", kind_key(kind))).into();

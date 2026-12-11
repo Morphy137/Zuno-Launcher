@@ -202,7 +202,7 @@ impl WidgetWindow {
     }
 
     fn card_width(&self, cx: &App) -> f32 {
-        self.size(cx).width() * Theme::of(cx).tokens().ui_scale
+        super::width(self.kind, self.size(cx)) * Theme::of(cx).tokens().ui_scale
     }
 
     fn point_on_card(&self, pos: Point<Pixels>, cx: &App) -> bool {
@@ -293,6 +293,13 @@ impl WidgetWindow {
             });
             entries.push(if i == 0 { entry.separated() } else { entry });
         }
+        #[cfg(feature = "game-reminders")]
+        if kind == WidgetKind::GameReminders {
+            entries.push(
+                MenuEntry::new(t(cx, "games.settings"), |_, cx| super::kinds::game_reminders::open_settings(cx, None))
+                    .separated(),
+            );
+        }
         entries.push(MenuEntry::new(t(cx, "widgets.remove"), desktop(Desktop::remove)).danger().separated());
         entries
     }
@@ -305,9 +312,11 @@ impl WidgetWindow {
             return;
         }
         let zoom = Theme::of(cx).tokens().ui_scale;
-        // Return, lock, the two other sizes and Remove, with two separators.
-        let rows = 5.0;
-        let size = (MENU_WIDTH * zoom, (MENU_CHROME + rows * MENU_ROW + 2.0 * MENU_SEPARATOR) * zoom);
+        // Return, lock, the two other sizes and Remove, with two separators; Game reminders adds
+        // its settings after a third.
+        let extra = if self.kind == WidgetKind::GameReminders { 1.0 } else { 0.0 };
+        let (rows, separators) = (5.0 + extra, 2.0 + extra);
+        let size = (MENU_WIDTH * zoom, (MENU_CHROME + rows * MENU_ROW + separators * MENU_SEPARATOR) * zoom);
         let mut x = f32::from(at.x) - self.inset.0;
         let mut y = f32::from(at.y) - self.inset.1;
         let scale = self.surface.scale();
@@ -439,14 +448,20 @@ impl Render for WidgetWindow {
         let widget_size = self.size(cx);
         let body: Vec<AnyElement> = match &self.view {
             Some(view) => {
-                let live = Live { media: self.media.as_ref(), art: &mut self.art, actions: &self.actions };
+                let live =
+                    Live { media: self.media.as_ref(), art: &mut self.art, actions: &self.actions, place: "desktop" };
                 body(view, widget_size, live, window, cx)
             }
             None => Vec::new(),
         };
         let view = cx.entity().downgrade();
+        // The designed board has its own radius, and the widget menu opens on right-click only.
+        let games = self.kind == WidgetKind::GameReminders;
+        let radius = if games && widget_size == WidgetSize::Large { 14.0 } else { 8.0 };
         let mut card = WidgetCard::new(SharedString::from(format!("desktop:{}", spec(self.kind).key)), label)
             .size(widget_size)
+            .menu_button(!games)
+            .radius(radius)
             .hovered(self.card_hovered || self.menu.as_ref().is_some_and(|m| m.open))
             .on_menu(move |at, _, cx| {
                 let _ = view.update(cx, |this, cx| this.open_menu(at, cx));
@@ -460,7 +475,7 @@ impl Render for WidgetWindow {
             .left(px(self.inset.0))
             .top(px(self.inset.1))
             .w(px(card_width))
-            .rounded(theme.px(8.0))
+            .rounded(theme.px(radius))
             // Card tints of dark themes are see-through: the desktop must not show through.
             .bg(hsla(c.card_solid))
             .shadow(vec![shadow])

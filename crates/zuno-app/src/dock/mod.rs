@@ -11,6 +11,8 @@
 
 mod bake;
 mod card;
+#[cfg(feature = "game-reminders")]
+mod games;
 mod images;
 pub(crate) use images::cover;
 mod layout;
@@ -122,6 +124,11 @@ pub enum Control {
     Add,
     Renewal,
     Running,
+    /// The Game reminders well and the complete button inside it.
+    #[cfg_attr(not(feature = "game-reminders"), allow(dead_code))]
+    Games,
+    #[cfg_attr(not(feature = "game-reminders"), allow(dead_code))]
+    GamesDone,
     Track,
     Previous,
     PlayPause,
@@ -196,6 +203,8 @@ pub struct Dock {
     pressed: Option<Control>,
     presses: Vec<(Control, Instant)>,
     images: Images,
+    #[cfg(feature = "game-reminders")]
+    games: games::State,
     card: Option<card::Card>,
     /// The pointer is over the window (GPUI reports leaving only as a window hover change).
     window_hovered: bool,
@@ -229,7 +238,7 @@ pub fn open(cx: &mut App) -> Task<anyhow::Result<WindowHandle<Dock>>> {
     };
     let db = display.bounds();
     let zoom = DockTheme::of(cx).tokens().ui_scale;
-    let height = window_height(Store::of(cx).config.dock.rich_card) * zoom;
+    let height = window_height(tall_window(cx)) * zoom;
     let bounds = Bounds::new(db.origin, size(db.size.width, px(height)));
     let options = SurfaceOptions::new(SurfaceKind::Dock, bounds).on_display(display.id());
     Surface::open(cx, options, Dock::new)
@@ -237,8 +246,14 @@ pub fn open(cx: &mut App) -> Task<anyhow::Result<WindowHandle<Dock>>> {
 
 /// Window height in page px: taller only while the rich hover card is on, so the plain dock keeps
 /// its small transparent surface.
-fn window_height(rich_card: bool) -> f32 {
-    (if rich_card { DOCK_WINDOW_HEIGHT_RICH } else { DOCK_WINDOW_HEIGHT }) as f32
+/// The window needs room under the dock for the app card or the Game reminders preview.
+fn tall_window(cx: &App) -> bool {
+    let config = &Store::of(cx).config;
+    config.dock.rich_card || (cfg!(feature = "game-reminders") && config.game_reminders().is_some())
+}
+
+fn window_height(tall: bool) -> f32 {
+    (if tall { DOCK_WINDOW_HEIGHT_RICH } else { DOCK_WINDOW_HEIGHT }) as f32
 }
 
 fn bytes(c: Rgba) -> [u8; 4] {
@@ -284,6 +299,8 @@ impl Dock {
             pressed: None,
             presses: Vec::new(),
             images: Images::default(),
+            #[cfg(feature = "game-reminders")]
+            games: Default::default(),
             card: None,
             window_hovered: false,
             hits: Vec::new(),
@@ -349,7 +366,7 @@ impl Dock {
         self.monitor = Monitor { scale: screen.scale * zoom, ..screen };
         self.body_height = geometry::dock_height(platform::taskbar_thickness(), screen.scale) as f32;
         let m = screen.rect;
-        let height = phys(f64::from(window_height(Store::of(cx).config.dock.rich_card)) * zoom, screen.scale);
+        let height = phys(f64::from(window_height(tall_window(cx))) * zoom, screen.scale);
         let want = Rect { left: m.left, top: m.top, right: m.right, bottom: m.top + height };
         if self.client_rect() != Some(want) {
             self.surface.place(want.left, want.top, want.width(), want.height());
@@ -903,6 +920,8 @@ impl Dock {
                 }
                 cx.notify();
             }
+            #[cfg(feature = "game-reminders")]
+            NotchEvent::Timer(games::TIMER_GAMES) => self.games_timer(window, cx),
             NotchEvent::Timer(TIMER_TIP) => self.tip_delay_elapsed(cx),
             NotchEvent::Timer(TIMER_GRACE) => {
                 self.hovered = None;
@@ -1098,7 +1117,11 @@ impl Dock {
             Control::Previous => self.media_command(MediaCommand::Previous),
             Control::PlayPause => self.media_command(MediaCommand::TogglePlayPause),
             Control::Next => self.media_command(MediaCommand::Next),
-            Control::Renewal | Control::Running | Control::Track => {}
+            #[cfg(feature = "game-reminders")]
+            Control::GamesDone => self.games_done(cx),
+            #[cfg(not(feature = "game-reminders"))]
+            Control::GamesDone => {}
+            Control::Renewal | Control::Running | Control::Games | Control::Track => {}
         }
         cx.notify();
     }
@@ -1115,6 +1138,7 @@ fn empty_view() -> DockView {
         media: None,
         renewal: None,
         running_set: None,
+        games: None,
         animations: true,
         tooltip: Default::default(),
         rich_card: false,

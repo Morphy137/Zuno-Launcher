@@ -64,6 +64,9 @@ pub enum HubRequest {
     OpenSet(String),
     /// Show the hub with the subscription dialog (a desktop Subscriptions widget).
     EditSubscription(Option<SubscriptionView>),
+    /// Show the hub on the Game reminders settings, on a `(game, reminder)` when one is named.
+    #[cfg_attr(not(feature = "game-reminders"), allow(dead_code))]
+    GameReminders(Option<(String, String)>),
 }
 
 /// Where the outside world sends [`Input`]s.
@@ -156,6 +159,8 @@ pub fn run(
         modules.desktop = Some(cx.update(Desktop::start));
         cx.update(|cx| {
             catalog::start(cx);
+            #[cfg(feature = "game-reminders")]
+            crate::widgets::kinds::game_reminders::alerts::sync(cx);
             if Store::of(cx).first_run {
                 // Saved once, so the hub opens by itself only on the very first start.
                 cx.update_global(|store: &mut Store, _| store.edit(|_| ()));
@@ -241,6 +246,12 @@ fn handle(
         Input::Hub(HubRequest::EditSubscription(entry)) => {
             modules.hub(cx, |h, w, cx| h.show_subscription(entry, w, cx))
         }
+        #[cfg(feature = "game-reminders")]
+        Input::Hub(HubRequest::GameReminders(target)) => {
+            modules.hub(cx, |h, w, cx| h.show_game_reminders(target, w, cx))
+        }
+        #[cfg(not(feature = "game-reminders"))]
+        Input::Hub(HubRequest::GameReminders(_)) => {}
         Input::Shell(ShellEvent::TrayMenu(MENU_DOCK)) => modules.dock(cx, |d, w, cx| d.reveal_sticky(w, cx)),
         Input::Shell(ShellEvent::TrayMenu(MENU_QUIT)) => return true,
         Input::Shell(_) => {}
@@ -287,6 +298,10 @@ fn apply(modules: &Modules, service: &Option<ShellService>, changes: Changes, cx
                 service.set_tray(Some(tray_options(cx)));
             }
         }
+    }
+    #[cfg(feature = "game-reminders")]
+    if changes.config {
+        crate::widgets::kinds::game_reminders::alerts::sync(cx);
     }
     if changes.themes {
         apply_themes(modules, cx);

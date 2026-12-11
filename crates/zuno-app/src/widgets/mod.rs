@@ -28,11 +28,33 @@ pub struct Spec {
     pub glyph: &'static str,
 }
 
+/// Defined here so it exists when the kind's feature is off (the kind is then never listed).
+pub const GAME_REMINDERS: Spec = Spec { key: "gameReminders", label: "widgets.gameReminders", glyph: "boltLine" };
+
+/// Whether this build ships `kind`.
+#[allow(clippy::match_like_matches_macro)] // One arm per kind behind a feature.
+pub fn available(kind: WidgetKind) -> bool {
+    match kind {
+        WidgetKind::GameReminders => cfg!(feature = "game-reminders"),
+        _ => true,
+    }
+}
+
+/// Card width of a desktop widget in logical px; a kind with its own layout overrides the presets.
+pub fn width(kind: WidgetKind, size: WidgetSize) -> f32 {
+    match (kind, size) {
+        // The designed board (header, spotlight, energy and agenda).
+        (WidgetKind::GameReminders, WidgetSize::Large) => 500.0,
+        _ => size.width(),
+    }
+}
+
 pub fn spec(kind: WidgetKind) -> Spec {
     match kind {
         WidgetKind::Media => kinds::media::SPEC,
         WidgetKind::RunningSets => kinds::running_sets::SPEC,
         WidgetKind::Subscriptions => kinds::subscriptions::SPEC,
+        WidgetKind::GameReminders => GAME_REMINDERS,
     }
 }
 
@@ -54,6 +76,9 @@ pub struct Live<'a> {
     pub media: Option<&'a MediaInfo>,
     pub art: &'a mut Artwork,
     pub actions: &'a Actions,
+    /// Which surface draws ("panel", "desktop"): keys per-surface state.
+    #[cfg_attr(not(feature = "game-reminders"), allow(dead_code))]
+    pub place: &'static str,
 }
 
 /// The inside of a widget card.
@@ -62,5 +87,9 @@ pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window
         WidgetView::Media => kinds::media::body(live.media, size, live.art, window, cx),
         WidgetView::RunningSets { sets } => kinds::running_sets::body(sets, size, live.actions, window, cx),
         WidgetView::Subscriptions { entries } => kinds::subscriptions::body(entries, size, live.actions, window, cx),
+        #[cfg(feature = "game-reminders")]
+        WidgetView::GameReminders { data } => kinds::game_reminders::body(data, size, live.place, window, cx),
+        #[cfg(not(feature = "game-reminders"))]
+        WidgetView::GameReminders { .. } => Vec::new(),
     }
 }
