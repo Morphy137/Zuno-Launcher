@@ -1,6 +1,8 @@
 //! Zuno Launcher core. No UI framework dependency: the GPUI app (`zuno-app`) draws what this crate
 //! models and reads.
 
+#[cfg(feature = "agent-usage")]
+pub mod agent_usage;
 #[cfg(windows)]
 pub mod autostart;
 pub mod catalog;

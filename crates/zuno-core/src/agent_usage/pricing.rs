@@ -1,0 +1,120 @@
+//! The embedded price table (`resources/pricing/agent-models.json`): official API prices per
+//! million tokens, updated with the app. On a flat plan the result is what the same tokens would
+//! have cost through the API.
+
+use std::sync::LazyLock;
+
+use serde::Deserialize;
+
+use super::Tokens;
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rates {
+    input: f64,
+    output: f64,
+    cache_read: f64,
+    cache_write: f64,
+    cache_write_long: f64,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+struct LongContext {
+    /// Prompt tokens above which a request is priced with these rates.
+    over: u64,
+    #[serde(flatten)]
+    rates: Rates,
+}
+
+#[derive(Debug, Deserialize)]
+struct Model {
+    id: String,
+    #[serde(flatten)]
+    rates: Rates,
+    long: Option<LongContext>,
+}
+
+#[derive(Deserialize)]
+struct Table {
+    models: Vec<Model>,
+}
+
+static TABLE: LazyLock<Table> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../../resources/pricing/agent-models.json"))
+        .expect("the embedded price table is checked by a test")
+});
+
+/// The entry with the longest id that prefixes `model` (dated names carry a suffix).
+fn find(model: &str) -> Option<&'static Model> {
+    TABLE
+        .models
+        .iter()
+        .filter(|m| model.strip_prefix(&m.id).is_some_and(|rest| rest.is_empty() || rest.starts_with(['-', '['])))
+        .max_by_key(|m| m.id.len())
+}
+
+/// Price of one request.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Cost {
+    pub total: f64,
+    /// What the cache reads would have cost as plain input, minus what they did cost.
+    pub saved: f64,
+}
+
+/// `None` for a model the table does not know.
+pub fn cost(model: &str, tokens: &Tokens) -> Option<Cost> {
+    let model = find(model)?;
+    let rates = match model.long {
+        Some(long) if tokens.prompt() > long.over => long.rates,
+        _ => model.rates,
+    };
+    let per = |count: u64, price: f64| count as f64 * price / 1_000_000.0;
+    Some(Cost {
+        total: per(tokens.input, rates.input)
+            + per(tokens.output, rates.output)
+            + per(tokens.cache_read, rates.cache_read)
+            + per(tokens.cache_write, rates.cache_write)
+            + per(tokens.cache_write_long, rates.cache_write_long),
+        saved: per(tokens.cache_read, rates.input - rates.cache_read),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_table_parses_and_prices_every_bucket() {
+        let tokens = Tokens {
+            input: 1_000_000,
+            output: 1_000_000,
+            cache_read: 1_000_000,
+            cache_write: 1_000_000,
+            cache_write_long: 1_000_000,
+        };
+        let opus = cost("claude-opus-5-5", &tokens).unwrap();
+        assert!((opus.total - (4.0 + 20.0 + 0.2 + 5.0 + 8.0)).abs() < 1e-9);
+        assert!((opus.saved - 3.8).abs() < 1e-9);
+    }
+
+    #[test]
+    fn names_match_the_longest_known_id() {
+        let one = Tokens { input: 1_000_000, ..Tokens::default() };
+        let price = |model: &str| cost(model, &one).map(|c| c.total);
+        assert_eq!(price("claude-haiku-4-5-20251001"), Some(1.0));
+        assert_eq!(price("claude-opus-5"), Some(5.0));
+        assert_eq!(price("claude-sonnet-4-5"), Some(3.0));
+        assert_eq!(price("gpt-5-codex"), Some(1.25));
+        assert_eq!(price("gpt-5.4-mini"), Some(0.75));
+        assert_eq!(price("mystery-model"), None);
+        assert_eq!(price("gpt-55"), None);
+    }
+
+    #[test]
+    fn long_prompts_use_the_higher_tier() {
+        let short = Tokens { input: 100_000, ..Tokens::default() };
+        let long = Tokens { input: 200_000, ..Tokens::default() };
+        assert!((cost("claude-haiku-5-5", &short).unwrap().total - 0.01).abs() < 1e-9);
+        assert!((cost("claude-haiku-5-5", &long).unwrap().total - 0.1).abs() < 1e-9);
+    }
+}

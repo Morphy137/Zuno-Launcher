@@ -9,6 +9,11 @@ publish.workspace = true
 name = "zuno"
 path = "src/main.rs"
 
+[features]
+default = ["agent-usage"]
+# One feature per widget kind, so a fork can build a subset.
+agent-usage = ["zuno-core/agent-usage"]
+
 [build-dependencies]
 embed-resource = "3"
 

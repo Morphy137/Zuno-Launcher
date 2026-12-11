@@ -10,7 +10,7 @@ use crate::{
     config::{Config, Item, Pinned, Target},
     placement::layout::Display,
     recent::RecentList,
-    widgets::{self, Date, Repeat, Subscription, Widget, WidgetKind},
+    widgets::{self, AgentUsageSettings, Date, Repeat, Subscription, Widget, WidgetKind},
 };
 
 /// Mini icons shown on a set tile (2×2).
@@ -385,8 +385,16 @@ pub struct RunningSetView {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum WidgetView {
     Media,
-    RunningSets { sets: Vec<RunningSetView> },
-    Subscriptions { entries: Vec<SubscriptionView> },
+    RunningSets {
+        sets: Vec<RunningSetView>,
+    },
+    Subscriptions {
+        entries: Vec<SubscriptionView>,
+    },
+    /// The usage data is live (read by the app); the view carries what shapes it.
+    AgentUsage {
+        settings: AgentUsageSettings,
+    },
 }
 
 impl WidgetView {
@@ -395,6 +403,7 @@ impl WidgetView {
             Self::Media => WidgetKind::Media,
             Self::RunningSets { .. } => WidgetKind::RunningSets,
             Self::Subscriptions { .. } => WidgetKind::Subscriptions,
+            Self::AgentUsage { .. } => WidgetKind::AgentUsage,
         }
     }
 }
@@ -446,6 +455,7 @@ fn view_of(widget: &Widget, apps: &[CatalogApp], running: &[RunningSetView], tod
             entries.sort_by(|a, b| a.days.cmp(&b.days).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
             WidgetView::Subscriptions { entries }
         }
+        Widget::AgentUsage(settings) => WidgetView::AgentUsage { settings: settings.clone() },
     }
 }
 
