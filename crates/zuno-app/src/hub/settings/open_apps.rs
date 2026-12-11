@@ -11,15 +11,12 @@ use zuno_ui::{
     components::{Dropdown, Glyph, SearchInput, Toggle},
     i18n::{plural, t, t_with},
     style::focus_ring,
-    theme::{TextSize, hsla},
+    theme::hsla,
 };
 
 use super::{Hub, edit};
 use crate::{
-    hub::{
-        home::on_hub,
-        ui::{self, handler, interactive},
-    },
+    hub::ui::{self, handler, interactive},
     state::Store,
     widgets::kinds::open_apps::task_manager_link,
 };
@@ -193,27 +190,7 @@ fn dropdown<T: Copy + PartialEq + 'static>(
         }))
 }
 
-/// The "Widgets" crumb.
-fn back_to_widgets(theme: &Theme, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
-    let c = &theme.tokens().colors;
-    let id: ElementId = "open-apps-crumb".into();
-    let label = t(cx, "settings.nav.widgets");
-    let (el, i) = interactive(
-        id.clone(),
-        label.clone(),
-        Some(handler(on_hub(cx, |hub, window, cx| hub.set_widget_page(None, window, cx)))),
-        window,
-        cx,
-    );
-    let el = el
-        .rounded(theme.radius_control())
-        .text_color(hsla(if i.hover > 0.5 { c.text_primary } else { c.text_tertiary }))
-        .child(label)
-        .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 1.0)));
-    ui::measure(&id, el, window, cx).into_any_element()
-}
-
-fn header(options: &Options, theme: &Theme, window: &mut Window, cx: &mut Context<Hub>) -> Div {
+fn header(options: &Options, theme: &Theme, cx: &mut Context<Hub>) -> AnyElement {
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let intervals =
@@ -263,35 +240,12 @@ fn header(options: &Options, theme: &Theme, window: &mut Window, cx: &mut Contex
             theme,
             cx,
         ));
-    let crumb = div()
-        .flex()
-        .items_center()
-        .gap(s(8.0))
-        .text_size(s(11.0))
-        .child(back_to_widgets(theme, window, cx))
-        .child(Glyph::new("chevronRight").size(11.0).color(hsla(c.text_tertiary)))
-        .child(div().font_weight(theme.semibold()).child(t(cx, "widgets.kind.openApps")));
-    div()
-        .flex()
-        .flex_wrap()
-        .items_end()
-        .justify_between()
-        .gap(s(12.0))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(s(4.0))
-                .child(crumb)
-                .child(
-                    div()
-                        .text_size(theme.text_size(TextSize::Subtitle))
-                        .font_weight(FontWeight::BOLD)
-                        .child(t(cx, "widgets.kind.openApps")),
-                )
-                .child(line(theme, t(cx, "settings.openApps.desc"), 11.0, false)),
-        )
-        .child(controls)
+    super::widget_header(
+        zuno_core::widgets::WidgetKind::OpenApps,
+        "settings.openApps.desc",
+        Some(controls.into_any_element()),
+        cx,
+    )
 }
 
 /// Id, label key, state and setter of a "What to measure" row.
@@ -500,7 +454,7 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
     }
     let theme = Theme::of(cx).clone();
     let options = Store::of(cx).config.open_apps();
-    let head = header(&options, &theme, window, cx);
+    let head = header(&options, &theme, cx);
     let panes = div()
         .flex()
         .flex_wrap()
@@ -509,5 +463,5 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
         .child(measure_pane(&options, &theme, window, cx))
         .child(background_pane(&options, &input, &theme, window, cx))
         .child(end_pane(&options, &theme, window, cx));
-    vec![head.into_any_element(), div().h(theme.px(8.0)).into_any_element(), panes.into_any_element()]
+    vec![head, panes.into_any_element()]
 }

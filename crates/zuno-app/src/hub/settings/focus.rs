@@ -25,7 +25,6 @@ use super::{Hub, NAV_WIDTH};
 use crate::{
     hub::{
         edit,
-        home::on_hub,
         ui::{self, handler, interactive},
     },
     widgets::kinds::focus::{runtime, scene},
@@ -473,47 +472,6 @@ impl Page<'_> {
             ))
     }
 
-    /// Breadcrumb, title and what the page is about.
-    fn title(&self, window: &mut Window, cx: &mut Context<Hub>) -> Div {
-        let theme = &self.theme;
-        let s = |v: f32| theme.px(v);
-        let c = &theme.tokens().colors;
-        let id: ElementId = "focus-crumb".into();
-        let (crumb, i) = interactive(
-            id.clone(),
-            t(cx, "settings.widgets.back"),
-            Some(handler(on_hub(cx, |hub, window, cx| hub.set_widget_page(None, window, cx)))),
-            window,
-            cx,
-        );
-        let crumb = crumb
-            .rounded(theme.radius_control())
-            .text_color(mix(hsla(c.text_tertiary), hsla(c.text_primary), i.hover))
-            .child(t(cx, "settings.nav.widgets"))
-            .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 1.0)));
-        div()
-            .flex()
-            .flex_col()
-            .gap(s(2.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(s(6.0))
-                    .text_size(theme.text_size(TextSize::Small))
-                    .child(ui::measure(&id, crumb, window, cx))
-                    .child(Glyph::new("chevronRight").size(10.0).color(hsla(c.text_tertiary)))
-                    .child(div().font_weight(theme.semibold()).child(t(cx, "widgets.kind.focus"))),
-            )
-            .child(div().text_size(s(20.0)).font_weight(theme.semibold()).child(t(cx, "widgets.kind.focus")))
-            .child(
-                div()
-                    .text_size(theme.text_size(TextSize::Small))
-                    .text_color(hsla(c.text_secondary))
-                    .child(t(cx, "settings.focus.desc")),
-            )
-    }
-
     /// Scene, end sound and what starts on its own.
     fn options(&self, cx: &mut Context<Hub>) -> Div {
         let theme = &self.theme;
@@ -604,8 +562,8 @@ pub fn page(window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
     };
     let fields = window.use_keyed_state("focus-settings-fields", cx, Fields::new);
     let page = Page { theme: theme.clone(), settings, ranges: runtime::ranges(cx), fields: &fields };
-    let title = page.title(window, cx);
-    let options = page.options(cx);
+    let header =
+        super::widget_header(WidgetKind::Focus, "settings.focus.desc", Some(page.options(cx).into_any_element()), cx);
     let sessions = page.sessions(window, cx);
     let scenes = page.scenes(window, cx);
     let quiet = page.quiet(cx);
@@ -628,17 +586,5 @@ pub fn page(window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
     } else {
         div().flex().flex_col().gap(s(16.0)).child(sessions).child(scenes).child(quiet)
     };
-    vec![
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(s(12.0))
-            .mb(s(12.0))
-            .child(title)
-            .child(options)
-            .into_any_element(),
-        columns.into_any_element(),
-    ]
+    vec![header, columns.into_any_element()]
 }

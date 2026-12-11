@@ -25,14 +25,11 @@ fn set(cx: &mut App, f: impl FnOnce(&mut AgentUsageSettings)) {
     hub::edit(cx, |c| c.edit_agent_usage(f));
 }
 
-/// The page's body. Empty when the widget is not placed.
-pub fn panes(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
-    let Some(settings) = Store::of(cx).config.agent_usage().cloned() else { return Vec::new() };
+/// The page's appearance card (for the shared header) and its three panes. `None` when the
+/// widget is not placed.
+pub fn panes(window: &mut Window, cx: &mut App) -> Option<(AnyElement, AnyElement)> {
+    let settings = Store::of(cx).config.agent_usage().cloned()?;
     let look = Look::new(cx);
-    let intro = look
-        .text(t(cx, "widgets.agentUsage.settings.subtitle"), 12.0, look.secondary())
-        .whitespace_normal()
-        .into_any_element();
     let columns = div()
         .flex()
         .flex_wrap()
@@ -42,16 +39,7 @@ pub fn panes(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
         .child(sections(&look, &settings, cx))
         .child(alerts(&look, &settings, window, cx))
         .into_any_element();
-    let header = div()
-        .flex()
-        .flex_wrap()
-        .items_start()
-        .justify_between()
-        .gap(look.px(12.0))
-        .child(div().flex_1().min_w(look.px(260.0)).child(intro))
-        .child(appearance(&look, &settings, cx))
-        .into_any_element();
-    vec![header, columns]
+    Some((appearance(&look, &settings, cx).into_any_element(), columns))
 }
 
 fn card(look: &Look) -> Div {
