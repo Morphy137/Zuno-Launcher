@@ -31,6 +31,9 @@ impl WidgetSize {
             (WidgetKind::AgentUsage, WidgetSize::Small) => 260.0,
             (WidgetKind::AgentUsage, WidgetSize::Medium) => 500.0,
             (WidgetKind::AgentUsage, WidgetSize::Large) => 600.0,
+            (WidgetKind::Agents, WidgetSize::Small) => 280.0,
+            (WidgetKind::Agents, WidgetSize::Medium) => 364.0,
+            (WidgetKind::Agents, WidgetSize::Large) => 440.0,
             _ => self.width(),
         }
     }
