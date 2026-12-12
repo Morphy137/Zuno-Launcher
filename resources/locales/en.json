@@ -943,6 +943,7 @@
   "widgets.agents.open": "Open the session",
   "widgets.agents.denied.rule": "Denied by a Zuno permission rule.",
   "widgets.agents.denied.user": "Denied in Zuno.",
+  "widgets.agents.denied.timeout": "Nobody answered in Zuno in time, so it was denied.",
   "widgets.agents.doing.command": "Running {text}",
   "widgets.agents.doing.edit": "Editing {text}",
   "widgets.agents.doing.read": "Reading {text}",

@@ -22,4 +22,4 @@ pub use self::{
 };
 use super::super::Spec;
 
-pub const SPEC: Spec = Spec { key: "agents", label: "widgets.kind.agents", glyph: "layers" };
+pub const SPEC: Spec = Spec { key: "agents", label: "widgets.kind.agents", glyph: "shield" };

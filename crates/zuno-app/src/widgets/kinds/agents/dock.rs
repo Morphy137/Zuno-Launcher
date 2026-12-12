@@ -60,8 +60,10 @@ pub fn enabled(cx: &App) -> bool {
     Store::of(cx).config.agents().is_some_and(|s| s.dock != DockShows::Hidden)
 }
 
-fn diff_label(session: &Session) -> String {
-    format!("+{} −{}", session.added, session.removed)
+/// Empty when the diff is hidden or nothing changed.
+fn diff_label(session: &Session, cx: &App) -> String {
+    let shown = Store::of(cx).config.agents().is_some_and(|s| s.show_diff) && (session.added > 0 || session.removed > 0);
+    if shown { format!("+{} −{}", session.added, session.removed) } else { String::new() }
 }
 
 fn command_label(session: &Session) -> String {
@@ -84,7 +86,7 @@ pub fn width(session: &Session, measure: &dyn Fn(&str, f32, bool) -> f32, cx: &A
         return lead + pill.ceil() + GAP + BUTTON + GAP + BUTTON + PAD_RIGHT;
     }
     let text = measure(&session.title, 11.0, true).max(14.0 + mono_width(&doing_label(session, cx), 9.0));
-    lead + text.min(TEXT_MAX).ceil() + GAP + mono_width(&diff_label(session), 10.0).ceil() + PAD_RIGHT
+    lead + text.min(TEXT_MAX).ceil() + GAP + mono_width(&diff_label(session, cx), 10.0).ceil() + PAD_RIGHT
 }
 
 /// Left edges of Allow and Deny in the well, unscaled, when it shows a request.
@@ -144,7 +146,7 @@ pub fn well(theme: Theme, session: &Session, total: usize, height: f32, hot: Opt
     let doing = match (&session.state, &session.doing) {
         (State::Done, _) => ui::icon(&look, "check", 10.0, ui::color(ui::DONE)),
         (_, Some((doing, _))) => ui::icon(&look, ui::doing_glyph(*doing), 10.0, ui::agent_color(&look, session.agent)),
-        _ => ui::icon(&look, "console", 10.0, look.tertiary()),
+        _ => ui::icon(&look, "clock", 10.0, look.tertiary()),
     };
     row.child(
         div()
@@ -164,7 +166,7 @@ pub fn well(theme: Theme, session: &Session, total: usize, height: f32, hot: Opt
                     .child(look.mono(doing_label(session, cx), 9.0, look.secondary())),
             ),
     )
-    .child(ui::diff_text(&look, session.added, session.removed, 10.0))
+    .when(!diff_label(session, cx).is_empty(), |row| row.child(ui::diff_text(&look, session.added, session.removed, 10.0)))
 }
 
 /// The preview under the well: the request with its command and buttons, else the sessions.

@@ -295,7 +295,11 @@ pub fn terminal(look: &Look, command: &str, size: f32, lines: usize) -> Div {
 }
 
 /// `+214 −58` in green and red.
+/// Empty while nothing changed.
 pub fn diff_text(look: &Look, added: u32, removed: u32, size: f32) -> Div {
+    if added == 0 && removed == 0 {
+        return div();
+    }
     div()
         .flex_none()
         .flex()

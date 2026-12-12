@@ -224,12 +224,17 @@ fn request(
 fn timed_out(id: u64, cx: &mut App) {
     let then = cx.default_global::<Feed>().settings.as_ref().map_or(Then::Deny, |s| s.then);
     let decision = if then == Then::Deny { Decision::Deny } else { Decision::Pass };
-    answer(id, decision, cx);
+    reply(id, decision, "widgets.agents.denied.timeout", cx);
 }
 
 /// Answers request `id` from the widget.
 pub fn answer(id: u64, decision: Decision, cx: &mut App) {
-    let message = (decision == Decision::Deny).then(|| t(cx, "widgets.agents.denied.user").to_string());
+    reply(id, decision, "widgets.agents.denied.user", cx);
+}
+
+/// `denied` is the reason the agent reads when the answer is Deny.
+fn reply(id: u64, decision: Decision, denied: &str, cx: &mut App) {
+    let message = (decision == Decision::Deny).then(|| t(cx, denied).to_string());
     let feed = cx.default_global::<Feed>();
     let Some(pending) = feed.pending.remove(&id) else { return };
     pending.responder.send(&Reply { decision, message }.line());

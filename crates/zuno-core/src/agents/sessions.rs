@@ -138,6 +138,16 @@ impl Session {
     }
 }
 
+/// `text` without the project folder when it is a path inside it ("docs/decisions.md").
+fn relative(text: &str, cwd: &str) -> String {
+    let base = cwd.trim_end_matches(['/', '\\']);
+    let rest = (!base.is_empty() && text.len() > base.len() && text.is_char_boundary(base.len()))
+        .then(|| (&text[..base.len()], &text[base.len()..]))
+        .filter(|(head, rest)| head.eq_ignore_ascii_case(base) && rest.starts_with(['/', '\\']))
+        .map(|(_, rest)| rest[1..].replace('\\', "/"));
+    rest.unwrap_or_else(|| text.to_string())
+}
+
 /// A prompt's first non-empty line, shortened.
 pub fn title_of(prompt: &str) -> Option<String> {
     let line = prompt.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('<'))?;
@@ -240,7 +250,8 @@ impl Sessions {
             }
             EventKind::PreToolUse => {
                 session.work(now);
-                session.doing = Some(rules::describe(&event.tool_name, &event.tool_input));
+                let (doing, text) = rules::describe(&event.tool_name, &event.tool_input);
+                session.doing = Some((doing, relative(&text, &session.cwd)));
             }
             EventKind::PostToolUse => {
                 let (added, removed, files) = rules::diff_of(&event.tool_name, &event.tool_input);
@@ -407,6 +418,9 @@ mod tests {
         tool.tool_input = json!({ "command": "cargo test" });
         sessions.apply(Agent::Claude, &tool, &[], 110);
         assert_eq!(sessions.get(Agent::Claude, "s1").unwrap().doing, Some((Doing::Command, "cargo test".into())));
+        assert_eq!(relative("C:\\code\\app\\docs\\a.md", "C:\\Code\\app"), "docs/a.md");
+        assert_eq!(relative("C:\\code\\other\\a.md", "C:\\code\\app"), "C:\\code\\other\\a.md");
+        assert_eq!(relative("cargo test", ""), "cargo test");
 
         let mut edit = event(EventKind::PostToolUse, "s1");
         edit.tool_name = "Edit".into();

@@ -113,7 +113,12 @@ fn session_card(look: &Look, session: &Session, settings: &AgentsSettings, index
         .then_some(session.tokens)
         .flatten()
         .map(|n| look.text(plural(cx, "widgets.agents.tokens", n, &[]), 10.0, look.tertiary()));
-    let diff = settings.show_diff.then(|| ui::diff_row(look, session)).map(|row| row.children(tokens));
+    let changed = !session.files.is_empty() || session.added > 0 || session.removed > 0;
+    let diff = match (settings.show_diff && changed, tokens) {
+        (true, tokens) => Some(ui::diff_row(look, session).children(tokens)),
+        (false, Some(tokens)) => Some(div().flex().child(tokens)),
+        (false, None) => None,
+    };
     let id = format!("agents-desktop-{index}");
     let mut card = div()
         .id(ElementId::from(id.clone()))

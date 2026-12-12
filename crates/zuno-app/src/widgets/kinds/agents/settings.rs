@@ -287,7 +287,7 @@ fn agents(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
     let previewing = ui_state.is_some_and(|u| u.previewing);
     let message = ui_state.and_then(|u| u.message.clone());
 
-    let mut column = column(look, t(cx, "widgets.agents.settings.agents"), None, 300.0)
+    let mut column = column(look, t(cx, "widgets.agents.settings.agents"), None, 240.0)
         .child(agent_row(
             look,
             Agent::Claude,
@@ -425,7 +425,7 @@ fn permissions(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
         (Then::Deny, t(cx, "widgets.agents.rule.deny")),
         (Then::AskInTerminal, t(cx, "widgets.agents.settings.requests.terminal")),
     ];
-    column(look, t(cx, "widgets.agents.settings.permissions"), Some(t(cx, "widgets.agents.settings.everyAgent")), 380.0)
+    column(look, t(cx, "widgets.agents.settings.permissions"), Some(t(cx, "widgets.agents.settings.everyAgent")), 340.0)
         .children(rows)
         .child(rule_line(look))
         .child(
@@ -487,7 +487,7 @@ fn sessions(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
         })
         .collect();
     let open = t(cx, "widgets.agents.settings.openOnClick");
-    column(look, t(cx, "widgets.agents.settings.sessions"), None, 260.0)
+    column(look, t(cx, "widgets.agents.settings.sessions"), None, 220.0)
         .child(checkbox(look, "agents-command", t(cx, "widgets.agents.settings.showCommand"), settings.show_command, |s, v| {
             s.show_command = v
         }))
