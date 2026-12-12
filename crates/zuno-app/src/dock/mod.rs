@@ -9,6 +9,8 @@
 //! hover, WinEvents report window changes, the media session reports track changes, and frames
 //! are requested only while something animates.
 
+#[cfg(feature = "agents")]
+mod agents;
 mod bake;
 mod card;
 #[cfg(feature = "focus")]
@@ -156,6 +158,13 @@ pub enum Control {
     /// Key of the Zuno actions well by position.
     #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
     Action(usize),
+    /// The Agents well and its Allow / Deny buttons.
+    #[cfg_attr(not(feature = "agents"), allow(dead_code))]
+    Agents,
+    #[cfg_attr(not(feature = "agents"), allow(dead_code))]
+    AgentsAllow,
+    #[cfg_attr(not(feature = "agents"), allow(dead_code))]
+    AgentsDeny,
 }
 
 #[cfg(feature = "focus")]
@@ -231,6 +240,8 @@ pub struct Dock {
     images: Images,
     #[cfg(feature = "game-reminders")]
     games: games::State,
+    #[cfg(feature = "agents")]
+    agents: agents::State,
     card: Option<card::Card>,
     #[cfg_attr(not(feature = "open-apps"), allow(dead_code))]
     apps_preview: open_apps::Preview,
@@ -294,6 +305,10 @@ fn window_height(cx: &App) -> f32 {
     if crate::widgets::kinds::agent_usage::dock::shows(cx).is_some() {
         height = height.max(DOCK_WINDOW_HEIGHT_RICH as f32);
     }
+    #[cfg(feature = "agents")]
+    if crate::widgets::kinds::agents::dock::enabled(cx) {
+        height = height.max(DOCK_WINDOW_HEIGHT_RICH as f32);
+    }
     height
 }
 
@@ -343,6 +358,8 @@ impl Dock {
             images: Images::default(),
             #[cfg(feature = "game-reminders")]
             games: Default::default(),
+            #[cfg(feature = "agents")]
+            agents: Default::default(),
             card: None,
             apps_preview: Default::default(),
             focus_preview: None,
@@ -1019,6 +1036,8 @@ impl Dock {
             }
             #[cfg(feature = "game-reminders")]
             NotchEvent::Timer(games::TIMER_GAMES) => self.games_timer(window, cx),
+            #[cfg(feature = "agents")]
+            NotchEvent::Timer(agents::TIMER_AGENTS) => self.agents_timer(window, cx),
             NotchEvent::Timer(TIMER_TIP) => self.tip_delay_elapsed(cx),
             NotchEvent::Timer(TIMER_GRACE) => {
                 self.hovered = None;
@@ -1101,6 +1120,12 @@ impl Dock {
         {
             use crate::widgets::kinds::agent_usage::{dock, feed};
             let shown = self.mode != Mode::Hidden && dock::shows(cx).is_some();
+            feed::set_visible(feed::Place::Dock, shown, cx);
+        }
+        #[cfg(feature = "agents")]
+        {
+            use crate::widgets::kinds::agents::{dock, feed};
+            let shown = self.mode != Mode::Hidden && dock::enabled(cx);
             feed::set_visible(feed::Place::Dock, shown, cx);
         }
         #[cfg(not(feature = "agent-usage"))]
@@ -1280,6 +1305,13 @@ impl Dock {
             Control::GamesDone => self.games_done(cx),
             #[cfg(not(feature = "game-reminders"))]
             Control::GamesDone => {}
+            #[cfg(feature = "agents")]
+            Control::AgentsAllow | Control::AgentsDeny => {
+                self.hide_tooltip(cx);
+                self.agents_click(control, cx);
+            }
+            #[cfg(not(feature = "agents"))]
+            Control::AgentsAllow | Control::AgentsDeny => {}
             Control::Action(i) => {
                 if self.animations(cx) {
                     self.press(control);
@@ -1291,7 +1323,8 @@ impl Dock {
             | Control::Usage
             | Control::OpenApps
             | Control::Focus
-            | Control::Games => {}
+            | Control::Games
+            | Control::Agents => {}
         }
         cx.notify();
     }

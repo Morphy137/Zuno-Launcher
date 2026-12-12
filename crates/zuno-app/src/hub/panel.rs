@@ -432,6 +432,10 @@ fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
         WidgetView::AgentUsage { .. } => crate::widgets::kinds::agent_usage::hint(cx),
         #[cfg(not(feature = "agent-usage"))]
         WidgetView::AgentUsage { .. } => SharedString::default(),
+        #[cfg(feature = "agents")]
+        WidgetView::Agents { .. } => crate::widgets::kinds::agents::hint(cx),
+        #[cfg(not(feature = "agents"))]
+        WidgetView::Agents { .. } => SharedString::default(),
         WidgetView::OpenApps => open_apps::rail_hint(cx),
         #[cfg(feature = "focus")]
         WidgetView::Focus => crate::widgets::kinds::focus::hint(&crate::widgets::kinds::focus::snapshot(cx), cx),
@@ -548,6 +552,13 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             }
             #[cfg(not(feature = "agent-usage"))]
             WidgetView::AgentUsage { .. } => Vec::new(),
+            #[cfg(feature = "agents")]
+            WidgetView::Agents { .. } => {
+                live_icon = true;
+                vec![crate::widgets::kinds::agents::rail(cx)]
+            }
+            #[cfg(not(feature = "agents"))]
+            WidgetView::Agents { .. } => Vec::new(),
             WidgetView::OpenApps => {
                 live_icon = true;
                 open_apps::rail(cx)

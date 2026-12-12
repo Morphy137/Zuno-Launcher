@@ -88,6 +88,13 @@ pub struct Envelope {
     pub payload: Value,
 }
 
+impl Envelope {
+    /// A line from the helper; `None` when it is not an envelope.
+    pub fn parse(line: &str) -> Option<Self> {
+        serde_json::from_str(line.trim()).ok()
+    }
+}
+
 /// A hook event, read from an [`Envelope`]'s payload. Missing fields are empty.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HookEvent {

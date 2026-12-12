@@ -10,6 +10,7 @@
 pub mod codex;
 pub mod helper;
 pub mod install;
+pub mod native;
 pub mod pipe;
 pub mod protocol;
 pub mod rules;

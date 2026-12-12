@@ -822,6 +822,12 @@ impl Hub {
         }
         #[cfg(not(feature = "agent-usage"))]
         let _ = (shown, cx);
+        #[cfg(feature = "agents")]
+        {
+            use crate::widgets::kinds::agents::feed;
+            let placed = self.widgets.iter().any(|w| w.kind() == WidgetKind::Agents);
+            feed::set_visible(feed::Place::Hub, shown && placed, cx);
+        }
     }
 
     // ---- Data -------------------------------------------------------------------------------------
@@ -1660,6 +1666,7 @@ pub(crate) fn has_settings(kind: WidgetKind) -> bool {
             | WidgetKind::Focus
             | WidgetKind::GameReminders
             | WidgetKind::ZunoActions
+            | WidgetKind::Agents
     ) && crate::widgets::available(kind)
 }
 

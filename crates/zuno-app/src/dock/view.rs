@@ -131,6 +131,10 @@ pub fn content(view: &DockView, window: &Window, cx: &App) -> Content {
         #[cfg(not(feature = "focus"))]
         focus: None,
         usage: usage_width(window, cx),
+        #[cfg(feature = "agents")]
+        agents: super::agents::width(window, cx),
+        #[cfg(not(feature = "agents"))]
+        agents: None,
         open_apps: super::open_apps::well_width(window, cx),
         media: super::media::measure(view.media.as_ref(), w, cx),
         actions: super::zuno_actions::count(view),
@@ -202,6 +206,8 @@ impl Dock {
         }
         #[cfg(feature = "game-reminders")]
         self.games_pointer(at);
+        #[cfg(feature = "agents")]
+        self.agents_pointer(at);
         let hit = self.hit(at);
         self.actions_pointer(hit, at, cx);
         if hit == self.pointer_on {
@@ -956,6 +962,32 @@ impl Render for Dock {
             );
             hits.push((Control::Usage, rect(x, well_y, w, u(layout::WELL_H))));
         }
+        #[cfg(feature = "agents")]
+        let mut agents_anchor = 0.0;
+        #[cfg(feature = "agents")]
+        if let Some((x, w)) = x_of(PartKind::Agents, self)
+            && let Some((inside, label, buttons)) = self.agents_well(&theme, layout::WELL_H, cx)
+        {
+            let e = self.entrance(Duration::from_millis(75), &theme, now);
+            agents_anchor = x + w / 2.0;
+            parts.push(
+                well(x, w, e, &theme)
+                    .id("agents")
+                    .role(Role::Group)
+                    .aria_label(label)
+                    .child(inside)
+                    .child(carve())
+                    .into_any_element(),
+            );
+            // The buttons first: the first hit wins.
+            if let Some((allow, deny)) = buttons {
+                let side = crate::widgets::kinds::agents::dock::BUTTON_SIZE + 4.0;
+                let y = well_y + u((layout::WELL_H - side) / 2.0);
+                hits.push((Control::AgentsAllow, rect(x + u(allow - 2.0), y, u(side), u(side))));
+                hits.push((Control::AgentsDeny, rect(x + u(deny - 2.0), y, u(side), u(side))));
+            }
+            hits.push((Control::Agents, rect(x, well_y, w, u(layout::WELL_H))));
+        }
         if let Some((x, w)) = x_of(PartKind::OpenApps, self) {
             let e = self.entrance(Duration::from_millis(75), &theme, now);
             let base = well(x, w, e, &theme).child(carve());
@@ -1051,6 +1083,11 @@ impl Render for Dock {
 
         #[cfg(feature = "game-reminders")]
         if let Some((el, bounds)) = self.render_games(games_anchor, full.bottom(), &theme, window, cx) {
+            children.push(el);
+            extra = Some(bounds);
+        }
+        #[cfg(feature = "agents")]
+        if let Some((el, bounds)) = self.render_agents(agents_anchor, full.bottom(), &theme, window, cx) {
             children.push(el);
             extra = Some(bounds);
         }

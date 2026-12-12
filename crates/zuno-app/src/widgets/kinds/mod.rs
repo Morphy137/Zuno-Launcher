@@ -1,6 +1,7 @@
 //! One module per widget kind: its [`super::Spec`] and its card body.
 
 pub mod agent_usage;
+pub mod agents;
 #[cfg(feature = "focus")]
 pub mod focus;
 #[cfg(feature = "game-reminders")]

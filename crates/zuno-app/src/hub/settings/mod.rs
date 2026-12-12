@@ -677,7 +677,8 @@ fn heading(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Div {
         feature = "open-apps",
         feature = "focus",
         feature = "game-reminders",
-        feature = "zuno-actions"
+        feature = "zuno-actions",
+        feature = "agents"
     )),
     allow(dead_code)
 )]
@@ -716,6 +717,14 @@ fn widgets_page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Ve
             };
             let header =
                 widget_header(WidgetKind::AgentUsage, "widgets.agentUsage.settings.subtitle", Some(options), cx);
+            return vec![header, columns];
+        }
+        #[cfg(feature = "agents")]
+        Some(WidgetKind::Agents) => {
+            let Some((options, columns)) = crate::widgets::kinds::agents::settings::panes(window, cx) else {
+                return Vec::new();
+            };
+            let header = widget_header(WidgetKind::Agents, "widgets.agents.settings.subtitle", Some(options), cx);
             return vec![header, columns];
         }
         Some(WidgetKind::OpenApps) => return open_apps::page(hub, window, cx),

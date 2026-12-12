@@ -141,6 +141,7 @@ pub fn text(dock: &Dock, control: Control, cx: &App) -> (SharedString, Option<Sh
         },
         // The preview says it all.
         Control::Games | Control::GamesDone => (SharedString::default(), None),
+        Control::Agents | Control::AgentsAllow | Control::AgentsDeny => (SharedString::default(), None),
         Control::Previous => (t(cx, "dock.media.previous"), None),
         // Never shown: the actions well has its preview.
         Control::Action(_) => (SharedString::default(), None),
@@ -325,7 +326,10 @@ impl Dock {
     fn floating(&self) -> bool {
         let Some(tip) = self.tip.tip else { return false };
         let inline_item = self.tip_style() == TooltipStyle::Inline && matches!(tip.control, Control::Item(_));
-        let games = matches!(tip.control, Control::Games | Control::GamesDone);
+        let games = matches!(
+            tip.control,
+            Control::Games | Control::GamesDone | Control::Agents | Control::AgentsAllow | Control::AgentsDeny
+        );
         self.tip.visible && !self.card_open() && !inline_item && !games
     }
 
@@ -341,6 +345,12 @@ impl Dock {
             self.open_games(cx);
         } else {
             self.close_games(cx);
+        }
+        #[cfg(feature = "agents")]
+        if super::agents::owns(control) {
+            self.open_agents(cx);
+        } else {
+            self.close_agents(cx);
         }
         let was_visible = self.tip.visible;
         if control.is_media() {
@@ -413,6 +423,10 @@ impl Dock {
         if super::games::owns(control) {
             self.leave_games();
         }
+        #[cfg(feature = "agents")]
+        if super::agents::owns(control) {
+            self.leave_agents();
+        }
         let inline_item = self.tip_style() == TooltipStyle::Inline && matches!(control, Control::Item(_));
         self.start_grace(if self.card_open() || inline_item { LEAVE_GRACE_MS } else { TIP_GRACE_MS });
         cx.notify();
@@ -432,6 +446,8 @@ impl Dock {
         self.close_preview();
         #[cfg(feature = "game-reminders")]
         self.close_games(cx);
+        #[cfg(feature = "agents")]
+        self.close_agents(cx);
         cx.notify();
     }
 
@@ -440,6 +456,11 @@ impl Dock {
         if self.games.open && self.mode == Mode::Expanded {
             // Same grace as the app card.
             self.leave_games();
+            return;
+        }
+        #[cfg(feature = "agents")]
+        if self.agents.open && self.mode == Mode::Expanded {
+            self.leave_agents();
             return;
         }
         if self.card_open() && self.mode == Mode::Expanded {

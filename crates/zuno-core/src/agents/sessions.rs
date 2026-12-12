@@ -190,6 +190,31 @@ impl Sessions {
         session
     }
 
+    /// Takes the sessions of `agent` from `other` (a background read), keeping the requests, pids
+    /// and session allows this list holds.
+    pub fn merge_agent(&mut self, other: &Sessions, agent: Agent) {
+        for theirs in other.list.iter().filter(|s| s.agent == agent) {
+            match self.list.iter_mut().find(|s| s.key() == theirs.key()) {
+                Some(ours) if *ours == *theirs => {}
+                Some(ours) => {
+                    let (request, allowed, pids) =
+                        (ours.request.take(), std::mem::take(&mut ours.allowed), std::mem::take(&mut ours.pids));
+                    *ours = theirs.clone();
+                    if request.is_some() {
+                        ours.state = State::Waiting;
+                    }
+                    (ours.request, ours.allowed, ours.pids) = (request, allowed, pids);
+                }
+                None => self.list.push(theirs.clone()),
+            }
+        }
+    }
+
+    /// Forgets every session of `agent` (it was turned off).
+    pub fn remove_agent(&mut self, agent: Agent) {
+        self.list.retain(|s| s.agent != agent);
+    }
+
     /// Applies a hook event. A permission request is not applied here: the app asks the rules
     /// first ([`Self::ask`]).
     pub fn apply(&mut self, agent: Agent, event: &HookEvent, pids: &[u32], now: i64) -> Change {

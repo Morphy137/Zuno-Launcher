@@ -63,6 +63,7 @@ pub fn spec(kind: WidgetKind) -> Spec {
         WidgetKind::Focus => Spec { key: "focus", label: "widgets.kind.focus", glyph: "focusCup" },
         WidgetKind::GameReminders => GAME_REMINDERS,
         WidgetKind::ZunoActions => kinds::zuno_actions::SPEC,
+        WidgetKind::Agents => kinds::agents::SPEC,
     }
 }
 
@@ -76,6 +77,7 @@ pub fn available(kind: WidgetKind) -> bool {
         WidgetKind::Focus => cfg!(feature = "focus"),
         WidgetKind::GameReminders => cfg!(feature = "game-reminders"),
         WidgetKind::ZunoActions => cfg!(feature = "zuno-actions"),
+        WidgetKind::Agents => cfg!(feature = "agents"),
         WidgetKind::RunningSets | WidgetKind::Subscriptions => true,
     }
 }
@@ -104,6 +106,11 @@ pub fn own_card(
         }),
         #[cfg(feature = "focus")]
         WidgetView::Focus => Some(kinds::focus::own_card(place, on_menu, window, cx)),
+        #[cfg(feature = "agents")]
+        WidgetView::Agents { settings } => Some(match place {
+            CardPlace::Panel => kinds::agents::panel_card(on_menu, window, cx),
+            CardPlace::Desktop(size) => kinds::agents::desktop_card(settings, size, on_menu, window, cx),
+        }),
         // The panel draws its own, with the hub's drag-aware press (`hub::panel`).
         WidgetView::ZunoActions(view) => match place {
             CardPlace::Panel => None,
@@ -173,7 +180,9 @@ pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window
         WidgetView::RunningSets { sets } => kinds::running_sets::body(sets, size, live.actions, window, cx),
         WidgetView::Subscriptions { entries } => kinds::subscriptions::body(entries, size, live.actions, window, cx),
         // Draw their own card ([`own_card`]).
-        WidgetView::AgentUsage { .. } | WidgetView::Focus | WidgetView::ZunoActions(_) => Vec::new(),
+        WidgetView::AgentUsage { .. } | WidgetView::Focus | WidgetView::ZunoActions(_) | WidgetView::Agents { .. } => {
+            Vec::new()
+        }
         WidgetView::OpenApps => kinds::open_apps::body(size, window, cx),
         #[cfg(feature = "game-reminders")]
         WidgetView::GameReminders { data } => kinds::game_reminders::body(data, size, live.host.key(), window, cx),
