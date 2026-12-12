@@ -12,33 +12,43 @@ pub struct Cache {
 }
 
 impl Cache {
-    /// Sends `request` through `send` with the kept ETag. `Ok((response, fresh))`: `fresh` is
-    /// false when the body is the kept one (the server said nothing changed).
+    /// `request` with the kept ETag of its URL, for callers that send it themselves (async).
+    pub fn prepare(&self, request: Request) -> Request {
+        let etag = self.entries.get(&request.url).map(|(etag, _)| etag.as_str());
+        request.if_none_match(etag)
+    }
+
+    /// Files the answer to the request for `url`. `(response, fresh)`: `fresh` is false when the
+    /// body is the kept one (the server said nothing changed).
+    pub fn settle(&mut self, url: &str, mut response: Response) -> (Response, bool) {
+        if response.not_modified() {
+            if let Some((_, body)) = self.entries.get(url) {
+                response.status = 200;
+                response.body = body.clone();
+                return (response, false);
+            }
+        } else if response.is_success() {
+            match response.etag() {
+                Some(etag) => {
+                    self.entries.insert(url.to_string(), (etag.to_string(), response.body.clone()));
+                }
+                None => {
+                    self.entries.remove(url);
+                }
+            }
+        }
+        (response, true)
+    }
+
+    /// Sends `request` through `send` with the kept ETag ([`Self::prepare`] then [`Self::settle`]).
     pub fn fetch(
         &mut self,
         request: Request,
         send: impl FnOnce(&Request) -> Result<Response, Error>,
     ) -> Result<(Response, bool), Error> {
-        let key = request.url.clone();
-        let etag = self.entries.get(&key).map(|(etag, _)| etag.clone());
-        let mut response = send(&request.if_none_match(etag.as_deref()))?;
-        if response.not_modified() {
-            if let Some((_, body)) = self.entries.get(&key) {
-                response.status = 200;
-                response.body = body.clone();
-                return Ok((response, false));
-            }
-        } else if response.is_success() {
-            match response.etag() {
-                Some(etag) => {
-                    self.entries.insert(key, (etag.to_string(), response.body.clone()));
-                }
-                None => {
-                    self.entries.remove(&key);
-                }
-            }
-        }
-        Ok((response, true))
+        let url = request.url.clone();
+        let response = send(&self.prepare(request))?;
+        Ok(self.settle(&url, response))
     }
 
     pub fn clear(&mut self) {

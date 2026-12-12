@@ -112,6 +112,8 @@ impl Desktop {
             feed::sync(cx);
             feed::set_visible(feed::Place::Desktop, on_desktop.contains(&WidgetKind::AgentUsage), cx);
         }
+        #[cfg(feature = "service-status")]
+        super::kinds::service_status::feed::sync(cx);
         let ghost = self.ghost.as_ref().map(|g| g.kind);
         let gone: Vec<WidgetKind> =
             self.windows.keys().filter(|k| !on_desktop.contains(k) && Some(**k) != ghost).copied().collect();

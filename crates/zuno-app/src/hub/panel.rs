@@ -432,6 +432,11 @@ fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
         WidgetView::AgentUsage { .. } => crate::widgets::kinds::agent_usage::hint(cx),
         #[cfg(not(feature = "agent-usage"))]
         WidgetView::AgentUsage { .. } => SharedString::default(),
+        #[cfg(feature = "service-status")]
+        WidgetView::ServiceStatus { .. } => crate::widgets::kinds::service_status::hint(cx),
+        #[cfg(not(feature = "service-status"))]
+        WidgetView::ServiceStatus { .. } => SharedString::default(),
+        WidgetView::Github { .. } => SharedString::default(),
         WidgetView::OpenApps => open_apps::rail_hint(cx),
         #[cfg(feature = "focus")]
         WidgetView::Focus => crate::widgets::kinds::focus::hint(&crate::widgets::kinds::focus::snapshot(cx), cx),
@@ -552,6 +557,14 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 live_icon = true;
                 open_apps::rail(cx)
             }
+            #[cfg(feature = "service-status")]
+            WidgetView::ServiceStatus { .. } => {
+                live_icon = true;
+                crate::widgets::kinds::service_status::rail(cx)
+            }
+            #[cfg(not(feature = "service-status"))]
+            WidgetView::ServiceStatus { .. } => Vec::new(),
+            WidgetView::Github { .. } => Vec::new(),
             #[cfg(feature = "focus")]
             WidgetView::Focus => {
                 use crate::widgets::kinds::focus;

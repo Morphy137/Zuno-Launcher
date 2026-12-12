@@ -1,6 +1,10 @@
 //! One module per widget kind: its [`super::Spec`] and its card body.
 
 pub mod agent_usage;
+#[cfg(any(feature = "github", feature = "service-status"))]
+pub mod netui;
+pub mod github;
+pub mod service_status;
 #[cfg(feature = "focus")]
 pub mod focus;
 #[cfg(feature = "game-reminders")]
