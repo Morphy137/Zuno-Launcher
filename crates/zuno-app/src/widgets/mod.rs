@@ -132,11 +132,9 @@ pub fn own_card(
     }
 }
 
-/// Kind-specific setup of a shared [`WidgetCard`]: kinds with a control where the ⋯ button would
-/// sit (or edge-to-edge art) open the menu on right click only; Music lays out its own padding.
+/// Kind-specific setup of a shared [`WidgetCard`]: its radius; Music lays out its own padding.
 pub fn dress(card: WidgetCard, kind: WidgetKind, radius: f32) -> WidgetCard {
-    let menu_button = !matches!(kind, WidgetKind::Media | WidgetKind::OpenApps | WidgetKind::GameReminders);
-    let card = card.menu_button(menu_button).radius(radius);
+    let card = card.radius(radius);
     if kind == WidgetKind::Media { card.bare() } else { card }
 }
 

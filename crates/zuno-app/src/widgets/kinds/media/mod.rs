@@ -240,18 +240,7 @@ fn idle(size: WidgetSize, cx: &App) -> AnyElement {
         .items_center()
         .gap(theme.px(10.0))
         .p(theme.px(pad))
-        .child(
-            div()
-                .flex_none()
-                .size(theme.px(side))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(theme.px(4.0))
-                .bg(hsla(c.card_subtle))
-                .shadow(vec![theme.ring(c.stroke)])
-                .child(Glyph::new("music").size(side * 0.55).color(hsla(c.glyph))),
-        )
+        .child(idle_ring(side, 2.0, side * 0.5, cx))
         .child(
             ui::ellipsis(t(cx, "widgets.media.idle"))
                 .text_size(theme.text_size(text))
@@ -341,16 +330,32 @@ fn panel(now: &Now, hwnd: isize, art: &mut Artwork, theme: Theme, window: &mut W
         .into_any_element()
 }
 
-/// The live rail icon: the cover inside its progress ring (a square cover carries a small bar).
-/// `None` with no session: the rail shows its usual glyph.
+/// An empty track ring with the music glyph inside: what Music shows with nothing playing (the rail
+/// icon and the panel card's mark), like the designed ring without its progress or cover.
+fn idle_ring(side: f32, thickness: f32, glyph: f32, cx: &App) -> zuno_shell::gpui::Div {
+    let theme = Theme::of(cx);
+    let color = hsla(theme.tokens().colors.glyph);
+    div()
+        .relative()
+        .flex_none()
+        .size(theme.px(side))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(parts::ring(theme.px(side), theme.px(thickness), 0.0, color))
+        .child(Glyph::new("music").size(glyph).color(color))
+}
+
+/// The live rail icon: the cover inside its progress ring (a square cover carries a small bar); with
+/// no session, an empty track ring with the music glyph. Never a card: the rail draws no shadow for it.
 pub fn rail(
     media: Option<&MediaInfo>,
     hwnd: isize,
     art: &mut Artwork,
     window: &mut Window,
     cx: &mut App,
-) -> Option<AnyElement> {
-    let info = media?;
+) -> AnyElement {
+    let Some(info) = media else { return idle_ring(48.0, 3.0, 18.0, cx).into_any_element() };
     let theme = Theme::of(cx).clone();
     let now = Now::of(info, &theme, cx);
     if now.info.playing && now.progress().is_some() {
@@ -381,5 +386,5 @@ pub fn rail(
                     .top(kit.px(6.0)),
             ),
     };
-    Some(el.when(!now.info.playing, |el| el.opacity(0.8)).into_any_element())
+    el.when(!now.info.playing, |el| el.opacity(0.8)).into_any_element()
 }

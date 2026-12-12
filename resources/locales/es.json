@@ -305,7 +305,6 @@
   "quick.all": "Todos los ajustes",
   "quick.back": "Atrás",
   "widgets.none": "Aún no hay widgets. Añade uno con +.",
-  "widgets.menu": "Opciones de {name}",
   "widgets.desktop.place": "Poner en el escritorio",
   "widgets.desktop.returnToPanel": "Volver al panel",
   "widgets.desktop.lock": "Bloquear posición",

@@ -269,8 +269,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     turned off).
   - **Cost:** progress ticks once a second and round artwork spins at 20 fps, only while playing and visible
     (not under other windows, not with motion off); the dock well and rail never spin.
-  - With no session the panel and desktop cards say "Nothing playing"; the dock well hides unless "Hide when
-    nothing plays" is off.
+  - With no session the panel and desktop cards say "Nothing playing" next to an empty track ring with the music
+    glyph; the rail shows that same ring as a bare 48 px live icon (no card, no shadow), as the designed ring
+    without progress or cover; the dock well hides unless "Hide when nothing plays" is off.
   - **Left out, no public Windows API:** like, lyrics, release year and output device switching.
   - Settings: Settings › Widgets › Music. Defaults are not written, so an untouched entry stays
     `{ "kind": "media" }`.
@@ -282,7 +283,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   are computed in Rust when the hub state is built, so they recompute on every show; nothing ticks while hidden.
 - **Desktop widgets** (phase 6, GPUI build; owner picked v13 **A — Card**): the theme's widget card on an
   opaque base (dark themes' see-through card tints never show the wallpaper) and a soft `0 4 12` desktop
-  shadow, the ⋯ button only on hover, no title row. Dragging a card or rail icon past the hub's edge turns it
+  shadow, no ⋯ button and no title row. Dragging a card or rail icon past the hub's edge turns it
   into a live ghost of the card that follows the pointer over every window; dropping it outside the hub makes
   it a desktop widget at that spot, dropping it back over the hub cancels. The hub's widget menu also has
   "Place on desktop" (top right of the primary display, under the widgets there). One instance per kind: a
@@ -293,7 +294,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   Medium (240 px, also used in the hub panel), and Large (300 px) scaling density, typography, icons, and
   controls proportionally. Media buttons work in place without focus; a Running sets row opens the set and
   Subscriptions' + or a row open the subscription dialog **in the hub**, which shows and takes focus (text
-  input needs an active window). The widget menu (⋯ or right-click: Return to panel, Lock / Unlock position,
+  input needs an active window). The widget menu (right-click: Settings, Return to panel, Lock / Unlock position,
   the two other sizes S 208 / M 240 / L 300 px, Remove) is the only thing that brings the widget window itself
   to the foreground, temporarily floating it above active windows (`HWND_TOPMOST`) until closed so it is never
   covered by the hub; it closes when the window loses focus. The window is the card plus room for its shadow
@@ -332,8 +333,14 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     built in parallel without the foundation task and integrated afterwards (2026-12-11) onto one shared base:
     - One registry in `zuno-app/src/widgets/mod.rs`: `spec`, `available` (one Cargo feature per kind),
       `own_card` / `own_radius` for kinds that draw their whole card, `dress` for the shared `WidgetCard`
-      (`menu_button(bool)`, `radius`, `bare`) and `hub::has_settings`, which adds **Settings** as the first entry
+      (`radius`, `bare`) and `hub::has_settings`, which adds **Settings** as the first entry
       of every widget menu (panel and desktop) for kinds with a page.
+    - **Widget chrome (owner rule, 2026-12-12): no ⋯ button anywhere.** Right-click edits or deletes, press and
+      hold drags. The shared `WidgetCard` has no menu button: right-click, the Menu key or Shift+F10 on the
+      focused card (it is a tab stop) open the widget menu — panel: Settings, Place on desktop, Remove widget;
+      desktop: Settings, Return to panel, Lock / Unlock, the two other sizes, Remove widget. Kinds that draw their
+      own card (Agent usage, Focus, Zuno actions) do the same. A desktop widget window is never activated by a
+      click, so its menu is reached by right-click only.
     - One **Settings › Widgets** page: a row per kind with settings (Add when it is not placed) that drills into
       that kind's page; Esc or the breadcrumb goes back. Every page opens with the shared `PageHeader` (small breadcrumb,
       title, one-line description and the widget-wide options card on the right), then its panes.
@@ -399,9 +406,16 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - The widget rotates through the reminders that are on, most urgent first or in the user's order; "Skip
     completed" and "Pause on hover" are options. Dock well and preview, rail ring, panel card, desktop S / M and
     a 500 px Large board (spotlight, one energy tile per game, agenda by Today / This week / Later).
-  - No ⋯ button on this widget: right-click on a reminder edits it, elsewhere on the card opens the widget menu.
-  - **No third-party game art in the repository.** A game shows the image the user picks, drops or pastes (copied
-    to `%APPDATA%\Zuno\games`), else the installed app's icon, else its initials. The accent comes from the banner.
+  - Right-click on a reminder edits it, elsewhere on the card opens the widget menu.
+  - **Game art:** a game shows the image the user picks, drops or pastes (copied to `%APPDATA%\Zuno\games`),
+    else the installed app's icon, else its initials. The accent comes from the banner. **Presets ship their
+    own icon and banner** (owner, 2026-12-12; this replaces "no third-party game art in the repository"):
+    `resources/presets/games/`, WebP, icon 128 px and banner 520 × 224 px (the 260 × 112 board banner at 2×),
+    about 165 KB in total, embedded in `zuno.exe` and copied next to the config when the game is added so the
+    user can replace them. They are the owners' trademarks or artwork, shown only to identify the game
+    (`resources/presets/NOTICE.md`); a rights holder's request removes them.
+  - Preset values checked against public guides (2026-12-12): NTE stamina is 240, 1 per 6 min, daily reset at
+    05:00 server time, as in the preset. NTE's cap grows with Eden apartment upgrades, so the user edits it.
   - Idle cost: one redraw timer armed only by surfaces that are drawing (0 ms CPU with all hidden), and one
     notification timer only while a reminder asks to be announced. Notifications are Windows toasts through the
     shared helper (see Delivery above).

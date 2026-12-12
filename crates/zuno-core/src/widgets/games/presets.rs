@@ -24,6 +24,11 @@ pub fn find(id: &str) -> Option<&'static Preset> {
 }
 
 impl Preset {
+    /// Whether `accent` is still the preset's own colour, not one taken from a picture or picked.
+    pub fn has_accent(&self, accent: Option<&str>) -> bool {
+        accent == Some(self.accent)
+    }
+
     /// A new game as of day number `today`, ready for `GameReminders::add_game`.
     pub fn build(&self, today: i64, region: Region) -> Game {
         let energy = |name: &str, cap, minutes, stored_cap, stored_minutes| {
