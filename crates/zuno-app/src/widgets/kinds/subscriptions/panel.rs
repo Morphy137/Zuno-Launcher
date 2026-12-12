@@ -121,12 +121,12 @@ fn line(theme: &Theme, row: &Row, data: &Data, window: &mut Window, cx: &mut App
         .child(
             div()
                 .flex_none()
-                .w(s(34.0))
+                .w(s(30.0))
                 .text_color(if soon { amber(theme) } else { hsla(c.text_tertiary) })
                 .when(soon, |el| el.font_weight(theme.semibold()))
                 .child(short_days(row.days, cx)),
         )
-        .child(div().flex_none().w(s(54.0)).font_weight(FontWeight::BOLD).child(SharedString::from(price(row))));
+        .child(div().flex_none().w(s(46.0)).font_weight(FontWeight::BOLD).child(SharedString::from(price(row))));
     ui::measure(&id, el, window, cx).into_any_element()
 }
 
