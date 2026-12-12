@@ -12,9 +12,9 @@ pub mod discord;
 pub mod games;
 pub mod github;
 pub mod media;
-pub mod subs;
 pub mod quiet;
 pub mod service_status;
+pub mod subs;
 pub mod zuno_actions;
 
 pub use agent_usage::AgentUsageSettings;

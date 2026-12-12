@@ -277,14 +277,7 @@ impl Sessions {
     }
 
     /// Opens a request in the widget; returns its id.
-    pub fn ask(
-        &mut self,
-        agent: Agent,
-        event: &HookEvent,
-        category: Category,
-        pids: &[u32],
-        now: i64,
-    ) -> u64 {
+    pub fn ask(&mut self, agent: Agent, event: &HookEvent, category: Category, pids: &[u32], now: i64) -> u64 {
         self.next_request += 1;
         let id = self.next_request;
         let (_, text) = rules::describe(&event.tool_name, &event.tool_input);
@@ -410,7 +403,10 @@ mod tests {
         prompt.prompt = "\nWidget registry refactor\nmore detail".into();
         assert_eq!(sessions.apply(Agent::Claude, &prompt, &[7, 8], 100), Change::Updated);
         let s = sessions.get(Agent::Claude, "s1").unwrap();
-        assert_eq!((s.title.as_str(), s.project.as_str(), s.state), ("Widget registry refactor", "zuno", State::Working));
+        assert_eq!(
+            (s.title.as_str(), s.project.as_str(), s.state),
+            ("Widget registry refactor", "zuno", State::Working)
+        );
         assert_eq!(s.pids, [7, 8]);
 
         let mut tool = event(EventKind::PreToolUse, "s1");
@@ -455,7 +451,10 @@ mod tests {
         request.tool_input = json!({ "command": "git push" });
         let id = sessions.ask(Agent::Claude, &request, Category::Network, &[], 10);
         let (session, asked) = sessions.first_request().unwrap();
-        assert_eq!((session.state, asked.text.as_str(), asked.category), (State::Waiting, "git push", Category::Network));
+        assert_eq!(
+            (session.state, asked.text.as_str(), asked.category),
+            (State::Waiting, "git push", Category::Network)
+        );
         // Tool events while it waits do not hide the request.
         sessions.apply(Agent::Claude, &event(EventKind::PreToolUse, "s1"), &[], 11);
         assert_eq!(sessions.get(Agent::Claude, "s1").unwrap().state, State::Waiting);

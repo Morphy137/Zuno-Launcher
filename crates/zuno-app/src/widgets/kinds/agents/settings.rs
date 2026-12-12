@@ -144,12 +144,16 @@ fn options(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
         .flex_wrap()
         .items_center()
         .gap(look.px(16.0))
-        .child(field(look, requests.clone()).child(
-            dropdown("agents-requests", requests, request_options, settings.requests, |s, v| s.requests = v).width(170.0),
-        ))
-        .child(field(look, dock.clone()).child(
-            dropdown("agents-dock", dock, dock_options, settings.dock, |s, v| s.dock = v).width(170.0),
-        ))
+        .child(
+            field(look, requests.clone()).child(
+                dropdown("agents-requests", requests, request_options, settings.requests, |s, v| s.requests = v)
+                    .width(170.0),
+            ),
+        )
+        .child(
+            field(look, dock.clone())
+                .child(dropdown("agents-dock", dock, dock_options, settings.dock, |s, v| s.dock = v).width(170.0)),
+        )
         .child(
             div()
                 .flex()
@@ -164,12 +168,11 @@ fn options(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
 
 fn status(look: &Look, ok: bool, text: SharedString) -> Div {
     let (glyph, tint) = if ok { ("checkCircle", ui::color(ui::DONE)) } else { ("minusCircle", look.tertiary()) };
-    div()
-        .flex()
-        .items_center()
-        .gap(look.px(4.0))
-        .child(ui::icon(look, glyph, 11.0, tint))
-        .child(look.line(text, 11.0, look.tertiary()))
+    div().flex().items_center().gap(look.px(4.0)).child(ui::icon(look, glyph, 11.0, tint)).child(look.line(
+        text,
+        11.0,
+        look.tertiary(),
+    ))
 }
 
 fn count_of(agent: Agent, cx: &App) -> usize {
@@ -225,7 +228,14 @@ fn uninstall_hooks(cx: &mut App) {
     cx.refresh_windows();
 }
 
-fn agent_row(look: &Look, agent: Agent, detail: Div, on: bool, enabled: bool, apply: fn(&mut AgentsSettings, bool)) -> Div {
+fn agent_row(
+    look: &Look,
+    agent: Agent,
+    detail: Div,
+    on: bool,
+    enabled: bool,
+    apply: fn(&mut AgentsSettings, bool),
+) -> Div {
     let (tile, mark): (Hsla, AnyElement) = match agent {
         Agent::Claude => (rgb(0xD97757).into(), ui::icon(look, "claude", 18.0, rgb(0xFFFFFF).into())),
         other => (rgb(0xFFFFFF).into(), ui::agent_mark(look, other, 18.0)),
@@ -303,7 +313,9 @@ fn agents(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
             s.gemini = v
         }));
     if feed::pipe_failed(cx) {
-        column = column.child(look.text(t(cx, "widgets.agents.settings.pipeFailed"), 11.0, ui::color(ui::DENY)).whitespace_normal());
+        column = column.child(
+            look.text(t(cx, "widgets.agents.settings.pipeFailed"), 11.0, ui::color(ui::DENY)).whitespace_normal(),
+        );
     }
     if previewing {
         let preview = Command::current().map(|c| install::preview(&c)).unwrap_or_default();
@@ -332,12 +344,14 @@ fn agents(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
                         Button::primary("agents-install", t(cx, "widgets.agents.settings.install"))
                             .on_click(|_, cx| install_hooks(cx)),
                     )
-                    .child(Button::secondary("agents-install-cancel", t(cx, "widgets.agents.settings.cancel")).on_click(
-                        |_, cx| {
-                            cx.default_global::<InstallUi>().previewing = false;
-                            cx.refresh_windows();
-                        },
-                    )),
+                    .child(
+                        Button::secondary("agents-install-cancel", t(cx, "widgets.agents.settings.cancel")).on_click(
+                            |_, cx| {
+                                cx.default_global::<InstallUi>().previewing = false;
+                                cx.refresh_windows();
+                            },
+                        ),
+                    ),
             );
     } else {
         let open_preview: fn(&mut App) = |cx| {
@@ -347,14 +361,42 @@ fn agents(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
         let mut links = div().flex().flex_wrap().gap(look.px(16.0));
         links = match hooks {
             Status::Installed => links
-                .child(link(look, "agents-reinstall", "restart", t(cx, "widgets.agents.settings.reinstall"), open_preview))
-                .child(link(look, "agents-uninstall", "close", t(cx, "widgets.agents.settings.uninstall"), uninstall_hooks)),
+                .child(link(
+                    look,
+                    "agents-reinstall",
+                    "restart",
+                    t(cx, "widgets.agents.settings.reinstall"),
+                    open_preview,
+                ))
+                .child(link(
+                    look,
+                    "agents-uninstall",
+                    "close",
+                    t(cx, "widgets.agents.settings.uninstall"),
+                    uninstall_hooks,
+                )),
             Status::Outdated => links
-                .child(link(look, "agents-reinstall", "restart", t(cx, "widgets.agents.settings.reinstall"), open_preview))
-                .child(link(look, "agents-uninstall", "close", t(cx, "widgets.agents.settings.uninstall"), uninstall_hooks)),
-            Status::Missing => {
-                links.child(link(look, "agents-install-open", "restart", t(cx, "widgets.agents.settings.installHooks"), open_preview))
-            }
+                .child(link(
+                    look,
+                    "agents-reinstall",
+                    "restart",
+                    t(cx, "widgets.agents.settings.reinstall"),
+                    open_preview,
+                ))
+                .child(link(
+                    look,
+                    "agents-uninstall",
+                    "close",
+                    t(cx, "widgets.agents.settings.uninstall"),
+                    uninstall_hooks,
+                )),
+            Status::Missing => links.child(link(
+                look,
+                "agents-install-open",
+                "restart",
+                t(cx, "widgets.agents.settings.installHooks"),
+                open_preview,
+            )),
             Status::Unreadable => links,
         };
         column = column.child(links);
@@ -439,22 +481,26 @@ fn permissions(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
                     settings.timeout_secs,
                     |s, v| s.timeout_secs = v,
                 )))
-                .child(field(look, then.clone()).flex_1().child(dropdown("agents-then", then, thens, settings.then, |s, v| {
-                    s.then = v
-                }))),
+                .child(field(look, then.clone()).flex_1().child(dropdown(
+                    "agents-then",
+                    then,
+                    thens,
+                    settings.then,
+                    |s, v| s.then = v,
+                ))),
         )
 }
 
-fn checkbox(look: &Look, id: &'static str, title: SharedString, on: bool, apply: fn(&mut AgentsSettings, bool)) -> AnyElement {
+fn checkbox(
+    look: &Look,
+    id: &'static str,
+    title: SharedString,
+    on: bool,
+    apply: fn(&mut AgentsSettings, bool),
+) -> AnyElement {
     let accent = look.theme.tokens().colors.accent;
-    let box_ = div()
-        .flex_none()
-        .size(look.px(16.0))
-        .rounded(look.px(4.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .map(|el| {
+    let box_ =
+        div().flex_none().size(look.px(16.0)).rounded(look.px(4.0)).flex().items_center().justify_center().map(|el| {
             if on {
                 el.bg(zuno_ui::theme::hsla(accent)).child(ui::icon(look, "tick", 12.0, rgb(0xFFFFFF).into()))
             } else {
@@ -488,27 +534,39 @@ fn sessions(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
         .collect();
     let open = t(cx, "widgets.agents.settings.openOnClick");
     column(look, t(cx, "widgets.agents.settings.sessions"), None, 220.0)
-        .child(checkbox(look, "agents-command", t(cx, "widgets.agents.settings.showCommand"), settings.show_command, |s, v| {
-            s.show_command = v
-        }))
+        .child(checkbox(
+            look,
+            "agents-command",
+            t(cx, "widgets.agents.settings.showCommand"),
+            settings.show_command,
+            |s, v| s.show_command = v,
+        ))
         .child(checkbox(look, "agents-diff", t(cx, "widgets.agents.settings.showDiff"), settings.show_diff, |s, v| {
             s.show_diff = v
         }))
-        .child(checkbox(look, "agents-group", t(cx, "widgets.agents.settings.group"), settings.group_by_project, |s, v| {
-            s.group_by_project = v
-        }))
-        .child(checkbox(look, "agents-tokens", t(cx, "widgets.agents.settings.showTokens"), settings.show_tokens, |s, v| {
-            s.show_tokens = v
-        }))
+        .child(checkbox(
+            look,
+            "agents-group",
+            t(cx, "widgets.agents.settings.group"),
+            settings.group_by_project,
+            |s, v| s.group_by_project = v,
+        ))
+        .child(checkbox(
+            look,
+            "agents-tokens",
+            t(cx, "widgets.agents.settings.showTokens"),
+            settings.show_tokens,
+            |s, v| s.show_tokens = v,
+        ))
         .child(rule_line(look))
-        .child(field(look, keep.clone()).child(dropdown("agents-keep", keep, keeps, settings.keep_minutes, |s, v| {
-            s.keep_minutes = v
-        })))
         .child(
-            div()
-                .flex()
-                .items_center()
-                .child(label(look, open.clone(), None))
-                .child(toggle("agents-open", open, settings.open_on_click, |s, v| s.open_on_click = v)),
+            field(look, keep.clone())
+                .child(dropdown("agents-keep", keep, keeps, settings.keep_minutes, |s, v| s.keep_minutes = v)),
         )
+        .child(div().flex().items_center().child(label(look, open.clone(), None)).child(toggle(
+            "agents-open",
+            open,
+            settings.open_on_click,
+            |s, v| s.open_on_click = v,
+        )))
 }

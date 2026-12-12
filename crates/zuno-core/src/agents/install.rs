@@ -148,9 +148,11 @@ pub fn status(text: &str, command: &Command) -> Status {
             group.get("hooks").and_then(Value::as_array).into_iter().flatten().any(|h| *h == command.handler(event))
         })
     };
-    let any = hooks.values().filter_map(Value::as_array).flatten().any(|group| {
-        group.get("hooks").and_then(Value::as_array).into_iter().flatten().any(is_ours)
-    });
+    let any = hooks
+        .values()
+        .filter_map(Value::as_array)
+        .flatten()
+        .any(|group| group.get("hooks").and_then(Value::as_array).into_iter().flatten().any(is_ours));
     match (EventKind::INSTALLED.into_iter().all(ours), any) {
         (true, _) => Status::Installed,
         (false, true) => Status::Outdated,

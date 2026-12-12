@@ -8,9 +8,9 @@
 //! Two sets: Solar Bold Duotone (every glyph, `currentColor`, duotone layer at 50 % opacity) and
 //! Fluent Color (the "lit" version some glyphs have, with its own colors).
 
+mod agents;
 mod logos;
 mod table;
-mod agents;
 mod usage;
 
 use crate::config::IconStyle;

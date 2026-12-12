@@ -134,8 +134,8 @@ pub fn serve(pipe: &str, handle: impl Fn(String, Responder) + Send + Sync + 'sta
             };
             let raw = HANDLE(std::os::windows::io::AsRawHandle::as_raw_handle(&instance));
             let connected = unsafe { ConnectNamedPipe(raw, None) };
-            let ok = connected.is_ok()
-                || connected.as_ref().is_err_and(|e| e.code() == ERROR_PIPE_CONNECTED.to_hresult());
+            let ok =
+                connected.is_ok() || connected.as_ref().is_err_and(|e| e.code() == ERROR_PIPE_CONNECTED.to_hresult());
             if flag.load(Ordering::SeqCst) {
                 break;
             }

@@ -169,16 +169,12 @@ pub fn badge(look: &Look, fill: Hsla, glyph: &str, at: f32) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .child(
-            div()
-                .size(look.px(16.0))
-                .rounded_full()
-                .bg(fill)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon(look, glyph, 10.0, color(0xFFFFFF))),
-        )
+        .child(div().size(look.px(16.0)).rounded_full().bg(fill).flex().items_center().justify_center().child(icon(
+            look,
+            glyph,
+            10.0,
+            color(0xFFFFFF),
+        )))
 }
 
 /// The session's ring: working (an arc in the agent's colour), waiting (amber with a hand) or
@@ -190,9 +186,13 @@ pub fn ring(look: &Look, agent: Agent, state: State, size: f32) -> Div {
     let mark = (size * 0.42).round();
     let mut out = div().flex_none().relative().size(side);
     out = match state {
-        State::Working => out
-            .child(arc(side, width, -90.0, 1.0, look.ink(0.08)))
-            .child(arc(side, width, -90.0, 110.0 / 360.0, agent_color(look, agent))),
+        State::Working => out.child(arc(side, width, -90.0, 1.0, look.ink(0.08))).child(arc(
+            side,
+            width,
+            -90.0,
+            110.0 / 360.0,
+            agent_color(look, agent),
+        )),
         State::Waiting => out.child(arc(side, width, -90.0, 1.0, color(WAITING))),
         State::Done => out.child(arc(side, width, -90.0, 1.0, color(DONE))),
     };
@@ -366,15 +366,19 @@ pub fn doing_text(doing: Doing, text: &str, cx: &App) -> SharedString {
 pub fn status_line(look: &Look, session: &Session, size: f32, cx: &App) -> Div {
     let row = div().flex().items_center().gap(look.px(5.0)).min_w_0();
     match (&session.state, &session.doing, &session.request) {
-        (State::Done, ..) => row
-            .child(icon(look, "check", size + 1.0, color(DONE)))
-            .child(look.text(t(cx, "widgets.agents.finished"), size, look.secondary())),
+        (State::Done, ..) => row.child(icon(look, "check", size + 1.0, color(DONE))).child(look.text(
+            t(cx, "widgets.agents.finished"),
+            size,
+            look.secondary(),
+        )),
         (State::Waiting, _, Some(request)) => row
             .child(icon(look, "handshake", size + 1.0, color(WAITING)))
             .child(look.mono(request.text.clone(), size, look.secondary())),
-        (State::Waiting, ..) => row
-            .child(icon(look, "handshake", size + 1.0, color(WAITING)))
-            .child(look.text(t(cx, "widgets.agents.waitingTerminal"), size, look.secondary())),
+        (State::Waiting, ..) => row.child(icon(look, "handshake", size + 1.0, color(WAITING))).child(look.text(
+            t(cx, "widgets.agents.waitingTerminal"),
+            size,
+            look.secondary(),
+        )),
         (_, Some((doing, text)), _) => row
             .child(icon(look, doing_glyph(*doing), size + 1.0, agent_color(look, session.agent)))
             .child(look.mono(doing_text(*doing, text, cx), size, look.secondary())),

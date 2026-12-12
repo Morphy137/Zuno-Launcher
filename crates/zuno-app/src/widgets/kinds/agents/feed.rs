@@ -245,8 +245,12 @@ fn reply(id: u64, decision: Decision, denied: &str, cx: &mut App) {
 /// Allows request `id` and the rest of its category in that session (the shield).
 pub fn allow_for_session(id: u64, cx: &mut App) {
     let feed = cx.default_global::<Feed>();
-    if let Some(session) =
-        feed.sessions.all().iter().find(|s| s.request.as_ref().is_some_and(|r| r.id == id)).map(|s| (s.agent, s.id.clone()))
+    if let Some(session) = feed
+        .sessions
+        .all()
+        .iter()
+        .find(|s| s.request.as_ref().is_some_and(|r| r.id == id))
+        .map(|s| (s.agent, s.id.clone()))
         && let Some(session) = feed.sessions.get_mut(session.0, &session.1)
         && let Some(category) = session.request.as_ref().map(|r| r.category)
         && !session.allowed.contains(&category)

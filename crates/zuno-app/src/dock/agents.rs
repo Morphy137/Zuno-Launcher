@@ -45,12 +45,7 @@ pub(super) fn width(window: &Window, cx: &App) -> Option<f32> {
 
 impl Dock {
     /// The well's content, its label and its Allow / Deny hit boxes (`x` from the well, unscaled).
-    pub(super) fn agents_well(
-        &self,
-        theme: &Theme,
-        height: f32,
-        cx: &App,
-    ) -> Option<Well> {
+    pub(super) fn agents_well(&self, theme: &Theme, height: f32, cx: &App) -> Option<Well> {
         let session = look::followed(cx)?;
         let total = feed::sessions(cx).map_or(0, |s| s.all().len());
         let hot = match self.pointer_on {

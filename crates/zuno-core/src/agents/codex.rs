@@ -12,11 +12,7 @@ use std::{
 
 use serde_json::Value;
 
-use super::{
-    Agent,
-    rules,
-    sessions::Sessions,
-};
+use super::{Agent, rules, sessions::Sessions};
 
 /// Files untouched for this long are not opened.
 const FRESH_SECS: u64 = 6 * 3600;
@@ -87,13 +83,8 @@ fn read_from(path: &Path, offset: &mut u64) -> Option<String> {
 /// Live `.jsonl` files of the two newest day folders, changed in the last hours.
 fn recent_files(root: &Path) -> Vec<PathBuf> {
     let dirs = |dir: &Path| -> Vec<PathBuf> {
-        let mut list: Vec<PathBuf> = std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.is_dir())
-            .collect();
+        let mut list: Vec<PathBuf> =
+            std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
         list.sort();
         list.reverse();
         list
@@ -224,7 +215,11 @@ mod tests {
         let day = root.join("2026").join("12").join("12");
         std::fs::create_dir_all(&day).unwrap();
         let path = day.join("rollout-x.jsonl");
-        std::fs::write(&path, "{\"type\":\"session_meta\",\"payload\":{\"id\":\"c2\",\"cwd\":\"/w/site\"}}\n{\"type\":\"event_msg\"").unwrap();
+        std::fs::write(
+            &path,
+            "{\"type\":\"session_meta\",\"payload\":{\"id\":\"c2\",\"cwd\":\"/w/site\"}}\n{\"type\":\"event_msg\"",
+        )
+        .unwrap();
         let mut reader = Reader::default();
         let mut sessions = Sessions::default();
         assert!(reader.scan(&root, &mut sessions, 1).is_empty());

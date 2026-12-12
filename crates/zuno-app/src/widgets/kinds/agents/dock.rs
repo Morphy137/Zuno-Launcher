@@ -62,7 +62,8 @@ pub fn enabled(cx: &App) -> bool {
 
 /// Empty when the diff is hidden or nothing changed.
 fn diff_label(session: &Session, cx: &App) -> String {
-    let shown = Store::of(cx).config.agents().is_some_and(|s| s.show_diff) && (session.added > 0 || session.removed > 0);
+    let shown =
+        Store::of(cx).config.agents().is_some_and(|s| s.show_diff) && (session.added > 0 || session.removed > 0);
     if shown { format!("+{} −{}", session.added, session.removed) } else { String::new() }
 }
 
@@ -106,7 +107,8 @@ pub fn well(theme: Theme, session: &Session, total: usize, height: f32, hot: Opt
         if look.theme.is_dark() { hsla(look.theme.tokens().colors.surface_solid) } else { rgb(0xE0E5EC).into() };
     let mut ring = div().relative().child(ui::ring(&look, session.agent, session.state, RING));
     if total > 1 && session.request.is_none() {
-        ring = ring.child(div().absolute().left(look.px(13.0)).top(look.px(-4.0)).child(ui::count(&look, total, well, 12.0)));
+        ring = ring
+            .child(div().absolute().left(look.px(13.0)).top(look.px(-4.0)).child(ui::count(&look, total, well, 12.0)));
     }
     let row = div()
         .absolute()
@@ -138,10 +140,11 @@ pub fn well(theme: Theme, session: &Session, total: usize, height: f32, hot: Opt
                 .justify_center()
                 .child(ui::icon(&look, glyph, BUTTON, ui::color(tint)))
         };
-        return row
-            .child(pill)
-            .child(button("check", ui::ALLOW, hot == Some(0)))
-            .child(button("close", ui::DENY, hot == Some(1)));
+        return row.child(pill).child(button("check", ui::ALLOW, hot == Some(0))).child(button(
+            "close",
+            ui::DENY,
+            hot == Some(1),
+        ));
     }
     let doing = match (&session.state, &session.doing) {
         (State::Done, _) => ui::icon(&look, "check", 10.0, ui::color(ui::DONE)),
@@ -156,17 +159,15 @@ pub fn well(theme: Theme, session: &Session, total: usize, height: f32, hot: Opt
             .flex()
             .flex_col()
             .child(look.line(session.title.clone(), 11.0, look.primary()).font_weight(look.semibold()))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(look.px(4.0))
-                    .min_w_0()
-                    .child(doing)
-                    .child(look.mono(doing_label(session, cx), 9.0, look.secondary())),
-            ),
+            .child(div().flex().items_center().gap(look.px(4.0)).min_w_0().child(doing).child(look.mono(
+                doing_label(session, cx),
+                9.0,
+                look.secondary(),
+            ))),
     )
-    .when(!diff_label(session, cx).is_empty(), |row| row.child(ui::diff_text(&look, session.added, session.removed, 10.0)))
+    .when(!diff_label(session, cx).is_empty(), |row| {
+        row.child(ui::diff_text(&look, session.added, session.removed, 10.0))
+    })
 }
 
 /// The preview under the well: the request with its command and buttons, else the sessions.
@@ -203,11 +204,14 @@ pub fn preview(theme: Theme, cx: &App) -> Option<Div> {
             .child(ui::project_chip(&look, &session.project, 10.0).max_w(look.px(150.0)))
             .child(div().flex_1())
             .child(tool);
-        let actions = div()
-            .flex()
-            .justify_end()
-            .pr(look.px(4.0))
-            .child(card::actions(&look, session, "agents-dock", true, 14.0, cx));
+        let actions = div().flex().justify_end().pr(look.px(4.0)).child(card::actions(
+            &look,
+            session,
+            "agents-dock",
+            true,
+            14.0,
+            cx,
+        ));
         return Some(
             base(REQUEST_WIDTH)
                 .gap(look.px(10.0))

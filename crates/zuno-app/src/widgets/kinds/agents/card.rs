@@ -93,12 +93,8 @@ fn session_card(look: &Look, session: &Session, settings: &AgentsSettings, index
         .child(ui::project_chip(look, &session.project, 10.0))
         .child(ui::icon(look, "clock", 10.0, look.tertiary()))
         .child(look.text(ui::elapsed(session, cx), 10.0, look.tertiary()));
-    let head = div()
-        .flex()
-        .items_center()
-        .gap(look.px(10.0))
-        .child(ui::ring(look, session.agent, session.state, 32.0))
-        .child(
+    let head =
+        div().flex().items_center().gap(look.px(10.0)).child(ui::ring(look, session.agent, session.state, 32.0)).child(
             div()
                 .flex_1()
                 .min_w_0()
@@ -166,25 +162,23 @@ fn header(look: &Look, cx: &App) -> Div {
     if agents.is_empty() {
         agents = vec![zuno_core::agents::Agent::Claude, zuno_core::agents::Agent::Codex];
     }
-    let stat = |glyph: Option<&str>, value: usize, look: &Look| {
-        let icon = match glyph {
-            Some(glyph) => {
-                let tint = if glyph == "check" { ui::color(ui::DONE) } else { ui::color(ui::WAITING) };
-                ui::icon(look, glyph, 14.0, tint)
-            }
-            None => div()
-                .size(look.px(13.0))
-                .relative()
-                .child(ui::ring(look, zuno_core::agents::Agent::Claude, State::Working, 13.0))
-                .into_any_element(),
+    let stat =
+        |glyph: Option<&str>, value: usize, look: &Look| {
+            let icon = match glyph {
+                Some(glyph) => {
+                    let tint = if glyph == "check" { ui::color(ui::DONE) } else { ui::color(ui::WAITING) };
+                    ui::icon(look, glyph, 14.0, tint)
+                }
+                None => div()
+                    .size(look.px(13.0))
+                    .relative()
+                    .child(ui::ring(look, zuno_core::agents::Agent::Claude, State::Working, 13.0))
+                    .into_any_element(),
+            };
+            div().flex().items_center().gap(look.px(4.0)).child(icon).child(
+                look.text(value.to_string(), 12.0, look.primary()).font_weight(zuno_shell::gpui::FontWeight::BOLD),
+            )
         };
-        div()
-            .flex()
-            .items_center()
-            .gap(look.px(4.0))
-            .child(icon)
-            .child(look.text(value.to_string(), 12.0, look.primary()).font_weight(zuno_shell::gpui::FontWeight::BOLD))
-    };
     div()
         .flex()
         .items_center()
@@ -192,8 +186,12 @@ fn header(look: &Look, cx: &App) -> Div {
         .pb(look.px(2.0))
         .child(ui::agents_stack(look, &agents, 30.0))
         .child(
-            look.line(plural(cx, "widgets.agents.sessions", (working + waiting + done) as u64, &[]), 15.0, look.primary())
-                .font_weight(zuno_shell::gpui::FontWeight::BOLD),
+            look.line(
+                plural(cx, "widgets.agents.sessions", (working + waiting + done) as u64, &[]),
+                15.0,
+                look.primary(),
+            )
+            .font_weight(zuno_shell::gpui::FontWeight::BOLD),
         )
         .child(div().flex_1())
         .child(stat(None, working, look))
@@ -231,13 +229,11 @@ pub fn desktop_card(
         .text_color(hsla(c.text_primary))
         .child(header(&look, cx));
     if list.is_empty() {
-        card = card.child(
-            div().py(look.px(10.0)).flex().justify_center().child(look.text(
-                t(cx, "widgets.agents.empty"),
-                11.0,
-                look.tertiary(),
-            )),
-        );
+        card = card.child(div().py(look.px(10.0)).flex().justify_center().child(look.text(
+            t(cx, "widgets.agents.empty"),
+            11.0,
+            look.tertiary(),
+        )));
     }
     for (i, session) in list.iter().enumerate() {
         card = card.child(session_card(&look, session, settings, i, cx));

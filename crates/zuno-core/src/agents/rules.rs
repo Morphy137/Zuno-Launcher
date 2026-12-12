@@ -94,9 +94,10 @@ pub fn command_category(command: &str) -> Category {
 fn is_destructive(command: &str) -> bool {
     let words: Vec<&str> = command.split_whitespace().collect();
     let has = |w: &str| words.contains(&w);
-    let rm_recursive = words.windows(2).any(|pair| {
-        pair[0] == "rm" && pair[1].starts_with('-') && pair[1].contains('r') && !pair[1].starts_with("--")
-    }) || words.windows(2).any(|p| p[0] == "rm" && (p[1] == "--recursive" || p[1] == "--force"));
+    let rm_recursive = words
+        .windows(2)
+        .any(|pair| pair[0] == "rm" && pair[1].starts_with('-') && pair[1].contains('r') && !pair[1].starts_with("--"))
+        || words.windows(2).any(|p| p[0] == "rm" && (p[1] == "--recursive" || p[1] == "--force"));
     let git_force = command.contains("git push")
         && (has("-f") || has("--force") || command.contains("--force-with-lease") || command.contains(" +"));
     rm_recursive
@@ -130,9 +131,7 @@ fn part_category(part: &str) -> Category {
     match program {
         "curl" | "wget" | "invoke-webrequest" | "iwr" | "invoke-restmethod" | "irm" | "ssh" | "scp" | "rsync"
         | "ftp" | "nc" | "gh" => Category::Network,
-        "git" if matches!(second, "clone" | "fetch" | "pull" | "push" | "ls-remote" | "submodule") => {
-            Category::Network
-        }
+        "git" if matches!(second, "clone" | "fetch" | "pull" | "push" | "ls-remote" | "submodule") => Category::Network,
         "npm" | "pnpm" | "yarn" | "bun" if matches!(second, "install" | "i" | "add" | "ci" | "update" | "publish") => {
             Category::Network
         }
@@ -143,9 +142,7 @@ fn part_category(part: &str) -> Category {
             Category::RunTests
         }
         "pytest" | "jest" | "vitest" | "mocha" | "ctest" | "phpunit" | "rspec" => Category::RunTests,
-        "python" | "python3" | "py" if second == "-m" && matches!(third, "pytest" | "unittest") => {
-            Category::RunTests
-        }
+        "python" | "python3" | "py" if second == "-m" && matches!(third, "pytest" | "unittest") => Category::RunTests,
         "go" | "dotnet" | "mvn" | "gradle" | "deno" | "mix" if second == "test" => Category::RunTests,
         "npx" if matches!(second, "jest" | "vitest" | "mocha" | "playwright") => Category::RunTests,
         "cat" | "ls" | "dir" | "head" | "tail" | "less" | "more" | "grep" | "rg" | "find" | "fd" | "pwd" | "echo"
