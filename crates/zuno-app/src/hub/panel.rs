@@ -504,16 +504,11 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
         );
         let mut live_icon = false;
         let content: Vec<AnyElement> = match widget {
-            // The live cover replaces the round button; with nothing playing, a plain note.
+            // The live cover (or, with nothing playing, an empty ring) replaces the round button.
             WidgetView::Media => {
                 let hwnd = hub.surface.raw_handle();
-                match media::rail(hub.media.as_ref(), hwnd, &mut hub.art, window, cx) {
-                    Some(icon) => {
-                        live_icon = true;
-                        vec![icon]
-                    }
-                    None => vec![Glyph::new("music").size(16.0).color(hsla(c.glyph)).into_any_element()],
-                }
+                live_icon = true;
+                vec![media::rail(hub.media.as_ref(), hwnd, &mut hub.art, window, cx)]
             }
             WidgetView::RunningSets { sets } => {
                 let mut parts = vec![running_sets::dot(!sets.is_empty(), 10.0, cx)];
