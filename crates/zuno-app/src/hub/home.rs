@@ -807,9 +807,11 @@ fn more_menu(
         .shadow(shadows)
         .children(items)
         .when(hub.more_open, |el| {
-            el.occlude().on_mouse_down_out(move |e, _, cx| {
-                // The ⋯ button toggles on its own.
-                let _ = e;
+            el.occlude().on_mouse_down_out(move |_, window, cx| {
+                // A press on the ⋯ button is left to the button, which toggles.
+                if ui::pressed_on(&"hub-more".into(), window, cx) {
+                    return;
+                }
                 let _ = view.update(cx, |hub, cx| {
                     hub.more_open = false;
                     cx.notify();

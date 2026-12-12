@@ -611,54 +611,17 @@ fn controls(settings: &MediaSettings, window: &mut Window, cx: &mut Context<Hub>
         .into_any_element()
 }
 
-/// The whole page: breadcrumb and title, the options card and the three panes. `back` returns
-/// to the widget list.
-pub fn page(
-    hub: &mut Hub,
-    back: fn(&mut Hub, &mut Window, &mut Context<Hub>),
-    window: &mut Window,
-    cx: &mut Context<Hub>,
-) -> AnyElement {
+/// The whole page: the widget header and the three panes.
+pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
     let theme = Theme::of(cx).clone();
-    let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let settings = music::settings(cx);
-    let id: ElementId = "music-crumb".into();
-    let (crumb, i) =
-        interactive(id.clone(), t(cx, "settings.widgets.back"), Some(handler(on_hub(cx, back))), window, cx);
-    let crumb = crumb
-        .rounded(s(3.0))
-        .text_color(hsla(if i.hover > 0.5 { c.text_primary } else { c.text_tertiary }))
-        .child(t(cx, "settings.nav.widgets"))
-        .when(i.ring, |el| el.child(focus_ring(&theme, s(3.0), 1.0)));
-    let heading = div()
-        .flex()
-        .flex_col()
-        .gap(s(2.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(s(6.0))
-                .text_size(s(11.0))
-                .child(ui::measure(&id, crumb, window, cx))
-                .child(Glyph::new("chevronRight").size(10.0).color(hsla(c.text_tertiary)))
-                .child(
-                    div()
-                        .font_weight(theme.semibold())
-                        .text_color(hsla(c.text_secondary))
-                        .child(t(cx, "widgets.kind.media")),
-                ),
-        )
-        .child(
-            div()
-                .text_size(s(20.0))
-                .line_height(s(27.0))
-                .font_weight(zuno_shell::gpui::FontWeight::BOLD)
-                .child(t(cx, "widgets.kind.media")),
-        )
-        .child(div().text_size(s(11.0)).text_color(hsla(c.text_secondary)).child(t(cx, "settings.music.desc")));
-    let options = options(&settings, cx);
+    let header = super::widget_header(
+        zuno_core::widgets::WidgetKind::Media,
+        "settings.music.desc",
+        Some(options(&settings, cx)),
+        cx,
+    );
     let players = players(hub, &settings, window, cx);
     let look = look(&settings, window, cx);
     let controls = controls(&settings, window, cx);
@@ -676,7 +639,7 @@ pub fn page(
         .flex()
         .flex_col()
         .gap(s(16.0))
-        .child(div().flex().flex_wrap().items_center().justify_between().gap(s(10.0)).child(heading).child(options))
+        .child(header)
         .child(
             div()
                 .flex()

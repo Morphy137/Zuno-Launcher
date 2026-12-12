@@ -31,8 +31,8 @@ use zuno_ui::{
 };
 
 use super::{
-    Actions, Artwork, CardPlace, Host, Live, MenuAction, body, desktop::Desktop, kinds::media, kinds::open_apps, own_card,
-    spec,
+    Actions, Artwork, CardPlace, Host, Live, MenuAction, body, desktop::Desktop, kinds::media, kinds::open_apps,
+    own_card, spec,
 };
 use crate::{
     app::{HubRequest, Input, Inputs},
@@ -61,6 +61,13 @@ pub struct Pad {
     pub top: f32,
     pub right: f32,
     pub bottom: f32,
+}
+
+/// Physical width of the window around a card `card_width` wide. The one place that rounds it:
+/// summing the logical pads first rounds differently (1 px off at 135 %), which would read as
+/// a resize on every frame.
+fn window_width(card_width: f32, pad: &Pad, scale: f32) -> i32 {
+    to_physical(pad.left, scale) + to_physical(card_width + pad.right, scale)
 }
 
 /// Room around a `card` (w, h) so the shadow and an open menu (`x, y, w, h` from the card's
@@ -249,7 +256,7 @@ impl WidgetWindow {
         let rect = (
             self.card_at.0 - left,
             self.card_at.1 - top,
-            left + to_physical(card.0 + pad.right, scale),
+            window_width(card.0, &pad, scale),
             top + to_physical(card.1 + pad.bottom, scale),
         );
         self.inset = (left as f32 / scale, top as f32 / scale);
@@ -259,11 +266,29 @@ impl WidgetWindow {
             let surface = self.surface.clone();
             cx.spawn(async move |_, _| surface.place_exact(rect.0, rect.1, rect.2, rect.3)).detach();
         }
+        self.track_open_apps(cx);
+        cx.notify();
+    }
+
+    /// Tells Open apps where its card is, or that it is not on screen (a hidden ghost is not).
+    fn track_open_apps(&self, cx: &mut Context<Self>) {
         if self.kind == WidgetKind::OpenApps {
             let card = self.card_rect(cx);
-            open_apps::on_desktop(Some((card.x, card.y, card.width, card.height)), cx);
+            let place = self.surface.is_visible().then_some((card.x, card.y, card.width, card.height));
+            open_apps::on_desktop(place, cx);
         }
-        cx.notify();
+    }
+
+    /// Hides the window (a ghost that went back over the hub).
+    pub fn hide(&mut self, cx: &mut Context<Self>) {
+        self.surface.hide();
+        self.track_open_apps(cx);
+    }
+
+    /// Shows a hidden window again.
+    pub fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.surface.show(window);
+        self.track_open_apps(cx);
     }
 
     /// Fits the window to the card as it was just measured.
@@ -320,6 +345,10 @@ impl WidgetWindow {
     /// the card that has room on screen, and takes the foreground so keys and a click elsewhere
     /// reach the menu.
     fn open_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        // The ⋯ click after the press that closed the menu toggles it closed.
+        if zuno_ui::components::just_dismissed(&"desktop-menu".into(), cx) {
+            return;
+        }
         if self.ghost || self.drag.as_ref().is_some_and(|d| d.active) {
             return;
         }
@@ -446,7 +475,7 @@ impl Render for WidgetWindow {
         let rescaled = self.placed.is_some_and(|(_, s)| (s - self.surface.scale()).abs() > f32::EPSILON);
         let resized = self.placed.is_some_and(|((_, _, w, _), s)| {
             let pad = pad((card_width, self.card_height), None, zoom);
-            self.menu.is_none() && w != to_physical(card_width + pad.left + pad.right, s)
+            self.menu.is_none() && w != window_width(card_width, &pad, s)
         });
         if rescaled || resized {
             cx.defer_in(window, |this, _, cx| this.relayout(cx));
@@ -536,6 +565,23 @@ fn in_card_rect(pos: Point<Pixels>, inset: (f32, f32), width: f32, height: f32) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_width_is_rounded_the_same_way_wherever_it_is_asked() {
+        let mut differs = false;
+        for scale in [1.0, 1.25, 1.35, 1.5, 1.75, 2.0] {
+            for zoom in [0.9, 1.0, 1.1, 1.25, 1.4] {
+                for width in (200..700).map(|w| w as f32 * zoom) {
+                    let pad = pad((width, 100.0), None, zoom);
+                    let placed = window_width(width, &pad, scale);
+                    // What `render` compares against after `relayout` placed it.
+                    assert_eq!(window_width(width, &pad, scale), placed);
+                    differs |= placed != to_physical(width + pad.left + pad.right, scale);
+                }
+            }
+        }
+        assert!(differs, "summing the pads before rounding really is off by a pixel somewhere");
+    }
 
     #[test]
     fn the_window_grows_around_the_card_for_the_menu() {

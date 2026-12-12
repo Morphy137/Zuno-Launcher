@@ -128,14 +128,12 @@ fn price(records: &[Record], names: &Names, settings: &AgentUsageSettings) -> Ve
         .map(|&record| {
             let model = &names.models[record.model as usize];
             let tokens = if settings.count_cache { record.tokens } else { record.tokens.without_cache() };
-            let mut cost = pricing::cost(model, &record.tokens).unwrap_or_default();
-            if !settings.count_cache {
-                // The long-context tier still depends on the whole prompt, which the table
-                // applies to the full request: take the cache buckets back out.
-                let cached = Tokens { input: 0, output: 0, ..record.tokens };
-                cost.total -= pricing::cost(model, &cached).map_or(0.0, |c| c.total);
-                cost.saved = 0.0;
+            let cost = if settings.count_cache {
+                pricing::cost(model, &record.tokens)
+            } else {
+                pricing::cost_without_cache(model, &record.tokens)
             }
+            .unwrap_or_default();
             Priced { record, family: Family::of(model), tokens, cost: cost.total.max(0.0), saved: cost.saved }
         })
         .collect()

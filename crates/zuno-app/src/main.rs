@@ -28,11 +28,8 @@ fn main() {
     use zuno_shell::{Instance, ShellService, gpui::App, gpui_platform, instance};
     use zuno_ui::{Assets, Theme};
 
-    // Dev only: `ZUNO_ISOLATED=1` runs a second Zuno next to the user's own (see README).
-    let instance_name = match std::env::var_os("ZUNO_ISOLATED").is_some_and(|v| v == "1") {
-        true => format!("Isolated.{}", std::process::id()),
-        false => "Zuno".to_string(),
-    };
+    // Dev only: `ZUNO_ISOLATED=<tag>` runs a second Zuno next to the user's own (see README).
+    let instance_name = instance::instance_name(std::env::var_os("ZUNO_ISOLATED").as_deref());
     let instance_name = instance_name.as_str();
 
     // Settings › Apps › Refresh runs the catalog scan in a copy of this executable.
@@ -48,7 +45,9 @@ fn main() {
         Ok(Instance::Primary(_)) if args.iter().any(|a| a == app::QUIT_ARG) => return,
         Ok(Instance::Primary(guard)) => guard,
         Ok(Instance::Secondary) => {
-            instance::activate_running(instance_name, &args);
+            if !instance::activate_running(instance_name, &args) {
+                eprintln!("the running instance {instance_name} did not answer");
+            }
             return;
         }
         Err(e) => {
@@ -56,6 +55,8 @@ fn main() {
             return;
         }
     };
+    // Only the primary: a later launch must not undo the running instance's focus session.
+    zuno_core::focus::native::restore_leftover();
     let store = state::Store::load();
     let themes = store.themes();
     let language = store.language();

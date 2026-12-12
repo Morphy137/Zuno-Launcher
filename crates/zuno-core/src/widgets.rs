@@ -25,7 +25,7 @@ pub enum Widget {
     RunningSets,
     /// Manual renewals, local only.
     Subscriptions {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::config::lenient::strict_list")]
         entries: Vec<Subscription>,
     },
     /// Token and cost usage of coding agents, from their local logs.
@@ -110,15 +110,20 @@ pub fn defaults() -> Vec<Widget> {
     WidgetKind::DEFAULT.iter().map(|k| k.create()).collect()
 }
 
-/// Reads the widget list skipping entries this build does not understand (a hand edit or a kind
-/// from a newer Zuno), so one bad entry never makes the whole config unreadable.
+/// A widget as stored. A bad scalar setting (an unknown option, a wrong type) falls back to its
+/// default; anything else this build cannot read (a kind from a newer Zuno, a damaged list) is
+/// `None`, and the config keeps the entry as raw JSON ([`crate::config::Unparsed`]).
+pub(crate) fn parse_widget(value: &serde_json::Value) -> Option<Widget> {
+    crate::config::lenient::repair(value, &["kind"])
+}
+
+/// Reads the widget list leaving out entries this build does not understand (a hand edit or a kind
+/// from a newer Zuno) and duplicates of a kind, so one bad entry never makes the whole config
+/// unreadable. The unreadable ones are kept raw by [`crate::config::Unparsed`], not dropped.
 pub(crate) fn lenient<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Widget>, D::Error> {
-    let raw = Vec::<serde_json::Value>::deserialize(deserializer)?;
     let mut widgets: Vec<Widget> = Vec::new();
-    for value in raw {
-        if let Ok(widget) = serde_json::from_value::<Widget>(value)
-            && widgets.iter().all(|w| w.kind() != widget.kind())
-        {
+    for widget in crate::config::lenient::list(deserializer, parse_widget)? {
+        if widgets.iter().all(|w| w.kind() != widget.kind()) {
             widgets.push(widget);
         }
     }

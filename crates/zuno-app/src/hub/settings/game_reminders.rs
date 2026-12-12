@@ -1700,19 +1700,13 @@ fn editor(hub: &mut Hub, game: &Game, window: &mut Window, cx: &mut Context<Hub>
 pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
     let Some(data) = data(cx) else { return Vec::new() };
     let theme = Theme::of(cx).clone();
-    let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
-    let header =
-        div()
-            .flex()
-            .flex_wrap()
-            .items_end()
-            .justify_between()
-            .gap(s(12.0))
-            .child(div().flex().flex_col().gap(s(2.0)).child(
-                div().text_size(s(11.0)).text_color(hsla(c.text_secondary)).child(t(cx, "games.settings.intro")),
-            ))
-            .child(rotation_card(&data, cx));
+    let header = super::widget_header(
+        WidgetKind::GameReminders,
+        "games.settings.intro",
+        Some(rotation_card(&data, cx).into_any_element()),
+        cx,
+    );
     let game = hub.settings.games.game.as_ref().and_then(|id| data.game(id)).cloned();
     let mut columns = div().flex().flex_wrap().items_start().gap(s(18.0)).child(games_column(hub, &data, window, cx));
     if let Some(game) = &game {
@@ -1721,7 +1715,7 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
     let drag = hub.settings.games.drag.is_some().then(|| {
         ui::window_pointer(cx.entity().downgrade(), Hub::drag_reminder, Some(Hub::drop_reminder)).into_any_element()
     });
-    let mut out = vec![header.into_any_element(), div().h(s(8.0)).into_any_element(), columns.into_any_element()];
+    let mut out = vec![header, columns.into_any_element()];
     out.extend(drag);
     out
 }

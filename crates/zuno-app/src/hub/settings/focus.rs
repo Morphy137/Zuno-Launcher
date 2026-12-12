@@ -25,7 +25,6 @@ use super::{Hub, NAV_WIDTH};
 use crate::{
     hub::{
         edit,
-        home::on_hub,
         ui::{self, handler, interactive},
     },
     widgets::kinds::focus::{runtime, scene},
@@ -59,10 +58,15 @@ enum Field {
     DayStart,
     AfternoonStart,
     NightStart,
+    /// A scene's end is the next one's start, in a box of its own: one input entity drawn twice
+    /// in a frame repeats its element ids.
+    DayEnd,
+    AfternoonEnd,
+    NightEnd,
 }
 
 impl Field {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 11] = [
         Self::Focus,
         Self::ShortBreak,
         Self::LongBreak,
@@ -71,6 +75,9 @@ impl Field {
         Self::DayStart,
         Self::AfternoonStart,
         Self::NightStart,
+        Self::DayEnd,
+        Self::AfternoonEnd,
+        Self::NightEnd,
     ];
 
     /// The stored value as the field shows it. Scene ranges come from `ranges` (the sun may set
@@ -82,9 +89,9 @@ impl Field {
             Self::LongBreak => s.long_break_min.to_string(),
             Self::Every => s.long_break_every.to_string(),
             Self::Label => s.label.clone(),
-            Self::DayStart => ranges.day.to_string(),
-            Self::AfternoonStart => ranges.afternoon.to_string(),
-            Self::NightStart => ranges.night.to_string(),
+            Self::DayStart | Self::NightEnd => ranges.day.to_string(),
+            Self::AfternoonStart | Self::DayEnd => ranges.afternoon.to_string(),
+            Self::NightStart | Self::AfternoonEnd => ranges.night.to_string(),
         }
     }
 
@@ -108,9 +115,15 @@ impl Field {
                 let label: String = text.chars().take(MAX_LABEL).collect();
                 Some(Box::new(move |s: &mut FocusSettings| s.label = label) as _)
             }
-            Self::DayStart => time().map(|v| Box::new(move |s: &mut FocusSettings| s.day_start = v) as _),
-            Self::AfternoonStart => time().map(|v| Box::new(move |s: &mut FocusSettings| s.afternoon_start = v) as _),
-            Self::NightStart => time().map(|v| Box::new(move |s: &mut FocusSettings| s.night_start = v) as _),
+            Self::DayStart | Self::NightEnd => {
+                time().map(|v| Box::new(move |s: &mut FocusSettings| s.day_start = v) as _)
+            }
+            Self::AfternoonStart | Self::DayEnd => {
+                time().map(|v| Box::new(move |s: &mut FocusSettings| s.afternoon_start = v) as _)
+            }
+            Self::NightStart | Self::AfternoonEnd => {
+                time().map(|v| Box::new(move |s: &mut FocusSettings| s.night_start = v) as _)
+            }
         };
         if let Some(change) = change {
             edit(cx, |c| c.edit_focus(change));
@@ -375,7 +388,7 @@ impl Page<'_> {
                 Scene::Day,
                 "settings.focus.scene.day",
                 Field::DayStart,
-                Field::AfternoonStart,
+                Field::DayEnd,
                 window,
                 cx,
             ))
@@ -383,7 +396,7 @@ impl Page<'_> {
                 Scene::Afternoon,
                 "settings.focus.scene.afternoon",
                 Field::AfternoonStart,
-                Field::NightStart,
+                Field::AfternoonEnd,
                 window,
                 cx,
             ))
@@ -391,7 +404,7 @@ impl Page<'_> {
                 Scene::Night,
                 "settings.focus.scene.night",
                 Field::NightStart,
-                Field::DayStart,
+                Field::NightEnd,
                 window,
                 cx,
             ));
@@ -471,47 +484,6 @@ impl Page<'_> {
                 self.settings.dock_timer,
                 |s, v| s.dock_timer = v,
             ))
-    }
-
-    /// Breadcrumb, title and what the page is about.
-    fn title(&self, window: &mut Window, cx: &mut Context<Hub>) -> Div {
-        let theme = &self.theme;
-        let s = |v: f32| theme.px(v);
-        let c = &theme.tokens().colors;
-        let id: ElementId = "focus-crumb".into();
-        let (crumb, i) = interactive(
-            id.clone(),
-            t(cx, "settings.widgets.back"),
-            Some(handler(on_hub(cx, |hub, window, cx| hub.set_widget_page(None, window, cx)))),
-            window,
-            cx,
-        );
-        let crumb = crumb
-            .rounded(theme.radius_control())
-            .text_color(mix(hsla(c.text_tertiary), hsla(c.text_primary), i.hover))
-            .child(t(cx, "settings.nav.widgets"))
-            .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 1.0)));
-        div()
-            .flex()
-            .flex_col()
-            .gap(s(2.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(s(6.0))
-                    .text_size(theme.text_size(TextSize::Small))
-                    .child(ui::measure(&id, crumb, window, cx))
-                    .child(Glyph::new("chevronRight").size(10.0).color(hsla(c.text_tertiary)))
-                    .child(div().font_weight(theme.semibold()).child(t(cx, "widgets.kind.focus"))),
-            )
-            .child(div().text_size(s(20.0)).font_weight(theme.semibold()).child(t(cx, "widgets.kind.focus")))
-            .child(
-                div()
-                    .text_size(theme.text_size(TextSize::Small))
-                    .text_color(hsla(c.text_secondary))
-                    .child(t(cx, "settings.focus.desc")),
-            )
     }
 
     /// Scene, end sound and what starts on its own.
@@ -604,8 +576,8 @@ pub fn page(window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
     };
     let fields = window.use_keyed_state("focus-settings-fields", cx, Fields::new);
     let page = Page { theme: theme.clone(), settings, ranges: runtime::ranges(cx), fields: &fields };
-    let title = page.title(window, cx);
-    let options = page.options(cx);
+    let header =
+        super::widget_header(WidgetKind::Focus, "settings.focus.desc", Some(page.options(cx).into_any_element()), cx);
     let sessions = page.sessions(window, cx);
     let scenes = page.scenes(window, cx);
     let quiet = page.quiet(cx);
@@ -628,17 +600,23 @@ pub fn page(window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
     } else {
         div().flex().flex_col().gap(s(16.0)).child(sessions).child(scenes).child(quiet)
     };
-    vec![
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(s(12.0))
-            .mb(s(12.0))
-            .child(title)
-            .child(options)
-            .into_any_element(),
-        columns.into_any_element(),
-    ]
+    vec![header, columns.into_any_element()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_scene_end_has_its_own_box_showing_the_next_start() {
+        let ranges = Ranges { day: Clock::new(7, 0), afternoon: Clock::new(12, 30), night: Clock::new(19, 0) };
+        let settings = FocusSettings::default();
+        let text = |field: Field| field.text(&settings, ranges);
+        assert_eq!(text(Field::DayEnd), text(Field::AfternoonStart));
+        assert_eq!(text(Field::AfternoonEnd), text(Field::NightStart));
+        assert_eq!(text(Field::NightEnd), text(Field::DayStart));
+        let mut fields = Field::ALL.to_vec();
+        fields.dedup();
+        assert_eq!(fields.len(), Field::ALL.len(), "one input entity per box");
+    }
 }

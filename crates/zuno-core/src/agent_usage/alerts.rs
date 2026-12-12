@@ -39,9 +39,18 @@ impl Sent {
     }
 
     pub fn save(&self) {
-        if let (Some(file), Ok(json)) = (Self::file(), serde_json::to_vec(self)) {
-            let _ = std::fs::write(file, json);
+        if let Some(file) = Self::file() {
+            self.save_to(&file);
         }
+    }
+
+    /// Creates the folder and replaces the file whole, so a crash never leaves half a record.
+    fn save_to(&self, file: &std::path::Path) {
+        let Ok(json) = serde_json::to_vec(self) else { return };
+        if let Some(dir) = file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = crate::fsutil::write_atomic(file, &json);
     }
 }
 
@@ -104,6 +113,16 @@ mod tests {
         snap.today.last_hour = last_hour;
         snap.today.hour = hour;
         snap
+    }
+
+    #[test]
+    fn saving_creates_the_folder_and_round_trips() {
+        let tmp = crate::fsutil::TempDir::new("usage-alerts");
+        let file = tmp.0.join("not").join("yet").join("alerts.json");
+        let sent = Sent { daily_limit: 3, spike: 4, weekly: 5 };
+        sent.save_to(&file);
+        assert_eq!(serde_json::from_slice::<Sent>(&std::fs::read(&file).unwrap()).unwrap(), sent);
+        assert!(!file.with_extension("tmp").exists());
     }
 
     #[test]

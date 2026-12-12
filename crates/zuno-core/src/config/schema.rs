@@ -3,8 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _, ser::Error as _};
 
+use super::lenient::{self, Unparsed};
 use crate::{
     i18n::LanguagePref,
     widgets::{self, DesktopWidget, Widget, zuno_actions::Action},
@@ -13,16 +14,25 @@ use crate::{
 /// Bump when a change needs a migration step in [`super::migrate`].
 pub const CURRENT_VERSION: u32 = 9;
 
+/// Reading is tolerant (see [`lenient`]): a section or list entry this build cannot use never makes
+/// the file unreadable. The entries it leaves out stay in [`Config::unparsed`] and are written back
+/// as they were.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", remote = "Self")]
 pub struct Config {
     pub version: u32,
+    #[serde(deserialize_with = "lenient::tolerant")]
     pub general: General,
+    #[serde(deserialize_with = "lenient::tolerant")]
     pub dock: DockConfig,
+    #[serde(deserialize_with = "lenient::tolerant")]
     pub appearance: Appearance,
+    #[serde(deserialize_with = "lenient::tolerant")]
     pub hub: HubConfig,
     /// The Pinned grid of the main window, in display order: items and sets mixed.
+    #[serde(deserialize_with = "lenient::strict_list")]
     pub pinned: Vec<Pinned>,
+    #[serde(deserialize_with = "lenient::strict_list")]
     pub sets: Vec<Set>,
     /// Widgets panel, in display order, each with its settings (v7).
     #[serde(deserialize_with = "widgets::lenient")]
@@ -33,13 +43,43 @@ pub struct Config {
     #[serde(deserialize_with = "widgets::desktop::lenient", skip_serializing_if = "Vec::is_empty")]
     pub desktop_widgets: Vec<DesktopWidget>,
     /// Catalog app ids hidden from All apps and search (v7).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "lenient::tolerant", skip_serializing_if = "Vec::is_empty")]
     pub hidden_apps: Vec<String>,
     /// Local bookkeeping (last export); never part of an exported file.
+    #[serde(deserialize_with = "lenient::tolerant")]
     pub backup: BackupInfo,
     /// Where the user left the main window (v8). Local to this PC; never exported.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient::tolerant", skip_serializing_if = "Option::is_none")]
     pub main_window: Option<MainWindow>,
+    /// List entries this build could not read, kept raw and written back on save.
+    #[serde(skip)]
+    pub unparsed: Unparsed,
+}
+
+impl Serialize for Config {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.unparsed.is_empty() {
+            return Self::serialize(self, serializer);
+        }
+        struct Typed<'a>(&'a Config);
+        impl Serialize for Typed<'_> {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                Config::serialize(self.0, serializer)
+            }
+        }
+        let mut value = serde_json::to_value(Typed(self)).map_err(S::Error::custom)?;
+        self.unparsed.merge_into(&mut value);
+        value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Config {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let mut config = Self::deserialize(&value).map_err(D::Error::custom)?;
+        config.unparsed = Unparsed::collect(&value);
+        Ok(config)
+    }
 }
 
 impl Default for Config {
@@ -57,6 +97,7 @@ impl Default for Config {
             hidden_apps: Vec::new(),
             backup: BackupInfo::default(),
             main_window: None,
+            unparsed: Unparsed::default(),
         }
     }
 }
@@ -490,7 +531,7 @@ pub enum Target {
 pub struct Set {
     pub id: String,
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient::strict_list")]
     pub items: Vec<Item>,
     /// Saved window position per item id ("Save current layout"). Items without one launch
     /// wherever the app opens.
@@ -523,9 +564,21 @@ impl Config {
             Pinned::Item(item) => Some(item),
             Pinned::Set { .. } => None,
         });
-        let keys = self.widgets.iter_mut().filter_map(|w| match w {
-            Widget::ZunoActions(settings) => Some(settings.keys.iter_mut()),
-            _ => None,
+        let widget_paths = self.widgets.iter_mut().flat_map(|w| -> Vec<&mut String> {
+            match w {
+                Widget::ZunoActions(settings) => settings
+                    .keys
+                    .iter_mut()
+                    .filter_map(|key| match &mut key.action {
+                        Action::OpenFolder { path } | Action::RunScript { path } => Some(path),
+                        _ => None,
+                    })
+                    .collect(),
+                Widget::GameReminders(data) => {
+                    data.games.iter_mut().flat_map(|g| g.icon.iter_mut().chain(g.banner.iter_mut())).collect()
+                }
+                _ => Vec::new(),
+            }
         });
         pinned
             .chain(self.sets.iter_mut().flat_map(|s| s.items.iter_mut()))
@@ -533,9 +586,6 @@ impl Config {
                 Target::StoreApp { .. } => None,
                 Target::Win32App { path, .. } | Target::Folder { path } | Target::Script { path } => Some(path),
             })
-            .chain(keys.flatten().filter_map(|key| match &mut key.action {
-                Action::OpenFolder { path } | Action::RunScript { path } => Some(path),
-                _ => None,
-            }))
+            .chain(widget_paths)
     }
 }

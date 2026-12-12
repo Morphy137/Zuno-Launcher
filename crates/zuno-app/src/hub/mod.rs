@@ -603,10 +603,16 @@ impl Hub {
     /// Puts the hidden window where it was saved (converted to the current scale, kept on screen).
     fn restore_placement(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.apply_min_size(cx);
-        let Some(saved) = Store::of(cx).config.main_window else { return };
         let scale = f64::from(self.surface.scale());
         let zoom = self.zoom(cx);
         let (dx, dy) = self.surface.client_offset();
+        let Some(saved) = Store::of(cx).config.main_window else {
+            // GPUI creates the window at the system's default size and only sizes it on its own
+            // later: the opening motion would keep the default one.
+            let width = Store::of(cx).config.hub.widgets.default_window_width() as f32;
+            platform::move_window(self.hwnd, native::default_rect(width, zoom, scale, (2 * dx, dy + dx)));
+            return;
+        };
         let min = (
             phys(f64::from(native::MIN_WIDTH) * zoom, scale) + 2 * dx,
             phys(f64::from(native::MIN_HEIGHT) * zoom, scale) + dy + dx,
@@ -646,13 +652,7 @@ impl Hub {
         self.menu = None;
         self.more_open = false;
         self.picker_open = false;
-        if let Some(set_id) = self.set.open.take() {
-            self.runtime.clear_finished(&set_id);
-        }
-        self.set.shown = None;
-        self.set.mode = SetMode::Items;
-        self.set.renaming = false;
-        self.sub.close();
+        self.drop_dialogs();
         self.reset_settings_view(cx);
         self.pin_drag = None;
         self.widget_drag = None;
@@ -665,24 +665,38 @@ impl Hub {
         self.widget_flip.reset();
     }
 
+    /// Closes the set popup and the subscription dialog without animation or focus: another page
+    /// is about to take over.
+    fn drop_dialogs(&mut self) {
+        if let Some(set_id) = self.set.open.take() {
+            self.runtime.clear_finished(&set_id);
+        }
+        self.set.shown = None;
+        self.set.mode = SetMode::Items;
+        self.set.save_note = None;
+        self.set.renaming = false;
+        self.sub.close();
+    }
+
     /// A desktop Running sets widget was clicked: the hub shows with that set open.
     pub fn show_set(&mut self, set_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.show(window, cx);
         self.reset_settings_view(cx);
+        self.drop_dialogs();
         self.open_set(set_id, None, false, window, cx);
     }
 
     /// A desktop widget's Settings: the hub shows on that widget's page.
     pub fn show_widget_settings(&mut self, kind: WidgetKind, window: &mut Window, cx: &mut Context<Self>) {
         self.show(window, cx);
-        self.set.open = None;
-        self.sub.close();
+        self.drop_dialogs();
         self.open_widget_settings(kind, window, cx);
     }
 
     pub fn show_subscription(&mut self, entry: Option<SubscriptionView>, window: &mut Window, cx: &mut Context<Self>) {
         self.show(window, cx);
         self.reset_settings_view(cx);
+        self.drop_dialogs();
         self.sub.open(entry, window, cx);
     }
 
@@ -691,8 +705,7 @@ impl Hub {
     pub fn show_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show(window, cx);
         self.reset_settings_view(cx);
-        self.set.open = None;
-        self.sub.close();
+        self.drop_dialogs();
         self.page = Page::Home;
         self.search.update(cx, |s, cx| s.set_value("", window, cx));
         self.set_query(String::new(), cx);
@@ -703,8 +716,7 @@ impl Hub {
     #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
     pub fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show(window, cx);
-        self.set.open = None;
-        self.sub.close();
+        self.drop_dialogs();
         self.open_settings(window, cx);
     }
 
@@ -818,7 +830,11 @@ impl Hub {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let store = Store::of(cx);
         self.model = model::build(&store.config, &store.apps, &store.recent, &displays::displays());
-        self.running = self.runtime.running(&store.config, &store.apps);
+        self.running = if panel_shows_running_sets(&store.config) {
+            self.runtime.running(&store.config, &store.apps)
+        } else {
+            Vec::new()
+        };
         self.widgets = model::widget_views(&store.config, &store.apps, &self.running, widgets::today());
         self.widgets.retain(|w| crate::widgets::available(w.kind()));
         self.results = model::search(&self.model, &self.query);
@@ -889,7 +905,7 @@ impl Hub {
     pub fn on_win_event(&mut self, event: WinEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event != WinEvent::WindowsChanged
             || !self.surface.is_visible()
-            || !model::shows_running_sets(&Store::of(cx).config)
+            || !panel_shows_running_sets(&Store::of(cx).config)
             || self.windows_task.is_some()
         {
             return;
@@ -1148,6 +1164,11 @@ impl Hub {
         if self.pin_drag.as_ref().is_some_and(|d| d.active) || self.widget_drag.as_ref().is_some_and(|d| d.active) {
             return;
         }
+        // The opener's click after the press that closed this same menu toggles it closed.
+        let same = self.menu.as_ref().is_some_and(|m| !m.open && format!("{:?}", m.spec) == format!("{spec:?}"));
+        if zuno_ui::components::just_dismissed(&"hub-menu".into(), cx) && same {
+            return;
+        }
         self.menu = Some(Menu { open: true, at, spec, return_to: None });
         cx.notify();
     }
@@ -1351,8 +1372,7 @@ impl Hub {
                 self.close_set(window, cx);
             }
         } else if self.sub.is_open() {
-            self.sub.close();
-            cx.notify();
+            self.close_subscription(window, cx);
         } else if self.settings.quick.open {
             self.settings.quick.close();
             self.focus_search(window, cx);
@@ -1394,12 +1414,20 @@ impl Hub {
         if in_search && direction != (0.0, 1.0) {
             return;
         }
+        // An open dialog or set popup owns the arrows: the tiles behind its scrim are out of reach.
+        let dialog = self.sub.is_open().then(|| ui::anchor_focus(&"sub-dialog".into(), window, cx));
+        let popup = self.set.open.is_some().then(|| ui::anchor(&"hub-set-content".into(), cx));
         let rects: Vec<(gpui::ElementId, Bounds<Pixels>, FocusHandle)> = targets
             .into_iter()
             .filter_map(|id| {
                 let bounds = ui::anchor_bounds(&id, window, cx)?;
                 let focus = ui::anchor_focus(&id, window, cx)?;
-                Some((id, bounds, focus))
+                let reachable = match (&dialog, &popup) {
+                    (Some(dialog), _) => dialog.as_ref().is_some_and(|d| d.contains(&focus, window)),
+                    (None, Some(popup)) => popup.is_some_and(|p| p.contains(&bounds.center())),
+                    (None, None) => true,
+                };
+                reachable.then_some((id, bounds, focus))
             })
             .collect();
         let search_bounds = ui::anchor_bounds(&"hub-search".into(), window, cx);
@@ -1465,8 +1493,16 @@ impl Hub {
         if to < 0 || to as usize >= kinds.len() {
             return;
         }
-        let kind = kinds[index];
-        edit(cx, |c| c.move_widget(kind, to as usize));
+        self.move_widget_to(kinds[index], to as usize, cx);
+    }
+
+    /// Moves `kind` to `to` among the panel's widgets, which are not the whole config list.
+    fn move_widget_to(&mut self, kind: WidgetKind, to: usize, cx: &mut Context<Self>) {
+        let visible: Vec<WidgetKind> = self.widgets.iter().map(|w| w.kind()).collect();
+        let all: Vec<WidgetKind> = Store::of(cx).config.widgets.iter().map(|w| w.kind()).collect();
+        if let Some(index) = panel::config_index(&all, &visible, kind, to) {
+            edit(cx, |c| c.move_widget(kind, index));
+        }
     }
 
     /// Typing anywhere focuses the search with that character.
@@ -1578,7 +1614,7 @@ impl Hub {
                 if let Some(kind) = kind
                     && to != drag.from
                 {
-                    edit(cx, |c| c.move_widget(kind, to));
+                    self.move_widget_to(kind, to, cx);
                 }
             }
             cx.notify();
@@ -1608,6 +1644,11 @@ impl MotionChannel {
 
 /// A deferred hub command (menu entries).
 type HubAction = Box<dyn Fn(&mut Hub, &mut Window, &mut Context<Hub>)>;
+
+/// The Running sets widget is in the hub panel: a desktop one scans for itself, so the hub does not.
+fn panel_shows_running_sets(config: &Config) -> bool {
+    model::shows_running_sets(config) && config.desktop_widget(WidgetKind::RunningSets).is_none()
+}
 
 /// Whether the kind has a page under Settings › Widgets.
 pub(crate) fn has_settings(kind: WidgetKind) -> bool {
@@ -1690,11 +1731,16 @@ impl Render for Hub {
         let close = move |window: &mut Window, cx: &mut App| {
             let _ = view.update(cx, |hub, cx| hub.hide(window, cx));
         };
-        let titlebar = div().relative().top(s(-6.0 * (1.0 - title_t))).opacity(title_opacity).child(TitleBar::new(
-            "hub-titlebar",
-            t(cx, "main.title"),
-            close,
-        ));
+        let hwnd = self.hwnd;
+        // Deferred: restoring resizes the window, which must not happen inside an input handler.
+        let restore = move |window: &mut Window, cx: &mut App| {
+            window.spawn(cx, async move |_| platform::restore(hwnd)).detach();
+        };
+        let titlebar = div()
+            .relative()
+            .top(s(-6.0 * (1.0 - title_t)))
+            .opacity(title_opacity)
+            .child(TitleBar::new("hub-titlebar", t(cx, "main.title"), close).on_restore(restore));
 
         // Settings slides in from the right over the hub, which drifts left and fades out.
         let settings_open = self.settings.open;

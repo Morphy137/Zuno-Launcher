@@ -52,8 +52,9 @@ reveal the dock.
 Config lives in `%APPDATA%\Zuno\config.json`; the app catalog cache, icons and recent launches in
 `%LOCALAPPDATA%\Zuno`. Set `ZUNO_PERF=1` to append timings to `%TEMP%\zuno-perf.log`.
 
-Dev-only: `ZUNO_ISOLATED=1` runs a second Zuno next to your own (its own single instance; the global hotkeys
-stay with the first). Point `APPDATA` and `LOCALAPPDATA` at a scratch folder for that process too, or both
+Dev-only: `ZUNO_ISOLATED=<tag>` (letters, digits, `-`, `_`, `.`; `1` works too) runs a second Zuno next to
+your own (its own single instance named after the tag; the global hotkeys stay with the first). Run
+`zuno.exe --quit` with the same `ZUNO_ISOLATED` value to close it. Point `APPDATA` and `LOCALAPPDATA` at a scratch folder for that process too, or both
 instances share the same config and cache:
 
 ```powershell

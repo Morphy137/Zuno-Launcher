@@ -6,8 +6,9 @@
 use std::rc::Rc;
 
 use zuno_shell::gpui::{
-    self, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div, prelude::FluentBuilder as _, svg,
+    self, AccessibleAction, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div,
+    prelude::FluentBuilder as _, svg,
 };
 
 use super::Handler;
@@ -36,6 +37,7 @@ pub struct TitleBar {
     id: ElementId,
     title: SharedString,
     on_close: Handler,
+    on_restore: Option<Handler>,
 }
 
 impl TitleBar {
@@ -46,7 +48,14 @@ impl TitleBar {
         title: impl Into<SharedString>,
         on_close: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), title: title.into(), on_close: Rc::new(on_close) }
+        Self { id: id.into(), title: title.into(), on_close: Rc::new(on_close), on_restore: None }
+    }
+
+    /// Restores a maximized window when the maximize button is activated from the keyboard (GPUI can
+    /// only maximize). A click is left to the native caption button, which toggles by itself.
+    pub fn on_restore(mut self, on_restore: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_restore = Some(Rc::new(on_restore));
+        self
     }
 }
 
@@ -55,6 +64,7 @@ fn caption_button(
     kind: Caption,
     maximized: bool,
     on_close: Handler,
+    on_restore: Option<Handler>,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
@@ -83,6 +93,12 @@ fn caption_button(
     let bg = if p.pressed { pressed_bg } else { mix(hover_bg.opacity(0.0), hover_bg, hover) };
     let ink = mix(hsla(c.text_secondary), hover_ink, hover);
     let on_click_close = on_close.clone();
+    // Keyboard and accessibility activation toggle here; a mouse click is the native button's.
+    let toggle: Handler = Rc::new(move |window, cx| match &on_restore {
+        Some(restore) if window.is_maximized() => restore(window, cx),
+        _ => window.zoom_window(),
+    });
+    let a11y_toggle = toggle.clone();
     let el = div()
         .id(id.clone())
         .relative()
@@ -102,15 +118,22 @@ fn caption_button(
         .on_click(move |_, window, cx| {
             match kind {
                 Caption::Minimize => window.minimize_window(),
-                Caption::Maximize => window.zoom_window(),
+                // The native caption button maximizes and restores; handling the click here as
+                // well would stop it, and `zoom_window` can only maximize.
+                Caption::Maximize => return,
                 Caption::Close => on_click_close(window, cx),
             }
             cx.stop_propagation();
         })
         .on_action(move |_: &Activate, window, cx| match kind {
             Caption::Minimize => window.minimize_window(),
-            Caption::Maximize => window.zoom_window(),
+            Caption::Maximize => toggle(window, cx),
             Caption::Close => on_close(window, cx),
+        })
+        // A screen reader's Click becomes a synthetic GPUI click, which the native caption
+        // button never sees: handle it here (this also replaces the click fallback).
+        .when(kind == Caption::Maximize, |el| {
+            el.on_a11y_action(AccessibleAction::Click, move |_, window, cx| a11y_toggle(window, cx))
         });
     track_pointer(el, &pointer_state)
 }
@@ -121,8 +144,16 @@ impl RenderOnce for TitleBar {
         let buttons: Vec<_> = [(Caption::Minimize, "min"), (Caption::Maximize, "max"), (Caption::Close, "close")]
             .into_iter()
             .map(|(kind, name)| {
-                caption_button(child_id(&self.id, name), kind, maximized, self.on_close.clone(), window, cx)
-                    .into_any_element()
+                caption_button(
+                    child_id(&self.id, name),
+                    kind,
+                    maximized,
+                    self.on_close.clone(),
+                    self.on_restore.clone(),
+                    window,
+                    cx,
+                )
+                .into_any_element()
             })
             .collect();
         let theme = Theme::of(cx);

@@ -56,7 +56,7 @@ impl Dropdown {
         self
     }
 
-    /// Button width, for values longer than the default 150 px holds.
+    /// Minimum button width. The control grows past it to show its longest option whole.
     pub fn width(mut self, width: f32) -> Self {
         self.width = width;
         self
@@ -82,6 +82,31 @@ impl Ctl {
         });
         self.button.focus(window, cx);
     }
+}
+
+/// Width in logical px of the button that shows the widest of `options` whole: padding, text,
+/// gap and chevron.
+fn longest_option(options: &[SharedString], theme: &Theme, window: &Window) -> f32 {
+    let size = theme.tokens().fonts.size_caption;
+    let mut font = gpui::font(theme.font_family());
+    font.weight = theme.regular();
+    let widest = options
+        .iter()
+        .filter(|label| !label.is_empty())
+        .map(|label| {
+            let run = gpui::TextRun {
+                len: label.len(),
+                font: font.clone(),
+                color: gpui::Hsla::default(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            f32::from(window.text_system().layout_line(label.clone(), gpui::px(size), &[run], None).width)
+        })
+        .fold(0.0_f32, f32::max);
+    // 11 px padding each side, an 8 px gap, the 12 px chevron and a pixel of slack for rounding.
+    widest.ceil() + 11.0 * 2.0 + 8.0 + 12.0 + 1.0
 }
 
 impl RenderOnce for Dropdown {
@@ -133,13 +158,14 @@ impl RenderOnce for Dropdown {
         let s = |v: f32| theme.px(v);
         let radius = theme.radius_control();
         let value = self.options.get(self.selected).cloned().unwrap_or_default();
+        let width = self.width.max(longest_option(&self.options, theme, window));
         let mut shadows = vec![theme.ring(c.stroke_strong)];
         shadows.extend(theme.shadows(&theme.tokens().shadows.control));
         let mut button = div()
             .id(id.clone())
             .relative()
             .flex_none()
-            .w(s(self.width))
+            .w(s(width))
             .h(s(32.0))
             .flex()
             .items_center()
@@ -170,7 +196,17 @@ impl RenderOnce for Dropdown {
                 }
             };
             let (click, key) = (show(ctl.clone(), self.selected), show(ctl.clone(), self.selected));
-            button = button.on_click(move |_, _, cx| click(cx)).on_action(move |_: &Activate, _, cx| key(cx));
+            // The press that lands on the button leaves an open list to this click, which closes it.
+            let toggle = ctl.clone();
+            button = button
+                .on_click(move |_, window, cx| {
+                    if *toggle.open.read(cx) {
+                        toggle.close(window, cx);
+                    } else {
+                        click(cx);
+                    }
+                })
+                .on_action(move |_: &Activate, _, cx| key(cx));
         }
 
         let list = list_t.zip(*bounds.read(cx)).map(|(t, b)| {
@@ -266,6 +302,7 @@ impl RenderOnce for Dropdown {
                 let (down, up, home, end) = (mv(1, None), mv(-1, None), mv(0, Some(false)), mv(0, Some(true)));
                 let closers: Vec<Rc<Ctl>> = (0..4).map(|_| ctl.clone()).collect();
                 let [a, b2, c2, d] = <[Rc<Ctl>; 4]>::try_from(closers).ok().expect("four");
+                let button_bounds = b;
                 let (choose_ctl, on_change, selected) = (ctl.clone(), self.on_change.clone(), self.selected);
                 list = list
                     .occlude()
@@ -276,7 +313,11 @@ impl RenderOnce for Dropdown {
                     .on_action(move |_: &Cancel, w, cx| a.close(w, cx))
                     .on_action(move |_: &FocusNext, w, cx| b2.close(w, cx))
                     .on_action(move |_: &FocusPrev, w, cx| c2.close(w, cx))
-                    .on_mouse_down_out(move |_, w, cx| d.close(w, cx))
+                    .on_mouse_down_out(move |_, w, cx| {
+                        if !button_bounds.contains(&w.mouse_position()) {
+                            d.close(w, cx);
+                        }
+                    })
                     .on_action(move |_: &Activate, window, cx| {
                         let chosen = *choose_ctl.highlight.read(cx);
                         choose_ctl.close(window, cx);

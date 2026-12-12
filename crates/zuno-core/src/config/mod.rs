@@ -1,12 +1,14 @@
 //! User configuration: schema, migrations, local storage and portable export/import.
 
 mod edit;
+pub(crate) mod lenient;
 mod portable;
 mod schema;
 mod store;
 
 use std::fmt;
 
+pub use lenient::Unparsed;
 pub use portable::PathEnv;
 pub use schema::*;
 pub use store::{ConfigStore, LoadStatus, Loaded};
@@ -55,10 +57,22 @@ pub fn parse(json: &str) -> Result<Config, ConfigError> {
     Ok(config)
 }
 
+/// The version a file claims. Absent means 1; a number above `u32::MAX` is newer than any build; a
+/// numeric string or a whole float is read as that number; any other value is unreadable, and
+/// treated as current so no migration ever runs again on a file that already migrated.
+fn stored_version(value: &serde_json::Value) -> u32 {
+    let Some(raw) = value.get("version") else { return 1 };
+    let number = raw
+        .as_u64()
+        .or_else(|| raw.as_str().and_then(|text| text.trim().parse().ok()))
+        .or_else(|| raw.as_f64().filter(|f| f.fract() == 0.0 && *f >= 0.0).map(|f| f as u64));
+    number.map_or(CURRENT_VERSION, |n| u32::try_from(n).unwrap_or(u32::MAX))
+}
+
 /// Upgrades raw config JSON step by step to [`CURRENT_VERSION`]. A file without a version is
 /// treated as version 1.
 fn migrate(mut value: serde_json::Value) -> Result<serde_json::Value, ConfigError> {
-    let found = value.get("version").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
+    let found = stored_version(&value);
     if found > CURRENT_VERSION {
         return Err(ConfigError::NewerVersion { found });
     }
@@ -173,6 +187,7 @@ impl Config {
         out.backup = BackupInfo::default();
         out.main_window = None;
         out.desktop_widgets.clear();
+        out.unparsed = out.unparsed.portable();
         out.paths_mut().for_each(|p| *p = env.contract(p));
         out
     }
@@ -552,6 +567,53 @@ mod tests {
     fn rejects_newer_versions() {
         let err = parse(&format!(r#"{{ "version": {} }}"#, CURRENT_VERSION + 1)).unwrap_err();
         assert!(matches!(err, ConfigError::NewerVersion { .. }));
+    }
+
+    #[test]
+    fn odd_versions_never_truncate_or_rerun_migrations() {
+        // Past u32::MAX this used to wrap to a small number and re-run every migration.
+        let err = parse(r#"{ "version": 4294967305 }"#).unwrap_err();
+        assert!(matches!(err, ConfigError::NewerVersion { found: u32::MAX }));
+        let err = parse(&format!(r#"{{ "version": "{}" }}"#, CURRENT_VERSION + 1)).unwrap_err();
+        assert!(matches!(err, ConfigError::NewerVersion { .. }));
+        let err = parse(&format!(r#"{{ "version": {}.0 }}"#, CURRENT_VERSION + 1)).unwrap_err();
+        assert!(matches!(err, ConfigError::NewerVersion { .. }));
+        // A string version still migrates from where it was.
+        let cfg = parse(r#"{ "version": "1", "pinned": [ { "id": "a", "name": "A", "target": { "kind": "folder", "path": "x" } } ] }"#)
+            .unwrap();
+        assert!(matches!(&cfg.pinned[0], Pinned::Item(_)));
+        // Unreadable versions are current: the v2 -> v3 step must not reset the hub.
+        for odd in ["null", "true", "-3", "[]", r#""soon""#] {
+            let cfg =
+                parse(&format!(r#"{{ "version": {odd}, "hub": {{ "allApps": {{ "visible": true }} }} }}"#)).unwrap();
+            assert_eq!(cfg.version, CURRENT_VERSION);
+            assert!(cfg.hub.all_apps.visible, "version {odd} must not re-run the v3 step");
+        }
+    }
+
+    #[test]
+    fn game_images_travel_with_portable_paths() {
+        use crate::widgets::{Widget, games::Game};
+        let ana = PathEnv::from_pairs([("USERPROFILE".into(), r"C:\Users\ana".into())]);
+        let bob = PathEnv::from_pairs([("USERPROFILE".into(), r"E:\Home\bob".into())]);
+        let cfg = Config {
+            widgets: vec![Widget::GameReminders(crate::widgets::games::GameReminders {
+                games: vec![Game {
+                    id: "game-1".into(),
+                    icon: Some(r"C:\Users\ana\Pictures\icon.png".into()),
+                    banner: Some(r"C:\Users\ana\Pictures\banner.png".into()),
+                    ..Game::default()
+                }],
+                ..Default::default()
+            })],
+            ..Config::default()
+        };
+        let exported = cfg.to_portable(&ana);
+        let text = serde_json::to_string(&exported).unwrap();
+        assert!(!text.contains("ana"), "no user name leaks into the export: {text}");
+        let Widget::GameReminders(data) = &exported.from_portable(&bob).widgets[0] else { panic!("kind") };
+        assert_eq!(data.games[0].icon.as_deref(), Some(r"E:\Home\bob\Pictures\icon.png"));
+        assert_eq!(data.games[0].banner.as_deref(), Some(r"E:\Home\bob\Pictures\banner.png"));
     }
 
     #[test]

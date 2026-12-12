@@ -4,7 +4,8 @@
 //! live ghost a card becomes while it is dragged out of the hub.
 //!
 //! Nothing runs while nothing changes: data arrives as events, the date check is one timer to the
-//! next local midnight, and only while a Subscriptions widget is on the desktop.
+//! next local midnight (checked in short stretches), and only while a Subscriptions widget is on
+//! the desktop.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -164,9 +165,16 @@ impl Desktop {
         if self.midnight.is_some() {
             return;
         }
-        let wait = until_midnight();
+        let armed = widgets::today();
         self.midnight = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(wait).await;
+            // Timers stop while the PC sleeps and a day is not always 24 h: wait in short stretches
+            // and look at the date after each, so a resume or a daylight saving change is caught.
+            loop {
+                cx.background_executor().timer(midnight_wait(seconds_into_day())).await;
+                if widgets::today() != armed {
+                    break;
+                }
+            }
             let _ = this.update(cx, |d, cx| {
                 d.midnight = None;
                 d.sync(cx);
@@ -265,7 +273,7 @@ impl Desktop {
             let _ = handle.update(cx, |w, _, cx| {
                 w.move_to(at, cx);
                 if !shown {
-                    w.surface().hide();
+                    w.hide(cx);
                 }
             });
             if dropped {
@@ -301,7 +309,7 @@ impl Desktop {
                 let _ = handle.update(cx, |w, window, cx| {
                     w.move_to(at, cx);
                     if !w.surface().is_visible() {
-                        w.surface().show(window);
+                        w.show(window, cx);
                     }
                 });
             }
@@ -315,7 +323,7 @@ impl Desktop {
         let Some(ghost) = self.ghost.as_mut().filter(|g| g.kind == kind) else { return };
         ghost.shown = false;
         if let Some(handle) = self.windows.get(&kind) {
-            let _ = handle.update(cx, |w, _, _| w.surface().hide());
+            let _ = handle.update(cx, |w, _, cx| w.hide(cx));
         }
     }
 
@@ -438,9 +446,31 @@ fn edit<R>(cx: &mut App, f: impl FnOnce(&mut Config) -> R) -> R {
     result
 }
 
-/// Time left until the next local midnight, plus a little so the date has changed.
-fn until_midnight() -> Duration {
+/// Seconds since local midnight.
+fn seconds_into_day() -> u64 {
     let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-    let elapsed = u64::from(now.wHour) * 3600 + u64::from(now.wMinute) * 60 + u64::from(now.wSecond);
-    Duration::from_secs(86_400 - elapsed.min(86_399) + 2)
+    u64::from(now.wHour) * 3600 + u64::from(now.wMinute) * 60 + u64::from(now.wSecond)
+}
+
+/// The longest stretch between date checks.
+const DATE_CHECK: Duration = Duration::from_secs(5 * 60);
+
+/// How long to wait before looking at the date again: until just past midnight, in stretches of
+/// at most [`DATE_CHECK`].
+fn midnight_wait(into_day: u64) -> Duration {
+    Duration::from_secs((86_400 - into_day.min(86_399) + 2).min(DATE_CHECK.as_secs()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_date_is_checked_in_short_stretches_and_just_after_midnight() {
+        assert_eq!(midnight_wait(0), DATE_CHECK, "never one 24 h sleep");
+        assert_eq!(midnight_wait(12 * 3600), DATE_CHECK);
+        assert_eq!(midnight_wait(86_400 - 100), Duration::from_secs(102));
+        assert_eq!(midnight_wait(86_399), Duration::from_secs(3));
+        assert_eq!(midnight_wait(90_000), Duration::from_secs(3), "a clock reading past a 24 h day");
+    }
 }

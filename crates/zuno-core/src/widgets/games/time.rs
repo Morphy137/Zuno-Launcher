@@ -73,23 +73,48 @@ impl Clock<'_> {
         (day..).find(|&d| self.at(region, d, minute) > self.now).expect("a later day exists")
     }
 
+    fn next_daily_day(&self, region: Region, minute: u32) -> i64 {
+        self.first_day_ahead(region, minute)
+    }
+
     pub fn next_daily(&self, region: Region, minute: u32) -> i64 {
-        self.at(region, self.first_day_ahead(region, minute), minute)
+        self.at(region, self.next_daily_day(region, minute), minute)
+    }
+
+    /// The reset that last passed (at or before now).
+    pub fn prev_daily(&self, region: Region, minute: u32) -> i64 {
+        self.at(region, self.next_daily_day(region, minute) - 1, minute)
     }
 
     /// `weekday` 0 = Monday.
-    pub fn next_weekly(&self, region: Region, weekday: u8, minute: u32) -> i64 {
+    fn next_weekly_day(&self, region: Region, weekday: u8, minute: u32) -> i64 {
         let first = self.first_day_ahead(region, minute);
-        let ahead = (i64::from(weekday % 7) - weekday_of(first)).rem_euclid(7);
-        self.at(region, first + ahead, minute)
+        first + (i64::from(weekday % 7) - weekday_of(first)).rem_euclid(7)
+    }
+
+    pub fn next_weekly(&self, region: Region, weekday: u8, minute: u32) -> i64 {
+        self.at(region, self.next_weekly_day(region, weekday, minute), minute)
+    }
+
+    pub fn prev_weekly(&self, region: Region, weekday: u8, minute: u32) -> i64 {
+        self.at(region, self.next_weekly_day(region, weekday, minute) - 7, minute)
+    }
+
+    fn next_every_day(&self, region: Region, anchor: Date, days: u32, minute: u32) -> i64 {
+        let (anchor, step) = (anchor.ordinal(), i64::from(days.max(1)));
+        let first = self.first_day_ahead(region, minute);
+        if first <= anchor { anchor } else { anchor + (first - anchor + step - 1) / step * step }
     }
 
     /// Resets every `days` days starting at `anchor`.
     pub fn next_every(&self, region: Region, anchor: Date, days: u32, minute: u32) -> i64 {
-        let (anchor, step) = (anchor.ordinal(), i64::from(days.max(1)));
-        let first = self.first_day_ahead(region, minute);
-        let day = if first <= anchor { anchor } else { anchor + (first - anchor + step - 1) / step * step };
-        self.at(region, day, minute)
+        self.at(region, self.next_every_day(region, anchor, days, minute), minute)
+    }
+
+    /// The reset of the cycle that just ended; `None` before `anchor`.
+    pub fn prev_every(&self, region: Region, anchor: Date, days: u32, minute: u32) -> Option<i64> {
+        let day = self.next_every_day(region, anchor, days, minute) - i64::from(days.max(1));
+        (day >= anchor.ordinal()).then(|| self.at(region, day, minute))
     }
 }
 
@@ -212,5 +237,16 @@ mod tests {
         let offset = move |t: i64| if t >= change { 3_600 } else { 0 };
         let c = Clock { now: utc("2027-03-27", 12, 0), local_offset: &offset };
         assert_eq!(c.next_daily(Region::Local, 240), utc("2027-03-28", 3, 0), "04:00 summer time");
+    }
+
+    #[test]
+    fn the_previous_reset_is_the_last_one_at_or_before_now() {
+        let c = clock(utc("2026-12-11", 20, 0));
+        assert_eq!(c.prev_daily(Region::Asia, 240), utc("2026-12-11", 20, 0), "a reset exactly now has passed");
+        assert_eq!(c.prev_daily(Region::Europe, 240), utc("2026-12-11", 3, 0));
+        assert_eq!(c.prev_weekly(Region::Asia, 0, 240), utc("2026-12-06", 20, 0));
+        let every = |anchor: &str| c.prev_every(Region::Europe, d(anchor), 14, 240);
+        assert_eq!(every("2026-11-27"), Some(utc("2026-12-11", 3, 0)));
+        assert_eq!(every("2026-12-20"), None, "before the anchor there is no cycle");
     }
 }

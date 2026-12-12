@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, LPARAM, WPARAM},
+        Foundation::{CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, LPARAM, WPARAM},
         System::{DataExchange::COPYDATASTRUCT, Threading::CreateMutexW},
         UI::WindowsAndMessaging::{
             AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, SMTO_ABORTIFHUNG, SendMessageTimeoutW,
@@ -46,9 +46,30 @@ pub(crate) fn service_class(name: &str) -> String {
     format!("Zuno.Shell.{name}")
 }
 
+/// The instance name: `Zuno`, or `Isolated.<tag>` for a dev instance started with
+/// `ZUNO_ISOLATED=<tag>` (stable, so a later `--quit` with the same tag reaches it).
+pub fn instance_name(isolated: Option<&std::ffi::OsStr>) -> String {
+    let tag: String = isolated
+        .map(|tag| tag.to_string_lossy())
+        .unwrap_or_default()
+        .chars()
+        // Object names cannot hold a backslash; keep the tag to a plain token.
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .collect();
+    if tag.is_empty() { "Zuno".to_string() } else { format!("Isolated.{tag}") }
+}
+
 /// Claims instance `name` (per user session).
 pub fn acquire(name: &str) -> windows::core::Result<Instance> {
-    let mutex = unsafe { CreateMutexW(None, false, &HSTRING::from(format!("Local\\Zuno.Instance.{name}")))? };
+    let mutex = match unsafe { CreateMutexW(None, false, &HSTRING::from(format!("Local\\Zuno.Instance.{name}"))) } {
+        Ok(mutex) => mutex,
+        // An elevated primary owns the mutex and its DACL keeps this process out.
+        Err(e) if e.code() == ERROR_ACCESS_DENIED.to_hresult() => {
+            eprintln!("instance {name} is held by an elevated process: handing over to it");
+            return Ok(Instance::Secondary);
+        }
+        Err(e) => return Err(e),
+    };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         unsafe {
             let _ = CloseHandle(mutex);
@@ -115,6 +136,16 @@ pub(crate) fn decode_args(data: &[u16]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn isolated_instances_have_stable_names() {
+        use std::ffi::OsStr;
+        assert_eq!(instance_name(None), "Zuno");
+        assert_eq!(instance_name(Some(OsStr::new(""))), "Zuno");
+        assert_eq!(instance_name(Some(OsStr::new("1"))), "Isolated.1");
+        assert_eq!(instance_name(Some(OsStr::new("qa-2"))), "Isolated.qa-2");
+        assert_eq!(instance_name(Some(OsStr::new(r"a\b"))), "Isolated.ab");
+    }
 
     #[test]
     fn args_round_trip() {

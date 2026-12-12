@@ -170,6 +170,12 @@ impl Monitor {
             }
         }
         self.reconcile(cx);
+        // A sampler that idled while hidden would otherwise wait for its next idle poll.
+        if place.is_some()
+            && let Some(running) = &self.running
+        {
+            running.handle.refresh();
+        }
     }
 
     /// Starts, restarts (settings or installed apps changed) or stops the sampling thread.

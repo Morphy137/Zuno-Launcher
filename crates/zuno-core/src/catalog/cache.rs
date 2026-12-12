@@ -10,7 +10,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::model::CatalogApp;
-use crate::fsutil::write_atomic;
+use crate::fsutil::{FileLock, write_atomic};
 
 /// Bump when the cache format or the icon extraction changes: an older or newer file is
 /// discarded and every icon is extracted again under new file names.
@@ -88,6 +88,7 @@ impl CatalogCache {
     }
 
     pub fn save(&self, snapshot: &Snapshot) -> std::io::Result<()> {
+        let _lock = FileLock::acquire(&self.catalog_path());
         fs::create_dir_all(self.icons_dir())?;
         write_atomic(&self.catalog_path(), &serde_json::to_vec(snapshot)?)
     }
@@ -95,6 +96,8 @@ impl CatalogCache {
     /// Writes the new catalog, then drops the icons it no longer references. Pruning only after
     /// a successful write keeps the previous catalog's icons when the write fails.
     pub fn commit(&self, apps: Vec<CatalogApp>) -> std::io::Result<Snapshot> {
+        // One lock around write and prune: another helper never prunes between the two.
+        let _lock = FileLock::acquire(&self.catalog_path());
         let snapshot = Snapshot::new(apps);
         self.save(&snapshot)?;
         self.prune_icons(&snapshot.apps);
@@ -107,6 +110,7 @@ impl CatalogCache {
 
     /// Deletes icon files no app references any more.
     pub fn prune_icons(&self, apps: &[CatalogApp]) {
+        let _lock = FileLock::acquire(&self.catalog_path());
         let keep: HashSet<String> = apps
             .iter()
             .filter_map(|a| a.icon.as_deref())
@@ -242,6 +246,29 @@ mod tests {
         fs::create_dir_all(cache.catalog_path()).unwrap();
         assert!(cache.commit(vec![app("a.exe", 1, Some("new"))]).is_err());
         assert!(cache.icon_path("old", 32, IconScheme::Dark).exists());
+    }
+
+    #[test]
+    fn concurrent_saves_leave_a_valid_catalog_and_no_temp_files() {
+        let tmp = TempDir::new("catalog-concurrent");
+        let cache = CatalogCache::new(&tmp.0);
+        let threads: Vec<_> = (0..8)
+            .map(|t| {
+                let cache = cache.clone();
+                std::thread::spawn(move || {
+                    for i in 0..10 {
+                        let snapshot = Snapshot::new(vec![app(&format!("{t}-{i}.exe"), 1, None)]);
+                        cache.save(&snapshot).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        assert_eq!(cache.load().apps.len(), 1);
+        let files: Vec<_> = fs::read_dir(&tmp.0).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(files.len(), 2, "only catalog.json and icons/ remain: {files:?}");
     }
 
     #[test]

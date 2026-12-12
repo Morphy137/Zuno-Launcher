@@ -41,6 +41,14 @@ use super::{
 /// icon or sits on the round card.
 const RAIL_TILE: f32 = 48.0;
 
+/// Height of the title bar above the panel, and the picker's top inside the panel, logical px.
+const TITLE_BAR: f32 = 34.0;
+const PICKER_TOP: f32 = 50.0;
+
+/// Space the cards leave at the right of the scroll area for its scrollbar, logical px. It is taken
+/// from the panel's right margin, so the cards keep their place.
+const CARD_GUTTER: f32 = 14.0;
+
 pub fn kind_key(kind: WidgetKind) -> String {
     widgets::spec(kind).key.to_string()
 }
@@ -143,7 +151,8 @@ pub fn render(hub: &mut Hub, collapsed: bool, window: &mut Window, cx: &mut Cont
         .pt(s(12.0))
         .pb(s(16.0))
         .pl(s(if collapsed { 23.0 } else { 18.0 }))
-        .pr(s(23.0))
+        // Expanded, the scroll area runs on into the right margin so its bar has a gutter of its own.
+        .pr(s(if collapsed { 23.0 } else { 23.0 - CARD_GUTTER }))
         .role(Role::Complementary)
         .aria_label(t(cx, "widgets.title"))
         .child(header)
@@ -325,7 +334,7 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
     ScrollArea::new("widgets-scroll")
         .flex_1()
         .min_h_0()
-        .child(div().w_full().min_w_0().pb(s(16.0)).child(list))
+        .child(div().w_full().min_w_0().pb(s(16.0)).pr(s(CARD_GUTTER)).child(list))
         .into_any_element()
 }
 
@@ -556,7 +565,17 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 Some(parts) => {
                     live_icon = true;
                     let side = theme.px(RAIL_TILE);
-                    vec![div().relative().flex_none().size(side).flex().items_center().justify_center().children(parts).into_any_element()]
+                    vec![
+                        div()
+                            .relative()
+                            .flex_none()
+                            .size(side)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .children(parts)
+                            .into_any_element(),
+                    ]
                 }
                 None => Vec::new(),
             },
@@ -666,17 +685,16 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
     let s = |v: f32| theme.px(v);
     // Desktop widgets are not in the panel but are added all the same.
     let added: Vec<WidgetKind> = crate::state::Store::of(cx).config.widgets.iter().map(|w| w.kind()).collect();
-    let mut rows: Vec<AnyElement> = vec![
-        div()
-            .px(s(8.0))
-            .pt(s(4.0))
-            .pb(s(6.0))
-            .text_size(theme.text_size(TextSize::Small))
-            .font_weight(theme.semibold())
-            .text_color(hsla(c.text_secondary))
-            .child(t(cx, "widgets.add"))
-            .into_any_element(),
-    ];
+    let heading = div()
+        .flex_none()
+        .px(s(8.0))
+        .pt(s(4.0))
+        .pb(s(6.0))
+        .text_size(theme.text_size(TextSize::Small))
+        .font_weight(theme.semibold())
+        .text_color(hsla(c.text_secondary))
+        .child(t(cx, "widgets.add"));
+    let mut rows: Vec<AnyElement> = Vec::new();
     for kind in WidgetKind::ALL.into_iter().filter(|k| widgets::available(*k)) {
         let glyph = widgets::spec(kind).glyph;
         let is_added = added.contains(&kind);
@@ -750,20 +768,32 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
         .role(Role::Dialog)
         .aria_label(t(cx, "widgets.add"))
         .absolute()
-        .top(s(50.0 - 8.0 * (1.0 - t_open)))
+        .top(s(PICKER_TOP - 8.0 * (1.0 - t_open)))
         .right(s(14.0))
         .w(s(244.0))
         .flex()
         .flex_col()
         .gap(s(2.0))
         .p(s(8.0))
+        // Taller than the window leaves room for: the list scrolls under its heading.
+        .max_h((window.viewport_size().height - s(TITLE_BAR + PICKER_TOP + 12.0)).max(s(120.0)))
         .opacity((t_open * 1.6).min(1.0))
         .rounded(theme.radius_window())
         .bg(theme.gradient(&theme.tokens().gradients.popup))
         .shadow(shadows)
-        .children(rows)
+        .child(heading)
+        .child(
+            ScrollArea::new("widgets-picker-scroll")
+                .flex_1()
+                .min_h_0()
+                .child(div().w_full().flex().flex_col().gap(s(2.0)).children(rows)),
+        )
         .when(open, |el| {
-            el.on_mouse_down_out(move |_, _, cx| {
+            el.on_mouse_down_out(move |_, window, cx| {
+                // A press on the + button is left to the button, which toggles.
+                if ui::pressed_on(&"widgets-add".into(), window, cx) {
+                    return;
+                }
                 let _ = view.update(cx, |hub, cx| {
                     hub.picker_open = false;
                     cx.notify();
@@ -795,4 +825,56 @@ pub fn drag_widget(hub: &mut Hub, position: Point<Pixels>, cx: &mut Context<Hub>
     let centre = f32::from(position.y - drag.grab.y - list.origin.y) + height / 2.0;
     drag.place(list_slot(&heights, gap, centre));
     cx.notify();
+}
+
+/// The `Config::move_widget` index that lands `kind` at `to` among the panel's `visible` widgets.
+/// The config list also holds desktop-placed widgets and kinds this build lacks, so a visible index
+/// is not a config index: the widget goes before the visible widget it takes the place of, or after
+/// the last one.
+pub(super) fn config_index(all: &[WidgetKind], visible: &[WidgetKind], kind: WidgetKind, to: usize) -> Option<usize> {
+    let rest: Vec<WidgetKind> = all.iter().copied().filter(|k| *k != kind).collect();
+    let others: Vec<WidgetKind> = visible.iter().copied().filter(|k| *k != kind).collect();
+    let position = |k: WidgetKind| rest.iter().position(|r| *r == k);
+    match others.get(to) {
+        Some(next) => position(*next),
+        None => others.last().and_then(|last| position(*last)).map(|i| i + 1),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use WidgetKind::{Focus, Media, OpenApps, RunningSets, Subscriptions};
+
+    /// Applies the move the way `Config::move_widget` does.
+    fn moved(all: &[WidgetKind], visible: &[WidgetKind], kind: WidgetKind, to: usize) -> Vec<WidgetKind> {
+        let mut list = all.to_vec();
+        let index = config_index(all, visible, kind, to).expect("a target");
+        let from = list.iter().position(|k| *k == kind).unwrap();
+        let item = list.remove(from);
+        list.insert(index.min(list.len()), item);
+        list
+    }
+
+    #[test]
+    fn moves_past_a_desktop_widget() {
+        // Running sets is on the desktop: the panel shows Media, Subscriptions, Focus.
+        let all = [Media, RunningSets, Subscriptions, Focus];
+        let visible = [Media, Subscriptions, Focus];
+        assert_eq!(moved(&all, &visible, Media, 1), [RunningSets, Subscriptions, Media, Focus]);
+        assert_eq!(moved(&all, &visible, Focus, 0), [Focus, Media, RunningSets, Subscriptions]);
+        assert_eq!(moved(&all, &visible, Subscriptions, 2), [Media, RunningSets, Focus, Subscriptions]);
+    }
+
+    #[test]
+    fn moves_to_the_visible_end_before_hidden_tail() {
+        let all = [Media, Subscriptions, OpenApps];
+        let visible = [Media, Subscriptions];
+        assert_eq!(moved(&all, &visible, Media, 1), [Subscriptions, Media, OpenApps]);
+    }
+
+    #[test]
+    fn nothing_to_move_against_without_other_widgets() {
+        assert_eq!(config_index(&[Media], &[Media], Media, 0), None);
+    }
 }
