@@ -38,6 +38,8 @@ use crate::{
     widgets::kinds::subscriptions::{logo, month_short},
 };
 
+/// Services the catalog shows before a search (with "Custom" they fill the designed grid).
+const CATALOG_FIRST: usize = 11;
 /// Days-before choices of "Remind me".
 const REMINDERS: [u32; 4] = [1, 2, 3, 7];
 
@@ -404,14 +406,14 @@ fn choose<T: Clone + PartialEq + 'static>(
     id: &'static str,
     name: SharedString,
     choices: Vec<(T, SharedString)>,
-    current: T,
+    (current, width): (T, f32),
     apply: impl Fn(&mut Hub, T, &mut Context<Hub>) + 'static,
     cx: &mut Context<Hub>,
 ) -> Dropdown {
     let selected = choices.iter().position(|(v, _)| *v == current).unwrap_or(0);
     let labels = choices.iter().map(|(_, l)| l.clone()).collect();
     let view = cx.entity().downgrade();
-    Dropdown::new(id, labels, selected, name).width(120.0).on_change(move |index, _, cx| {
+    Dropdown::new(id, labels, selected, name).width(width).on_change(move |index, _, cx| {
         if let Some((value, _)) = choices.get(index) {
             let value = value.clone();
             let _ = view.update(cx, |hub, cx| {
@@ -445,7 +447,7 @@ fn options_card(options: &Options, theme: &Theme, cx: &mut Context<Hub>) -> AnyE
         "subs-opt-currency",
         t(cx, "subs.opt.currency"),
         currencies,
-        selected,
+        (selected, 120.0),
         |_, code, cx| {
             edit(cx, |c| c.edit_subscription_options(|o| o.currency = code.clone()));
         },
@@ -455,7 +457,7 @@ fn options_card(options: &Options, theme: &Theme, cx: &mut Context<Hub>) -> AnyE
         "subs-opt-highlight",
         t(cx, "subs.opt.highlight"),
         highlight,
-        options.highlight,
+        (options.highlight, 120.0),
         |_, n, cx| {
             edit(cx, |c| c.edit_subscription_options(|o| o.highlight = n));
         },
@@ -603,13 +605,11 @@ fn list_pane(
     let today = widgets::today();
     let (query, sort) = (ui.search.read(cx).value().to_string(), ui.sort);
     let selected = ui.draft.as_ref().and_then(|d| d.original.as_ref()).map(|o| o.id.clone());
-    let search = ui::field(&ui.search, t(cx, "subs.search"), 32.0, window, cx)
-        .gap(s(8.0))
-        .child(Glyph::new("search").size(14.0).color(hsla(c.text_tertiary)));
+    let search = SearchInput::new("subs-search", &ui.search, t(cx, "subs.search"));
     let sorts = [(Sort::Next, "subs.sort.next"), (Sort::Name, "subs.sort.name"), (Sort::Price, "subs.sort.price")]
         .map(|(v, key)| (v, t(cx, key)))
         .to_vec();
-    let sort_menu = choose("subs-sort", t(cx, "subs.sort"), sorts, sort, |hub, v, _| hub.settings.subs.sort = v, cx);
+    let sort_menu = choose("subs-sort", t(cx, "subs.sort"), sorts, (sort, 150.0), |hub, v, _| hub.settings.subs.sort = v, cx);
     let (active, paused) = (entries.iter().filter(|e| !e.paused).count(), entries.iter().filter(|e| e.paused).count());
     let count = if paused > 0 {
         t_with(cx, "subs.counts.paused", &[("active", &active), ("paused", &paused)])
@@ -618,7 +618,7 @@ fn list_pane(
     };
     let monthly: f64 =
         entries.iter().filter(|e| !e.paused && e.currency == options.currency).map(Subscription::monthly_cost).sum();
-    let add = Button::secondary("subs-add", t(cx, "widgets.subscriptions.add"))
+    let add = Button::secondary("subs-add", t(cx, "subs.add"))
         .glyph("plus")
         .on_click(on_hub(cx, |hub, window, cx| hub.edit_subscription(None, window, cx)));
     let head = div()
@@ -641,7 +641,7 @@ fn list_pane(
     let empty = rows.is_empty();
     pane(theme, 380.0)
         .child(head)
-        .child(div().flex().items_center().gap(s(8.0)).child(div().flex_1().min_w_0().child(search)).child(sort_menu))
+        .child(div().flex().items_center().gap(s(8.0)).child(div().flex_1().min_w_0().flex().child(search)).child(sort_menu))
         .child(div().flex().flex_col().gap(s(2.0)).children(rows))
         .when(empty, |el| el.child(hint(theme, t(cx, "subs.list.empty"))))
         .child(
@@ -665,7 +665,7 @@ fn list_pane(
                 .flex()
                 .items_center()
                 .gap(s(6.0))
-                .child(Glyph::new("info").size(12.0).color(hsla(c.text_tertiary)))
+                .child(Glyph::new("mouseLine").size(13.0).color(hsla(c.text_tertiary)))
                 .child(hint(theme, t(cx, "subs.rightClick"))),
         )
 }
@@ -730,9 +730,38 @@ fn segments(draft: &Subscription, theme: &Theme, window: &mut Window, cx: &mut C
             })
             .child(label)
             .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 0.0)));
-        items.push(ui::measure(&element, el, window, cx).into_any_element());
+        items.push(div().flex_1().flex().child(ui::measure(&element, el, window, cx)).into_any_element());
     }
     div().flex().gap(s(2.0)).p(s(2.0)).rounded(s(6.0)).bg(hsla(c.subtle)).children(items).into_any_element()
+}
+
+/// The editor's "Delete": danger text without a surface.
+fn delete_link(id: String, theme: &Theme, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
+    let c = &theme.tokens().colors;
+    let s = |v: f32| theme.px(v);
+    let label = t(cx, "subs.delete");
+    let element: ElementId = "subs-delete".into();
+    let (el, i) = interactive(
+        element.clone(),
+        label.clone(),
+        Some(handler(on_hub(cx, move |hub, _, cx| hub.delete_subscription(id.clone(), cx)))),
+        window,
+        cx,
+    );
+    let el = el
+        .flex()
+        .items_center()
+        .gap(s(6.0))
+        .h(s(30.0))
+        .px(s(6.0))
+        .rounded(theme.radius_control())
+        .bg(hsla(c.subtle_hover).opacity(i.hover))
+        .text_size(s(12.0))
+        .text_color(hsla(c.danger))
+        .child(Glyph::new("trash").size(13.0).color(hsla(c.danger)))
+        .child(label)
+        .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 0.0)));
+    ui::measure(&element, el, window, cx).into_any_element()
 }
 
 fn editor_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Context<Hub>) -> Div {
@@ -765,10 +794,10 @@ fn editor_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Context
                     .gap(s(8.0))
                     .child(
                         Button::secondary("subs-upload", t(cx, "subs.logo.upload"))
-                            .glyph("upload")
+                            .glyph("uploadLine")
                             .on_click(on_hub(cx, |hub, window, cx| hub.pick_logo(window, cx))),
                     )
-                    .child(Button::secondary("subs-from-catalog", t(cx, "subs.logo.catalog")).glyph("apps").on_click(
+                    .child(Button::secondary("subs-from-catalog", t(cx, "subs.logo.catalog")).glyph("wandLine").on_click(
                         on_hub(cx, |hub, window, cx| hub.settings.subs.catalog.update(cx, |s, cx| s.focus(window, cx))),
                     )),
             )
@@ -785,7 +814,7 @@ fn editor_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Context
         "subs-currency",
         t(cx, "subs.currency"),
         currencies,
-        entry.currency.clone(),
+        (entry.currency.clone(), 160.0),
         |hub, code, _| hub.draft_mut(|e| e.currency = code),
         cx,
     );
@@ -805,17 +834,13 @@ fn editor_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Context
     let reminders =
         REMINDERS.iter().map(|&n| (n, plural(cx, "subs.remind.before", u64::from(n), &[]))).collect::<Vec<_>>();
     let remind_on = entry.remind.is_some();
+    let remove = existing.clone().map(|id| delete_link(id, theme, window, cx));
     let buttons = div()
         .flex()
         .items_center()
         .gap(s(8.0))
         .pt(s(4.0))
-        .children(existing.clone().map(|id| {
-            Button::subtle("subs-delete", t(cx, "widgets.subscriptions.delete"))
-                .glyph("trash")
-                .danger()
-                .on_click(on_hub(cx, move |hub, _, cx| hub.delete_subscription(id.clone(), cx)))
-        }))
+        .children(remove)
         .child(div().flex_1())
         .child(
             Button::secondary("subs-cancel", t(cx, "widgets.subscriptions.cancel"))
@@ -856,10 +881,10 @@ fn editor_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Context
                 .gap(s(10.0))
                 .child(labelled(
                     theme,
-                    t(cx, "widgets.subscriptions.date"),
+                    t(cx, "subs.nextCharge"),
                     ui::field(&date, SharedString::from("YYYY-MM-DD"), 32.0, window, cx)
                         .gap(s(8.0))
-                        .child(Glyph::new("calendar").size(14.0).color(hsla(c.text_secondary))),
+                        .child(Glyph::new("calendarLine").size(14.0).color(hsla(c.text_secondary))),
                 ))
                 .child(labelled(
                     theme,
@@ -888,7 +913,7 @@ fn editor_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Context
                         "subs-category",
                         t(cx, "subs.category"),
                         categories,
-                        entry.category,
+                        (entry.category, 160.0),
                         |hub, v, _| hub.draft_mut(|e| e.category = v),
                         cx,
                     ),
@@ -900,7 +925,7 @@ fn editor_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Context
                         "subs-paid",
                         t(cx, "subs.paidWith"),
                         paid,
-                        entry.paid_with,
+                        (entry.paid_with, 160.0),
                         |hub, v, _| hub.draft_mut(|e| e.paid_with = v),
                         cx,
                     ),
@@ -931,7 +956,7 @@ fn editor_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Context
                     "subs-remind-when",
                     t(cx, "subs.remind.when"),
                     reminders,
-                    entry.remind.unwrap_or(3),
+                    (entry.remind.unwrap_or(3), 240.0),
                     |hub, v, _| hub.draft_mut(|e| e.remind = Some(v)),
                     cx,
                 ),
@@ -963,11 +988,10 @@ fn catalog_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Contex
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let query = ui.catalog.read(cx).value().to_string();
-    let search = ui::field(&ui.catalog, t(cx, "subs.catalog.search"), 32.0, window, cx)
-        .gap(s(8.0))
-        .child(Glyph::new("search").size(14.0).color(hsla(c.text_tertiary)));
+    let search = div().flex().child(SearchInput::new("subs-catalog-search", &ui.catalog, t(cx, "subs.catalog.search")));
     let mut tiles: Vec<AnyElement> = Vec::new();
-    for preset in presets::search(&query) {
+    let shown = if query.trim().is_empty() { CATALOG_FIRST } else { usize::MAX };
+    for preset in presets::search(&query).into_iter().take(shown) {
         let id: ElementId = SharedString::from(format!("subs-preset:{}", preset.id)).into();
         let (el, i) = interactive(
             id.clone(),
@@ -1031,7 +1055,16 @@ fn catalog_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Contex
         .rounded(s(8.0))
         .bg(hsla(c.subtle_hover).opacity(0.5 + 0.5 * i.hover))
         .shadow(vec![theme.ring(c.stroke_strong)])
-        .child(Glyph::new("addCircle").size(22.0).color(hsla(c.text_secondary)))
+        .child(
+            div()
+                .size(s(22.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(s(11.0))
+                .shadow(vec![theme.ring(c.stroke_strong)])
+                .child(Glyph::new("plus").size(12.0).color(hsla(c.text_secondary))),
+        )
         .child(div().text_size(s(10.0)).text_color(hsla(c.text_secondary)).child(t(cx, "subs.catalog.custom")))
         .when(i.ring, |el| el.child(focus_ring(theme, s(8.0), 0.0)));
     tiles.push(ui::measure(&custom_id, custom, window, cx).into_any_element());

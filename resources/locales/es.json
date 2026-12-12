@@ -1040,5 +1040,7 @@
   "subs.month.9": "septiembre",
   "subs.month.10": "octubre",
   "subs.month.11": "noviembre",
-  "subs.month.12": "diciembre"
+  "subs.month.12": "diciembre",
+  "subs.add": "Agregar",
+  "subs.delete": "Eliminar"
 }
