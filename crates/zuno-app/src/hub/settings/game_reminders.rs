@@ -308,6 +308,22 @@ impl Hub {
         if let Some(id) = id {
             self.select_game(&id, window, cx);
             self.settings.games.rules = preset.is_none();
+            if let Some((icon, banner)) = preset.and_then(preset_art) {
+                let dir = Store::of(cx).data_dir().join("games");
+                let stored = |tag: &str, bytes: &[u8]| {
+                    let path = dir.join(format!("{id}-{tag}-{}.webp", time::unix_now()));
+                    std::fs::create_dir_all(&dir)
+                        .and_then(|()| std::fs::write(&path, bytes))
+                        .map_err(|e| eprintln!("preset image not saved: {e}"))
+                        .ok()
+                        .map(|()| path.to_string_lossy().into_owned())
+                };
+                let (icon, banner) = (stored("icon", icon), stored("banner", banner));
+                self.edit_game(cx, |game| {
+                    game.icon = icon;
+                    game.banner = banner;
+                });
+            }
         }
     }
 
@@ -585,6 +601,27 @@ impl Hub {
             window,
             cx,
         );
+    }
+}
+
+/// The icon (128 px) and banner (520 × 224 px) a preset ships with, as WebP. They are copied next to
+/// the config when the game is added, so the user can replace or remove them like their own pictures.
+/// Trademarks of their owners, shown only to identify the game: see `resources/presets/NOTICE.md`.
+fn preset_art(id: &str) -> Option<(&'static [u8], &'static [u8])> {
+    macro_rules! art {
+        ($game:literal) => {
+            (
+                include_bytes!(concat!("../../../../../resources/presets/games/", $game, "-icon.webp")).as_slice(),
+                include_bytes!(concat!("../../../../../resources/presets/games/", $game, "-banner.webp")).as_slice(),
+            )
+        };
+    }
+    match id {
+        "wuwa" => Some(art!("ww")),
+        "zzz" => Some(art!("zzz")),
+        "hsr" => Some(art!("hsr")),
+        "nte" => Some(art!("nte")),
+        _ => None,
     }
 }
 
