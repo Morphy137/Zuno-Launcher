@@ -155,7 +155,15 @@ pub fn row(content: &Content) -> Row {
     push(PartKind::Left, LEFT);
     push(PartKind::Divider, DIVIDER);
     push(PartKind::Apps, apps_width(content.apps));
-    let wells = [content.renewal, content.running, content.focus, content.usage, content.open_apps, content.discord, content.games];
+    let wells = [
+        content.renewal,
+        content.running,
+        content.focus,
+        content.usage,
+        content.open_apps,
+        content.discord,
+        content.games,
+    ];
     if wells.iter().any(Option::is_some) || content.media.is_some() || content.actions.is_some() {
         push(PartKind::WellsDivider, DIVIDER);
     }

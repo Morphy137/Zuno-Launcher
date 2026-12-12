@@ -68,8 +68,9 @@ pub use windows_source::WindowsNotifications;
 mod windows_source {
     use windows::{
         UI::Notifications::{
-            KnownNotificationBindings, NotificationKinds,
+            KnownNotificationBindings,
             Management::{UserNotificationListener, UserNotificationListenerAccessStatus},
+            NotificationKinds,
         },
         Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize},
     };
@@ -98,7 +99,8 @@ mod windows_source {
             if status != UserNotificationListenerAccessStatus::Allowed {
                 return Err(SourceError::Denied);
             }
-            let toasts = listener.GetNotificationsAsync(NotificationKinds::Toast).map_err(failed)?.join().map_err(failed)?;
+            let toasts =
+                listener.GetNotificationsAsync(NotificationKinds::Toast).map_err(failed)?.join().map_err(failed)?;
             let binding_name = KnownNotificationBindings::ToastGeneric().map_err(failed)?;
             let mut notices = Vec::new();
             for toast in toasts {
@@ -109,7 +111,8 @@ mod windows_source {
                 let Ok(visual) = toast.Notification().and_then(|n| n.Visual()) else { continue };
                 let Ok(binding) = visual.GetBinding(&binding_name) else { continue };
                 let Ok(elements) = binding.GetTextElements() else { continue };
-                let texts: Vec<String> = elements.into_iter().filter_map(|t| t.Text().ok()).map(|t| t.to_string()).collect();
+                let texts: Vec<String> =
+                    elements.into_iter().filter_map(|t| t.Text().ok()).map(|t| t.to_string()).collect();
                 let Some((title, rest)) = texts.split_first() else { continue };
                 let ticks = toast.CreationTime().map_or(0, |t| t.UniversalTime);
                 let at = ticks / 10_000_000 - EPOCH_GAP;

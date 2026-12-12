@@ -69,9 +69,8 @@ fn shell(
     let key = ElementId::from(id);
     let focus = focus_handle(&key, window, cx);
     let ring = focus_visible(&focus, window);
-    let down = window.use_keyed_state(ElementId::from(SharedString::from(format!("{id}:down"))), cx, |_, _| {
-        None::<Point<Pixels>>
-    });
+    let down = window
+        .use_keyed_state(ElementId::from(SharedString::from(format!("{id}:down"))), cx, |_, _| None::<Point<Pixels>>);
     let theme = &paint.theme;
     let c = &theme.tokens().colors;
     let mut shadows = vec![theme.ring(c.card_stroke)];
@@ -172,7 +171,8 @@ fn full(paint: &Paint, data: &Data, size: WidgetSize, cx: &App) -> Div {
         body = body.child(paint.text(status_line(data, cx), 12.0, paint.tertiary()).whitespace_normal());
     }
     // The bubble fits beside the 32 px circle inside the padding.
-    let width = size.width_for(zuno_core::widgets::WidgetKind::Discord) / if size == WidgetSize::Large { LARGE } else { 1.0 }
+    let width = size.width_for(zuno_core::widgets::WidgetKind::Discord)
+        / if size == WidgetSize::Large { LARGE } else { 1.0 }
         - 32.0
         - 42.0;
     for (i, thread) in data.threads.iter().take(CARD_PEOPLE).enumerate() {
@@ -211,9 +211,7 @@ fn header(paint: &Paint, data: &Data) -> Div {
                     .child(paint.text(initial(server), 13.0, white()).font_weight(FontWeight::BOLD)),
             )
             .when(mentioned, |el| {
-                el.child(
-                    paint.badge("@", ui::red(), ring, 17.0).absolute().top(paint.px(-6.0)).right(paint.px(-6.0)),
-                )
+                el.child(paint.badge("@", ui::red(), ring, 17.0).absolute().top(paint.px(-6.0)).right(paint.px(-6.0)))
             })
     });
     div()
@@ -250,12 +248,9 @@ fn conversation(paint: &Paint, data: &Data, thread: &Thread, index: usize, width
         paint.bubble(id, ui::line_of(data, message, cx), 12.0, width, 3, data.settings.blur_until_hover)
     });
     let head = div().flex().items_center().gap(paint.px(8.0)).child(name).children(paint.place(&thread.place, true));
-    div()
-        .flex()
-        .items_start()
-        .gap(paint.px(10.0))
-        .child(avatar)
-        .child(div().flex_1().min_w_0().flex().flex_col().items_start().gap(paint.px(4.0)).child(head).children(bubbles))
+    div().flex().items_start().gap(paint.px(10.0)).child(avatar).child(
+        div().flex_1().min_w_0().flex().flex_col().items_start().gap(paint.px(4.0)).child(head).children(bubbles),
+    )
 }
 
 /// The folded panel's icon: the Discord mark with the count of conversations.

@@ -1,9 +1,7 @@
 //! Drawing pieces shared by the surfaces. The design is drawn for Frost: surfaces and text come
 //! from the theme, the blurple and the initials' colours are the widget's own.
 
-use zuno_core::{
-    discord::{Mention, Message, Place, Thread, avatar_color, initial, server_color},
-};
+use zuno_core::discord::{Mention, Message, Place, Thread, avatar_color, initial, server_color};
 use zuno_shell::gpui::{
     AnyElement, App, Background, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
     Pixels, SharedString, Styled as _, div, linear_color_stop, linear_gradient, rgb, svg,
@@ -18,11 +16,7 @@ pub fn blurple() -> Hsla {
 
 /// The header and rail fill.
 pub fn blurple_gradient() -> Background {
-    linear_gradient(
-        150.,
-        linear_color_stop(rgb(0x7983F5), 0.0),
-        linear_color_stop(rgb(0x5865F2), 1.0),
-    )
+    linear_gradient(150., linear_color_stop(rgb(0x7983F5), 0.0), linear_color_stop(rgb(0x5865F2), 1.0))
 }
 
 pub fn red() -> Hsla {
@@ -156,16 +150,11 @@ impl Paint {
             Place::Direct => return None,
             Place::Group(name) => row.child(self.text(name.clone(), 10.0, self.tertiary())),
             Place::Channel { server, channel } => {
-                let row =
-                    if server.is_empty() { row } else { row.child(self.server_tile(server, 14.0, 4.0)) };
+                let row = if server.is_empty() { row } else { row.child(self.server_tile(server, 14.0, 4.0)) };
                 row.child(self.text(format!("# {channel}"), 10.0, self.secondary()))
             }
         };
-        Some(if pill {
-            row.px(self.px(5.0)).py(self.px(1.0)).rounded(self.px(6.0)).bg(self.ink(0.045))
-        } else {
-            row
-        })
+        Some(if pill { row.px(self.px(5.0)).py(self.px(1.0)).rounded(self.px(6.0)).bg(self.ink(0.045)) } else { row })
     }
 
     /// A message bubble at most `width` wide. With `blur` the text stays covered until the pointer

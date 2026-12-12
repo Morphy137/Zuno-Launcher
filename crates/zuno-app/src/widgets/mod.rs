@@ -179,10 +179,9 @@ pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window
         WidgetView::RunningSets { sets } => kinds::running_sets::body(sets, size, live.actions, window, cx),
         WidgetView::Subscriptions { entries } => kinds::subscriptions::body(entries, size, live.actions, window, cx),
         // Draw their own card ([`own_card`]).
-        WidgetView::AgentUsage { .. }
-        | WidgetView::Focus
-        | WidgetView::ZunoActions(_)
-        | WidgetView::Discord { .. } => Vec::new(),
+        WidgetView::AgentUsage { .. } | WidgetView::Focus | WidgetView::ZunoActions(_) | WidgetView::Discord { .. } => {
+            Vec::new()
+        }
         WidgetView::OpenApps => kinds::open_apps::body(size, window, cx),
         #[cfg(feature = "game-reminders")]
         WidgetView::GameReminders { data } => kinds::game_reminders::body(data, size, live.host.key(), window, cx),

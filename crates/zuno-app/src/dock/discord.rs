@@ -182,7 +182,17 @@ fn preview(data: &Data, theme: &Theme, cx: &App) -> Div {
                 .gap(paint.px(10.0))
                 .h(paint.px(ROW))
                 .child(paint.avatar(&thread.who, 28.0))
-                .child(div().flex_1().min_w_0().flex().flex_col().items_start().gap(paint.px(4.0)).child(head).child(bubble)),
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(paint.px(4.0))
+                        .child(head)
+                        .child(bubble),
+                ),
         )
     }))
 }

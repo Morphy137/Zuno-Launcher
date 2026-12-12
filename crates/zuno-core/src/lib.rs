@@ -9,9 +9,9 @@ pub mod catalog;
 pub mod config;
 #[cfg(windows)]
 pub mod dialog;
+pub mod discord;
 #[cfg(windows)]
 pub mod dock;
-pub mod discord;
 pub mod ffi;
 pub mod focus;
 mod fsutil;

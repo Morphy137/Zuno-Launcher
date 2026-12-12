@@ -725,8 +725,7 @@ fn widgets_page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Ve
             let Some((options, columns)) = crate::widgets::kinds::discord::settings::panes(window, cx) else {
                 return Vec::new();
             };
-            let header =
-                widget_header(WidgetKind::Discord, "widgets.discord.settings.subtitle", Some(options), cx);
+            let header = widget_header(WidgetKind::Discord, "widgets.discord.settings.subtitle", Some(options), cx);
             return vec![header, columns];
         }
         #[cfg(feature = "focus")]

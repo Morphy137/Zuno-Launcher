@@ -11,7 +11,8 @@ use crate::{
     placement::layout::Display,
     recent::RecentList,
     widgets::{
-        self, AgentUsageSettings, Date, DiscordSettings, Repeat, Subscription, Widget, WidgetKind, games::GameReminders, zuno_actions,
+        self, AgentUsageSettings, Date, DiscordSettings, Repeat, Subscription, Widget, WidgetKind,
+        games::GameReminders, zuno_actions,
     },
 };
 

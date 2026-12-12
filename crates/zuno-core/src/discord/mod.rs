@@ -98,7 +98,8 @@ fn mention_of(lower: &str) -> Mention {
     if lower.contains("@everyone") || lower.contains("@here") {
         return Mention::Everyone;
     }
-    let at_name = lower.match_indices('@').any(|(i, _)| lower[i + 1..].chars().next().is_some_and(char::is_alphanumeric));
+    let at_name =
+        lower.match_indices('@').any(|(i, _)| lower[i + 1..].chars().next().is_some_and(char::is_alphanumeric));
     if at_name { Mention::User } else { Mention::None }
 }
 
@@ -210,11 +211,9 @@ impl Inbox {
         let keep = settings.keep.seconds();
         let mut threads: Vec<Thread> = Vec::new();
         for notice in self.notices.iter().filter(|n| now - n.at <= keep && settings.allows(n)) {
-            let message = Message { text: notice.text.clone(), image: notice.image, mention: notice.mention, at: notice.at };
-            match threads
-                .iter_mut()
-                .find(|t| t.who.eq_ignore_ascii_case(&notice.who) && t.place == notice.place)
-            {
+            let message =
+                Message { text: notice.text.clone(), image: notice.image, mention: notice.mention, at: notice.at };
+            match threads.iter_mut().find(|t| t.who.eq_ignore_ascii_case(&notice.who) && t.place == notice.place) {
                 Some(thread) => {
                     thread.latest = thread.latest.max(notice.at);
                     thread.messages.push(message);
@@ -259,7 +258,11 @@ pub fn server_color(server: &str) -> u32 {
 
 /// The first letter, upper case.
 pub fn initial(name: &str) -> String {
-    name.trim().chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into())
+    name.trim()
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .map(|c| c.to_uppercase().to_string())
+        .unwrap_or_else(|| "?".into())
 }
 
 #[cfg(test)]

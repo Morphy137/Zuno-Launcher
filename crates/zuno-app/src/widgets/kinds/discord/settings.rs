@@ -7,8 +7,8 @@ use zuno_core::{
     widgets::{DiscordSettings, discord::Keep},
 };
 use zuno_shell::gpui::{
-    AnyElement, App, Div, ElementId, Entity, Hsla, IntoElement as _,
-    ParentElement as _, SharedString, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, rgb, svg,
+    AnyElement, App, Div, ElementId, Entity, Hsla, IntoElement as _, ParentElement as _, SharedString, Styled as _,
+    Subscription, Window, div, prelude::FluentBuilder as _, rgb, svg,
 };
 use zuno_ui::{
     InputState,
@@ -129,13 +129,11 @@ fn options(paint: &Paint, settings: &DiscordSettings, cx: &App) -> Div {
             0,
             from,
         )))
-        .child(field(keep.clone()).child(Dropdown::new("discord-keep", keeps, selected, keep).on_change(
-            |i, _, cx| {
-                if let Some(&value) = Keep::ALL.get(i) {
-                    set(cx, |s| s.keep = value);
-                }
-            },
-        )))
+        .child(field(keep.clone()).child(Dropdown::new("discord-keep", keeps, selected, keep).on_change(|i, _, cx| {
+            if let Some(&value) = Keep::ALL.get(i) {
+                set(cx, |s| s.keep = value);
+            }
+        })))
         .child(
             div()
                 .flex()
@@ -225,8 +223,7 @@ fn what(paint: &Paint, s: &DiscordSettings, window: &mut Window, cx: &mut App) -
         cx,
     );
     // Discord's toast does not tell a role mention from a mention of the user.
-    let roles =
-        check(paint, "discord-roles", t(cx, "widgets.discord.settings.roles"), false, None, window, cx);
+    let roles = check(paint, "discord-roles", t(cx, "widgets.discord.settings.roles"), false, None, window, cx);
     let everyone = check(
         paint,
         "discord-everyone",
@@ -261,7 +258,12 @@ fn what(paint: &Paint, s: &DiscordSettings, window: &mut Window, cx: &mut App) -
             cx,
         ))
         .child(roles)
-        .child(paint.text(t(cx, "widgets.discord.settings.roles.hint"), 10.0, paint.tertiary()).whitespace_normal().ml(paint.px(38.0)))
+        .child(
+            paint
+                .text(t(cx, "widgets.discord.settings.roles.hint"), 10.0, paint.tertiary())
+                .whitespace_normal()
+                .ml(paint.px(38.0)),
+        )
         .child(everyone)
         .child(rule(paint))
         .child(group(
@@ -325,7 +327,17 @@ fn servers(paint: &Paint, settings: &DiscordSettings, window: &mut Window, cx: &
         let info = label(paint, name.clone(), Some(description));
         list = list.child(
             row(paint)
-                .child(div().flex().items_center().gap(paint.px(10.0)).flex_1().min_w_0().when(!server.on, |el| el.opacity(0.55)).child(tile).child(info))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(paint.px(10.0))
+                        .flex_1()
+                        .min_w_0()
+                        .when(!server.on, |el| el.opacity(0.55))
+                        .child(tile)
+                        .child(info),
+                )
                 .child(Toggle::new(SharedString::from(format!("discord-server:{name}")), server.on, name).on_change(
                     move |value, _, cx| {
                         set(cx, |s| {
@@ -371,9 +383,9 @@ fn servers(paint: &Paint, settings: &DiscordSettings, window: &mut Window, cx: &
             .child(paint.text(text, 11.0, accent))
             .when(i.ring, |el| el.child(focus_ring(&paint.theme, paint.theme.radius_control(), 1.0)))
     };
-    list = list
-        .child(rule(paint))
-        .child(row(paint).justify_between().child(title(paint, t(cx, "widgets.discord.settings.favourites"))).child(add));
+    list = list.child(rule(paint)).child(
+        row(paint).justify_between().child(title(paint, t(cx, "widgets.discord.settings.favourites"))).child(add),
+    );
 
     let mut circles = div().flex().flex_wrap().items_center().gap(paint.px(4.0));
     for (i, who) in settings.favourites.iter().enumerate() {
@@ -453,6 +465,11 @@ fn privacy(paint: &Paint, settings: &DiscordSettings, cx: &App) -> Div {
                 .items_start()
                 .gap(paint.px(6.0))
                 .child(Glyph::new("info").size(13.0).color(paint.tertiary()))
-                .child(paint.text(t(cx, "widgets.discord.settings.note"), 11.0, paint.tertiary()).whitespace_normal().min_w_0()),
+                .child(
+                    paint
+                        .text(t(cx, "widgets.discord.settings.note"), 11.0, paint.tertiary())
+                        .whitespace_normal()
+                        .min_w_0(),
+                ),
         )
 }

@@ -74,9 +74,8 @@ fn subkeys(path: &str) -> Vec<String> {
     let mut buffer = [0u16; 512];
     for index in 0.. {
         let mut length = buffer.len() as u32;
-        let result = unsafe {
-            RegEnumKeyExW(key, index, Some(PWSTR(buffer.as_mut_ptr())), &mut length, None, None, None, None)
-        };
+        let result =
+            unsafe { RegEnumKeyExW(key, index, Some(PWSTR(buffer.as_mut_ptr())), &mut length, None, None, None, None) };
         if result != ERROR_SUCCESS {
             break;
         }
