@@ -434,9 +434,8 @@ impl Dock {
             self.close_preview();
         }
         self.notch.kill_timer(super::TIMER_FOCUS_PREVIEW);
-        if super::subs::owns(control) {
-            // The calendar has its own grace; the tooltip one would close it under the pointer.
-            self.leave_subs();
+        if self.leave_flyout(control) {
+            // A flyout has its own grace; the tooltip one would close it under the pointer.
             self.notch.kill_timer(TIMER_TIP);
             self.hovered = None;
             self.tip.visible = false;
@@ -444,20 +443,32 @@ impl Dock {
             cx.notify();
             return;
         }
+        let inline_item = self.tip_style() == TooltipStyle::Inline && matches!(control, Control::Item(_));
+        self.start_grace(if self.card_open() || inline_item { LEAVE_GRACE_MS } else { TIP_GRACE_MS });
+        cx.notify();
+    }
+
+    /// Starts the grace of the flyout `control` belongs to (calendar, previews under a well).
+    fn leave_flyout(&mut self, control: Control) -> bool {
+        if super::subs::owns(control) {
+            self.leave_subs();
+            return true;
+        }
         #[cfg(feature = "game-reminders")]
         if super::games::owns(control) {
             self.leave_games();
+            return true;
         }
         #[cfg(feature = "agents")]
         if super::agents::owns(control) {
             self.leave_agents();
+            return true;
         }
         if super::netflyout::owner(control).is_some() {
             self.leave_net();
+            return true;
         }
-        let inline_item = self.tip_style() == TooltipStyle::Inline && matches!(control, Control::Item(_));
-        self.start_grace(if self.card_open() || inline_item { LEAVE_GRACE_MS } else { TIP_GRACE_MS });
-        cx.notify();
+        false
     }
 
     fn start_grace(&mut self, ms: u32) {
