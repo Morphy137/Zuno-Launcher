@@ -25,6 +25,7 @@ mod motion;
 #[cfg_attr(not(feature = "open-apps"), path = "open_apps_off.rs")]
 mod open_apps;
 mod shape;
+mod subs;
 mod tip;
 mod view;
 #[cfg_attr(not(feature = "zuno-actions"), path = "zuno_actions_off.rs")]
@@ -242,6 +243,7 @@ pub struct Dock {
     games: games::State,
     #[cfg(feature = "agents")]
     agents: agents::State,
+    subs: subs::State,
     card: Option<card::Card>,
     #[cfg_attr(not(feature = "open-apps"), allow(dead_code))]
     apps_preview: open_apps::Preview,
@@ -294,6 +296,7 @@ fn window_height(cx: &App) -> f32 {
     let mut height = DOCK_WINDOW_HEIGHT as f32;
     let rich = config.dock.rich_card
         || (cfg!(feature = "game-reminders") && config.game_reminders().is_some())
+        || config.subscriptions().is_some()
         || zuno_actions::needs_room(config);
     if rich {
         height = height.max(DOCK_WINDOW_HEIGHT_RICH as f32);
@@ -301,6 +304,7 @@ fn window_height(cx: &App) -> f32 {
     if crate::widgets::kinds::media::added(config).is_some() {
         height = height.max(media::WINDOW_HEIGHT);
     }
+    height = height.max(subs::window_height(DOCK_HEIGHT as f32, cx));
     #[cfg(feature = "agent-usage")]
     if crate::widgets::kinds::agent_usage::dock::shows(cx).is_some() {
         height = height.max(DOCK_WINDOW_HEIGHT_RICH as f32);
@@ -360,6 +364,7 @@ impl Dock {
             games: Default::default(),
             #[cfg(feature = "agents")]
             agents: Default::default(),
+            subs: Default::default(),
             card: None,
             apps_preview: Default::default(),
             focus_preview: None,
@@ -1038,6 +1043,7 @@ impl Dock {
             NotchEvent::Timer(games::TIMER_GAMES) => self.games_timer(window, cx),
             #[cfg(feature = "agents")]
             NotchEvent::Timer(agents::TIMER_AGENTS) => self.agents_timer(window, cx),
+            NotchEvent::Timer(subs::TIMER_SUBS) => self.subs_timer(window, cx),
             NotchEvent::Timer(TIMER_TIP) => self.tip_delay_elapsed(cx),
             NotchEvent::Timer(TIMER_GRACE) => {
                 self.hovered = None;
@@ -1339,7 +1345,7 @@ fn empty_view() -> DockView {
         sections: Vec::new(),
         active: 0,
         media: None,
-        renewal: None,
+        subscriptions: None,
         running_set: None,
         focus: None,
         games: None,

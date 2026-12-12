@@ -17,7 +17,7 @@ use crate::widgets::kinds::agents::{dock as look, feed};
 /// The well's content, its accessible label and its Allow / Deny left edges.
 type Well = (zuno_shell::gpui::Div, zuno_shell::gpui::SharedString, Option<(f32, f32)>);
 
-pub(super) const TIMER_AGENTS: usize = 21;
+pub(super) const TIMER_AGENTS: usize = 22;
 /// Time to travel from the well into the preview.
 const GRACE_MS: u32 = 250;
 /// Below the dock body.

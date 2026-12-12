@@ -1,6 +1,6 @@
 //! What the dock shows, independent of the UI that draws it: its sections (the sets assigned to
 //! the dock, or the pinned items), the active one with running state per app, the media session
-//! and the two compact widgets (next renewal, running set). Built only while the dock is visible.
+//! and the compact widgets (subscriptions, running set, games, actions). Built only while the dock is visible.
 
 use serde::Serialize;
 
@@ -8,7 +8,7 @@ use crate::{
     catalog::{CatalogApp, lookup::Lookup},
     config::{Config, Item, Pinned, Set, Target, TooltipStyle},
     dock::media::MediaInfo,
-    widgets::{self, Date, Widget, WidgetKind, games::GameReminders, zuno_actions},
+    widgets::{self, Date, WidgetKind, games::GameReminders, subs, zuno_actions},
     window::{
         identity::{AppIdentity, app_for_source},
         tracker::Tracker,
@@ -24,8 +24,8 @@ pub struct DockView {
     pub sections: Vec<SectionView>,
     pub active: usize,
     pub media: Option<MediaView>,
-    /// Next subscription renewal (only when the hub shows the Subscriptions widget).
-    pub renewal: Option<RenewalView>,
+    /// The subscriptions (only when the Subscriptions widget is added): next charge, month, totals.
+    pub subscriptions: Option<Box<subs::Data>>,
     /// A running set (only when the hub shows the Running sets widget).
     pub running_set: Option<RunningSetView>,
     /// The Focus countdown; the host fills it while a session is under way.
@@ -45,17 +45,6 @@ impl DockView {
     pub fn section(&self) -> Option<&SectionView> {
         self.sections.get(self.active).or_else(|| self.sections.first())
     }
-}
-
-#[derive(Clone, Debug, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct RenewalView {
-    pub name: String,
-    pub icon: Option<String>,
-    /// Days until the renewal (0: today).
-    pub days: i64,
-    /// Elapsed part of the current cycle, 0..1.
-    pub progress: f32,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -242,7 +231,7 @@ pub fn build(input: Inputs<'_>) -> DockView {
         sections,
         active,
         media,
-        renewal: renewal(config, apps, today),
+        subscriptions: subscriptions(config, apps, today),
         running_set,
         focus: None,
         games: config.game_reminders().cloned(),
@@ -263,20 +252,10 @@ pub fn kind_of(item: &Item) -> &'static str {
     }
 }
 
-/// The nearest subscription renewal, when the hub shows the Subscriptions widget.
-fn renewal(config: &Config, apps: &[CatalogApp], today: Date) -> Option<RenewalView> {
-    let entries = config.widgets.iter().find_map(|w| match w {
-        Widget::Subscriptions { entries } => Some(entries),
-        _ => None,
-    })?;
-    let next = entries.iter().min_by_key(|e| (e.days_until(today), e.name.to_lowercase()))?;
-    let icon = next.app.as_ref().and_then(|id| apps.iter().find(|a| &a.id == id)).and_then(|a| a.icon.clone());
-    Some(RenewalView {
-        name: next.name.clone(),
-        icon,
-        days: next.days_until(today),
-        progress: next.cycle_progress(today),
-    })
+/// The subscriptions' data, when the widget is added.
+fn subscriptions(config: &Config, apps: &[CatalogApp], today: Date) -> Option<Box<subs::Data>> {
+    let (entries, options) = config.subscriptions()?;
+    Some(Box::new(subs::Data::build(entries, options, apps, today)))
 }
 
 #[cfg(test)]
@@ -284,7 +263,7 @@ mod tests {
     use super::*;
     use crate::{
         config::Item,
-        widgets::{Repeat, Subscription},
+        widgets::{Subscription, Widget},
     };
 
     fn item(id: &str) -> Item {
@@ -352,24 +331,25 @@ mod tests {
     }
 
     #[test]
-    fn renewal_shows_the_nearest_subscription() {
+    fn subscriptions_show_the_nearest_charge() {
         let sub = |id: &str, date: &str| Subscription {
             id: id.into(),
             name: id.into(),
-            app: None,
-            date: Date::parse(date).unwrap(),
-            repeat: Repeat::Monthly,
+            ..Subscription::blank(Date::parse(date).unwrap())
         };
         let mut config = Config::default();
         for w in &mut config.widgets {
-            if let Widget::Subscriptions { entries } = w {
+            if let Widget::Subscriptions { entries, .. } = w {
                 *entries = vec![sub("far", "2026-12-30"), sub("near", "2026-12-10")];
             }
         }
         let tracker = Tracker::default();
         let view = build(inputs(&config, &tracker));
-        let renewal = view.renewal.unwrap();
-        assert_eq!((renewal.name.as_str(), renewal.days), ("near", 2));
-        assert!((0.0..=1.0).contains(&renewal.progress));
+        let data = view.subscriptions.unwrap();
+        let next = data.next().unwrap();
+        assert_eq!((next.name.as_str(), next.days), ("near", 2));
+        assert!((0.0..=1.0).contains(&next.progress));
+        config.widgets.retain(|w| w.kind() != WidgetKind::Subscriptions);
+        assert!(build(inputs(&config, &tracker)).subscriptions.is_none());
     }
 }

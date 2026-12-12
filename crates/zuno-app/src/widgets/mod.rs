@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use zuno_core::{
     dock::media::MediaInfo,
-    hub::{SubscriptionView, WidgetView},
+    hub::WidgetView,
     widgets::{WidgetKind, WidgetSize},
 };
 use zuno_shell::gpui::{AnyElement, App, Pixels, Point, Window};
@@ -111,6 +111,10 @@ pub fn own_card(
             CardPlace::Panel => kinds::agents::panel_card(on_menu, window, cx),
             CardPlace::Desktop(size) => kinds::agents::desktop_card(settings, size, on_menu, window, cx),
         }),
+        WidgetView::Subscriptions { data } => Some(match place {
+            CardPlace::Panel => kinds::subscriptions::panel::panel_card(data, on_menu, window, cx),
+            CardPlace::Desktop(size) => kinds::subscriptions::card::desktop_card(data, size, on_menu, window, cx),
+        }),
         // The panel draws its own, with the hub's drag-aware press (`hub::panel`).
         WidgetView::ZunoActions(view) => match place {
             CardPlace::Panel => None,
@@ -151,7 +155,6 @@ pub fn own_radius(kind: WidgetKind, size: WidgetSize) -> f32 {
 
 pub type MenuAction = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
 type SetAction = Rc<dyn Fn(String, &mut Window, &mut App)>;
-type SubscriptionAction = Rc<dyn Fn(Option<SubscriptionView>, &mut Window, &mut App)>;
 
 /// What a body's controls do, given by the place that shows it (the hub acts in place, a desktop
 /// widget asks the hub).
@@ -159,8 +162,6 @@ type SubscriptionAction = Rc<dyn Fn(Option<SubscriptionView>, &mut Window, &mut 
 pub struct Actions {
     /// Opens a set (a Running sets row).
     pub open_set: SetAction,
-    /// Opens the subscription dialog to add (`None`) or edit an entry.
-    pub edit_subscription: SubscriptionAction,
 }
 
 /// The live data bodies read besides their view.
@@ -176,11 +177,12 @@ pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window
     match view {
         WidgetView::Media => kinds::media::body(live.media, live.host, size, live.art, window, cx),
         WidgetView::RunningSets { sets } => kinds::running_sets::body(sets, size, live.actions, window, cx),
-        WidgetView::Subscriptions { entries } => kinds::subscriptions::body(entries, size, live.actions, window, cx),
         // Draw their own card ([`own_card`]).
-        WidgetView::AgentUsage { .. } | WidgetView::Focus | WidgetView::ZunoActions(_) | WidgetView::Agents { .. } => {
-            Vec::new()
-        }
+        WidgetView::AgentUsage { .. }
+        | WidgetView::Focus
+        | WidgetView::ZunoActions(_)
+        | WidgetView::Agents { .. }
+        | WidgetView::Subscriptions { .. } => Vec::new(),
         WidgetView::OpenApps => kinds::open_apps::body(size, window, cx),
         #[cfg(feature = "game-reminders")]
         WidgetView::GameReminders { data } => kinds::game_reminders::body(data, size, live.host.key(), window, cx),

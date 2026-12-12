@@ -18,7 +18,7 @@ use zuno_shell::gpui::{
 use zuno_ui::{
     Theme,
     components::{Glyph, ScrollArea, Tooltip, WidgetCard},
-    i18n::{plural, t, t_with},
+    i18n::{t, t_with},
     motion::{Transition, animate, child_id},
     style::{bounds_state, focus_ring, measured, mix, presence},
     theme::{TextSize, hsla},
@@ -340,13 +340,10 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
 
 /// The hub's widget bodies act in place.
 fn actions(cx: &Context<Hub>) -> widgets::Actions {
-    let (sets, subs) = (cx.entity().downgrade(), cx.entity().downgrade());
+    let sets = cx.entity().downgrade();
     widgets::Actions {
         open_set: Rc::new(move |set_id, window, cx| {
             let _ = sets.update(cx, |hub, cx| hub.open_set(&set_id, None, false, window, cx));
-        }),
-        edit_subscription: Rc::new(move |entry, window, cx| {
-            let _ = subs.update(cx, |hub, cx| hub.sub.open(entry, window, cx));
         }),
     }
 }
@@ -424,7 +421,7 @@ fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
             .collect::<Vec<_>>()
             .join("\n")
             .into(),
-        WidgetView::Subscriptions { entries } => match entries.first() {
+        WidgetView::Subscriptions { data } => match data.next() {
             Some(next) => format!("{} · {}", next.name, subscriptions::renewal(next.days, cx)).into(),
             None => t(cx, "widgets.subscriptions.none"),
         },
@@ -521,24 +518,21 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 }
                 parts
             }
-            WidgetView::Subscriptions { entries } => {
-                let next = entries.first();
-                let mut parts = vec![
-                    Glyph::new("calendar")
-                        .size(16.0)
-                        .on(next.is_some_and(|e| e.days <= 3))
-                        .color(hsla(c.glyph))
+            // The ring is laid out at the tile's own size, so it does not grow with the hover.
+            WidgetView::Subscriptions { data } => {
+                live_icon = true;
+                let (parts, _) = subscriptions::rail::content(data, 1.0, cx);
+                vec![
+                    div()
+                        .relative()
+                        .flex_none()
+                        .size(theme.px(RAIL_TILE))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .children(parts)
                         .into_any_element(),
-                ];
-                if let Some(next) = next {
-                    let hint = if next.days <= 0 {
-                        SharedString::from("!")
-                    } else {
-                        plural(cx, "widgets.subscriptions.short", next.days as u64, &[])
-                    };
-                    parts.push(badge(hint, cx).into_any_element());
-                }
-                parts
+                ]
             }
             #[cfg(feature = "agent-usage")]
             WidgetView::AgentUsage { settings } => {

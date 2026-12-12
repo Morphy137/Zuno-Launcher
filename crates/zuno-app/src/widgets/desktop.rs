@@ -438,11 +438,8 @@ fn place_of(widget: &DesktopWidget, displays: &[Display], cx: &App) -> (i32, i32
 
 /// A desktop widget's controls ask the hub, which can take focus and text input.
 fn actions(cx: &App) -> Actions {
-    let (sets, subs) = (cx.global::<Inputs>().clone(), cx.global::<Inputs>().clone());
-    Actions {
-        open_set: Rc::new(move |set_id, _, _| sets.send(Input::Hub(HubRequest::OpenSet(set_id)))),
-        edit_subscription: Rc::new(move |entry, _, _| subs.send(Input::Hub(HubRequest::EditSubscription(entry)))),
-    }
+    let sets = cx.global::<Inputs>().clone();
+    Actions { open_set: Rc::new(move |set_id, _, _| sets.send(Input::Hub(HubRequest::OpenSet(set_id)))) }
 }
 
 /// Edits the config and tells every surface (as the hub does).

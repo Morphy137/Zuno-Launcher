@@ -10,9 +10,7 @@ use crate::{
     config::{Config, Item, Pinned, Target},
     placement::layout::Display,
     recent::RecentList,
-    widgets::{
-        self, AgentUsageSettings, Date, Repeat, Subscription, Widget, WidgetKind, games::GameReminders, zuno_actions,
-    },
+    widgets::{self, AgentUsageSettings, Date, Widget, WidgetKind, games::GameReminders, subs, zuno_actions},
 };
 
 /// Mini icons shown on a set tile (2×2).
@@ -390,8 +388,9 @@ pub enum WidgetView {
     RunningSets {
         sets: Vec<RunningSetView>,
     },
+    /// Computed when the view is built (on every show), so the days recount without a timer.
     Subscriptions {
-        entries: Vec<SubscriptionView>,
+        data: Box<subs::Data>,
     },
     /// The usage data is live (read by the app); the view carries what shapes it.
     AgentUsage {
@@ -426,20 +425,6 @@ impl WidgetView {
             Self::Agents { .. } => WidgetKind::Agents,
         }
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SubscriptionView {
-    pub id: String,
-    pub name: String,
-    pub app: Option<String>,
-    pub icon: Option<String>,
-    pub date: Date,
-    pub repeat: Repeat,
-    pub next: Date,
-    /// Days until the next renewal (0: today), computed when the view is built (on every show).
-    pub days: i64,
 }
 
 /// Widget views of the panel, in order (desktop widgets are not in it), subscriptions sorted by
@@ -477,11 +462,8 @@ fn view_of(
         Widget::RunningSets => WidgetView::RunningSets { sets: running.to_vec() },
         Widget::OpenApps { .. } => WidgetView::OpenApps,
         Widget::Focus(_) => WidgetView::Focus,
-        Widget::Subscriptions { entries } => {
-            let mut entries: Vec<SubscriptionView> =
-                entries.iter().map(|e| subscription_view(e, apps, today)).collect();
-            entries.sort_by(|a, b| a.days.cmp(&b.days).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
-            WidgetView::Subscriptions { entries }
+        Widget::Subscriptions { entries, options } => {
+            WidgetView::Subscriptions { data: Box::new(subs::Data::build(entries, options, apps, today)) }
         }
         Widget::AgentUsage(settings) => WidgetView::AgentUsage { settings: settings.clone() },
         Widget::GameReminders(data) => WidgetView::GameReminders { data: data.clone() },
@@ -490,20 +472,6 @@ fn view_of(
             settings: settings.clone(),
             state: zuno_actions::State::of(config),
         })),
-    }
-}
-
-pub fn subscription_view(entry: &Subscription, apps: &[CatalogApp], today: Date) -> SubscriptionView {
-    let icon = entry.app.as_ref().and_then(|id| apps.iter().find(|a| &a.id == id)).and_then(|a| a.icon.clone());
-    SubscriptionView {
-        id: entry.id.clone(),
-        name: entry.name.clone(),
-        app: entry.app.clone(),
-        icon,
-        date: entry.date,
-        repeat: entry.repeat,
-        next: entry.next_renewal(today),
-        days: entry.days_until(today),
     }
 }
 

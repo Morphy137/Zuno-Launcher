@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use zuno_core::{
     dock::{media::MediaInfo, notch::NotchEvent, winevents::WinEvent},
-    hub::SubscriptionView,
     placement::session::{Progress, Report},
     widgets::{WidgetKind, zuno_actions},
 };
@@ -70,8 +69,8 @@ pub enum HubRequest {
     Show,
     /// Show the hub with a set open (a desktop Running sets widget).
     OpenSet(String),
-    /// Show the hub with the subscription dialog (a desktop Subscriptions widget).
-    EditSubscription(Option<SubscriptionView>),
+    /// Show Settings › Widgets › Subscriptions on a subscription (by id), or on a new one.
+    EditSubscription(Option<String>),
     /// Show Settings › Widgets on this kind's page (a desktop widget's menu).
     WidgetSettings(WidgetKind),
     /// Show the hub on the Game reminders settings, on a `(game, reminder)` when one is named.
@@ -170,6 +169,7 @@ pub fn run(
             catalog::start(cx);
             #[cfg(feature = "game-reminders")]
             crate::widgets::kinds::game_reminders::alerts::sync(cx);
+            crate::widgets::kinds::subscriptions::alerts::sync(cx);
             if Store::of(cx).first_run {
                 // Saved once, so the hub opens by itself only on the very first start.
                 cx.update_global(|store: &mut Store, _| store.edit(|_| ()));
@@ -339,6 +339,9 @@ fn apply(modules: &Modules, service: &Option<ShellService>, changes: Changes, cx
     #[cfg(feature = "game-reminders")]
     if changes.config {
         crate::widgets::kinds::game_reminders::alerts::sync(cx);
+    }
+    if changes.config {
+        crate::widgets::kinds::subscriptions::alerts::sync(cx);
     }
     if changes.themes {
         apply_themes(modules, cx);

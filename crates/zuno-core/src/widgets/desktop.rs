@@ -28,6 +28,9 @@ impl WidgetSize {
     pub fn width_for(self, kind: WidgetKind) -> f32 {
         match (kind, self) {
             (WidgetKind::OpenApps | WidgetKind::GameReminders, WidgetSize::Large) => 500.0,
+            (WidgetKind::Subscriptions, WidgetSize::Small) => 240.0,
+            (WidgetKind::Subscriptions, WidgetSize::Medium) => 460.0,
+            (WidgetKind::Subscriptions, WidgetSize::Large) => 552.0,
             (WidgetKind::AgentUsage, WidgetSize::Small) => 260.0,
             (WidgetKind::AgentUsage, WidgetSize::Medium) => 500.0,
             (WidgetKind::AgentUsage, WidgetSize::Large) => 600.0,

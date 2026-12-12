@@ -14,6 +14,7 @@ mod open_apps;
 mod pages;
 mod personalization;
 mod quick;
+mod subscriptions;
 #[cfg_attr(not(feature = "zuno-actions"), path = "zuno_actions_off.rs")]
 mod zuno_actions;
 
@@ -161,6 +162,7 @@ pub struct SettingsUi {
     #[cfg_attr(not(feature = "open-apps"), allow(dead_code))]
     open_apps: open_apps::PageUi,
     zuno_actions: zuno_actions::Ui,
+    subs: subscriptions::SubsUi,
     confirm_reset: bool,
     /// Kept while closed so the dialog can play its exit.
     theme_dialog: Option<ThemeDialog>,
@@ -213,6 +215,7 @@ impl SettingsUi {
             music: media::PageState::default(),
             open_apps: Default::default(),
             zuno_actions: zuno_actions::Ui::new(window, cx),
+            subs: subscriptions::SubsUi::new(window, cx),
             confirm_reset: false,
             theme_dialog: None,
             theme_dialog_open: false,
@@ -307,6 +310,10 @@ impl Hub {
 
     pub(super) fn set_widget_page(&mut self, kind: Option<WidgetKind>, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.widget = kind;
+        self.settings.subs.reset();
+        if kind == Some(WidgetKind::Subscriptions) {
+            self.open_subs_page(window, cx);
+        }
         #[cfg(feature = "game-reminders")]
         {
             self.settings.games.reset();
@@ -332,6 +339,7 @@ impl Hub {
         ui.sections_open = false;
         ui.widget = None;
         ui.zuno_actions.reset(cx);
+        ui.subs.reset();
         ui.confirm_reset = false;
         ui.theme_dialog = None;
         ui.theme_dialog_open = false;
@@ -728,6 +736,7 @@ fn widgets_page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Ve
             return vec![header, columns];
         }
         Some(WidgetKind::OpenApps) => return open_apps::page(hub, window, cx),
+        Some(WidgetKind::Subscriptions) => return subscriptions::page(hub, window, cx),
         #[cfg(feature = "focus")]
         Some(WidgetKind::Focus) => return focus::page(window, cx),
         #[cfg(feature = "game-reminders")]
@@ -828,6 +837,7 @@ pub fn overlays(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
     }
     let mut overlays = personalization::overlays(hub, window, cx);
     overlays.extend(pages::reset_dialog(hub, cx));
+    overlays.extend(subscriptions::overlays(hub, cx));
     #[cfg(feature = "game-reminders")]
     overlays.extend(game_reminders::overlays(hub, cx));
     overlays

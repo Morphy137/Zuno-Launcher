@@ -10,12 +10,14 @@ pub mod agents;
 pub mod desktop;
 pub mod games;
 pub mod media;
+pub mod subs;
 pub mod zuno_actions;
 
 pub use agent_usage::AgentUsageSettings;
 pub use agents::AgentsSettings;
 pub use desktop::{DesktopWidget, WidgetSize};
 pub use media::MediaSettings;
+pub use subs::{Repeat, Subscription};
 
 /// One widget of the panel with its settings. A kind appears at most once.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -25,10 +27,12 @@ pub enum Widget {
     Media(MediaSettings),
     /// Sets with open windows.
     RunningSets,
-    /// Manual renewals, local only.
+    /// Manual renewals, local only ([`subs`]).
     Subscriptions {
         #[serde(default, deserialize_with = "crate::config::lenient::strict_list")]
         entries: Vec<Subscription>,
+        #[serde(default, skip_serializing_if = "subs::Options::is_default")]
+        options: subs::Options,
     },
     /// Token and cost usage of coding agents, from their local logs.
     AgentUsage(AgentUsageSettings),
@@ -81,7 +85,7 @@ impl WidgetKind {
         match self {
             WidgetKind::Media => Widget::Media(MediaSettings::default()),
             WidgetKind::RunningSets => Widget::RunningSets,
-            WidgetKind::Subscriptions => Widget::Subscriptions { entries: Vec::new() },
+            WidgetKind::Subscriptions => Widget::Subscriptions { entries: Vec::new(), options: Default::default() },
             WidgetKind::AgentUsage => Widget::AgentUsage(AgentUsageSettings::default()),
             WidgetKind::OpenApps => Widget::OpenApps { options: Default::default() },
             WidgetKind::Focus => Widget::Focus(FocusSettings::default()),
@@ -138,29 +142,6 @@ pub(crate) fn lenient<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<
     Ok(widgets)
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Repeat {
-    #[default]
-    Monthly,
-    Yearly,
-}
-
-/// A renewal the user tracks by hand.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Subscription {
-    pub id: String,
-    pub name: String,
-    /// Catalog app id whose icon the entry shows.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub app: Option<String>,
-    /// A renewal date (`YYYY-MM-DD`); later renewals repeat from it.
-    pub date: Date,
-    #[serde(default)]
-    pub repeat: Repeat,
-}
-
 /// A calendar date, serialized as `YYYY-MM-DD`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Date {
@@ -198,8 +179,29 @@ impl Date {
         era * 146_097 + doe - 719_468
     }
 
+    /// The date `days` after this one (before it when negative).
+    pub fn add_days(self, days: i64) -> Self {
+        // Howard Hinnant's civil_from_days.
+        let z = self.ordinal() + days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+        let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+        let year = (yoe + era * 400 + i64::from(month <= 2)) as i32;
+        Self { year, month, day }
+    }
+
+    /// Day of the week, 0 is Monday.
+    pub fn weekday(self) -> u32 {
+        // 1970-01-01 was a Thursday.
+        (self.ordinal() + 3).rem_euclid(7) as u32
+    }
+
     /// The same day `months` later, clamped to the length of the target month (Jan 31 → Feb 28).
-    fn add_months(self, months: i64, anchor_day: u32) -> Self {
+    pub fn add_months(self, months: i64, anchor_day: u32) -> Self {
         let index = i64::from(self.year) * 12 + i64::from(self.month) - 1 + months;
         let year = index.div_euclid(12) as i32;
         let month = (index.rem_euclid(12) + 1) as u32;
@@ -230,53 +232,12 @@ fn is_leap(year: i32) -> bool {
     (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
 }
 
-fn days_in_month(year: i32, month: u32) -> u32 {
+pub fn days_in_month(year: i32, month: u32) -> u32 {
     match month {
         2 if is_leap(year) => 29,
         2 => 28,
         4 | 6 | 9 | 11 => 30,
         _ => 31,
-    }
-}
-
-impl Subscription {
-    /// First renewal on or after `today`.
-    pub fn next_renewal(&self, today: Date) -> Date {
-        if self.date >= today {
-            return self.date;
-        }
-        let step = match self.repeat {
-            Repeat::Monthly => 1,
-            Repeat::Yearly => 12,
-        };
-        let months = (i64::from(today.year) - i64::from(self.date.year)) * 12 + i64::from(today.month)
-            - i64::from(self.date.month);
-        // Start one period before the estimate: the clamped day of that month may still be ahead.
-        let mut periods = (months / step - 1).max(0);
-        loop {
-            let candidate = self.date.add_months(periods * step, self.date.day);
-            if candidate >= today {
-                return candidate;
-            }
-            periods += 1;
-        }
-    }
-
-    /// Whole days from `today` to the next renewal (0: today).
-    pub fn days_until(&self, today: Date) -> i64 {
-        self.next_renewal(today).ordinal() - today.ordinal()
-    }
-
-    /// How much of the current cycle (previous renewal → next) has passed, 0..=1.
-    pub fn cycle_progress(&self, today: Date) -> f32 {
-        let step = match self.repeat {
-            Repeat::Monthly => 1,
-            Repeat::Yearly => 12,
-        };
-        let next = self.next_renewal(today);
-        let length = next.ordinal() - next.add_months(-step, self.date.day).ordinal();
-        let elapsed = length - (next.ordinal() - today.ordinal());
-        (elapsed as f32 / length.max(1) as f32).clamp(0.0, 1.0)
     }
 }
 
@@ -295,10 +256,6 @@ mod tests {
         Date::parse(text).unwrap()
     }
 
-    fn sub(date: &str, repeat: Repeat) -> Subscription {
-        Subscription { id: "s".into(), name: "S".into(), app: None, date: d(date), repeat }
-    }
-
     #[test]
     fn dates_parse_validate_and_print() {
         assert_eq!(d("2026-02-28").to_string(), "2026-02-28");
@@ -311,34 +268,15 @@ mod tests {
     }
 
     #[test]
-    fn cycle_progress_is_the_elapsed_part_of_the_cycle() {
-        let monthly = sub("2026-01-10", Repeat::Monthly);
-        // The renewal day closes the cycle.
-        assert_eq!(monthly.cycle_progress(d("2026-12-10")), 1.0);
-        let part = monthly.cycle_progress(d("2026-12-25"));
-        assert!((part - 15.0 / 31.0).abs() < 1e-6);
-        // A first renewal still ahead stays within 0..=1.
-        assert!((0.0..=1.0).contains(&sub("2027-03-01", Repeat::Yearly).cycle_progress(d("2026-12-07"))));
-    }
-
-    #[test]
-    fn monthly_renewals_roll_forward_and_clamp_the_day() {
-        let netflix = sub("2026-01-31", Repeat::Monthly);
-        assert_eq!(netflix.next_renewal(d("2026-01-10")), d("2026-01-31"));
-        assert_eq!(netflix.next_renewal(d("2026-02-01")), d("2026-02-28"));
-        // The anchor day comes back in longer months.
-        assert_eq!(netflix.next_renewal(d("2026-03-01")), d("2026-03-31"));
-        assert_eq!(netflix.next_renewal(d("2026-12-07")), d("2026-12-31"));
-        assert_eq!(netflix.days_until(d("2026-12-07")), 24);
-        assert_eq!(sub("2026-12-07", Repeat::Monthly).days_until(d("2026-12-07")), 0);
-    }
-
-    #[test]
-    fn yearly_renewals_keep_the_month() {
-        let domain = sub("2024-02-29", Repeat::Yearly);
-        assert_eq!(domain.next_renewal(d("2026-12-07")), d("2027-02-28"));
-        assert_eq!(domain.next_renewal(d("2027-03-01")), d("2028-02-29"));
-        assert_eq!(sub("2020-06-15", Repeat::Yearly).next_renewal(d("2026-06-15")), d("2026-06-15"));
+    fn days_are_added_across_months_years_and_leap_days() {
+        assert_eq!(d("2026-12-31").add_days(1), d("2027-01-01"));
+        assert_eq!(d("2028-02-28").add_days(1), d("2028-02-29"));
+        assert_eq!(d("2026-03-01").add_days(-1), d("2026-02-28"));
+        assert_eq!(d("2026-12-10").add_days(29), d("2027-01-08"));
+        assert_eq!(d("1970-01-01").add_days(0), d("1970-01-01"));
+        // December 2026 starts on a Tuesday; 2026-12-13 is a Sunday.
+        assert_eq!(d("2026-12-01").weekday(), 1);
+        assert_eq!(d("2026-12-13").weekday(), 6);
     }
 
     #[test]
@@ -354,7 +292,7 @@ mod tests {
         ] }"#;
         let holder: Holder = serde_json::from_str(json).unwrap();
         assert_eq!(holder.widgets.len(), 2);
-        let Widget::Subscriptions { entries } = &holder.widgets[1] else { panic!("subscriptions") };
+        let Widget::Subscriptions { entries, .. } = &holder.widgets[1] else { panic!("subscriptions") };
         assert_eq!(entries[0].repeat, Repeat::Monthly);
     }
 }

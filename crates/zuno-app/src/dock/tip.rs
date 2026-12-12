@@ -122,10 +122,8 @@ pub fn text(dock: &Dock, control: Control, cx: &App) -> (SharedString, Option<Sh
         Control::Item(i) => {
             (view.section().and_then(|s| s.items.get(i)).map(|i| i.name.clone()).unwrap_or_default().into(), None)
         }
-        Control::Renewal => match &view.renewal {
-            Some(r) => (r.name.clone().into(), Some(view::renewal_label(r.days, cx))),
-            None => (SharedString::default(), None),
-        },
+        // The calendar says it all.
+        Control::Renewal => (SharedString::default(), None),
         Control::Running => match &view.running_set {
             Some(r) => (
                 r.name.clone().into(),
@@ -328,7 +326,12 @@ impl Dock {
         let inline_item = self.tip_style() == TooltipStyle::Inline && matches!(tip.control, Control::Item(_));
         let games = matches!(
             tip.control,
-            Control::Games | Control::GamesDone | Control::Agents | Control::AgentsAllow | Control::AgentsDeny
+            Control::Games
+                | Control::GamesDone
+                | Control::Renewal
+                | Control::Agents
+                | Control::AgentsAllow
+                | Control::AgentsDeny
         );
         self.tip.visible && !self.card_open() && !inline_item && !games
     }
@@ -340,6 +343,11 @@ impl Dock {
         }
         self.notch.kill_timer(TIMER_GRACE);
         self.hovered = Some(control);
+        if super::subs::owns(control) {
+            self.open_subs(cx);
+        } else {
+            self.close_subs(cx);
+        }
         #[cfg(feature = "game-reminders")]
         if super::games::owns(control) {
             self.open_games(cx);
@@ -419,6 +427,16 @@ impl Dock {
             self.close_preview();
         }
         self.notch.kill_timer(super::TIMER_FOCUS_PREVIEW);
+        if super::subs::owns(control) {
+            // The calendar has its own grace; the tooltip one would close it under the pointer.
+            self.leave_subs();
+            self.notch.kill_timer(TIMER_TIP);
+            self.hovered = None;
+            self.tip.visible = false;
+            self.tip.tip = None;
+            cx.notify();
+            return;
+        }
         #[cfg(feature = "game-reminders")]
         if super::games::owns(control) {
             self.leave_games();
@@ -444,6 +462,7 @@ impl Dock {
         self.tip.tip = None;
         self.close_card(cx);
         self.close_preview();
+        self.close_subs(cx);
         #[cfg(feature = "game-reminders")]
         self.close_games(cx);
         #[cfg(feature = "agents")]
@@ -452,6 +471,11 @@ impl Dock {
     }
 
     pub(super) fn reset_hover(&mut self, cx: &mut Context<Self>) {
+        if self.subs.open && self.mode == Mode::Expanded {
+            // Same grace as the app card.
+            self.leave_subs();
+            return;
+        }
         #[cfg(feature = "game-reminders")]
         if self.games.open && self.mode == Mode::Expanded {
             // Same grace as the app card.
