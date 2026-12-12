@@ -625,6 +625,12 @@ fn preset_art(id: &str) -> Option<(&'static [u8], &'static [u8])> {
     }
 }
 
+/// A preset's banner keeps the preset's colour until the user changes the banner or the colour.
+fn accent_from_banner(game: &Game) -> bool {
+    let preset = game.preset.as_deref().and_then(presets::find);
+    game.banner.is_some() && !preset.is_some_and(|p| p.has_accent(game.accent.as_deref()))
+}
+
 /// The most vivid colour area of an image, as `#RRGGBB`.
 fn dominant(image: &image::DynamicImage) -> Option<String> {
     // Only ever shrunk: enlarging would blend the vivid pixels away.
@@ -1139,7 +1145,7 @@ fn game_column(
         .child(slot(
             "games-slot-accent",
             t(cx, "games.settings.accent"),
-            t(cx, if game.banner.is_some() { "games.settings.fromBanner" } else { "games.settings.pickColor" }),
+            t(cx, if accent_from_banner(game) { "games.settings.fromBanner" } else { "games.settings.pickColor" }),
             accent_art,
             None,
             move |hub, window, cx| hub.pick_game_accent(initial, window, cx),
