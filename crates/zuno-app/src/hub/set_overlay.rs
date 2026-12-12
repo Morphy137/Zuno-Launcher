@@ -19,7 +19,8 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     Theme,
-    components::{AppIcon, Button, ButtonVariant, Glyph, ItemKind, Tile, TileStatus},
+    actions::ShowContextMenu,
+    components::{AppIcon, Button, Glyph, ItemKind, Tile, TileStatus},
     i18n::{t, t_with},
     motion::{Transition, animate_from, lerp},
     style::{bounds_state, focus_ring, measured, mix},
@@ -33,10 +34,14 @@ use super::{
     ui::{self, handler, interactive},
 };
 
-/// Popup width and the item tiles inside it (fixed, not Personalization › Layout).
-const POPUP_WIDTH: f32 = 480.0;
+/// Popup width, padding and the item tiles inside it (fixed, not Personalization › Layout): four
+/// 84 × 78 tiles 6 px apart in a 20 px padding, as in the design's «Set folder · open».
+const POPUP_WIDTH: f32 = 394.0;
+const POPUP_PAD: f32 = 20.0;
+/// The title and its rename box share this height, so renaming shifts nothing.
+const TITLE_HEIGHT: f32 = 24.0;
 const ITEM_TILE: TileMetrics =
-    TileMetrics { width: 100.0, height: 80.0, icon: 30.0, folder: 0.0, mini: 0.0, folder_pad: 0.0, gap: 4.0 };
+    TileMetrics { width: 84.0, height: 78.0, icon: 30.0, folder: 0.0, mini: 0.0, folder_pad: 0.0, gap: 6.0 };
 
 pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<AnyElement> {
     let open = hub.set.open.is_some();
@@ -96,7 +101,16 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
         .shadow(shadows)
         .role(Role::Dialog)
         .aria_label(SharedString::from(set.name.clone()))
-        .when(open, |el| el.occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
+        .when(open, |el| {
+            let (view, set_id) = (cx.entity().downgrade(), set.id.clone());
+            el.occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_mouse_down(
+                MouseButton::Right,
+                move |e, _, cx| {
+                    cx.stop_propagation();
+                    let _ = view.update(cx, |hub, cx| hub.open_set_menu(e.position, &set_id, cx));
+                },
+            )
+        })
         .child(
             div()
                 .absolute()
@@ -141,7 +155,7 @@ fn popup(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hub
 
     // Display and edit share one box (same font, padding and size): no layout shift.
     let title: AnyElement = if hub.set.renaming {
-        ui::field(&hub.set.rename, t(cx, "set.rename"), 34.0, window, cx)
+        ui::field(&hub.set.rename, t(cx, "set.rename"), TITLE_HEIGHT, window, cx)
             .w(s(280.0))
             .text_size(theme.text_size(TextSize::Subtitle))
             .font_weight(theme.semibold())
@@ -155,9 +169,15 @@ fn popup(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hub
             window,
             cx,
         );
+        let menu_set = set.id.clone();
+        let view = cx.entity().downgrade();
         let el = el
+            .on_action(move |_: &ShowContextMenu, window, cx| {
+                let at = window.mouse_position();
+                let _ = view.update(cx, |hub, cx| hub.open_set_menu(at, &menu_set, cx));
+            })
             .max_w_full()
-            .h(s(34.0))
+            .h(s(TITLE_HEIGHT))
             .px(s(10.0))
             .flex()
             .items_center()
@@ -179,7 +199,7 @@ fn popup(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hub
         );
 
     let body = match hub.set.mode {
-        SetMode::Items => items(set, progress.as_ref(), launching, window, cx),
+        SetMode::Items => items(set, progress.as_ref(), window, cx),
         SetMode::Picker => picker(hub, set, window, cx),
         SetMode::Layout => layout(hub, set, window, cx),
     };
@@ -189,7 +209,7 @@ fn popup(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hub
         .flex_col()
         .items_center()
         .gap(s(14.0))
-        .p(s(24.0))
+        .p(s(POPUP_PAD))
         .text_color(hsla(c.text_primary))
         .child(head)
         .child(body)
@@ -253,11 +273,11 @@ fn status(progress: Option<&ItemProgress>, cx: &mut Context<Hub>) -> Option<Tile
     })
 }
 
-/// The items grid with its add tile, and the actions row.
+/// The items grid with its add tile. There is no action row: Launch set is the Zuno actions key
+/// "Run a set", and Edit layout is in the folder's right-click menu.
 fn items(
     set: &SetView,
     progress: Option<&std::collections::HashMap<String, ItemProgress>>,
-    launching: bool,
     window: &mut Window,
     cx: &mut Context<Hub>,
 ) -> AnyElement {
@@ -325,35 +345,7 @@ fn items(
         .role(Role::List)
         .children(tiles);
 
-    let empty = set.items.is_empty();
-    let set_id = set.id.clone();
-    let launch = Button::primary("set-launch", t(cx, "set.launch"))
-        .glyph("play")
-        .disabled(empty || launching)
-        .on_click(on_hub(cx, move |hub, _, cx| hub.launch_set(&set_id, cx)));
-    let edit_layout = Button::secondary("set-edit-layout", t(cx, "set.editLayout"))
-        .glyph("layout")
-        .disabled(empty)
-        .on_click(on_hub(cx, |hub, window, cx| {
-            hub.set.mode = SetMode::Layout;
-            window.focus(&hub.root_focus, cx);
-            cx.notify();
-        }));
-    let more_set = set.id.clone();
-    let more = Button::new("set-more", ButtonVariant::Secondary)
-        .glyph("more")
-        .accessible_label(t(cx, "set.more"))
-        .square()
-        .on_click(on_hub(cx, move |hub, window, cx| {
-            let at = ui::anchor_bounds(&"set-more".into(), window, cx)
-                .map_or(window.mouse_position(), |b| b.bottom_left() + point(px(0.), px(4.)));
-            hub.open_menu(at, MenuSpec::SetMore { set_id: more_set.clone() }, cx);
-        }));
-    for id in ["set-launch", "set-edit-layout", "set-more"] {
-        ui::nav(&id.into(), cx);
-    }
-    let actions = div().flex().items_center().gap(s(8.0)).child(launch).child(edit_layout).child(more);
-    div().flex().flex_col().items_center().gap(s(14.0)).child(grid).child(actions).into_any_element()
+    grid.into_any_element()
 }
 
 /// The app picker: search, the most used apps not in the set yet, and folder / script.

@@ -274,7 +274,18 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - **Left out, no public Windows API:** like, lyrics, release year and output device switching.
   - Settings: Settings › Widgets › Music. Defaults are not written, so an untouched entry stays
     `{ "kind": "media" }`.
-- Running sets: one row per running set ("Dev set running · 5 of 7 apps open · 2 monitors"), computed with the
+- **Set folders** (1.0, design row «12 · Set folders»; the widget formerly called Running sets, config kind
+  `runningSets` unchanged so existing panels and desktop widgets keep their place). The row draws only the open
+  set folder: **title, subtitle and apps — no Launch set button, no Edit layout / ⋯ buttons, no footer**.
+  - Launching a set is the Zuno actions key **Run a set** (no play button on the folder).
+  - **Edit layout** moves to the right-click menu: on a set tile in the hub (Open, Edit layout, Delete set) and
+    anywhere on the open folder (Edit layout, Delete set), also with the Menu key on the focused title. An
+    item's own menu (Open, Remove from set) still wins when right-clicked.
+  - Folder metrics follow the design: 394 px wide, 20 px padding, four 84 × 78 tiles 6 px apart, 30 px icons.
+    The + tile stays in the grid (the only way to add folders / scripts to a set from the folder).
+  - The design row has no widget surfaces (dock well, rail, desktop cards) or settings frame; the widget keeps
+    its Running sets card and is only renamed, "Set folders" / "Carpetas de conjuntos".
+- Running sets (the widget's card): one row per running set ("Dev set running · 5 of 7 apps open · 2 monitors"), computed with the
   Running sets detection; kept current by window WinEvents only while the hub is visible. A click opens the set.
 - Subscriptions: manual entries (name, optional catalog app for the icon, renewal date, monthly or yearly),
   local only, sorted by the nearest renewal and shown as Today / Tomorrow / in N days. Renewals repeat from the
