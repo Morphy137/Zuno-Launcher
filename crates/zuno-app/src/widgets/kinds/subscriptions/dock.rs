@@ -1,13 +1,15 @@
 //! The dock well (the next charge in its ring and what is left this month) and the calendar that
 //! opens under it. Hovering a charge day shows that subscription; other days do nothing.
 
+use std::rc::Rc;
+
 use zuno_core::widgets::{
     Date,
     subs::{Charge, Data, Row},
 };
 use zuno_shell::gpui::{
-    AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _,
-    deferred, div, prelude::FluentBuilder as _,
+    AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, deferred, div, prelude::FluentBuilder as _,
 };
 use zuno_ui::{
     Theme,
@@ -150,13 +152,52 @@ pub fn well(theme: &Theme, data: &Data, measure: &Measure<'_>, cx: &App) -> Well
     Well { content, label: format!("{} · {}", next.name, renewal(next.days, cx)).into() }
 }
 
-/// The hover card of a charge day.
-fn details(theme: &Theme, data: &Data, row: &Row, cx: &App, below: bool, from_right: bool) -> AnyElement {
+/// The hover card of a charge day: every subscription charged on it.
+fn details(theme: &Theme, data: &Data, date: Date, cx: &App, at: (bool, bool)) -> AnyElement {
+    let (below, from_right) = at;
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let mut shadows = vec![theme.ring(c.card_stroke)];
     shadows.extend(theme.popup_shadows(6.0, 16.0, c.shadow_popup));
-    let plan = if row.plan.is_empty() { String::new() } else { format!("{} · ", row.plan) };
+    let days = date.ordinal() - data.today.ordinal();
+    let lines = data.on(date).map(|charge| {
+        let row = &data.rows[charge.row];
+        let plan = if row.plan.is_empty() { String::new() } else { format!("{} · ", row.plan) };
+        let when = if days < 0 { t(cx, "subs.paid") } else { renewal(days, cx) };
+        div()
+            .flex()
+            .items_center()
+            .gap(s(8.0))
+            .child(logo(theme, row, 28.0, 7.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(s(11.0))
+                            .font_weight(theme.semibold())
+                            .child(SharedString::from(row.name.clone())),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(s(10.0))
+                            .text_color(hsla(c.text_tertiary))
+                            .child(SharedString::from(format!("{plan}{}", date_text(cx, date)))),
+                    )
+                    .child(
+                        div()
+                            .text_size(s(11.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(if days >= 0 && data.soon(days) { amber(theme) } else { hsla(c.text_primary) })
+                            .child(SharedString::from(format!("{} · {when}", price(row)))),
+                    ),
+            )
+    });
     let card = div()
         .absolute()
         .w(s(168.0))
@@ -164,48 +205,30 @@ fn details(theme: &Theme, data: &Data, row: &Row, cx: &App, below: bool, from_ri
         .when(!below, |el| el.bottom(s(CELL + 6.0)))
         .when(from_right, |el| el.right_0())
         .when(!from_right, |el| el.left_0())
-        .invisible()
         .flex()
-        .items_center()
-        .gap(s(8.0))
+        .flex_col()
+        .gap(s(6.0))
         .p(s(8.0))
         .rounded(s(8.0))
         .bg(hsla(c.card_solid))
         .shadow(shadows)
         .text_color(hsla(c.text_primary))
-        .child(logo(theme, row, 28.0, 7.0))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(s(11.0))
-                        .font_weight(theme.semibold())
-                        .child(SharedString::from(row.name.clone())),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(s(10.0))
-                        .text_color(hsla(c.text_tertiary))
-                        .child(SharedString::from(format!("{plan}{}", date_text(cx, row.next)))),
-                )
-                .child(
-                    div()
-                        .text_size(s(11.0))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(if data.soon(row.days) { amber(theme) } else { hsla(c.text_primary) })
-                        .child(SharedString::from(format!("{} · {}", price(row), renewal(row.days, cx)))),
-                ),
-        );
+        .children(lines);
     deferred(card).with_priority(1).into_any_element()
 }
 
-fn day_cell(theme: &Theme, data: &Data, day: u32, column: usize, row_index: usize, cx: &App) -> AnyElement {
+/// Told the day of month and whether the pointer is on it.
+pub type DayHover = Rc<dyn Fn(u32, bool, &mut Window, &mut App)>;
+
+fn day_cell(
+    theme: &Theme,
+    data: &Data,
+    day: u32,
+    at: (usize, usize),
+    hover: (Option<u32>, &DayHover),
+    cx: &App,
+) -> AnyElement {
+    let (column, row_index) = at;
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let date = Date { day, ..data.today };
@@ -237,7 +260,8 @@ fn day_cell(theme: &Theme, data: &Data, day: u32, column: usize, row_index: usiz
     } else {
         None
     };
-    let group: SharedString = format!("subs-day:{day}").into();
+    let (hovered, on_hover) = hover;
+    let report = on_hover.clone();
     let tile = div()
         .size(s(CELL))
         .rounded(s(8.0))
@@ -249,9 +273,10 @@ fn day_cell(theme: &Theme, data: &Data, day: u32, column: usize, row_index: usiz
             })])
         })
         .child(logo(theme, row, CELL, 8.0));
-    slot.group(group.clone())
+    slot.id(("subs-day", day as usize))
+        .on_hover(move |inside, window, cx| report(day, *inside, window, cx))
         .child(tile)
-        .child(details(theme, data, row, cx, row_index < 3, column >= 4))
+        .when(hovered == Some(day), |el| el.child(details(theme, data, date, cx, (row_index < 3, column >= 4))))
         .into_any_element()
 }
 
@@ -260,7 +285,7 @@ fn relative_cell() -> zuno_shell::gpui::DefiniteLength {
 }
 
 /// The card under the well: the month as a calendar, then paid and left.
-pub fn preview(theme: &Theme, data: &Data, cx: &App) -> AnyElement {
+pub fn preview(theme: &Theme, data: &Data, hovered: Option<u32>, on_hover: &DayHover, cx: &App) -> AnyElement {
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let month = month_long(cx, data.today.month);
@@ -313,7 +338,7 @@ pub fn preview(theme: &Theme, data: &Data, cx: &App) -> AnyElement {
         div().flex().children((0..7).map(|col| {
             let index = r * 7 + col;
             match index.checked_sub(offset).map(|d| d as u32 + 1).filter(|d| *d <= data.month_days()) {
-                Some(day) => day_cell(theme, data, day, col, r, cx),
+                Some(day) => day_cell(theme, data, day, (col, r), (hovered, on_hover), cx),
                 None => div().w(relative_cell()).h(s(ROW)).into_any_element(),
             }
         }))

@@ -1,6 +1,8 @@
 //! The dock side of Subscriptions: the well's content and the calendar that opens under it while
 //! the pointer is on either. The look lives in `widgets::kinds::subscriptions::dock`.
 
+use std::rc::Rc;
+
 use zuno_core::dock::view::DockView;
 use zuno_shell::gpui::{
     AnyElement, App, Bounds, Context, IntoElement as _, ParentElement as _, Pixels, Point, Styled as _, Window, div,
@@ -26,6 +28,8 @@ const SHADOW: f32 = 28.0;
 #[derive(Default)]
 pub(super) struct State {
     pub open: bool,
+    /// The calendar day under the pointer.
+    day: Option<u32>,
     /// The preview and the way to it, window px.
     area: Option<Bounds<Pixels>>,
 }
@@ -115,7 +119,18 @@ impl Dock {
             return None;
         }
         let data = self.view.subscriptions.as_deref()?;
-        let body = calendar::preview(theme, data, cx);
+        let dock = cx.entity().downgrade();
+        let on_day: calendar::DayHover = Rc::new(move |day, inside, _, cx| {
+            let _ = dock.update(cx, |dock, cx| {
+                if inside {
+                    dock.subs.day = Some(day);
+                } else if dock.subs.day == Some(day) {
+                    dock.subs.day = None;
+                }
+                cx.notify();
+            });
+        });
+        let body = calendar::preview(theme, data, self.subs.day, &on_day, cx);
         let c = &theme.tokens().colors;
         let (width, top) = (theme.px(calendar::PREVIEW_W), px(bottom) + theme.px(GAP));
         let margin = theme.px(8.0);
