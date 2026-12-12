@@ -32,22 +32,31 @@ pub fn is_discord(aumid: &str) -> bool {
 }
 
 /// Fixed messages (the ones of the design), for the layout and tests. Never talks to anything.
-pub struct Sample;
+pub struct Sample {
+    /// When it was made: the messages keep their times between reads.
+    base: i64,
+}
+
+impl Default for Sample {
+    fn default() -> Self {
+        Self { base: unix_now() }
+    }
+}
 
 impl Source for Sample {
     fn read(&mut self) -> Result<Vec<Notice>, SourceError> {
-        let now = unix_now();
-        let toasts: [(&str, &str, i64); 5] = [
-            ("Lena", "are you pushing the build today?", 130),
-            ("Lena", "I can test it tonight", 100),
-            ("Marco (#dev, Zuno dev)", "@you the tooltip PR is ready", 70),
-            ("Kai", "can you review my branch?", 40),
-            ("Sofi", "", 10),
+        let toasts: [(&str, &str, i64); 6] = [
+            ("Lena", "are you pushing the build today?", 150),
+            ("Lena", "I can test it tonight", 125),
+            ("Marco (#dev, Zuno dev)", "@you the tooltip PR is ready", 160),
+            ("Sofi", "", 200),
+            ("Kai", "can you review my branch?", 260),
+            ("Kai", "no rush", 240),
         ];
         Ok(toasts
             .iter()
             .enumerate()
-            .filter_map(|(i, (title, body, ago))| parse(i as u32 + 1, now - ago, title, body))
+            .filter_map(|(i, (title, body, ago))| parse(i as u32 + 1, self.base - ago, title, body))
             .collect())
     }
 }

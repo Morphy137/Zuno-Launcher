@@ -30,7 +30,7 @@ use super::{
 };
 
 /// Parts that slide to their new place when the section changes (the apps fade in instead).
-pub const FLIP_PARTS: [PartKind; 10] = [
+pub const FLIP_PARTS: [PartKind; 11] = [
     PartKind::Left,
     PartKind::Divider,
     PartKind::WellsDivider,
@@ -39,6 +39,7 @@ pub const FLIP_PARTS: [PartKind; 10] = [
     PartKind::Focus,
     PartKind::Usage,
     PartKind::OpenApps,
+    PartKind::Discord,
     PartKind::Media,
     PartKind::Actions,
 ];
@@ -132,6 +133,7 @@ pub fn content(view: &DockView, window: &Window, cx: &App) -> Content {
         focus: None,
         usage: usage_width(window, cx),
         open_apps: super::open_apps::well_width(window, cx),
+        discord: super::discord::well_width(cx),
         media: super::media::measure(view.media.as_ref(), w, cx),
         actions: super::zuno_actions::count(view),
     }
@@ -962,6 +964,19 @@ impl Render for Dock {
             parts.push(self.open_apps_well(base, &theme, window, cx));
             hits.push((Control::OpenApps, rect(x, well_y, w, u(layout::WELL_H))));
         }
+        if let Some((x, w)) = x_of(PartKind::Discord, self) {
+            let e = self.entrance(Duration::from_millis(75), &theme, now);
+            parts.push(
+                well(x, w, e, &theme)
+                    .id("discord")
+                    .role(Role::Group)
+                    .aria_label(t(cx, "widgets.kind.discord"))
+                    .child(self.discord_well(&theme, cx))
+                    .child(carve())
+                    .into_any_element(),
+            );
+            hits.push((Control::Discord, rect(x, well_y, w, u(layout::WELL_H))));
+        }
         if let (Some(media), Some((x, w))) = (self.view.media.clone(), x_of(PartKind::Media, self)) {
             let e = self.entrance(Duration::from_millis(80), &theme, now);
             if let Some(content_media) = content(&self.view, window, cx).media {
@@ -1033,6 +1048,9 @@ impl Render for Dock {
                 extra = Some(bounds);
                 overlay_animating = animating;
             }
+        } else if let Some((el, bounds)) = self.discord_preview(content_left, &row, full.bottom(), &theme, window, cx) {
+            children.push(el);
+            extra = Some(bounds);
         } else if let Some((el, bounds)) = self.usage_preview(content_left, &row, full.bottom(), &theme, window, cx) {
             children.push(el);
             extra = Some(bounds);
