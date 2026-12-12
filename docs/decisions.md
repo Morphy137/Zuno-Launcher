@@ -422,6 +422,34 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     by Windows is rejected and the old one stays.
   - Glyphs come from the design (Solar Linear) in `resources/icons/actions/`.
 
+- **Network layer** (`zuno-core::net`, shared by the widgets below): HTTP and TLS through WinHTTP, tokens in
+  Windows Credential Manager; no new crates. ETag revalidation, rate-limit and `Retry-After` respect, and backoff
+  on errors. Credential targets carry the `ZUNO_ISOLATED` tag, so a QA run never reads the real token.
+  Nothing is requested while a widget is not placed.
+- **GitHub** (feature `github`): a fine-grained token pasted in settings (Credential Manager, never in the config
+  or an export), or the GitHub CLI login (`gh auth token`, asked only on request, kept in memory).
+  - GraphQL for pull requests, repositories and contributions; REST with ETags for workflow runs and jobs.
+    Refresh every 1–15 min (default 2), repositories and the calendar every 30 min.
+  - Re-run asks GitHub to run the failed jobs (needs Actions write). **Merge is not done by Zuno**: the merge
+    icon opens the pull request, where checks and merge options are visible.
+  - Avatars are coloured initials (nothing is downloaded). The add-widget picker shows a generic glyph.
+  - Differences from the design: no "Open links in" option (the default browser is the only choice), no
+    "Add" for repositories outside the account, the run is labelled with its repository instead of a PR number.
+  - Debug builds only: `ZUNO_GITHUB_FIXTURE=1` shows recorded answers, for screenshots without an account.
+- **Service status** (feature `service-status`): Statuspage pages (`/api/v2/summary.json`, `incidents.json` every
+  10 min) seeded with Claude, GitHub, Discord and OpenAI (Cloudflare off), more by address, plus the user's URLs
+  (method, expected status, timeout, interval, text to find).
+  - **Uptime is Zuno's estimate**: from the incidents' component changes, a major outage counts fully and a
+    partial one 30 %, degraded performance not at all, overlapping incidents once; pages that do not say which
+    components (OpenAI) count by impact. Statuspage does not publish its own figure in the API, so numbers can
+    differ from the page's. The header value averages the official pages only.
+  - A day is amber with any incident and red with a major outage. A URL's days come from Zuno's own checks,
+    kept in `%LOCALAPPDATA%\Zuno\service-status.json`, so they start empty.
+  - Alerts: down, degraded, recovered; URLs only after N failed checks; quiet hours.
+  - Logos are bundled Simple Icons (CC0) in `resources/icons/logos` (`NOTICE.md`).
+- Both widgets: dock well with a hover preview (dock timer 31), rail ring, panel card, desktop S (the panel
+  card) / M / L and a settings page; their strings live in `resources/locales/net.{en,es}.json`.
+
 ## Interface size
 - Settings › Personalization › Interface size: 50, 75, 100 (default), 125, 150 % (`appearance.uiScale`, config
   v7). In the GPUI app it scales the theme's logical px (`zuno_ui::Theme::px`); in the Tauri app it was the
