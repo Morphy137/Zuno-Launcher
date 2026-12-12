@@ -422,6 +422,39 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     by Windows is rejected and the old one stays.
   - Glyphs come from the design (Solar Linear) in `resources/icons/actions/`.
 
+- **Agents widget** (2026-12-12): live coding-agent sessions and their permission requests (feature `agents`;
+  nothing starts until the widget is placed).
+  - **Claude Code through its hooks.** A hook runs `zuno.exe --agent-hook <Event>` in exec form (`command` +
+    `args`, no shell quoting); the helper reads the hook JSON from stdin, sends one line to the running Zuno over
+    the named pipe `\\.\pipe\zuno-agents[-<ZUNO_ISOLATED tag>]` (local clients only, first instance only) and
+    prints the answer. Events: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest,
+    Notification, Stop, SessionEnd. Only PermissionRequest waits for an answer (hook timeout 900 s; the others
+    10 s and the helper gives up after 2 s).
+  - **Never blocks the agent:** with no pipe (Zuno closed, widget not placed) the helper exits 0 at once with no
+    output, so Claude Code does what it would without Zuno; the same when Zuno quits mid-request. A Zuno-side
+    pass also prints nothing.
+  - **Install only on request.** Settings › Widgets › Agents shows the exact JSON first; Install merges into
+    Claude Code's `settings.json` (honours `CLAUDE_CONFIG_DIR`) keeping key order and every other hook, replaces
+    older Zuno entries, writes atomically and keeps `settings.json.zuno-backup`; an unreadable file is never
+    touched. Remove hooks takes out only Zuno's handlers (and the groups/events they leave empty). Status:
+    installed / outdated (another exe path) / missing. Risk: a Claude Code too old to read `args` would run
+    `zuno.exe` bare (it just opens or focuses Zuno).
+  - **Codex: read-only session files** (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl`, the two newest days,
+    appended bytes only, every 4 s while a surface shows, 30 s otherwise). Codex has hooks too, but Zuno does
+    not install them (Windows shell and args unverified); no permission answers for Codex.
+  - **Gemini CLI** is "Not installed" unless `gemini` is on PATH (`~/.gemini` alone is not a signal); its
+    sessions are not followed yet.
+  - **Rules:** Allow / Ask / Deny per category (read files, run tests, edit files, other commands, network,
+    destructive); a compound command takes its most severe part. Ask shows the request in the dock well and
+    preview, panel and desktop card (Allow, Deny, the shield = allow this category for the session, open).
+    The shield never unlocks destructive commands. If nobody answers in N (30 s–10 min): Deny, or leave it to
+    the agent's terminal. "Ask in the terminal" as the request mode makes Zuno pass every Ask.
+  - Sessions keep the current action (paths shown relative to the project), diff size and files, group by
+    project, finished ones stay N minutes; a click focuses the agent's terminal window (by its process
+    ancestry) or opens the project folder. Sound on request; toast when a session finishes.
+  - Surfaces: dock well (most urgent / latest session; Allow and Deny inline) with a hover preview, panel card
+    (up to 4 rings), rail ring with a count, desktop card S/M/L and the settings page.
+
 ## Interface size
 - Settings › Personalization › Interface size: 50, 75, 100 (default), 125, 150 % (`appearance.uiScale`, config
   v7). In the GPUI app it scales the theme's logical px (`zuno_ui::Theme::px`); in the Tauri app it was the
