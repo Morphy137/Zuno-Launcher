@@ -8,10 +8,10 @@ use std::time::{Duration, Instant};
 
 use zuno_core::dock::view::DockView;
 use zuno_shell::gpui::{
-    AnyElement, App, Bounds, Context, Div, Hsla, InteractiveElement as _, IntoElement, LineCap, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder, PathStyle, Pixels, Point, Render,
-    Role, ScrollEvent, SharedString, StatefulInteractiveElement as _, StrokeOptions, Styled as _, TextRun, Window,
-    canvas, div, img, linear_color_stop, linear_gradient, point, px, size,
+    AnyElement, App, Bounds, Context, Div, Hsla, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder, Pixels, Point, Render, Role, ScrollEvent, SharedString,
+    StatefulInteractiveElement as _, Styled as _, TextRun, Window, canvas, div, img, linear_color_stop,
+    linear_gradient, point, px, size,
 };
 use zuno_ui::{
     Theme,
@@ -83,15 +83,6 @@ pub fn text_width(text: &str, size: f32, semibold: bool, window: &Window, cx: &A
     f32::from(line.width)
 }
 
-/// "Today", "Tomorrow" or "in N days".
-pub fn renewal_label(days: i64, cx: &App) -> SharedString {
-    match days {
-        ..=0 => t(cx, "widgets.subscriptions.today"),
-        1 => t(cx, "widgets.subscriptions.tomorrow"),
-        n => t_with(cx, "widgets.subscriptions.inDays", &[("count", &n)]),
-    }
-}
-
 pub fn item_kind(kind: &str) -> ItemKind {
     match kind {
         "folder" => ItemKind::Folder,
@@ -121,7 +112,7 @@ pub fn content(view: &DockView, window: &Window, cx: &App) -> Content {
         games: super::games::width(view, window, cx),
         #[cfg(not(feature = "game-reminders"))]
         games: None,
-        renewal: view.renewal.as_ref().map(|r| w(&r.name, 11.0, true).max(w(&renewal_label(r.days, cx), 10.0, false))),
+        renewal: super::subs::width(view, window, cx),
         running: view.running_set.as_ref().map(|r| {
             let detail = t_with(cx, "widgets.running.detail", &[("open", &r.open), ("total", &r.total)]);
             w(&r.name, 11.0, true).max(10.0 + w(&detail, 10.0, false))
@@ -202,6 +193,7 @@ impl Dock {
         }
         #[cfg(feature = "game-reminders")]
         self.games_pointer(at);
+        self.subs_pointer(at);
         let hit = self.hit(at);
         self.actions_pointer(hit, at, cx);
         if hit == self.pointer_on {
@@ -784,83 +776,18 @@ impl Render for Dock {
                         .text_color(hsla(c.text_secondary)),
                 )
         };
-        if let (Some(r), Some((x, w))) = (self.view.renewal.clone(), x_of(PartKind::Renewal, self)) {
+        let mut subs_anchor = 0.0;
+        if let Some((x, w)) = x_of(PartKind::Renewal, self)
+            && let Some(inner) = self.subs_well(&theme, window, cx)
+        {
             let e = self.entrance(Duration::from_millis(60), &theme, now);
-            let text_w = layout::text_width(content(&self.view, window, cx).renewal.unwrap_or(0.0));
-            let (track, accent) = (c.track, c.accent);
-            let progress = r.progress.clamp(0.0, 1.0);
-            let ring = canvas(
-                |_, _, _| (),
-                move |bounds, _, window, _| {
-                    let center = bounds.center();
-                    let (cxp, cyp) = (f32::from(center.x), f32::from(center.y));
-                    let radius = u(11.0);
-                    let circle = |from: f32, to: f32| -> Vec<Point<Pixels>> {
-                        let steps = 64;
-                        (0..=steps)
-                            .map(|i| {
-                                let a = (from + (to - from) * i as f32 / steps as f32).to_radians();
-                                point(px(cxp + radius * a.cos()), px(cyp + radius * a.sin()))
-                            })
-                            .collect()
-                    };
-                    let stroke = |cap: LineCap| {
-                        PathBuilder::fill().with_style(PathStyle::Stroke(StrokeOptions {
-                            line_width: u(2.5),
-                            line_cap: cap,
-                            ..StrokeOptions::default()
-                        }))
-                    };
-                    let mut b = stroke(LineCap::Butt);
-                    b.add_polygon(&circle(0.0, 360.0), true);
-                    if let Ok(path) = b.build() {
-                        window.paint_path(path, hsla(track));
-                    }
-                    if progress > 0.0 {
-                        let mut b = stroke(LineCap::Round);
-                        b.add_polygon(&circle(-90.0, -90.0 + 360.0 * progress), false);
-                        if let Ok(path) = b.build() {
-                            window.paint_path(path, hsla(accent));
-                        }
-                    }
-                },
-            )
-            .absolute()
-            .left_0()
-            .top_0()
-            .size_full();
-            let inner = match &r.icon {
-                Some(icon) => AppIcon::new(ItemKind::App, Some(icon.clone().into())).size(14.0).into_any_element(),
-                None => div()
-                    .text_size(px(u(10.0)))
-                    .font_weight(theme.semibold())
-                    .text_color(hsla(c.text_secondary))
-                    .child(r.name.chars().next().map(|ch| ch.to_uppercase().to_string()).unwrap_or_default())
-                    .into_any_element(),
-            };
-            let soon = r.days <= 3;
-            let sub = div()
-                .truncate()
-                .when_active(soon, |d| d.text_color(hsla(c.accent_glyph)).font_weight(theme.semibold()))
-                .child(renewal_label(r.days, cx));
+            subs_anchor = x + w / 2.0;
             parts.push(
                 well(x, w, e, &theme)
                     .id("renewal")
                     .role(Role::Group)
-                    .aria_label(SharedString::from(r.name.clone()))
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(u(8.0)))
-                            .top(px(u(4.0)))
-                            .size(px(u(26.0)))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(ring)
-                            .child(inner),
-                    )
-                    .child(lines(r.name.clone().into(), sub, text_w).left(px(u(41.0))))
+                    .aria_label(inner.label)
+                    .child(inner.content)
                     .child(carve())
                     .into_any_element(),
             );
@@ -1051,6 +978,10 @@ impl Render for Dock {
 
         #[cfg(feature = "game-reminders")]
         if let Some((el, bounds)) = self.render_games(games_anchor, full.bottom(), &theme, window, cx) {
+            children.push(el);
+            extra = Some(bounds);
+        }
+        if let Some((el, bounds)) = self.render_subs(subs_anchor, full.bottom(), &theme, window, cx) {
             children.push(el);
             extra = Some(bounds);
         }

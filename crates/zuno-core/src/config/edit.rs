@@ -6,7 +6,9 @@ use super::{Config, Item, Pinned, Set, Target, WindowLayout};
 use crate::{
     catalog::model::{AppKind, CatalogApp},
     focus::FocusSettings,
-    widgets::{AgentUsageSettings, DesktopWidget, Subscription, Widget, WidgetKind},
+    widgets::{
+        AgentUsageSettings, DesktopWidget, Subscription, Widget, WidgetKind, subs::Options as SubscriptionOptions,
+    },
 };
 
 impl Item {
@@ -196,15 +198,38 @@ impl Config {
 
     fn subscriptions_mut(&mut self) -> Option<&mut Vec<Subscription>> {
         self.widgets.iter_mut().find_map(|w| match w {
-            Widget::Subscriptions { entries } => Some(entries),
+            Widget::Subscriptions { entries, .. } => Some(entries),
             _ => None,
         })
     }
 
+    /// The Subscriptions widget's entries and options, when it is added.
+    pub fn subscriptions(&self) -> Option<(&[Subscription], &SubscriptionOptions)> {
+        self.widgets.iter().find_map(|w| match w {
+            Widget::Subscriptions { entries, options } => Some((entries.as_slice(), options)),
+            _ => None,
+        })
+    }
+
+    /// Changes the Subscriptions options (normalized); whether anything changed.
+    pub fn edit_subscription_options(&mut self, f: impl FnOnce(&mut SubscriptionOptions)) -> bool {
+        let found = self.widgets.iter_mut().find_map(|w| match w {
+            Widget::Subscriptions { options, .. } => Some(options),
+            _ => None,
+        });
+        let Some(options) = found else { return false };
+        let mut next = options.clone();
+        f(&mut next);
+        let next = next.normalized();
+        let changed = *options != next;
+        *options = next;
+        changed
+    }
+
     /// Adds (empty `id`) or replaces a subscription; blank names are refused. Returns its id, or
     /// `None` when the Subscriptions widget is not in the panel.
-    pub fn save_subscription(&mut self, mut entry: Subscription) -> Option<String> {
-        entry.name = entry.name.trim().to_string();
+    pub fn save_subscription(&mut self, entry: Subscription) -> Option<String> {
+        let mut entry = entry.normalized();
         if entry.name.is_empty() {
             return None;
         }
@@ -213,13 +238,28 @@ impl Config {
             *existing = entry;
             return Some(existing.id.clone());
         }
-        entry.id = (1..)
-            .map(|n| format!("sub-{n}"))
-            .find(|candidate| entries.iter().all(|e| &e.id != candidate))
-            .expect("unbounded range");
+        entry.id = new_subscription_id(entries);
         let id = entry.id.clone();
         entries.push(entry);
         Some(id)
+    }
+
+    /// A copy of a subscription right after it, with a new id; the new id.
+    pub fn duplicate_subscription(&mut self, id: &str) -> Option<String> {
+        let entries = self.subscriptions_mut()?;
+        let at = entries.iter().position(|e| e.id == id)?;
+        let mut copy = entries[at].clone();
+        copy.id = new_subscription_id(entries);
+        let new = copy.id.clone();
+        entries.insert(at + 1, copy);
+        Some(new)
+    }
+
+    /// Pauses or resumes a subscription; whether it changed.
+    pub fn pause_subscription(&mut self, id: &str, paused: bool) -> bool {
+        self.subscriptions_mut()
+            .and_then(|entries| entries.iter_mut().find(|e| e.id == id))
+            .is_some_and(|e| std::mem::replace(&mut e.paused, paused) != paused)
     }
 
     pub fn remove_subscription(&mut self, id: &str) -> bool {
@@ -315,6 +355,13 @@ impl Config {
             None => !std::mem::take(&mut set.layout).is_empty(),
         })
     }
+}
+
+fn new_subscription_id(entries: &[Subscription]) -> String {
+    (1..)
+        .map(|n| format!("sub-{n}"))
+        .find(|candidate| entries.iter().all(|e| &e.id != candidate))
+        .expect("unbounded range")
 }
 
 #[cfg(test)]
@@ -455,25 +502,27 @@ mod tests {
 
     #[test]
     fn subscriptions_are_saved_inside_their_widget() {
-        use crate::widgets::{Date, Repeat};
+        use crate::widgets::Date;
         let mut cfg = Config::default();
         let entry = |id: &str, name: &str| Subscription {
             id: id.into(),
             name: name.into(),
-            app: None,
-            date: Date::new(2026, 12, 20).unwrap(),
-            repeat: Repeat::Monthly,
+            ..Subscription::blank(Date::new(2026, 12, 20).unwrap())
         };
         assert_eq!(cfg.save_subscription(entry("", " Spotify ")).as_deref(), Some("sub-1"));
         assert_eq!(cfg.save_subscription(entry("", "ChatGPT")).as_deref(), Some("sub-2"));
         assert_eq!(cfg.save_subscription(entry("", "  ")), None);
         assert_eq!(cfg.save_subscription(entry("sub-1", "Spotify Duo")).as_deref(), Some("sub-1"));
-        let Some(Widget::Subscriptions { entries }) =
-            cfg.widgets.iter().find(|w| w.kind() == WidgetKind::Subscriptions)
-        else {
-            panic!("subscriptions widget");
-        };
-        assert_eq!(entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["Spotify Duo", "ChatGPT"]);
+        let names = |c: &Config| c.subscriptions().unwrap().0.iter().map(|e| e.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&cfg), ["Spotify Duo", "ChatGPT"]);
+        assert_eq!(cfg.duplicate_subscription("sub-1").as_deref(), Some("sub-3"));
+        assert_eq!(names(&cfg), ["Spotify Duo", "Spotify Duo", "ChatGPT"]);
+        assert!(cfg.pause_subscription("sub-2", true));
+        assert!(!cfg.pause_subscription("sub-2", true));
+        assert!(cfg.subscriptions().unwrap().0.iter().any(|e| e.id == "sub-2" && e.paused));
+        assert!(cfg.edit_subscription_options(|o| o.currency = "eur".into()));
+        assert_eq!(cfg.subscriptions().unwrap().1.currency, "EUR");
+        assert!(cfg.remove_subscription("sub-3"));
         assert!(cfg.remove_subscription("sub-1"));
         assert!(!cfg.remove_subscription("sub-1"));
         cfg.remove_widget(WidgetKind::Subscriptions);

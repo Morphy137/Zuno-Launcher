@@ -56,7 +56,7 @@ pub enum PartKind {
 pub struct Content {
     /// App slots in the active section (0 shows the `+` slot).
     pub apps: usize,
-    /// Widest text line of the renewal well.
+    /// Width of the whole Subscriptions well.
     pub renewal: Option<f32>,
     pub running: Option<f32>,
     /// Width of the Focus countdown.
@@ -96,10 +96,6 @@ pub struct Row {
 /// Width of a well's text column.
 pub fn text_width(measured: f32) -> f32 {
     measured.ceil().min(TEXT_MAX)
-}
-
-pub fn renewal_width(text: f32) -> f32 {
-    8.0 + ART + WELL_GAP + text_width(text) + 9.0
 }
 
 pub fn running_width(text: f32) -> f32 {
@@ -156,8 +152,8 @@ pub fn row(content: &Content) -> Row {
     if wells.iter().any(Option::is_some) || content.media.is_some() || content.actions.is_some() {
         push(PartKind::WellsDivider, DIVIDER);
     }
-    if let Some(text) = content.renewal {
-        push(PartKind::Renewal, renewal_width(text));
+    if let Some(width) = content.renewal {
+        push(PartKind::Renewal, width);
     }
     if let Some(text) = content.running {
         push(PartKind::Running, running_width(text));
@@ -232,7 +228,7 @@ mod tests {
     #[test]
     fn wells_follow_a_second_divider_and_clamp_text() {
         let media = Some(Media { text: 300.0, buttons: 3 });
-        let content = Content { apps: 2, renewal: Some(40.2), media, ..Content::default() };
+        let content = Content { apps: 2, renewal: Some(91.0), media, ..Content::default() };
         let row = row(&content);
         let kinds: Vec<_> = row.parts.iter().map(|p| p.kind).collect();
         assert_eq!(
@@ -246,7 +242,7 @@ mod tests {
                 PartKind::Media
             ]
         );
-        assert_eq!(row.part(PartKind::Renewal).unwrap().width, 50.0 + 41.0);
+        assert_eq!(row.part(PartKind::Renewal).unwrap().width, 91.0);
         assert_eq!(row.part(PartKind::Media).unwrap().width, 4.0 + 26.0 + 8.0 + 120.0 + 4.0 + 63.0 + 6.0);
         let last = row.parts.last().unwrap();
         assert_eq!(row.width, last.x + last.width + PAD);
