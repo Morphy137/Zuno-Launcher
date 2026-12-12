@@ -27,7 +27,7 @@ pub fn content(data: &Data, scale: f32, cx: &App) -> (Vec<AnyElement>, SharedStr
     let badge = div()
         .absolute()
         .right(theme.px(-2.0 * scale))
-        .bottom(theme.px(-1.0 * scale))
+        .bottom(theme.px(-scale))
         .min_w(theme.px(20.0 * scale))
         .h(theme.px(16.0 * scale))
         .px(theme.px(4.0 * scale))

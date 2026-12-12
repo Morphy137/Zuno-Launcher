@@ -32,6 +32,7 @@ pub struct Preset {
 
 const WHITE: u32 = 0xFFFFFF;
 
+#[allow(clippy::too_many_arguments)]
 const fn p(
     id: &'static str,
     name: &'static str,

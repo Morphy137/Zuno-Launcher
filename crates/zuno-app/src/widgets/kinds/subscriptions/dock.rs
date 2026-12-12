@@ -164,39 +164,34 @@ fn details(theme: &Theme, data: &Data, date: Date, cx: &App, at: (bool, bool)) -
         let row = &data.rows[charge.row];
         let plan = if row.plan.is_empty() { String::new() } else { format!("{} · ", row.plan) };
         let when = if days < 0 { t(cx, "subs.paid") } else { renewal(days, cx) };
-        div()
-            .flex()
-            .items_center()
-            .gap(s(8.0))
-            .child(logo(theme, row, 28.0, 7.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(s(11.0))
-                            .font_weight(theme.semibold())
-                            .child(SharedString::from(row.name.clone())),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(s(10.0))
-                            .text_color(hsla(c.text_tertiary))
-                            .child(SharedString::from(format!("{plan}{}", date_text(cx, date)))),
-                    )
-                    .child(
-                        div()
-                            .text_size(s(11.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(if days >= 0 && data.soon(days) { amber(theme) } else { hsla(c.text_primary) })
-                            .child(SharedString::from(format!("{} · {when}", price(row)))),
-                    ),
-            )
+        div().flex().items_center().gap(s(8.0)).child(logo(theme, row, 28.0, 7.0)).child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(s(11.0))
+                        .font_weight(theme.semibold())
+                        .child(SharedString::from(row.name.clone())),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(s(10.0))
+                        .text_color(hsla(c.text_tertiary))
+                        .child(SharedString::from(format!("{plan}{}", date_text(cx, date)))),
+                )
+                .child(
+                    div()
+                        .text_size(s(11.0))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(if days >= 0 && data.soon(days) { amber(theme) } else { hsla(c.text_primary) })
+                        .child(SharedString::from(format!("{} · {when}", price(row)))),
+                ),
+        )
     });
     let card = div()
         .absolute()

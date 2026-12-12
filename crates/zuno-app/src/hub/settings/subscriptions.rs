@@ -228,10 +228,10 @@ impl Hub {
     }
 
     fn discard_upload(&mut self, cx: &App) {
-        if let Some(path) = self.settings.subs.draft.as_mut().and_then(|d| d.uploaded.take()) {
-            if path.starts_with(logos_dir(cx)) {
-                let _ = std::fs::remove_file(path);
-            }
+        if let Some(path) = self.settings.subs.draft.as_mut().and_then(|d| d.uploaded.take())
+            && path.starts_with(logos_dir(cx))
+        {
+            let _ = std::fs::remove_file(path);
         }
     }
 
@@ -609,7 +609,8 @@ fn list_pane(
     let sorts = [(Sort::Next, "subs.sort.next"), (Sort::Name, "subs.sort.name"), (Sort::Price, "subs.sort.price")]
         .map(|(v, key)| (v, t(cx, key)))
         .to_vec();
-    let sort_menu = choose("subs-sort", t(cx, "subs.sort"), sorts, (sort, 150.0), |hub, v, _| hub.settings.subs.sort = v, cx);
+    let sort_menu =
+        choose("subs-sort", t(cx, "subs.sort"), sorts, (sort, 150.0), |hub, v, _| hub.settings.subs.sort = v, cx);
     let (active, paused) = (entries.iter().filter(|e| !e.paused).count(), entries.iter().filter(|e| e.paused).count());
     let count = if paused > 0 {
         t_with(cx, "subs.counts.paused", &[("active", &active), ("paused", &paused)])
@@ -641,7 +642,14 @@ fn list_pane(
     let empty = rows.is_empty();
     pane(theme, 380.0)
         .child(head)
-        .child(div().flex().items_center().gap(s(8.0)).child(div().flex_1().min_w_0().flex().child(search)).child(sort_menu))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(s(8.0))
+                .child(div().flex_1().min_w_0().flex().child(search))
+                .child(sort_menu),
+        )
         .child(div().flex().flex_col().gap(s(2.0)).children(rows))
         .when(empty, |el| el.child(hint(theme, t(cx, "subs.list.empty"))))
         .child(
@@ -797,9 +805,13 @@ fn editor_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Context
                             .glyph("uploadLine")
                             .on_click(on_hub(cx, |hub, window, cx| hub.pick_logo(window, cx))),
                     )
-                    .child(Button::secondary("subs-from-catalog", t(cx, "subs.logo.catalog")).glyph("wandLine").on_click(
-                        on_hub(cx, |hub, window, cx| hub.settings.subs.catalog.update(cx, |s, cx| s.focus(window, cx))),
-                    )),
+                    .child(
+                        Button::secondary("subs-from-catalog", t(cx, "subs.logo.catalog")).glyph("wandLine").on_click(
+                            on_hub(cx, |hub, window, cx| {
+                                hub.settings.subs.catalog.update(cx, |s, cx| s.focus(window, cx))
+                            }),
+                        ),
+                    ),
             )
             .child(hint(theme, t(cx, "subs.logo.hint"))),
     );

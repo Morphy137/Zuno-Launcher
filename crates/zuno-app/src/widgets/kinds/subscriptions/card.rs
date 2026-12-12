@@ -165,24 +165,22 @@ fn runway(look: &Look, data: &Data, cx: &App) -> Div {
     let c = &theme.tokens().colors;
     let last = (RUNWAY_DAYS - 1) as f32;
     let frac = |days: i64| (days as f32 / last).clamp(0.0, 1.0);
-    let marks = data.runway.iter().filter_map(|charge| {
+    let marks = data.runway.iter().map(|charge| {
         let row = &data.rows[charge.row];
         let days = charge.date.ordinal() - data.today.ordinal();
         let soon = data.soon(days);
         let stem = if soon { amber(theme) } else { hsla(c.stroke_strong) };
-        Some(
-            div()
-                .absolute()
-                .left(relative(frac(days)))
-                .top_0()
-                .ml(look.s(-10.0))
-                .w(look.s(20.0))
-                .flex()
-                .flex_col()
-                .items_center()
-                .child(logo(theme, row, 20.0 * look.scale, 5.0 * look.scale))
-                .child(div().w(look.s(1.0)).h(look.s(10.0)).bg(stem)),
-        )
+        div()
+            .absolute()
+            .left(relative(frac(days)))
+            .top_0()
+            .ml(look.s(-10.0))
+            .w(look.s(20.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(logo(theme, row, 20.0 * look.scale, 5.0 * look.scale))
+            .child(div().w(look.s(1.0)).h(look.s(10.0)).bg(stem))
     });
     let line_y = 32.0;
     let axis = div().absolute().left_0().right_0().top(look.s(line_y)).h(look.s(2.0)).rounded_full().bg(hsla(c.track));
