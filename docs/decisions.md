@@ -124,8 +124,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   45 % Frost / 60 % Midnight, clipped to the well), computed once per track change. Rim and sheen are an extra
   `shape()` clip layer (inset box-shadow does not follow the clip-path corners). No `backdrop-filter`, no idle
   animation.
-- Dock widgets (v11): besides the media card, two compact wells: **next subscription renewal** (app icon inside
-  a progress ring of the elapsed cycle, name + "in N days") and **running set** (2×2 set folder, name, live
+- Dock widgets (v11): besides the media card, two compact wells: **next subscription renewal** (logo inside
+  its cycle ring, name, days and price, then what is left this month; hover opens the calendar) and **running set** (2×2 set folder, name, live
   dot + "N of M open"). They reuse the Subscriptions and Running sets data of the hub widgets.
   They show only while the hub has the matching widget; the running well shows the dock's own set when it is
   running, else the first running one. Data comes with the dock state (event-driven, only while visible).
