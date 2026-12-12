@@ -4,6 +4,8 @@
 //! Credential Manager.
 
 pub mod api;
+#[cfg(any(test, debug_assertions))]
+pub mod fixtures;
 pub mod model;
 pub mod notify;
 pub mod streak;

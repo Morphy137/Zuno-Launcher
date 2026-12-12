@@ -482,6 +482,18 @@ pub fn latest_run<'a>(runs: &'a [RunHead], workflow: &str) -> Option<&'a RunHead
     runs.iter().filter(|r| workflow.is_empty() || r.workflow.eq_ignore_ascii_case(workflow)).max_by_key(|r| r.created)
 }
 
+/// The newest runs of one branch, to re-run a pull request's failed jobs.
+pub fn branch_runs_request(token: &str, repo: &str, branch: &str) -> Request {
+    let encoded: String = branch
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    authed(Request::get(format!("{API}/repos/{repo}/actions/runs?per_page=5&branch={encoded}")), token)
+}
+
 pub fn jobs_request(token: &str, repo: &str, run: u64) -> Request {
     authed(Request::get(format!("{API}/repos/{repo}/actions/runs/{run}/jobs?per_page=30")), token)
 }
@@ -682,6 +694,10 @@ mod tests {
         let body: Value = serde_json::from_slice(request.body.as_deref().unwrap()).unwrap();
         assert!(body["query"].as_str().unwrap().contains("fragment Pr on PullRequest"));
         assert_eq!(body["variables"]["issues"], "is:issue is:open archived:false assignee:@me");
+        assert_eq!(
+            branch_runs_request("t", "a/b", "feature/x y").url,
+            "https://api.github.com/repos/a/b/actions/runs?per_page=5&branch=feature%2Fx%20y"
+        );
         let rerun = rerun_request("tok", "octo-dev/zuno", 7);
         assert_eq!(
             (rerun.method, rerun.url.as_str()),
