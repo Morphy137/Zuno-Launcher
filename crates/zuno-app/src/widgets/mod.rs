@@ -108,6 +108,11 @@ pub fn own_card(
         }),
         #[cfg(feature = "focus")]
         WidgetView::Focus => Some(kinds::focus::own_card(place, on_menu, window, cx)),
+        #[cfg(feature = "github")]
+        WidgetView::Github { settings } => Some(match place {
+            CardPlace::Panel => kinds::github::panel_card(on_menu, window, cx),
+            CardPlace::Desktop(size) => kinds::github::desktop_card(settings, size, on_menu, window, cx),
+        }),
         #[cfg(feature = "service-status")]
         WidgetView::ServiceStatus { settings } => Some(match place {
             CardPlace::Panel => kinds::service_status::panel_card(on_menu, window, cx),

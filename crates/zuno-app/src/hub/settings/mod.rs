@@ -720,6 +720,14 @@ fn widgets_page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Ve
                 widget_header(WidgetKind::AgentUsage, "widgets.agentUsage.settings.subtitle", Some(options), cx);
             return vec![header, columns];
         }
+        #[cfg(feature = "github")]
+        Some(WidgetKind::Github) => {
+            let Some((options, columns)) = crate::widgets::kinds::github::settings::panes(window, cx) else {
+                return Vec::new();
+            };
+            let header = widget_header(WidgetKind::Github, "widgets.github.settings.subtitle", Some(options), cx);
+            return vec![header, columns];
+        }
         #[cfg(feature = "service-status")]
         Some(WidgetKind::ServiceStatus) => {
             let Some((options, columns)) = crate::widgets::kinds::service_status::settings::panes(window, cx) else {

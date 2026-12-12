@@ -436,6 +436,9 @@ fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
         WidgetView::ServiceStatus { .. } => crate::widgets::kinds::service_status::hint(cx),
         #[cfg(not(feature = "service-status"))]
         WidgetView::ServiceStatus { .. } => SharedString::default(),
+        #[cfg(feature = "github")]
+        WidgetView::Github { .. } => crate::widgets::kinds::github::hint(cx),
+        #[cfg(not(feature = "github"))]
         WidgetView::Github { .. } => SharedString::default(),
         WidgetView::OpenApps => open_apps::rail_hint(cx),
         #[cfg(feature = "focus")]
@@ -564,6 +567,12 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             }
             #[cfg(not(feature = "service-status"))]
             WidgetView::ServiceStatus { .. } => Vec::new(),
+            #[cfg(feature = "github")]
+            WidgetView::Github { .. } => {
+                live_icon = true;
+                crate::widgets::kinds::github::rail(cx)
+            }
+            #[cfg(not(feature = "github"))]
             WidgetView::Github { .. } => Vec::new(),
             #[cfg(feature = "focus")]
             WidgetView::Focus => {

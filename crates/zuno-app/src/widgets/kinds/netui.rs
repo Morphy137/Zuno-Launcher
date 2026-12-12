@@ -8,7 +8,7 @@ use zuno_core::{service_status::Health, tokens::Shadow};
 use zuno_shell::gpui::{
     AnyElement, App, Div, ElementId, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     LineCap, ParentElement as _, PathBuilder, PathStyle, Pixels, Point, SharedString, StatefulInteractiveElement as _,
-    StrokeOptions, Styled as _, Subscription, Window, canvas, div, point, prelude::FluentBuilder as _, px, rgb, svg,
+    MouseButton, StrokeOptions, Styled as _, Subscription, Window, canvas, div, point, prelude::FluentBuilder as _, px, rgb, svg,
 };
 use zuno_ui::{
     InputState,
@@ -418,4 +418,40 @@ pub fn text_field(
     });
     let input = state.read(cx).input.clone();
     crate::hub::ui::field(&input, label, 30.0, window, cx)
+}
+
+/// The raised card of a panel or desktop surface, with the right-click menu wired.
+pub fn surface(
+    look: &Look,
+    id: &'static str,
+    radius: f32,
+    pad: f32,
+    on_menu: OnMenu,
+    body: impl IntoElement,
+) -> AnyElement {
+    use zuno_ui::actions::{CONTEXT, ShowContextMenu};
+    let theme = &look.theme;
+    let c = &theme.tokens().colors;
+    let mut shadows = vec![theme.ring(c.card_stroke)];
+    shadows.extend(theme.shadows(&theme.tokens().shadows.card_raised));
+    let key = on_menu.clone();
+    div()
+        .id(id)
+        .key_context(CONTEXT)
+        .w_full()
+        .min_w_0()
+        .p(look.px(pad))
+        .rounded(look.px(radius))
+        .bg(theme.gradient(&theme.tokens().gradients.card))
+        .shadow(shadows)
+        .text_color(hsla(c.text_primary))
+        .child(body)
+        .on_mouse_down(MouseButton::Right, move |e, window, cx| on_menu(e.position, window, cx))
+        .on_action(move |_: &ShowContextMenu, window, cx| key(window.mouse_position(), window, cx))
+        .into_any_element()
+}
+
+/// White ink for text on a saturated fill (badges).
+pub fn text_on_color() -> Hsla {
+    rgb(0xFFFFFF).into()
 }

@@ -112,6 +112,8 @@ impl Desktop {
             feed::sync(cx);
             feed::set_visible(feed::Place::Desktop, on_desktop.contains(&WidgetKind::AgentUsage), cx);
         }
+        #[cfg(feature = "github")]
+        super::kinds::github::feed::sync(cx);
         #[cfg(feature = "service-status")]
         super::kinds::service_status::feed::sync(cx);
         let ghost = self.ghost.as_ref().map(|g| g.kind);
