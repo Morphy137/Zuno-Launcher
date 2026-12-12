@@ -405,10 +405,10 @@ fn url_form(
                     &check.expect_status.to_string(),
                     t(cx, "widgets.serviceStatus.settings.expected"),
                     |u, v| {
-                        if let Ok(code) = v.parse::<u16>() {
-                            if (100..600).contains(&code) {
-                                u.expect_status = code;
-                            }
+                        if let Ok(code) = v.parse::<u16>()
+                            && (100..600).contains(&code)
+                        {
+                            u.expect_status = code;
                         }
                     },
                     window,

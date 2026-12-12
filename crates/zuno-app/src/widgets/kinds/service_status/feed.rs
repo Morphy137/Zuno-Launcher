@@ -243,7 +243,7 @@ pub fn sync(cx: &mut App) {
         }
     }
     if feed.history_path.is_none() {
-        feed.history_path = history::default_path().map(|p| isolated(p));
+        feed.history_path = history::default_path().map(isolated);
         if let Some(path) = &feed.history_path {
             feed.history = history::load(path);
         }

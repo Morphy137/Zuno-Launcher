@@ -56,10 +56,11 @@ pub fn desktop_card(
             {
                 body = body.child(latest_run(&look, run, cx));
             }
-            if large && settings.show_graph {
-                if let Some(graph) = &data.extras.graph {
-                    body = body.child(heatmap(&look, graph, settings, cx));
-                }
+            if large
+                && settings.show_graph
+                && let Some(graph) = &data.extras.graph
+            {
+                body = body.child(heatmap(&look, graph, settings, cx));
             }
         }
     }

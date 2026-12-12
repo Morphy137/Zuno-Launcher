@@ -20,8 +20,8 @@ mod layout;
 #[cfg_attr(not(feature = "media"), path = "media_off.rs")]
 mod media;
 mod motion;
-#[cfg_attr(not(feature = "open-apps"), path = "open_apps_off.rs")]
 mod netflyout;
+#[cfg_attr(not(feature = "open-apps"), path = "open_apps_off.rs")]
 mod open_apps;
 mod shape;
 mod tip;
