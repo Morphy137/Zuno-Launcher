@@ -404,6 +404,7 @@ fn refresh(cx: &mut App) {
         return;
     }
     feed.timer = None;
+    #[cfg(debug_assertions)]
     if fixture() {
         let now = unix_now();
         let (snapshot, extras, run) = github::fixtures::load(now, &settings);
