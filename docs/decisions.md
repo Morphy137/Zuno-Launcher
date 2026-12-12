@@ -55,7 +55,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   (the panel expanded or folded into an icon rail, never hidden: widgets are part of the app); Recent and the
   All apps list are optional sections.
 - Opening a set shows it **on top of the window**, like a Windows 11 Start folder (inline rename: clicking the centered title edits it in a box of the same size, no pencil,
-  Launch set, Edit layout). Supersedes the in-place expansion above.
+  Launch set, Edit layout; both buttons since removed, see Set folders under Sets). Supersedes the in-place
+  expansion above.
 
 ## Sets
 - A set behaves like a folder of launchable items (apps, folders, scripts).
@@ -82,6 +83,16 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   watched); other apps keep the one-window rule.
 - Multi-monitor with mixed DPI and 125 / 150 % scaling are not yet verified live (spikes ran on one
   1080p monitor at 100 %); they must be checked before M3 (dock) and M4 (sets) are closed.
+- **Set folders** (1.0, design row «12 · Set folders»): the hub's **set folder overlay**, not a widget: it has no
+  dock well, rail icon, panel or desktop card, or settings page. It shows **title, subtitle and apps — no Launch
+  set button, no Edit layout / ⋯ buttons, no footer**. The Running sets widget is a separate thing and is
+  unchanged.
+  - Launching a set is the Zuno actions key **Run a set** (no play button on the folder).
+  - **Edit layout** moves to the right-click menu: on a set tile in the hub (Open, Edit layout, Delete set) and
+    anywhere on the open folder (Edit layout, Delete set), also with the Menu key on the focused title. An
+    item's own menu (Open, Remove from set) still wins when right-clicked.
+  - Folder metrics follow the design: 394 px wide, 20 px padding, four 84 × 78 tiles 6 px apart, 30 px icons.
+    The + tile stays in the grid (the only way to add folders / scripts to a set from the folder).
 
 ## Docks
 - One dock by default; users can add more (no hard limit).
@@ -308,8 +319,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   local midnight (one timer); Running sets follows window events only while it is on the desktop.
 - **Widget model for 1.0** (owner, 2026-12-11): every widget ships **built in**, no marketplace. The 1.0 set is
   the `Widgets · 1.0.0 proposals` page of `design/zuno-launcher.fig` (Music, Discord, Agents, Agent usage, Game
-  reminders, Open apps, Subscriptions, Focus, Zuno actions, GitHub, Service status, Set folders), each with its
-  dock well, preview, rail icon, expanded panel, desktop card and settings screen.
+  reminders, Open apps, Subscriptions, Focus, Zuno actions, GitHub, Service status), each with its
+  dock well, preview, rail icon, expanded panel, desktop card and settings screen. The page's row 12, Set folders,
+  is not a widget but the hub's set folder overlay (see Sets).
   - Why: release `zuno.exe` is 10.2 MB with three kinds; all twelve are estimated at ~12–14 MB. A plugin system
     would add more than it saves: Rust has no stable ABI and GPUI is pinned, so native DLL plugins break on
     every upgrade and run third-party code; a WASM runtime costs several MB and needs a declarative UI layer;

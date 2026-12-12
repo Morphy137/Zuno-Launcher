@@ -1150,6 +1150,24 @@ impl Hub {
         cx.notify();
     }
 
+    /// Opens a set on its layout panel (a set folder's menu, or the open folder's).
+    fn edit_set_layout(&mut self, set_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_set(set_id, None, false, window, cx);
+        if self.set.open.as_deref() == Some(set_id) {
+            self.set.mode = SetMode::Layout;
+            window.focus(&self.root_focus, cx);
+            cx.notify();
+        }
+    }
+
+    /// The open folder's menu. An item's own right click bubbles up to the folder, so it wins.
+    fn open_set_menu(&mut self, at: Point<Pixels>, set_id: &str, cx: &mut Context<Self>) {
+        if self.menu.as_ref().is_some_and(|m| m.open && matches!(m.spec, MenuSpec::SetItem { .. })) {
+            return;
+        }
+        self.open_menu(at, MenuSpec::SetMore { set_id: set_id.to_string() }, cx);
+    }
+
     fn save_layout(&mut self, set_id: &str, cx: &mut Context<Self>) {
         let store = Store::of(cx);
         let Some(set) = store.config.set(set_id).cloned() else { return };
@@ -1282,6 +1300,13 @@ impl Hub {
                     text("menu.open"),
                     on(Box::new(move |hub, window, cx| hub.open_set(&id, None, false, window, cx))),
                 ));
+                if self.model.sets.iter().any(|s| s.id == set_id && !s.items.is_empty()) {
+                    let id = set_id.clone();
+                    entries.push(MenuEntry::new(
+                        text("set.editLayout"),
+                        on(Box::new(move |hub, window, cx| hub.edit_set_layout(&id, window, cx))),
+                    ));
+                }
                 if let Some(index) = pinned {
                     moves(&mut entries, format!("set:{set_id}"), index);
                 }
@@ -1314,6 +1339,13 @@ impl Hub {
                 );
             }
             MenuSpec::SetMore { set_id } => {
+                if self.model.sets.iter().any(|s| s.id == set_id && !s.items.is_empty()) {
+                    let id = set_id.clone();
+                    entries.push(MenuEntry::new(
+                        text("set.editLayout"),
+                        on(Box::new(move |hub, window, cx| hub.edit_set_layout(&id, window, cx))),
+                    ));
+                }
                 entries.push(
                     MenuEntry::new(
                         text("menu.deleteSet"),
