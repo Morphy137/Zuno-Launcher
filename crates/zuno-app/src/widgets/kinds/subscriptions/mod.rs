@@ -77,15 +77,17 @@ pub fn date_text(cx: &App, date: Date) -> SharedString {
     t_with(cx, "subs.dateLong", &[("weekday", &weekday), ("month", &month_short(cx, date.month)), ("day", &date.day)])
 }
 
-/// "Standard · Sun, Dec 13", the plan left out when it is empty.
+/// "Tue, Dec 15 · Pro", the plan left out when it is empty.
 pub fn detail(cx: &App, row: &Row) -> SharedString {
     let date = date_text(cx, row.next);
-    match (row.plan.is_empty(), row.trial) {
-        (true, false) => date,
-        (false, false) => format!("{} · {date}", row.plan).into(),
-        (true, true) => format!("{date} · {}", t(cx, "subs.trial")).into(),
-        (false, true) => format!("{} · {date} · {}", row.plan, t(cx, "subs.trial")).into(),
+    let mut text = date.to_string();
+    if !row.plan.is_empty() {
+        text = format!("{text} · {}", row.plan);
     }
+    if row.trial {
+        text = format!("{text} · {}", t(cx, "subs.trial"));
+    }
+    text.into()
 }
 
 /// The amber of a charge within the highlight window.

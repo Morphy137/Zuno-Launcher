@@ -53,6 +53,8 @@ pub struct Data {
     pub month: Vec<Charge>,
     /// The charges of the next [`RUNWAY_DAYS`] days, by day.
     pub runway: Vec<Charge>,
+    /// What the runway's charges add up to, in the totals currency.
+    pub upcoming: f64,
     /// Charged this month before today, in the totals currency.
     pub paid: f64,
     /// Still to charge this month (today included), in the totals currency.
@@ -102,6 +104,7 @@ impl Data {
         let sum = |charges: &[Charge], keep: &dyn Fn(&Charge) -> bool| -> f64 {
             charges.iter().filter(|c| counted(c.row) && keep(c)).map(|c| rows[c.row].price).sum()
         };
+        let upcoming = sum(&runway, &|_| true);
         let paid = sum(&month, &|c| c.date < today);
         let left = sum(&month, &|c| c.date >= today);
         let monthly = if options.yearly_as_monthly {
@@ -110,7 +113,7 @@ impl Data {
             paid + left
         };
         let yearly = shown.iter().filter(|(e, _)| e.currency == options.currency).map(|(e, _)| e.yearly_cost()).sum();
-        Self { today, options: options.clone(), rows, month, runway, paid, left, monthly, yearly }
+        Self { today, options: options.clone(), rows, month, runway, upcoming, paid, left, monthly, yearly }
     }
 
     /// The nearest charge.
@@ -191,6 +194,7 @@ mod tests {
         // Netflix, Claude, YouTube, Spotify, GitHub in December and iCloud on Jan 1; ChatGPT (Jan 5) is day 26.
         assert_eq!(days, [3, 5, 8, 12, 18, 22, 26]);
         assert!(data.runway.iter().all(|c| c.date <= d("2027-01-08")));
+        assert!((data.upcoming - 88.46).abs() < 1e-9, "{}", data.upcoming);
     }
 
     #[test]

@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use zuno_core::dock::view::DockView;
 use zuno_shell::gpui::{
     AnyElement, App, Bounds, Context, Div, Hsla, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder, Pixels, Point, Render, Role, ScrollEvent, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TextRun, Window, canvas, div, img, linear_color_stop,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder, Pixels, Point, Render, Role, ScrollEvent,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TextRun, Window, canvas, div, img, linear_color_stop,
     linear_gradient, point, px, size,
 };
 use zuno_ui::{

@@ -413,7 +413,14 @@ impl Dock {
         }
         self.notch.kill_timer(super::TIMER_FOCUS_PREVIEW);
         if super::subs::owns(control) {
+            // The calendar has its own grace; the tooltip one would close it under the pointer.
             self.leave_subs();
+            self.notch.kill_timer(TIMER_TIP);
+            self.hovered = None;
+            self.tip.visible = false;
+            self.tip.tip = None;
+            cx.notify();
+            return;
         }
         #[cfg(feature = "game-reminders")]
         if super::games::owns(control) {

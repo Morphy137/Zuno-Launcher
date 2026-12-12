@@ -353,7 +353,7 @@ pub fn desktop_card(data: &Data, size: WidgetSize, on_menu: OnMenu, window: &mut
                         .font_weight(theme.semibold())
                         .into_any_element(),
                     look.text(t(cx, "subs.due"), 10.5, hsla(c.text_tertiary)).into_any_element(),
-                    look.text(total(data, data.left), 12.0, hsla(c.text_primary))
+                    look.text(total(data, data.upcoming), 12.0, hsla(c.text_primary))
                         .font_weight(FontWeight::BOLD)
                         .into_any_element(),
                 ))
