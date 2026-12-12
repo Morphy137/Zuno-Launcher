@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use zuno_core::{
     dock::media::MediaInfo,
-    hub::{SubscriptionView, WidgetView},
+    hub::WidgetView,
     widgets::{WidgetKind, WidgetSize},
 };
 use zuno_shell::gpui::{AnyElement, App, Pixels, Point, Window};
@@ -63,6 +63,10 @@ pub fn spec(kind: WidgetKind) -> Spec {
         WidgetKind::Focus => Spec { key: "focus", label: "widgets.kind.focus", glyph: "focusCup" },
         WidgetKind::GameReminders => GAME_REMINDERS,
         WidgetKind::ZunoActions => kinds::zuno_actions::SPEC,
+        WidgetKind::Agents => kinds::agents::SPEC,
+        WidgetKind::Discord => kinds::discord::SPEC,
+        WidgetKind::Github => kinds::github::SPEC,
+        WidgetKind::ServiceStatus => kinds::service_status::SPEC,
     }
 }
 
@@ -76,6 +80,10 @@ pub fn available(kind: WidgetKind) -> bool {
         WidgetKind::Focus => cfg!(feature = "focus"),
         WidgetKind::GameReminders => cfg!(feature = "game-reminders"),
         WidgetKind::ZunoActions => cfg!(feature = "zuno-actions"),
+        WidgetKind::Agents => cfg!(feature = "agents"),
+        WidgetKind::Discord => cfg!(feature = "discord"),
+        WidgetKind::Github => cfg!(feature = "github"),
+        WidgetKind::ServiceStatus => cfg!(feature = "service-status"),
         WidgetKind::RunningSets | WidgetKind::Subscriptions => true,
     }
 }
@@ -104,6 +112,27 @@ pub fn own_card(
         }),
         #[cfg(feature = "focus")]
         WidgetView::Focus => Some(kinds::focus::own_card(place, on_menu, window, cx)),
+        #[cfg(feature = "agents")]
+        WidgetView::Agents { settings } => Some(match place {
+            CardPlace::Panel => kinds::agents::panel_card(on_menu, window, cx),
+            CardPlace::Desktop(size) => kinds::agents::desktop_card(settings, size, on_menu, window, cx),
+        }),
+        WidgetView::Subscriptions { data } => Some(match place {
+            CardPlace::Panel => kinds::subscriptions::panel::panel_card(data, on_menu, window, cx),
+            CardPlace::Desktop(size) => kinds::subscriptions::card::desktop_card(data, size, on_menu, window, cx),
+        }),
+        #[cfg(feature = "discord")]
+        WidgetView::Discord { .. } => Some(kinds::discord::own_card(place, on_menu, window, cx)),
+        #[cfg(feature = "github")]
+        WidgetView::Github { settings } => Some(match place {
+            CardPlace::Panel => kinds::github::panel_card(on_menu, window, cx),
+            CardPlace::Desktop(size) => kinds::github::desktop_card(settings, size, on_menu, window, cx),
+        }),
+        #[cfg(feature = "service-status")]
+        WidgetView::ServiceStatus { settings } => Some(match place {
+            CardPlace::Panel => kinds::service_status::panel_card(on_menu, window, cx),
+            CardPlace::Desktop(size) => kinds::service_status::desktop_card(settings, size, on_menu, window, cx),
+        }),
         // The panel draws its own, with the hub's drag-aware press (`hub::panel`).
         WidgetView::ZunoActions(view) => match place {
             CardPlace::Panel => None,
@@ -125,11 +154,9 @@ pub fn own_card(
     }
 }
 
-/// Kind-specific setup of a shared [`WidgetCard`]: kinds with a control where the ⋯ button would
-/// sit (or edge-to-edge art) open the menu on right click only; Music lays out its own padding.
+/// Kind-specific setup of a shared [`WidgetCard`]: its radius; Music lays out its own padding.
 pub fn dress(card: WidgetCard, kind: WidgetKind, radius: f32) -> WidgetCard {
-    let menu_button = !matches!(kind, WidgetKind::Media | WidgetKind::OpenApps | WidgetKind::GameReminders);
-    let card = card.menu_button(menu_button).radius(radius);
+    let card = card.radius(radius);
     if kind == WidgetKind::Media { card.bare() } else { card }
 }
 
@@ -139,6 +166,7 @@ pub fn own_radius(kind: WidgetKind, size: WidgetSize) -> f32 {
         #[cfg(feature = "focus")]
         WidgetKind::Focus => kinds::focus::card::radius(kinds::focus::Place::Widget(size)),
         WidgetKind::ZunoActions => kinds::zuno_actions::radius(size),
+        WidgetKind::Discord if size != WidgetSize::Small => 14.0,
         _ if size == WidgetSize::Small => 8.0,
         _ => 14.0,
     }
@@ -146,7 +174,6 @@ pub fn own_radius(kind: WidgetKind, size: WidgetSize) -> f32 {
 
 pub type MenuAction = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
 type SetAction = Rc<dyn Fn(String, &mut Window, &mut App)>;
-type SubscriptionAction = Rc<dyn Fn(Option<SubscriptionView>, &mut Window, &mut App)>;
 
 /// What a body's controls do, given by the place that shows it (the hub acts in place, a desktop
 /// widget asks the hub).
@@ -154,8 +181,6 @@ type SubscriptionAction = Rc<dyn Fn(Option<SubscriptionView>, &mut Window, &mut 
 pub struct Actions {
     /// Opens a set (a Running sets row).
     pub open_set: SetAction,
-    /// Opens the subscription dialog to add (`None`) or edit an entry.
-    pub edit_subscription: SubscriptionAction,
 }
 
 /// The live data bodies read besides their view.
@@ -171,9 +196,14 @@ pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window
     match view {
         WidgetView::Media => kinds::media::body(live.media, live.host, size, live.art, window, cx),
         WidgetView::RunningSets { sets } => kinds::running_sets::body(sets, size, live.actions, window, cx),
-        WidgetView::Subscriptions { entries } => kinds::subscriptions::body(entries, size, live.actions, window, cx),
         // Draw their own card ([`own_card`]).
-        WidgetView::AgentUsage { .. } | WidgetView::Focus | WidgetView::ZunoActions(_) => Vec::new(),
+        WidgetView::AgentUsage { .. }
+        | WidgetView::Focus
+        | WidgetView::ZunoActions(_)
+        | WidgetView::Agents { .. }
+        | WidgetView::Subscriptions { .. }
+        | WidgetView::Discord { .. } => Vec::new(),
+        WidgetView::Github { .. } | WidgetView::ServiceStatus { .. } => Vec::new(),
         WidgetView::OpenApps => kinds::open_apps::body(size, window, cx),
         #[cfg(feature = "game-reminders")]
         WidgetView::GameReminders { data } => kinds::game_reminders::body(data, size, live.host.key(), window, cx),

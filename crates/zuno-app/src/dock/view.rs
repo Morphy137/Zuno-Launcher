@@ -8,10 +8,10 @@ use std::time::{Duration, Instant};
 
 use zuno_core::dock::view::DockView;
 use zuno_shell::gpui::{
-    AnyElement, App, Bounds, Context, Div, Hsla, InteractiveElement as _, IntoElement, LineCap, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder, PathStyle, Pixels, Point, Render,
-    Role, ScrollEvent, SharedString, StatefulInteractiveElement as _, StrokeOptions, Styled as _, TextRun, Window,
-    canvas, div, img, linear_color_stop, linear_gradient, point, px, size,
+    AnyElement, App, Bounds, Context, Div, Hsla, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder, Pixels, Point, Render, Role, ScrollEvent,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TextRun, Window, canvas, div, img, linear_color_stop,
+    linear_gradient, point, px, size,
 };
 use zuno_ui::{
     Theme,
@@ -26,11 +26,12 @@ use super::{
     Control, Dock, DockTheme, Gate, Mode,
     layout::{self, Content, PartKind},
     motion::MotionExt as _,
+    netflyout::Which,
     shape::{self, Stops},
 };
 
 /// Parts that slide to their new place when the section changes (the apps fade in instead).
-pub const FLIP_PARTS: [PartKind; 10] = [
+pub const FLIP_PARTS: [PartKind; 15] = [
     PartKind::Left,
     PartKind::Divider,
     PartKind::WellsDivider,
@@ -39,6 +40,11 @@ pub const FLIP_PARTS: [PartKind; 10] = [
     PartKind::Focus,
     PartKind::Usage,
     PartKind::OpenApps,
+    PartKind::Discord,
+    PartKind::Games,
+    PartKind::Agents,
+    PartKind::Github,
+    PartKind::Status,
     PartKind::Media,
     PartKind::Actions,
 ];
@@ -83,15 +89,6 @@ pub fn text_width(text: &str, size: f32, semibold: bool, window: &Window, cx: &A
     f32::from(line.width)
 }
 
-/// "Today", "Tomorrow" or "in N days".
-pub fn renewal_label(days: i64, cx: &App) -> SharedString {
-    match days {
-        ..=0 => t(cx, "widgets.subscriptions.today"),
-        1 => t(cx, "widgets.subscriptions.tomorrow"),
-        n => t_with(cx, "widgets.subscriptions.inDays", &[("count", &n)]),
-    }
-}
-
 pub fn item_kind(kind: &str) -> ItemKind {
     match kind {
         "folder" => ItemKind::Folder,
@@ -121,7 +118,7 @@ pub fn content(view: &DockView, window: &Window, cx: &App) -> Content {
         games: super::games::width(view, window, cx),
         #[cfg(not(feature = "game-reminders"))]
         games: None,
-        renewal: view.renewal.as_ref().map(|r| w(&r.name, 11.0, true).max(w(&renewal_label(r.days, cx), 10.0, false))),
+        renewal: super::subs::width(view, window, cx),
         running: view.running_set.as_ref().map(|r| {
             let detail = t_with(cx, "widgets.running.detail", &[("open", &r.open), ("total", &r.total)]);
             w(&r.name, 11.0, true).max(10.0 + w(&detail, 10.0, false))
@@ -131,7 +128,14 @@ pub fn content(view: &DockView, window: &Window, cx: &App) -> Content {
         #[cfg(not(feature = "focus"))]
         focus: None,
         usage: usage_width(window, cx),
+        #[cfg(feature = "agents")]
+        agents: super::agents::width(window, cx),
+        #[cfg(not(feature = "agents"))]
+        agents: None,
+        github: super::netflyout::github_width(window, cx),
+        status: super::netflyout::status_width(window, cx),
         open_apps: super::open_apps::well_width(window, cx),
+        discord: super::discord::well_width(cx),
         media: super::media::measure(view.media.as_ref(), w, cx),
         actions: super::zuno_actions::count(view),
     }
@@ -202,6 +206,10 @@ impl Dock {
         }
         #[cfg(feature = "game-reminders")]
         self.games_pointer(at);
+        #[cfg(feature = "agents")]
+        self.agents_pointer(at);
+        self.subs_pointer(at);
+        self.net_pointer(at);
         let hit = self.hit(at);
         self.actions_pointer(hit, at, cx);
         if hit == self.pointer_on {
@@ -784,83 +792,18 @@ impl Render for Dock {
                         .text_color(hsla(c.text_secondary)),
                 )
         };
-        if let (Some(r), Some((x, w))) = (self.view.renewal.clone(), x_of(PartKind::Renewal, self)) {
+        let mut subs_anchor = 0.0;
+        if let Some((x, w)) = x_of(PartKind::Renewal, self)
+            && let Some(inner) = self.subs_well(&theme, window, cx)
+        {
             let e = self.entrance(Duration::from_millis(60), &theme, now);
-            let text_w = layout::text_width(content(&self.view, window, cx).renewal.unwrap_or(0.0));
-            let (track, accent) = (c.track, c.accent);
-            let progress = r.progress.clamp(0.0, 1.0);
-            let ring = canvas(
-                |_, _, _| (),
-                move |bounds, _, window, _| {
-                    let center = bounds.center();
-                    let (cxp, cyp) = (f32::from(center.x), f32::from(center.y));
-                    let radius = u(11.0);
-                    let circle = |from: f32, to: f32| -> Vec<Point<Pixels>> {
-                        let steps = 64;
-                        (0..=steps)
-                            .map(|i| {
-                                let a = (from + (to - from) * i as f32 / steps as f32).to_radians();
-                                point(px(cxp + radius * a.cos()), px(cyp + radius * a.sin()))
-                            })
-                            .collect()
-                    };
-                    let stroke = |cap: LineCap| {
-                        PathBuilder::fill().with_style(PathStyle::Stroke(StrokeOptions {
-                            line_width: u(2.5),
-                            line_cap: cap,
-                            ..StrokeOptions::default()
-                        }))
-                    };
-                    let mut b = stroke(LineCap::Butt);
-                    b.add_polygon(&circle(0.0, 360.0), true);
-                    if let Ok(path) = b.build() {
-                        window.paint_path(path, hsla(track));
-                    }
-                    if progress > 0.0 {
-                        let mut b = stroke(LineCap::Round);
-                        b.add_polygon(&circle(-90.0, -90.0 + 360.0 * progress), false);
-                        if let Ok(path) = b.build() {
-                            window.paint_path(path, hsla(accent));
-                        }
-                    }
-                },
-            )
-            .absolute()
-            .left_0()
-            .top_0()
-            .size_full();
-            let inner = match &r.icon {
-                Some(icon) => AppIcon::new(ItemKind::App, Some(icon.clone().into())).size(14.0).into_any_element(),
-                None => div()
-                    .text_size(px(u(10.0)))
-                    .font_weight(theme.semibold())
-                    .text_color(hsla(c.text_secondary))
-                    .child(r.name.chars().next().map(|ch| ch.to_uppercase().to_string()).unwrap_or_default())
-                    .into_any_element(),
-            };
-            let soon = r.days <= 3;
-            let sub = div()
-                .truncate()
-                .when_active(soon, |d| d.text_color(hsla(c.accent_glyph)).font_weight(theme.semibold()))
-                .child(renewal_label(r.days, cx));
+            subs_anchor = x + w / 2.0;
             parts.push(
                 well(x, w, e, &theme)
                     .id("renewal")
                     .role(Role::Group)
-                    .aria_label(SharedString::from(r.name.clone()))
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(u(8.0)))
-                            .top(px(u(4.0)))
-                            .size(px(u(26.0)))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(ring)
-                            .child(inner),
-                    )
-                    .child(lines(r.name.clone().into(), sub, text_w).left(px(u(41.0))))
+                    .aria_label(inner.label)
+                    .child(inner.content)
                     .child(carve())
                     .into_any_element(),
             );
@@ -956,11 +899,76 @@ impl Render for Dock {
             );
             hits.push((Control::Usage, rect(x, well_y, w, u(layout::WELL_H))));
         }
+        #[cfg(feature = "agents")]
+        let mut agents_anchor = 0.0;
+        #[cfg(feature = "agents")]
+        if let Some((x, w)) = x_of(PartKind::Agents, self)
+            && let Some((inside, label, buttons)) = self.agents_well(&theme, layout::WELL_H, cx)
+        {
+            let e = self.entrance(Duration::from_millis(75), &theme, now);
+            agents_anchor = x + w / 2.0;
+            parts.push(
+                well(x, w, e, &theme)
+                    .id("agents")
+                    .role(Role::Group)
+                    .aria_label(label)
+                    .child(inside)
+                    .child(carve())
+                    .into_any_element(),
+            );
+            // The buttons first: the first hit wins.
+            if let Some((allow, deny)) = buttons {
+                let side = crate::widgets::kinds::agents::dock::BUTTON_SIZE + 4.0;
+                let y = well_y + u((layout::WELL_H - side) / 2.0);
+                hits.push((Control::AgentsAllow, rect(x + u(allow - 2.0), y, u(side), u(side))));
+                hits.push((Control::AgentsDeny, rect(x + u(deny - 2.0), y, u(side), u(side))));
+            }
+            hits.push((Control::Agents, rect(x, well_y, w, u(layout::WELL_H))));
+        }
         if let Some((x, w)) = x_of(PartKind::OpenApps, self) {
             let e = self.entrance(Duration::from_millis(75), &theme, now);
             let base = well(x, w, e, &theme).child(carve());
             parts.push(self.open_apps_well(base, &theme, window, cx));
             hits.push((Control::OpenApps, rect(x, well_y, w, u(layout::WELL_H))));
+        }
+        if let Some((x, w)) = x_of(PartKind::Discord, self) {
+            let e = self.entrance(Duration::from_millis(75), &theme, now);
+            parts.push(
+                well(x, w, e, &theme)
+                    .id("discord")
+                    .role(Role::Group)
+                    .aria_label(t(cx, "widgets.kind.discord"))
+                    .child(self.discord_well(&theme, cx))
+                    .child(carve())
+                    .into_any_element(),
+            );
+            hits.push((Control::Discord, rect(x, well_y, w, u(layout::WELL_H))));
+        }
+        let mut net_anchors = [0.0f32; 2];
+        for (i, which, kind, control) in [
+            (0, Which::Github, PartKind::Github, Control::Github),
+            (1, Which::Status, PartKind::Status, Control::Status),
+        ] {
+            if let Some((x, w)) = x_of(kind, self)
+                && let Some(inner) = self.net_well(which, &theme, window, cx)
+            {
+                let e = self.entrance(Duration::from_millis(75), &theme, now);
+                net_anchors[i] = x + w / 2.0;
+                parts.push(
+                    well(x, w, e, &theme)
+                        .id(("net-well", i))
+                        .role(Role::Group)
+                        .aria_label(inner.label)
+                        .child(inner.content)
+                        .child(carve())
+                        .into_any_element(),
+                );
+                // The button first: the first hit wins.
+                if let Some((bx, by, bw, bh)) = inner.button {
+                    hits.push((Control::GithubRerun, rect(x + u(bx), well_y + u(by), u(bw), u(bh))));
+                }
+                hits.push((control, rect(x, well_y, w, u(layout::WELL_H))));
+            }
         }
         if let (Some(media), Some((x, w))) = (self.view.media.clone(), x_of(PartKind::Media, self)) {
             let e = self.entrance(Duration::from_millis(80), &theme, now);
@@ -1033,6 +1041,9 @@ impl Render for Dock {
                 extra = Some(bounds);
                 overlay_animating = animating;
             }
+        } else if let Some((el, bounds)) = self.discord_preview(content_left, &row, full.bottom(), &theme, window, cx) {
+            children.push(el);
+            extra = Some(bounds);
         } else if let Some((el, bounds)) = self.usage_preview(content_left, &row, full.bottom(), &theme, window, cx) {
             children.push(el);
             extra = Some(bounds);
@@ -1053,6 +1064,23 @@ impl Render for Dock {
         if let Some((el, bounds)) = self.render_games(games_anchor, full.bottom(), &theme, window, cx) {
             children.push(el);
             extra = Some(bounds);
+        }
+        #[cfg(feature = "agents")]
+        if let Some((el, bounds)) = self.render_agents(agents_anchor, full.bottom(), &theme, window, cx) {
+            children.push(el);
+            extra = Some(bounds);
+        }
+        if let Some((el, bounds)) = self.render_subs(subs_anchor, full.bottom(), &theme, window, cx) {
+            children.push(el);
+            extra = Some(bounds);
+        }
+
+        if let Some(which) = self.net.open {
+            let anchor = net_anchors[usize::from(which == Which::Status)];
+            if let Some((el, bounds)) = self.render_net(anchor, full.bottom(), &theme, window, cx) {
+                children.push(el);
+                extra = Some(bounds);
+            }
         }
 
         if self.mode == Mode::Expanded {

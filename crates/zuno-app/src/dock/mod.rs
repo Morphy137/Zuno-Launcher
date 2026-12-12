@@ -9,8 +9,12 @@
 //! hover, WinEvents report window changes, the media session reports track changes, and frames
 //! are requested only while something animates.
 
+#[cfg(feature = "agents")]
+mod agents;
 mod bake;
 mod card;
+#[cfg_attr(not(feature = "discord"), path = "discord_off.rs")]
+mod discord;
 #[cfg(feature = "focus")]
 mod focus;
 #[cfg(feature = "game-reminders")]
@@ -20,9 +24,11 @@ mod layout;
 #[cfg_attr(not(feature = "media"), path = "media_off.rs")]
 mod media;
 mod motion;
+mod netflyout;
 #[cfg_attr(not(feature = "open-apps"), path = "open_apps_off.rs")]
 mod open_apps;
 mod shape;
+mod subs;
 mod tip;
 mod view;
 #[cfg_attr(not(feature = "zuno-actions"), path = "zuno_actions_off.rs")]
@@ -136,6 +142,13 @@ pub enum Control {
     /// The Agent usage well.
     #[cfg_attr(not(feature = "agent-usage"), allow(dead_code))]
     Usage,
+    /// The Discord well.
+    #[cfg_attr(not(feature = "discord"), allow(dead_code))]
+    Discord,
+    Github,
+    /// The re-run button inside the GitHub well.
+    GithubRerun,
+    Status,
     /// The Game reminders well and the complete button inside it.
     #[cfg_attr(not(feature = "game-reminders"), allow(dead_code))]
     Games,
@@ -156,6 +169,13 @@ pub enum Control {
     /// Key of the Zuno actions well by position.
     #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
     Action(usize),
+    /// The Agents well and its Allow / Deny buttons.
+    #[cfg_attr(not(feature = "agents"), allow(dead_code))]
+    Agents,
+    #[cfg_attr(not(feature = "agents"), allow(dead_code))]
+    AgentsAllow,
+    #[cfg_attr(not(feature = "agents"), allow(dead_code))]
+    AgentsDeny,
 }
 
 #[cfg(feature = "focus")]
@@ -231,6 +251,10 @@ pub struct Dock {
     images: Images,
     #[cfg(feature = "game-reminders")]
     games: games::State,
+    #[cfg(feature = "agents")]
+    agents: agents::State,
+    subs: subs::State,
+    net: netflyout::State,
     card: Option<card::Card>,
     #[cfg_attr(not(feature = "open-apps"), allow(dead_code))]
     apps_preview: open_apps::Preview,
@@ -283,15 +307,28 @@ fn window_height(cx: &App) -> f32 {
     let mut height = DOCK_WINDOW_HEIGHT as f32;
     let rich = config.dock.rich_card
         || (cfg!(feature = "game-reminders") && config.game_reminders().is_some())
+        || config.subscriptions().is_some()
         || zuno_actions::needs_room(config);
+    #[cfg(feature = "github")]
+    let rich = rich || config.github().is_some();
+    #[cfg(feature = "service-status")]
+    let rich = rich || config.service_status().is_some();
     if rich {
         height = height.max(DOCK_WINDOW_HEIGHT_RICH as f32);
     }
     if crate::widgets::kinds::media::added(config).is_some() {
         height = height.max(media::WINDOW_HEIGHT);
     }
+    height = height.max(subs::window_height(DOCK_HEIGHT as f32, cx));
     #[cfg(feature = "agent-usage")]
     if crate::widgets::kinds::agent_usage::dock::shows(cx).is_some() {
+        height = height.max(DOCK_WINDOW_HEIGHT_RICH as f32);
+    }
+    #[cfg(feature = "agents")]
+    if crate::widgets::kinds::agents::dock::enabled(cx) {
+        height = height.max(DOCK_WINDOW_HEIGHT_RICH as f32);
+    }
+    if cfg!(feature = "discord") && config.discord().is_some() {
         height = height.max(DOCK_WINDOW_HEIGHT_RICH as f32);
     }
     height
@@ -343,6 +380,10 @@ impl Dock {
             images: Images::default(),
             #[cfg(feature = "game-reminders")]
             games: Default::default(),
+            #[cfg(feature = "agents")]
+            agents: Default::default(),
+            subs: Default::default(),
+            net: Default::default(),
             card: None,
             apps_preview: Default::default(),
             focus_preview: None,
@@ -1019,6 +1060,10 @@ impl Dock {
             }
             #[cfg(feature = "game-reminders")]
             NotchEvent::Timer(games::TIMER_GAMES) => self.games_timer(window, cx),
+            #[cfg(feature = "agents")]
+            NotchEvent::Timer(agents::TIMER_AGENTS) => self.agents_timer(window, cx),
+            NotchEvent::Timer(subs::TIMER_SUBS) => self.subs_timer(window, cx),
+            NotchEvent::Timer(netflyout::TIMER_NET) => self.net_timer(window, cx),
             NotchEvent::Timer(TIMER_TIP) => self.tip_delay_elapsed(cx),
             NotchEvent::Timer(TIMER_GRACE) => {
                 self.hovered = None;
@@ -1097,10 +1142,22 @@ impl Dock {
     }
 
     fn watch_usage(&self, cx: &mut Context<Self>) {
+        #[cfg(feature = "discord")]
+        {
+            use crate::widgets::kinds::discord::feed;
+            let shown = self.mode != Mode::Hidden && Store::of(cx).config.discord().is_some();
+            feed::set_visible(feed::Place::Dock, shown, cx);
+        }
         #[cfg(feature = "agent-usage")]
         {
             use crate::widgets::kinds::agent_usage::{dock, feed};
             let shown = self.mode != Mode::Hidden && dock::shows(cx).is_some();
+            feed::set_visible(feed::Place::Dock, shown, cx);
+        }
+        #[cfg(feature = "agents")]
+        {
+            use crate::widgets::kinds::agents::{dock, feed};
+            let shown = self.mode != Mode::Hidden && dock::enabled(cx);
             feed::set_visible(feed::Place::Dock, shown, cx);
         }
         #[cfg(not(feature = "agent-usage"))]
@@ -1276,22 +1333,35 @@ impl Dock {
             }
             #[cfg(not(feature = "focus"))]
             Control::FocusToggle | Control::FocusStop => {}
+            #[cfg(feature = "discord")]
+            Control::Discord => crate::widgets::kinds::discord::feed::open(cx),
+            #[cfg(not(feature = "discord"))]
+            Control::Discord => {}
             #[cfg(feature = "game-reminders")]
             Control::GamesDone => self.games_done(cx),
             #[cfg(not(feature = "game-reminders"))]
             Control::GamesDone => {}
+            #[cfg(feature = "agents")]
+            Control::AgentsAllow | Control::AgentsDeny => {
+                self.hide_tooltip(cx);
+                self.agents_click(control, cx);
+            }
+            #[cfg(not(feature = "agents"))]
+            Control::AgentsAllow | Control::AgentsDeny => {}
             Control::Action(i) => {
                 if self.animations(cx) {
                     self.press(control);
                 }
                 self.actions_click(i, cx);
             }
+            Control::Github | Control::GithubRerun | Control::Status => self.net_click(control, cx),
             Control::Renewal
             | Control::Running
             | Control::Usage
             | Control::OpenApps
             | Control::Focus
-            | Control::Games => {}
+            | Control::Games
+            | Control::Agents => {}
         }
         cx.notify();
     }
@@ -1306,7 +1376,7 @@ fn empty_view() -> DockView {
         sections: Vec::new(),
         active: 0,
         media: None,
-        renewal: None,
+        subscriptions: None,
         running_set: None,
         focus: None,
         games: None,

@@ -37,6 +37,11 @@ fn main() {
     if let Some(code) = zuno_core::catalog::helper::run_if_requested(&full_args) {
         std::process::exit(code);
     }
+    // An agent's hook: hand the event to the running Zuno and leave (never starts the app).
+    #[cfg(feature = "agents")]
+    if let Some(code) = zuno_core::agents::helper::run_if_requested(&full_args) {
+        std::process::exit(code);
+    }
     perf::mark_start();
     zuno_shell::init_process();
     let args: Vec<String> = std::env::args().skip(1).collect();

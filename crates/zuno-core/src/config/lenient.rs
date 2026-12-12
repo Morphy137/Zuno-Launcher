@@ -258,7 +258,7 @@ mod tests {
         let config = parse(&input.to_string()).unwrap();
         // Only what this build understands is typed...
         assert_eq!(config.widgets.len(), 3);
-        let Widget::Subscriptions { entries } = &config.widgets[1] else { panic!("subscriptions") };
+        let Widget::Subscriptions { entries, .. } = &config.widgets[1] else { panic!("subscriptions") };
         assert_eq!(entries.len(), 1, "the invalid date and repeat drop out of the typed list: {entries:?}");
         // ...but everything is written back, in place.
         let out = raw(&config);

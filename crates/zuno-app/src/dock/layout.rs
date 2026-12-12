@@ -46,7 +46,11 @@ pub enum PartKind {
     Running,
     Usage,
     OpenApps,
+    Discord,
     Games,
+    Agents,
+    Github,
+    Status,
     Media,
     Actions,
 }
@@ -56,7 +60,7 @@ pub enum PartKind {
 pub struct Content {
     /// App slots in the active section (0 shows the `+` slot).
     pub apps: usize,
-    /// Widest text line of the renewal well.
+    /// Width of the whole Subscriptions well.
     pub renewal: Option<f32>,
     pub running: Option<f32>,
     /// Width of the Focus countdown.
@@ -65,8 +69,16 @@ pub struct Content {
     pub usage: Option<f32>,
     /// Width of the Open apps well.
     pub open_apps: Option<f32>,
+    /// Width of the Discord well.
+    pub discord: Option<f32>,
     /// Width of the Game reminders well.
     pub games: Option<f32>,
+    /// Width of the Agents well.
+    pub agents: Option<f32>,
+    /// Width of the GitHub well.
+    pub github: Option<f32>,
+    /// Width of the Service status well.
+    pub status: Option<f32>,
     pub media: Option<Media>,
     /// Keys in the Zuno actions well.
     pub actions: Option<usize>,
@@ -96,10 +108,6 @@ pub struct Row {
 /// Width of a well's text column.
 pub fn text_width(measured: f32) -> f32 {
     measured.ceil().min(TEXT_MAX)
-}
-
-pub fn renewal_width(text: f32) -> f32 {
-    8.0 + ART + WELL_GAP + text_width(text) + 9.0
 }
 
 pub fn running_width(text: f32) -> f32 {
@@ -152,12 +160,23 @@ pub fn row(content: &Content) -> Row {
     push(PartKind::Left, LEFT);
     push(PartKind::Divider, DIVIDER);
     push(PartKind::Apps, apps_width(content.apps));
-    let wells = [content.renewal, content.running, content.focus, content.usage, content.open_apps, content.games];
+    let wells = [
+        content.renewal,
+        content.running,
+        content.focus,
+        content.usage,
+        content.open_apps,
+        content.discord,
+        content.games,
+        content.agents,
+        content.github,
+        content.status,
+    ];
     if wells.iter().any(Option::is_some) || content.media.is_some() || content.actions.is_some() {
         push(PartKind::WellsDivider, DIVIDER);
     }
-    if let Some(text) = content.renewal {
-        push(PartKind::Renewal, renewal_width(text));
+    if let Some(width) = content.renewal {
+        push(PartKind::Renewal, width);
     }
     if let Some(text) = content.running {
         push(PartKind::Running, running_width(text));
@@ -171,8 +190,20 @@ pub fn row(content: &Content) -> Row {
     if let Some(width) = content.open_apps {
         push(PartKind::OpenApps, width);
     }
+    if let Some(width) = content.discord {
+        push(PartKind::Discord, width);
+    }
     if let Some(width) = content.games {
         push(PartKind::Games, width);
+    }
+    if let Some(width) = content.agents {
+        push(PartKind::Agents, width);
+    }
+    if let Some(width) = content.github {
+        push(PartKind::Github, width);
+    }
+    if let Some(width) = content.status {
+        push(PartKind::Status, width);
     }
     if let Some(media) = &content.media {
         push(PartKind::Media, media_width(media));
@@ -232,7 +263,7 @@ mod tests {
     #[test]
     fn wells_follow_a_second_divider_and_clamp_text() {
         let media = Some(Media { text: 300.0, buttons: 3 });
-        let content = Content { apps: 2, renewal: Some(40.2), media, ..Content::default() };
+        let content = Content { apps: 2, renewal: Some(91.0), media, ..Content::default() };
         let row = row(&content);
         let kinds: Vec<_> = row.parts.iter().map(|p| p.kind).collect();
         assert_eq!(
@@ -246,7 +277,7 @@ mod tests {
                 PartKind::Media
             ]
         );
-        assert_eq!(row.part(PartKind::Renewal).unwrap().width, 50.0 + 41.0);
+        assert_eq!(row.part(PartKind::Renewal).unwrap().width, 91.0);
         assert_eq!(row.part(PartKind::Media).unwrap().width, 4.0 + 26.0 + 8.0 + 120.0 + 4.0 + 63.0 + 6.0);
         let last = row.parts.last().unwrap();
         assert_eq!(row.width, last.x + last.width + PAD);

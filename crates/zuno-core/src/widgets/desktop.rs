@@ -28,9 +28,23 @@ impl WidgetSize {
     pub fn width_for(self, kind: WidgetKind) -> f32 {
         match (kind, self) {
             (WidgetKind::OpenApps | WidgetKind::GameReminders, WidgetSize::Large) => 500.0,
+            (WidgetKind::Subscriptions, WidgetSize::Small) => 240.0,
+            (WidgetKind::Subscriptions, WidgetSize::Medium) => 460.0,
+            (WidgetKind::Subscriptions, WidgetSize::Large) => 552.0,
             (WidgetKind::AgentUsage, WidgetSize::Small) => 260.0,
             (WidgetKind::AgentUsage, WidgetSize::Medium) => 500.0,
             (WidgetKind::AgentUsage, WidgetSize::Large) => 600.0,
+            (WidgetKind::Agents, WidgetSize::Small) => 280.0,
+            (WidgetKind::Agents, WidgetSize::Medium) => 364.0,
+            (WidgetKind::Agents, WidgetSize::Large) => 440.0,
+            // The designed card is 340 px; Small is the panel card and Large is 120 % of it.
+            (WidgetKind::Discord, WidgetSize::Small) => 240.0,
+            (WidgetKind::Discord, WidgetSize::Medium) => 340.0,
+            (WidgetKind::Discord, WidgetSize::Large) => 408.0,
+            (WidgetKind::Github, WidgetSize::Medium) => 400.0,
+            (WidgetKind::Github, WidgetSize::Large) => 520.0,
+            (WidgetKind::ServiceStatus, WidgetSize::Medium) => 340.0,
+            (WidgetKind::ServiceStatus, WidgetSize::Large) => 400.0,
             _ => self.width(),
         }
     }

@@ -40,6 +40,6 @@ pub fn body(
     Vec::new()
 }
 
-pub fn rail(_: Option<&MediaInfo>, _: isize, _: &mut Artwork, _: &mut Window, _: &mut App) -> Option<AnyElement> {
-    None
+pub fn rail(_: Option<&MediaInfo>, _: isize, _: &mut Artwork, _: &mut Window, _: &mut App) -> AnyElement {
+    zuno_shell::gpui::IntoElement::into_any_element(zuno_shell::gpui::Empty)
 }

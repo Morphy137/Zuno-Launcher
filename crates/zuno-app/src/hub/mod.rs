@@ -1,8 +1,7 @@
 //! The hub, Zuno's main window (ported from the former `Main.svelte` and its components).
 //! A Mica `Hub` surface with the shared title bar holds the search row, the Pinned grid (sets as
 //! folders, drag reorder), search results, the All apps view, the Recent drawer, the footer and
-//! the widgets panel (expanded or folded into a rail); the set overlay, menus and the
-//! subscription dialog sit on top.
+//! the widgets panel (expanded or folded into a rail); the set overlay and menus sit on top.
 //!
 //! The window opens like a vertical curtain from under the dock and folds back up on close
 //! (native motion of the window rectangle, DWM shadow and Mica kept live; the content holds its
@@ -16,7 +15,6 @@ mod panel;
 mod set_overlay;
 mod settings;
 mod sort;
-mod subscription;
 pub(crate) mod ui;
 
 use std::time::{Duration, Instant};
@@ -30,7 +28,7 @@ use zuno_core::{
         winevents::{self, Watcher, WinEvent},
     },
     geometry::{Rect, phys},
-    hub::{self as model, HubModel, ItemView, RunningSetView, SearchResult, SubscriptionView, WidgetView},
+    hub::{self as model, HubModel, ItemView, RunningSetView, SearchResult, WidgetView},
     placement::{
         native as displays,
         session::{Progress, Report},
@@ -202,7 +200,6 @@ pub struct Hub {
     picker_open: bool,
     /// Rail or panel as last chosen here, ahead of the config.
     collapsed_choice: Option<bool>,
-    sub: subscription::SubscriptionUi,
     notice: Option<SharedString>,
     notice_task: Option<Task<()>>,
     pin_drag: Option<Drag>,
@@ -261,7 +258,6 @@ impl Hub {
             }
         })
         .detach();
-        let sub = subscription::SubscriptionUi::new(window, cx);
         let hwnd = surface.raw_handle();
         let settings = settings::SettingsUi::new(window, cx);
         let zoom_applied = f64::from(Theme::of(cx).tokens().ui_scale);
@@ -300,7 +296,6 @@ impl Hub {
             },
             picker_open: false,
             collapsed_choice: None,
-            sub,
             notice: None,
             notice_task: None,
             pin_drag: None,
@@ -665,7 +660,7 @@ impl Hub {
         self.widget_flip.reset();
     }
 
-    /// Closes the set popup and the subscription dialog without animation or focus: another page
+    /// Closes the set popup without animation or focus: another page
     /// is about to take over.
     fn drop_dialogs(&mut self) {
         if let Some(set_id) = self.set.open.take() {
@@ -675,7 +670,6 @@ impl Hub {
         self.set.mode = SetMode::Items;
         self.set.save_note = None;
         self.set.renaming = false;
-        self.sub.close();
     }
 
     /// A desktop Running sets widget was clicked: the hub shows with that set open.
@@ -693,11 +687,12 @@ impl Hub {
         self.open_widget_settings(kind, window, cx);
     }
 
-    pub fn show_subscription(&mut self, entry: Option<SubscriptionView>, window: &mut Window, cx: &mut Context<Self>) {
+    /// A Subscriptions card was clicked: Settings › Widgets › Subscriptions on that entry (or a new one).
+    pub fn show_subscription(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.show(window, cx);
-        self.reset_settings_view(cx);
         self.drop_dialogs();
-        self.sub.open(entry, window, cx);
+        self.open_widget_settings(WidgetKind::Subscriptions, window, cx);
+        self.edit_subscription(id, window, cx);
     }
 
     /// An action key's Search: the home page with an empty, focused search box.
@@ -814,13 +809,25 @@ impl Hub {
 
     /// The usage logs are read while the hub shows that widget.
     fn watch_usage(&self, shown: bool, cx: &mut Context<Self>) {
+        #[cfg(feature = "discord")]
+        {
+            use crate::widgets::kinds::discord::feed;
+            let placed = self.widgets.iter().any(|w| w.kind() == WidgetKind::Discord);
+            feed::set_visible(feed::Place::Hub, shown && placed, cx);
+        }
         #[cfg(feature = "agent-usage")]
         {
             use crate::widgets::kinds::agent_usage::feed;
             let placed = self.widgets.iter().any(|w| w.kind() == WidgetKind::AgentUsage);
             feed::set_visible(feed::Place::Hub, shown && placed, cx);
         }
-        #[cfg(not(feature = "agent-usage"))]
+        #[cfg(feature = "agents")]
+        {
+            use crate::widgets::kinds::agents::feed;
+            let placed = self.widgets.iter().any(|w| w.kind() == WidgetKind::Agents);
+            feed::set_visible(feed::Place::Hub, shown && placed, cx);
+        }
+        #[cfg(not(any(feature = "agent-usage", feature = "discord", feature = "agents")))]
         let _ = (shown, cx);
     }
 
@@ -1140,6 +1147,7 @@ impl Hub {
         self.model.sets.iter().find(|s| &s.id == id)
     }
 
+    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
     pub fn launch_set(&mut self, set_id: &str, cx: &mut Context<Self>) {
         let store = Store::of(cx);
         let Some(set) = store.config.set(set_id).cloned() else { return };
@@ -1147,6 +1155,24 @@ impl Hub {
         let inputs = cx.global::<Inputs>().clone();
         self.runtime.launch(&set, &apps, inputs);
         cx.notify();
+    }
+
+    /// Opens a set on its layout panel (a set folder's menu, or the open folder's).
+    fn edit_set_layout(&mut self, set_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_set(set_id, None, false, window, cx);
+        if self.set.open.as_deref() == Some(set_id) {
+            self.set.mode = SetMode::Layout;
+            window.focus(&self.root_focus, cx);
+            cx.notify();
+        }
+    }
+
+    /// The open folder's menu. An item's own right click bubbles up to the folder, so it wins.
+    fn open_set_menu(&mut self, at: Point<Pixels>, set_id: &str, cx: &mut Context<Self>) {
+        if self.menu.as_ref().is_some_and(|m| m.open && matches!(m.spec, MenuSpec::SetItem { .. })) {
+            return;
+        }
+        self.open_menu(at, MenuSpec::SetMore { set_id: set_id.to_string() }, cx);
     }
 
     fn save_layout(&mut self, set_id: &str, cx: &mut Context<Self>) {
@@ -1281,6 +1307,13 @@ impl Hub {
                     text("menu.open"),
                     on(Box::new(move |hub, window, cx| hub.open_set(&id, None, false, window, cx))),
                 ));
+                if self.model.sets.iter().any(|s| s.id == set_id && !s.items.is_empty()) {
+                    let id = set_id.clone();
+                    entries.push(MenuEntry::new(
+                        text("set.editLayout"),
+                        on(Box::new(move |hub, window, cx| hub.edit_set_layout(&id, window, cx))),
+                    ));
+                }
                 if let Some(index) = pinned {
                     moves(&mut entries, format!("set:{set_id}"), index);
                 }
@@ -1313,6 +1346,13 @@ impl Hub {
                 );
             }
             MenuSpec::SetMore { set_id } => {
+                if self.model.sets.iter().any(|s| s.id == set_id && !s.items.is_empty()) {
+                    let id = set_id.clone();
+                    entries.push(MenuEntry::new(
+                        text("set.editLayout"),
+                        on(Box::new(move |hub, window, cx| hub.edit_set_layout(&id, window, cx))),
+                    ));
+                }
                 entries.push(
                     MenuEntry::new(
                         text("menu.deleteSet"),
@@ -1371,8 +1411,6 @@ impl Hub {
             } else {
                 self.close_set(window, cx);
             }
-        } else if self.sub.is_open() {
-            self.close_subscription(window, cx);
         } else if self.settings.quick.open {
             self.settings.quick.close();
             self.focus_search(window, cx);
@@ -1414,18 +1452,16 @@ impl Hub {
         if in_search && direction != (0.0, 1.0) {
             return;
         }
-        // An open dialog or set popup owns the arrows: the tiles behind its scrim are out of reach.
-        let dialog = self.sub.is_open().then(|| ui::anchor_focus(&"sub-dialog".into(), window, cx));
+        // An open set popup owns the arrows: the tiles behind its scrim are out of reach.
         let popup = self.set.open.is_some().then(|| ui::anchor(&"hub-set-content".into(), cx));
         let rects: Vec<(gpui::ElementId, Bounds<Pixels>, FocusHandle)> = targets
             .into_iter()
             .filter_map(|id| {
                 let bounds = ui::anchor_bounds(&id, window, cx)?;
                 let focus = ui::anchor_focus(&id, window, cx)?;
-                let reachable = match (&dialog, &popup) {
-                    (Some(dialog), _) => dialog.as_ref().is_some_and(|d| d.contains(&focus, window)),
-                    (None, Some(popup)) => popup.is_some_and(|p| p.contains(&bounds.center())),
-                    (None, None) => true,
+                let reachable = match &popup {
+                    Some(popup) => popup.is_some_and(|p| p.contains(&bounds.center())),
+                    None => true,
                 };
                 reachable.then_some((id, bounds, focus))
             })
@@ -1450,7 +1486,6 @@ impl Hub {
             origin.2 = origin.2.min(origin.3);
         }
         let no_overlay = self.set.open.is_none()
-            && !self.sub.is_open()
             && !self.settings.quick.open
             && !self.more_open
             && !self.picker_open
@@ -1508,7 +1543,7 @@ impl Hub {
     /// Typing anywhere focuses the search with that character.
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let m = event.keystroke.modifiers;
-        if m.control || m.alt || m.platform || self.set.open.is_some() || self.sub.is_open() {
+        if m.control || m.alt || m.platform || self.set.open.is_some() {
             return;
         }
         if self.menu.as_ref().is_some_and(|m| m.open) || self.more_open || self.picker_open {
@@ -1655,11 +1690,16 @@ pub(crate) fn has_settings(kind: WidgetKind) -> bool {
     matches!(
         kind,
         WidgetKind::Media
+            | WidgetKind::Subscriptions
             | WidgetKind::AgentUsage
+            | WidgetKind::Discord
             | WidgetKind::OpenApps
             | WidgetKind::Focus
             | WidgetKind::GameReminders
             | WidgetKind::ZunoActions
+            | WidgetKind::Agents
+            | WidgetKind::Github
+            | WidgetKind::ServiceStatus
     ) && crate::widgets::available(kind)
 }
 
@@ -1810,7 +1850,6 @@ impl Render for Hub {
             .into_any_element()
         });
         let overlay = set_overlay::render(self, window, cx);
-        let dialog = subscription::render(self, window, cx);
         let quick = settings::render_quick(self, window, cx);
         let settings_overlays = settings::overlays(self, window, cx);
 
@@ -1860,7 +1899,6 @@ impl Render for Hub {
                 el.child(ui::window_pointer(cx.entity().downgrade(), Self::pointer_outside, None))
             })
             .children(overlay)
-            .children(dialog)
             .children(settings_overlays)
             .children(quick)
             .children(menu)

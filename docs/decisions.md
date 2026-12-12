@@ -55,7 +55,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   (the panel expanded or folded into an icon rail, never hidden: widgets are part of the app); Recent and the
   All apps list are optional sections.
 - Opening a set shows it **on top of the window**, like a Windows 11 Start folder (inline rename: clicking the centered title edits it in a box of the same size, no pencil,
-  Launch set, Edit layout). Supersedes the in-place expansion above.
+  Launch set, Edit layout; both buttons since removed, see Set folders under Sets). Supersedes the in-place
+  expansion above.
 
 ## Sets
 - A set behaves like a folder of launchable items (apps, folders, scripts).
@@ -82,6 +83,16 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   watched); other apps keep the one-window rule.
 - Multi-monitor with mixed DPI and 125 / 150 % scaling are not yet verified live (spikes ran on one
   1080p monitor at 100 %); they must be checked before M3 (dock) and M4 (sets) are closed.
+- **Set folders** (1.0, design row «12 · Set folders»): the hub's **set folder overlay**, not a widget: it has no
+  dock well, rail icon, panel or desktop card, or settings page. It shows **title, subtitle and apps — no Launch
+  set button, no Edit layout / ⋯ buttons, no footer**. The Running sets widget is a separate thing and is
+  unchanged.
+  - Launching a set is the Zuno actions key **Run a set** (no play button on the folder).
+  - **Edit layout** moves to the right-click menu: on a set tile in the hub (Open, Edit layout, Delete set) and
+    anywhere on the open folder (Edit layout, Delete set), also with the Menu key on the focused title. An
+    item's own menu (Open, Remove from set) still wins when right-clicked.
+  - Folder metrics follow the design: 394 px wide, 20 px padding, four 84 × 78 tiles 6 px apart, 30 px icons.
+    The + tile stays in the grid (the only way to add folders / scripts to a set from the folder).
 
 ## Docks
 - One dock by default; users can add more (no hard limit).
@@ -124,8 +135,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   45 % Frost / 60 % Midnight, clipped to the well), computed once per track change. Rim and sheen are an extra
   `shape()` clip layer (inset box-shadow does not follow the clip-path corners). No `backdrop-filter`, no idle
   animation.
-- Dock widgets (v11): besides the media card, two compact wells: **next subscription renewal** (app icon inside
-  a progress ring of the elapsed cycle, name + "in N days") and **running set** (2×2 set folder, name, live
+- Dock widgets (v11): besides the media card, two compact wells: **next subscription renewal** (logo inside
+  its cycle ring, name, days and price, then what is left this month; hover opens the calendar) and **running set** (2×2 set folder, name, live
   dot + "N of M open"). They reuse the Subscriptions and Running sets data of the hub widgets.
   They show only while the hub has the matching widget; the running well shows the dock's own set when it is
   running, else the first running one. Data comes with the dock state (event-driven, only while visible).
@@ -269,20 +280,18 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     turned off).
   - **Cost:** progress ticks once a second and round artwork spins at 20 fps, only while playing and visible
     (not under other windows, not with motion off); the dock well and rail never spin.
-  - With no session the panel and desktop cards say "Nothing playing"; the dock well hides unless "Hide when
-    nothing plays" is off.
+  - With no session the panel and desktop cards say "Nothing playing" next to an empty track ring with the music
+    glyph; the rail shows that same ring as a bare 48 px live icon (no card, no shadow), as the designed ring
+    without progress or cover; the dock well hides unless "Hide when nothing plays" is off.
   - **Left out, no public Windows API:** like, lyrics, release year and output device switching.
   - Settings: Settings › Widgets › Music. Defaults are not written, so an untouched entry stays
     `{ "kind": "media" }`.
 - Running sets: one row per running set ("Dev set running · 5 of 7 apps open · 2 monitors"), computed with the
   Running sets detection; kept current by window WinEvents only while the hub is visible. A click opens the set.
-- Subscriptions: manual entries (name, optional catalog app for the icon, renewal date, monthly or yearly),
-  local only, sorted by the nearest renewal and shown as Today / Tomorrow / in N days. Renewals repeat from the
-  stored date with the day clamped to short months; editing without touching the date keeps that anchor. Days
-  are computed in Rust when the hub state is built, so they recompute on every show; nothing ticks while hidden.
+- Subscriptions: manual, local entries; the 1.0 model and surfaces are described under "Subscriptions 1.0" below.
 - **Desktop widgets** (phase 6, GPUI build; owner picked v13 **A — Card**): the theme's widget card on an
   opaque base (dark themes' see-through card tints never show the wallpaper) and a soft `0 4 12` desktop
-  shadow, the ⋯ button only on hover, no title row. Dragging a card or rail icon past the hub's edge turns it
+  shadow, no ⋯ button and no title row. Dragging a card or rail icon past the hub's edge turns it
   into a live ghost of the card that follows the pointer over every window; dropping it outside the hub makes
   it a desktop widget at that spot, dropping it back over the hub cancels. The hub's widget menu also has
   "Place on desktop" (top right of the primary display, under the widgets there). One instance per kind: a
@@ -291,9 +300,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   Win+D / Show desktop keeps it, no taskbar or Alt+Tab entry, never activated by a click. It shows the same
   card and body as the panel (one module per kind in `crates/zuno-app/src/widgets/kinds`), with Small (208 px),
   Medium (240 px, also used in the hub panel), and Large (300 px) scaling density, typography, icons, and
-  controls proportionally. Media buttons work in place without focus; a Running sets row opens the set and
-  Subscriptions' + or a row open the subscription dialog **in the hub**, which shows and takes focus (text
-  input needs an active window). The widget menu (⋯ or right-click: Return to panel, Lock / Unlock position,
+  controls proportionally. Media buttons work in place without focus; a Running sets row opens the set and a
+  Subscriptions row opens its editor in **Settings › Widgets › Subscriptions**, which shows the hub and takes focus
+  (text input needs an active window). The widget menu (right-click: Settings, Return to panel, Lock / Unlock position,
   the two other sizes S 208 / M 240 / L 300 px, Remove) is the only thing that brings the widget window itself
   to the foreground, temporarily floating it above active windows (`HWND_TOPMOST`) until closed so it is never
   covered by the hub; it closes when the window loses focus. The window is the card plus room for its shadow
@@ -310,8 +319,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   local midnight (one timer); Running sets follows window events only while it is on the desktop.
 - **Widget model for 1.0** (owner, 2026-12-11): every widget ships **built in**, no marketplace. The 1.0 set is
   the `Widgets · 1.0.0 proposals` page of `design/zuno-launcher.fig` (Music, Discord, Agents, Agent usage, Game
-  reminders, Open apps, Subscriptions, Focus, Zuno actions, GitHub, Service status, Set folders), each with its
-  dock well, preview, rail icon, expanded panel, desktop card and settings screen.
+  reminders, Open apps, Subscriptions, Focus, Zuno actions, GitHub, Service status), each with its
+  dock well, preview, rail icon, expanded panel, desktop card and settings screen. The page's row 12, Set folders,
+  is not a widget but the hub's set folder overlay (see Sets).
   - Why: release `zuno.exe` is 10.2 MB with three kinds; all twelve are estimated at ~12–14 MB. A plugin system
     would add more than it saves: Rust has no stable ABI and GPUI is pinned, so native DLL plugins break on
     every upgrade and run third-party code; a WASM runtime costs several MB and needs a declarative UI layer;
@@ -332,8 +342,14 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     built in parallel without the foundation task and integrated afterwards (2026-12-11) onto one shared base:
     - One registry in `zuno-app/src/widgets/mod.rs`: `spec`, `available` (one Cargo feature per kind),
       `own_card` / `own_radius` for kinds that draw their whole card, `dress` for the shared `WidgetCard`
-      (`menu_button(bool)`, `radius`, `bare`) and `hub::has_settings`, which adds **Settings** as the first entry
+      (`radius`, `bare`) and `hub::has_settings`, which adds **Settings** as the first entry
       of every widget menu (panel and desktop) for kinds with a page.
+    - **Widget chrome (owner rule, 2026-12-12): no ⋯ button anywhere.** Right-click edits or deletes, press and
+      hold drags. The shared `WidgetCard` has no menu button: right-click, the Menu key or Shift+F10 on the
+      focused card (it is a tab stop) open the widget menu — panel: Settings, Place on desktop, Remove widget;
+      desktop: Settings, Return to panel, Lock / Unlock, the two other sizes, Remove widget. Kinds that draw their
+      own card (Agent usage, Focus, Zuno actions) do the same. A desktop widget window is never activated by a
+      click, so its menu is reached by right-click only.
     - One **Settings › Widgets** page: a row per kind with settings (Add when it is not placed) that drills into
       that kind's page; Esc or the breadcrumb goes back. Every page opens with the shared `PageHeader` (small breadcrumb,
       title, one-line description and the widget-wide options card on the right), then its panes.
@@ -399,9 +415,16 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - The widget rotates through the reminders that are on, most urgent first or in the user's order; "Skip
     completed" and "Pause on hover" are options. Dock well and preview, rail ring, panel card, desktop S / M and
     a 500 px Large board (spotlight, one energy tile per game, agenda by Today / This week / Later).
-  - No ⋯ button on this widget: right-click on a reminder edits it, elsewhere on the card opens the widget menu.
-  - **No third-party game art in the repository.** A game shows the image the user picks, drops or pastes (copied
-    to `%APPDATA%\Zuno\games`), else the installed app's icon, else its initials. The accent comes from the banner.
+  - Right-click on a reminder edits it, elsewhere on the card opens the widget menu.
+  - **Game art:** a game shows the image the user picks, drops or pastes (copied to `%APPDATA%\Zuno\games`),
+    else the installed app's icon, else its initials. The accent comes from the banner. **Presets ship their
+    own icon and banner** (owner, 2026-12-12; this replaces "no third-party game art in the repository"):
+    `resources/presets/games/`, WebP, icon 128 px and banner 520 × 224 px (the 260 × 112 board banner at 2×),
+    about 165 KB in total, embedded in `zuno.exe` and copied next to the config when the game is added so the
+    user can replace them. They are the owners' trademarks or artwork, shown only to identify the game
+    (`resources/presets/NOTICE.md`); a rights holder's request removes them.
+  - Preset values checked against public guides (2026-12-12): NTE stamina is 240, 1 per 6 min, daily reset at
+    05:00 server time, as in the preset. NTE's cap grows with Eden apartment upgrades, so the user edits it.
   - Idle cost: one redraw timer armed only by surfaces that are drawing (0 ms CPU with all hidden), and one
     notification timer only while a reminder asks to be announced. Notifications are Windows toasts through the
     shared helper (see Delivery above).
@@ -421,6 +444,110 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - **Per-key global shortcuts**, registered only while the widget is added; one already used by Zuno or refused
     by Windows is rejected and the old one stays.
   - Glyphs come from the design (Solar Linear) in `resources/icons/actions/`.
+- **Discord** (feature `discord`; design row «Discord» and its settings frame; not added by default): mentions and
+  direct messages read from **Discord's Windows notifications only**. No sign-in, token or self-bot, nothing is
+  sent, and message text stays in memory (never written to disk). A click anywhere opens Discord (`discord://`).
+  - **Source:** `UserNotificationListener` works for the unpackaged `zuno.exe`, so no package identity, installer
+    or signing change. Its `NotificationChanged` event does not (it fails with `0x80070490`, "Element not found",
+    without identity), so the list is **polled**: every 3 s while a surface shows the widget, every 30 s otherwise,
+    and only while the widget is placed. The seam is `zuno_core::discord::source::Source`; debug builds read fixed
+    messages with `ZUNO_DISCORD_SAMPLE=1`.
+  - **What a toast says:** `Name`, `Name (Group)` or `Name (#channel, Server)` plus the text. It cannot tell a
+    role mention from a mention of the user, so "Role mentions" is drawn but unavailable. An image-only message is
+    recognised by an empty text or Discord's English / Spanish "sent an image" line. Server messages only show what
+    Discord itself notifies. Servers are learnt from notifications and listed in the settings.
+  - **Kept** for 15 minutes to 1 day (default 1 hour), also after Windows drops the notification. Zuno cannot know
+    what was read; the badge counts conversations. Favourite people come first.
+  - **Privacy:** text is withheld while a Focus session asks for it (`zuno_core::focus::quiet()`) or, with "Hide in
+    Focus sessions", during any focus phase. "Hide while screen sharing" has no public API: it reads the capture
+    records Windows keeps under `CapabilityAccessManager\ConsentStore\graphicsCapture*`; it covers apps that use
+    Windows Graphics Capture, not older capture methods. "Blur text until hover" covers bubbles of the desktop
+    card until the pointer is on them (GPUI has no text blur, so a bar stands in); the dock preview already opens
+    on hover.
+  - **Surfaces:** dock well and hover preview, rail icon, panel card, desktop S (the panel card) / M (the designed
+    340 px card) / L (120 %), and Settings › Widgets › Discord. No ⋯ button and no voice controls.
+
+- **Agents widget** (2026-12-12): live coding-agent sessions and their permission requests (feature `agents`;
+  nothing starts until the widget is placed).
+  - **Claude Code through its hooks.** A hook runs `zuno.exe --agent-hook <Event>` in exec form (`command` +
+    `args`, no shell quoting); the helper reads the hook JSON from stdin, sends one line to the running Zuno over
+    the named pipe `\\.\pipe\zuno-agents[-<ZUNO_ISOLATED tag>]` (local clients only, first instance only) and
+    prints the answer. Events: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest,
+    Notification, Stop, SessionEnd. Only PermissionRequest waits for an answer (hook timeout 900 s; the others
+    10 s and the helper gives up after 2 s).
+  - **Never blocks the agent:** with no pipe (Zuno closed, widget not placed) the helper exits 0 at once with no
+    output, so Claude Code does what it would without Zuno; the same when Zuno quits mid-request. A Zuno-side
+    pass also prints nothing.
+  - **Install only on request.** Settings › Widgets › Agents shows the exact JSON first; Install merges into
+    Claude Code's `settings.json` (honours `CLAUDE_CONFIG_DIR`) keeping key order and every other hook, replaces
+    older Zuno entries, writes atomically and keeps `settings.json.zuno-backup`; an unreadable file is never
+    touched. Remove hooks takes out only Zuno's handlers (and the groups/events they leave empty). Status:
+    installed / outdated (another exe path) / missing. Risk: a Claude Code too old to read `args` would run
+    `zuno.exe` bare (it just opens or focuses Zuno).
+  - **Codex: read-only session files** (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl`, the two newest days,
+    appended bytes only, every 4 s while a surface shows, 30 s otherwise). Codex has hooks too, but Zuno does
+    not install them (Windows shell and args unverified); no permission answers for Codex.
+  - **Gemini CLI** is "Not installed" unless `gemini` is on PATH (`~/.gemini` alone is not a signal); its
+    sessions are not followed yet.
+  - **Rules:** Allow / Ask / Deny per category (read files, run tests, edit files, other commands, network,
+    destructive); a compound command takes its most severe part. Ask shows the request in the dock well and
+    preview, panel and desktop card (Allow, Deny, the shield = allow this category for the session, open).
+    The shield never unlocks destructive commands. If nobody answers in N (30 s–10 min): Deny, or leave it to
+    the agent's terminal. "Ask in the terminal" as the request mode makes Zuno pass every Ask.
+  - Sessions keep the current action (paths shown relative to the project), diff size and files, group by
+    project, finished ones stay N minutes; a click focuses the agent's terminal window (by its process
+    ancestry) or opens the project folder. Sound on request; toast when a session finishes.
+  - Surfaces: dock well (most urgent / latest session; Allow and Deny inline) with a hover preview, panel card
+    (up to 4 rings), rail ring with a count, desktop card S/M/L and the settings page.
+
+- **Subscriptions 1.0** (rebuilt to design row 07; config kind `subscriptions` unchanged):
+  - Entry: name, plan, price, currency, weekly / monthly / yearly every N ("Custom" is N ≠ 1), next charge,
+    category, paid with, free trial, remind N days before, show in widget, paused, logo. New fields are optional
+    with defaults, so older entries load and round-trip unchanged. Charge n is computed from the stored anchor
+    (day clamped to short months); saving without touching the next charge keeps the anchor.
+  - Surfaces: dock well and month calendar (Monday first; a charge day shows only the logo, amber ring inside the
+    highlight window, past charges at 40 %; hovering a charge day lists its charges, other days do nothing), rail
+    ring with a days badge, panel card, desktop card (Small = panel card, Medium 460 px, Large 552 px; runway of
+    the next 30 days and the upcoming list) and the settings page (options, list with pause, editor, catalog).
+  - Totals: there is no exchange-rate source (nothing is fetched), so totals only add entries in the chosen
+    currency; other currencies are listed with their own symbol. "Yearly plans as monthly cost" off shows this
+    month's real charges instead of the monthly equivalent. The runway's "Due" adds the charges it shows.
+  - No polling: days are computed when a surface is built, and the desktop card recounts at local midnight.
+    Reminders are Windows toasts, once per subscription and charge date (`subscription-reminders.json` in the
+    cache folder, local to the PC), checked at start, on config changes and as the day changes.
+  - Catalog presets carry their own small SVG logos (`resources/subscription-presets`, ≈20 KB in all, CC0 sets;
+    `NOTICE.md` lists sources; trademarks belong to their owners). Disney+ and Prime Video are text marks. The
+    catalog shows eleven and "Custom"; searching reaches the rest.
+  - Uploaded logos (PNG, JPG, WebP, SVG) are copied to `%APPDATA%\Zuno\subscriptions`; only Zuno's copy is ever
+    deleted. Left out of the design: ICO and drop-onto-the-logo. The next charge is typed as `YYYY-MM-DD`.
+
+- **Network layer** (`zuno-core::net`, shared by the widgets below): HTTP and TLS through WinHTTP, tokens in
+  Windows Credential Manager; no new crates. ETag revalidation, rate-limit and `Retry-After` respect, and backoff
+  on errors. Credential targets carry the `ZUNO_ISOLATED` tag, so a QA run never reads the real token.
+  Nothing is requested while a widget is not placed.
+- **GitHub** (feature `github`): a fine-grained token pasted in settings (Credential Manager, never in the config
+  or an export), or the GitHub CLI login (`gh auth token`, asked only on request, kept in memory).
+  - GraphQL for pull requests, repositories and contributions; REST with ETags for workflow runs and jobs.
+    Refresh every 1–15 min (default 2), repositories and the calendar every 30 min.
+  - Re-run asks GitHub to run the failed jobs (needs Actions write). **Merge is not done by Zuno**: the merge
+    icon opens the pull request, where checks and merge options are visible.
+  - Avatars are coloured initials (nothing is downloaded). The add-widget picker shows a generic glyph.
+  - Differences from the design: no "Open links in" option (the default browser is the only choice), no
+    "Add" for repositories outside the account, the run is labelled with its repository instead of a PR number.
+  - Debug builds only: `ZUNO_GITHUB_FIXTURE=1` shows recorded answers, for screenshots without an account.
+- **Service status** (feature `service-status`): Statuspage pages (`/api/v2/summary.json`, `incidents.json` every
+  10 min) seeded with Claude, GitHub, Discord and OpenAI (Cloudflare off), more by address, plus the user's URLs
+  (method, expected status, timeout, interval, text to find).
+  - **Uptime is Zuno's estimate**: from the incidents' component changes, a major outage counts fully and a
+    partial one 30 %, degraded performance not at all, overlapping incidents once; pages that do not say which
+    components (OpenAI) count by impact. Statuspage does not publish its own figure in the API, so numbers can
+    differ from the page's. The header value averages the official pages only.
+  - A day is amber with any incident and red with a major outage. A URL's days come from Zuno's own checks,
+    kept in `%LOCALAPPDATA%\Zuno\service-status.json`, so they start empty.
+  - Alerts: down, degraded, recovered; URLs only after N failed checks; quiet hours.
+  - Logos are bundled Simple Icons (CC0) in `resources/icons/logos` (`NOTICE.md`).
+- Both widgets: dock well with a hover preview (dock timer 31), rail ring, panel card, desktop S (the panel
+  card) / M / L and a settings page; their strings live in `resources/locales/net.{en,es}.json`.
 
 ## Interface size
 - Settings › Personalization › Interface size: 50, 75, 100 (default), 125, 150 % (`appearance.uiScale`, config

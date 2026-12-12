@@ -3,29 +3,35 @@
 
 #[cfg(feature = "agent-usage")]
 pub mod agent_usage;
+#[cfg(all(windows, feature = "agents"))]
+pub mod agents;
 #[cfg(windows)]
 pub mod autostart;
 pub mod catalog;
 pub mod config;
 #[cfg(windows)]
 pub mod dialog;
+pub mod discord;
 #[cfg(windows)]
 pub mod dock;
 pub mod ffi;
 pub mod focus;
 mod fsutil;
 pub mod geometry;
+pub mod github;
 pub mod hub;
 pub mod i18n;
 pub mod icons;
 #[cfg(windows)]
 pub mod launch;
+pub mod net;
 pub mod open_apps;
 pub mod personalize;
 pub mod placement;
 #[cfg(windows)]
 pub mod platform;
 pub mod recent;
+pub mod service_status;
 pub mod theme;
 pub mod tokens;
 pub mod user_themes;

@@ -94,6 +94,7 @@ impl SetRuntime {
     /// Launches every item of `set` and places each window at its saved position; items whose
     /// window Zuno opened earlier and that is still open are placed again instead of opened
     /// twice. Progress arrives as [`Input::SetProgress`], the end as [`Input::SetDone`].
+    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
     pub fn launch(&mut self, set: &Set, apps: &[CatalogApp], inputs: Inputs) {
         if !self.busy.insert(set.id.clone()) {
             return;

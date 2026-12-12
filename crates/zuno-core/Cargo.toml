@@ -8,10 +8,13 @@ publish.workspace = true
 [features]
 # Local log reading of the Agent usage widget (enabled by the app's feature of the same name).
 agent-usage = ["dep:ruzstd"]
+# Hook helper, named pipe and session model of the Agents widget.
+agents = []
 
 [dependencies]
 serde.workspace = true
-serde_json.workspace = true
+# Key order kept, so merging hooks into an agent's settings file leaves it reading the same.
+serde_json = { workspace = true, features = ["preserve_order"] }
 windows-core.workspace = true
 png = "0.18"
 roxmltree = "0.21"
@@ -24,8 +27,11 @@ features = [
   "ApplicationModel",
   "Devices_Geolocation",
   "Foundation",
+  "Foundation_Collections",
   "Media_Control",
   "Storage_Streams",
+  "UI_Notifications",
+  "UI_Notifications_Management",
   "Wdk_System_SystemInformation",
   "Win32_Devices_Display",
   "Win32_Foundation",
@@ -35,7 +41,9 @@ features = [
   "Win32_Graphics_Gdi",
   "Win32_Media_Audio",
   "Win32_Media_Audio_Endpoints",
+  "Win32_Networking_WinHttp",
   "Win32_Security",
+  "Win32_Security_Credentials",
   "Win32_Storage_EnhancedStorage",
   "Win32_Storage_FileSystem",
   "Win32_Storage_Packaging_Appx",
@@ -46,6 +54,7 @@ features = [
   "Win32_System_IO",
   "Win32_System_LibraryLoader",
   "Win32_System_Performance",
+  "Win32_System_Pipes",
   "Win32_System_Registry",
   "Win32_System_SystemInformation",
   "Win32_System_Threading",

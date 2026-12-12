@@ -43,6 +43,16 @@ pub fn open_url(url: &str) -> Result<(), String> {
     shell_open(url, None, None)
 }
 
+/// Opens (or brings forward) the Discord app through the protocol it registers.
+pub fn open_discord() -> Result<(), String> {
+    shell_open("discord://", None, None)
+}
+
+/// Opens Windows' notification access page.
+pub fn open_notification_access() -> Result<(), String> {
+    shell_open("ms-settings:privacy-notifications", None, None)
+}
+
 /// `path` is an AppsFolder parsing name; an executable path that is not in the shell list is
 /// opened directly. Arguments need the executable itself (AppsFolder items ignore them), as in
 /// the set launcher.

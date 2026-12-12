@@ -138,7 +138,7 @@ fn show_open(kind: PickKind, owner: isize, title: &str, label: Option<&str>) -> 
             PickKind::Folder => {}
             PickKind::Image => {
                 let name = HSTRING::from(label.unwrap_or("Image"));
-                let spec = w!("*.png;*.jpg;*.jpeg;*.webp");
+                let spec = w!("*.png;*.jpg;*.jpeg;*.webp;*.svg");
                 dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: spec }]).ok()?;
             }
         }

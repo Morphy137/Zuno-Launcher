@@ -18,7 +18,7 @@ use zuno_shell::gpui::{
 use zuno_ui::{
     Theme,
     components::{Glyph, ScrollArea, Tooltip, WidgetCard},
-    i18n::{plural, t, t_with},
+    i18n::{t, t_with},
     motion::{Transition, animate, child_id},
     style::{bounds_state, focus_ring, measured, mix, presence},
     theme::{TextSize, hsla},
@@ -340,13 +340,10 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
 
 /// The hub's widget bodies act in place.
 fn actions(cx: &Context<Hub>) -> widgets::Actions {
-    let (sets, subs) = (cx.entity().downgrade(), cx.entity().downgrade());
+    let sets = cx.entity().downgrade();
     widgets::Actions {
         open_set: Rc::new(move |set_id, window, cx| {
             let _ = sets.update(cx, |hub, cx| hub.open_set(&set_id, None, false, window, cx));
-        }),
-        edit_subscription: Rc::new(move |entry, window, cx| {
-            let _ = subs.update(cx, |hub, cx| hub.sub.open(entry, window, cx));
         }),
     }
 }
@@ -424,7 +421,7 @@ fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
             .collect::<Vec<_>>()
             .join("\n")
             .into(),
-        WidgetView::Subscriptions { entries } => match entries.first() {
+        WidgetView::Subscriptions { data } => match data.next() {
             Some(next) => format!("{} · {}", next.name, subscriptions::renewal(next.days, cx)).into(),
             None => t(cx, "widgets.subscriptions.none"),
         },
@@ -432,6 +429,18 @@ fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
         WidgetView::AgentUsage { .. } => crate::widgets::kinds::agent_usage::hint(cx),
         #[cfg(not(feature = "agent-usage"))]
         WidgetView::AgentUsage { .. } => SharedString::default(),
+        #[cfg(feature = "agents")]
+        WidgetView::Agents { .. } => crate::widgets::kinds::agents::hint(cx),
+        #[cfg(not(feature = "agents"))]
+        WidgetView::Agents { .. } => SharedString::default(),
+        #[cfg(feature = "service-status")]
+        WidgetView::ServiceStatus { .. } => crate::widgets::kinds::service_status::hint(cx),
+        #[cfg(not(feature = "service-status"))]
+        WidgetView::ServiceStatus { .. } => SharedString::default(),
+        #[cfg(feature = "github")]
+        WidgetView::Github { .. } => crate::widgets::kinds::github::hint(cx),
+        #[cfg(not(feature = "github"))]
+        WidgetView::Github { .. } => SharedString::default(),
         WidgetView::OpenApps => open_apps::rail_hint(cx),
         #[cfg(feature = "focus")]
         WidgetView::Focus => crate::widgets::kinds::focus::hint(&crate::widgets::kinds::focus::snapshot(cx), cx),
@@ -440,6 +449,10 @@ fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
         // The rail builds this one's hint with its icon.
         WidgetView::GameReminders { .. } => SharedString::default(),
         WidgetView::ZunoActions(view) => zuno_actions::status(&view.state, Some(false), cx),
+        #[cfg(feature = "discord")]
+        WidgetView::Discord { .. } => crate::widgets::kinds::discord::hint(cx),
+        #[cfg(not(feature = "discord"))]
+        WidgetView::Discord { .. } => SharedString::default(),
     }
 }
 
@@ -504,16 +517,11 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
         );
         let mut live_icon = false;
         let content: Vec<AnyElement> = match widget {
-            // The live cover replaces the round button; with nothing playing, a plain note.
+            // The live cover (or, with nothing playing, an empty ring) replaces the round button.
             WidgetView::Media => {
                 let hwnd = hub.surface.raw_handle();
-                match media::rail(hub.media.as_ref(), hwnd, &mut hub.art, window, cx) {
-                    Some(icon) => {
-                        live_icon = true;
-                        vec![icon]
-                    }
-                    None => vec![Glyph::new("music").size(16.0).color(hsla(c.glyph)).into_any_element()],
-                }
+                live_icon = true;
+                vec![media::rail(hub.media.as_ref(), hwnd, &mut hub.art, window, cx)]
             }
             WidgetView::RunningSets { sets } => {
                 let mut parts = vec![running_sets::dot(!sets.is_empty(), 10.0, cx)];
@@ -522,24 +530,21 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 }
                 parts
             }
-            WidgetView::Subscriptions { entries } => {
-                let next = entries.first();
-                let mut parts = vec![
-                    Glyph::new("calendar")
-                        .size(16.0)
-                        .on(next.is_some_and(|e| e.days <= 3))
-                        .color(hsla(c.glyph))
+            // The ring is laid out at the tile's own size, so it does not grow with the hover.
+            WidgetView::Subscriptions { data } => {
+                live_icon = true;
+                let (parts, _) = subscriptions::rail::content(data, 1.0, cx);
+                vec![
+                    div()
+                        .relative()
+                        .flex_none()
+                        .size(theme.px(RAIL_TILE))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .children(parts)
                         .into_any_element(),
-                ];
-                if let Some(next) = next {
-                    let hint = if next.days <= 0 {
-                        SharedString::from("!")
-                    } else {
-                        plural(cx, "widgets.subscriptions.short", next.days as u64, &[])
-                    };
-                    parts.push(badge(hint, cx).into_any_element());
-                }
-                parts
+                ]
             }
             #[cfg(feature = "agent-usage")]
             WidgetView::AgentUsage { settings } => {
@@ -548,10 +553,31 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             }
             #[cfg(not(feature = "agent-usage"))]
             WidgetView::AgentUsage { .. } => Vec::new(),
+            #[cfg(feature = "agents")]
+            WidgetView::Agents { .. } => {
+                live_icon = true;
+                vec![crate::widgets::kinds::agents::rail(cx)]
+            }
+            #[cfg(not(feature = "agents"))]
+            WidgetView::Agents { .. } => Vec::new(),
             WidgetView::OpenApps => {
                 live_icon = true;
                 open_apps::rail(cx)
             }
+            #[cfg(feature = "service-status")]
+            WidgetView::ServiceStatus { .. } => {
+                live_icon = true;
+                crate::widgets::kinds::service_status::rail(cx)
+            }
+            #[cfg(not(feature = "service-status"))]
+            WidgetView::ServiceStatus { .. } => Vec::new(),
+            #[cfg(feature = "github")]
+            WidgetView::Github { .. } => {
+                live_icon = true;
+                crate::widgets::kinds::github::rail(cx)
+            }
+            #[cfg(not(feature = "github"))]
+            WidgetView::Github { .. } => Vec::new(),
             #[cfg(feature = "focus")]
             WidgetView::Focus => {
                 use crate::widgets::kinds::focus;
@@ -583,6 +609,13 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 live_icon = true;
                 vec![zuno_actions::rail(view, &theme)]
             }
+            #[cfg(feature = "discord")]
+            WidgetView::Discord { .. } => {
+                live_icon = true;
+                vec![crate::widgets::kinds::discord::rail(cx)]
+            }
+            #[cfg(not(feature = "discord"))]
+            WidgetView::Discord { .. } => Vec::new(),
         };
         let is_lifted = lifted.as_ref().is_some_and(|(k, _)| *k == kind_key(kind));
         let grow = ui::eased(

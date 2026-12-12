@@ -122,10 +122,8 @@ pub fn text(dock: &Dock, control: Control, cx: &App) -> (SharedString, Option<Sh
         Control::Item(i) => {
             (view.section().and_then(|s| s.items.get(i)).map(|i| i.name.clone()).unwrap_or_default().into(), None)
         }
-        Control::Renewal => match &view.renewal {
-            Some(r) => (r.name.clone().into(), Some(view::renewal_label(r.days, cx))),
-            None => (SharedString::default(), None),
-        },
+        // The calendar says it all.
+        Control::Renewal => (SharedString::default(), None),
         Control::Running => match &view.running_set {
             Some(r) => (
                 r.name.clone().into(),
@@ -135,12 +133,15 @@ pub fn text(dock: &Dock, control: Control, cx: &App) -> (SharedString, Option<Sh
         },
         // The usage well shows its preview instead of a label.
         Control::Usage => (t(cx, "widgets.kind.agentUsage"), None),
+        Control::Discord => (t(cx, "widgets.kind.discord"), None),
         Control::Track => match &view.media {
             Some(m) => (m.title.clone().into(), (!m.artist.is_empty()).then(|| m.artist.clone().into())),
             None => (SharedString::default(), None),
         },
         // The preview says it all.
         Control::Games | Control::GamesDone => (SharedString::default(), None),
+        Control::Agents | Control::AgentsAllow | Control::AgentsDeny => (SharedString::default(), None),
+        Control::Github | Control::GithubRerun | Control::Status => (SharedString::default(), None),
         Control::Previous => (t(cx, "dock.media.previous"), None),
         // Never shown: the actions well has its preview.
         Control::Action(_) => (SharedString::default(), None),
@@ -325,8 +326,17 @@ impl Dock {
     fn floating(&self) -> bool {
         let Some(tip) = self.tip.tip else { return false };
         let inline_item = self.tip_style() == TooltipStyle::Inline && matches!(tip.control, Control::Item(_));
-        let games = matches!(tip.control, Control::Games | Control::GamesDone);
-        self.tip.visible && !self.card_open() && !inline_item && !games
+        let games = matches!(
+            tip.control,
+            Control::Games
+                | Control::GamesDone
+                | Control::Renewal
+                | Control::Agents
+                | Control::AgentsAllow
+                | Control::AgentsDeny
+        );
+        let net = super::netflyout::owner(tip.control).is_some();
+        self.tip.visible && !self.card_open() && !inline_item && !games && !net
     }
 
     /// The pointer reached `control`.
@@ -336,11 +346,26 @@ impl Dock {
         }
         self.notch.kill_timer(TIMER_GRACE);
         self.hovered = Some(control);
+        if super::subs::owns(control) {
+            self.open_subs(cx);
+        } else {
+            self.close_subs(cx);
+        }
         #[cfg(feature = "game-reminders")]
         if super::games::owns(control) {
             self.open_games(cx);
         } else {
             self.close_games(cx);
+        }
+        #[cfg(feature = "agents")]
+        if super::agents::owns(control) {
+            self.open_agents(cx);
+        } else {
+            self.close_agents(cx);
+        }
+        match super::netflyout::owner(control) {
+            Some(which) => self.open_net(which, cx),
+            None => self.close_net(cx),
         }
         let was_visible = self.tip.visible;
         if control.is_media() {
@@ -409,13 +434,41 @@ impl Dock {
             self.close_preview();
         }
         self.notch.kill_timer(super::TIMER_FOCUS_PREVIEW);
-        #[cfg(feature = "game-reminders")]
-        if super::games::owns(control) {
-            self.leave_games();
+        if self.leave_flyout(control) {
+            // A flyout has its own grace; the tooltip one would close it under the pointer.
+            self.notch.kill_timer(TIMER_TIP);
+            self.hovered = None;
+            self.tip.visible = false;
+            self.tip.tip = None;
+            cx.notify();
+            return;
         }
         let inline_item = self.tip_style() == TooltipStyle::Inline && matches!(control, Control::Item(_));
         self.start_grace(if self.card_open() || inline_item { LEAVE_GRACE_MS } else { TIP_GRACE_MS });
         cx.notify();
+    }
+
+    /// Starts the grace of the flyout `control` belongs to (calendar, previews under a well).
+    fn leave_flyout(&mut self, control: Control) -> bool {
+        if super::subs::owns(control) {
+            self.leave_subs();
+            return true;
+        }
+        #[cfg(feature = "game-reminders")]
+        if super::games::owns(control) {
+            self.leave_games();
+            return true;
+        }
+        #[cfg(feature = "agents")]
+        if super::agents::owns(control) {
+            self.leave_agents();
+            return true;
+        }
+        if super::netflyout::owner(control).is_some() {
+            self.leave_net();
+            return true;
+        }
+        false
     }
 
     fn start_grace(&mut self, ms: u32) {
@@ -430,16 +483,34 @@ impl Dock {
         self.tip.tip = None;
         self.close_card(cx);
         self.close_preview();
+        self.close_subs(cx);
         #[cfg(feature = "game-reminders")]
         self.close_games(cx);
+        #[cfg(feature = "agents")]
+        self.close_agents(cx);
+        self.close_net(cx);
         cx.notify();
     }
 
     pub(super) fn reset_hover(&mut self, cx: &mut Context<Self>) {
+        if self.subs.open && self.mode == Mode::Expanded {
+            // Same grace as the app card.
+            self.leave_subs();
+            return;
+        }
         #[cfg(feature = "game-reminders")]
         if self.games.open && self.mode == Mode::Expanded {
             // Same grace as the app card.
             self.leave_games();
+            return;
+        }
+        #[cfg(feature = "agents")]
+        if self.agents.open && self.mode == Mode::Expanded {
+            self.leave_agents();
+            return;
+        }
+        if self.net.open.is_some() && self.mode == Mode::Expanded {
+            self.leave_net();
             return;
         }
         if self.card_open() && self.mode == Mode::Expanded {
