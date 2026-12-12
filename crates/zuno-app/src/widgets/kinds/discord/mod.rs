@@ -15,4 +15,4 @@ pub mod ui;
 pub use self::card::{hint, own_card, rail};
 use super::super::Spec;
 
-pub const SPEC: Spec = Spec { key: "discord", label: "widgets.kind.discord", glyph: "chat" };
+pub const SPEC: Spec = Spec { key: "discord", label: "widgets.kind.discord", glyph: "text" };
