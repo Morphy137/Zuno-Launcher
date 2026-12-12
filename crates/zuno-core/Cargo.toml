@@ -13,7 +13,8 @@ agents = []
 
 [dependencies]
 serde.workspace = true
-serde_json.workspace = true
+# Key order kept, so merging hooks into an agent's settings file leaves it reading the same.
+serde_json = { workspace = true, features = ["preserve_order"] }
 windows-core.workspace = true
 png = "0.18"
 roxmltree = "0.21"
