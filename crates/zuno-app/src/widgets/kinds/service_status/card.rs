@@ -47,7 +47,7 @@ pub fn desktop_card(
             "widgets.serviceStatus.summary",
             &[
                 ("services", &plural(cx, "widgets.serviceStatus.services", services as u64, &[])),
-                ("when", &ago_text(cx, unix_now() - overview.checked_at)),
+                ("when", &ago_text(cx, unix_now() - overview.checked_at).to_lowercase()),
             ],
         )
     } else {

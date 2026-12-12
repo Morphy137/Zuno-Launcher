@@ -30,7 +30,7 @@ use zuno_core::{
     },
 };
 use zuno_shell::gpui::{App, AppContext as _, Global, Task};
-use zuno_ui::i18n::t_with;
+use zuno_ui::i18n::{t, t_with};
 
 use crate::state::Store;
 
@@ -97,7 +97,8 @@ impl Overview {
 
     /// Mean uptime of the rows that have one.
     pub fn uptime(&self) -> Option<f32> {
-        let values: Vec<f32> = self.rows.iter().filter_map(|r| r.series.uptime).collect();
+        // The official pages only: the user's URLs have their own values (and start empty).
+        let values: Vec<f32> = self.official().filter_map(|r| r.series.uptime).collect();
         (!values.is_empty()).then(|| values.iter().sum::<f32>() / values.len() as f32)
     }
 
@@ -186,7 +187,7 @@ pub fn overview(cx: &App) -> Option<Overview> {
             host: check.url.clone(),
             health: reading.map_or(Health::Unknown, |r| r.health),
             incident: None,
-            description: String::new(),
+            description: reading.map(|r| url_problem(check, r, cx)).unwrap_or_default(),
             series: feed.history.series(&check.id, today, days),
             latency_ms: reading.and_then(|r| r.latency_ms),
             link: check.url.clone(),
@@ -453,6 +454,19 @@ fn notify(alert: &Alert, cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Why one of the user's URLs counts as down; empty while it is fine.
+fn url_problem(check: &UrlCheck, reading: &Reading, cx: &App) -> String {
+    if !reading.health.is_problem() {
+        return String::new();
+    }
+    match reading.status_code {
+        None | Some(0) => t(cx, "widgets.serviceStatus.noAnswer"),
+        Some(code) if code == check.expect_status => t(cx, "widgets.serviceStatus.missingText"),
+        Some(code) => t_with(cx, "widgets.serviceStatus.httpStatus", &[("code", &code)]),
+    }
+    .to_string()
 }
 
 /// Quiet hours as the settings dropdown lists them: off, then the presets.

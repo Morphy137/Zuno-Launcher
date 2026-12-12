@@ -4,11 +4,12 @@
 //! colours are the widgets' own.
 
 use gpui_base::input::InputEvent;
-use zuno_core::service_status::Health;
+use zuno_core::{service_status::Health, tokens::Shadow};
 use zuno_shell::gpui::{
     AnyElement, App, Div, ElementId, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, LineCap,
-    MouseButton, ParentElement as _, PathBuilder, PathStyle, Pixels, Point, SharedString, StrokeOptions, Styled as _,
-    Subscription, Window, canvas, div, point, px, rgb, svg,
+    MouseButton, ParentElement as _, PathBuilder, PathStyle, Pixels, Point, SharedString,
+    StatefulInteractiveElement as _, StrokeOptions, Styled as _, Subscription, Window, canvas, div, point,
+    prelude::FluentBuilder as _, px, rgb, svg,
 };
 use zuno_ui::{
     InputState, Theme,
@@ -158,7 +159,7 @@ pub fn brand_color(name: &str) -> Hsla {
 
 /// A person's initial in a coloured circle (no avatar is downloaded).
 pub fn avatar(look: &Look, name: &str, size: f32) -> Div {
-    const PALETTE: [u32; 6] = [0xE07A5F, 0x3B82F6, 0x8B5CF6, 0x10B981, 0xF59E0B, 0xEC4899];
+    const PALETTE: [u32; 6] = [0x8B5CF6, 0x10B981, 0xF59E0B, 0xEC4899, 0x3B82F6, 0xE07A5F];
     let hash = name.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
     let letter = name.chars().next().map_or('?', |c| c.to_ascii_uppercase());
     div()
@@ -346,6 +347,41 @@ pub fn dropdown<T: Clone + PartialEq + 'static, S: Fn(T, &mut App) + 'static>(
     })
 }
 
+/// Options side by side, the chosen one lifted.
+pub fn segmented<T: Copy + PartialEq + 'static, S: Fn(T, &mut App) + Clone + 'static>(
+    look: &Look,
+    id: &'static str,
+    options: &[(T, SharedString)],
+    current: T,
+    apply: S,
+) -> Div {
+    let shadow = Shadow::new(0.0, 1.0, 2.0, look.theme.tokens().colors.shadow);
+    div().flex().flex_none().p(look.px(2.0)).gap(look.px(2.0)).rounded(look.px(6.0)).bg(look.ink(0.04)).children(
+        options.iter().enumerate().map(|(i, (value, text))| {
+            let (value, selected) = (*value, *value == current);
+            let mut text = look.text(text.clone(), 11.0, if selected { look.primary() } else { look.tertiary() });
+            if selected {
+                text = text.font_weight(look.semibold());
+            }
+            let apply = apply.clone();
+            div()
+                .id((id, i))
+                .h(look.px(24.0))
+                .px(look.px(10.0))
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(look.px(4.0))
+                .when(selected, |el| {
+                    el.bg(hsla(look.theme.tokens().colors.card_solid)).shadow(vec![look.theme.shadow(&shadow)])
+                })
+                .child(text)
+                .on_click(move |_, _, cx| apply(value, cx))
+        }),
+    )
+}
+
 /// A text field's state: it commits on Enter and when it loses focus.
 pub struct Text {
     pub input: Entity<InputState>,
@@ -363,9 +399,13 @@ pub fn text_field(
     cx: &mut App,
 ) -> Div {
     let current = current.to_string();
+    let placeholder = label.clone();
     let state = window.use_keyed_state(key.into(), cx, move |window, cx| {
         let input = SearchInput::state(window, cx);
-        input.update(cx, |input, cx| input.set_value(current.clone(), window, cx));
+        input.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, window, cx);
+            input.set_value(current.clone(), window, cx);
+        });
         let events = cx.subscribe_in(&input, window, move |_: &mut Text, input, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 let text = input.read(cx).value().trim().to_string();

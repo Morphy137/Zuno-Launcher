@@ -20,7 +20,7 @@ pub use self::{
 };
 use super::super::Spec;
 
-pub const SPEC: Spec = Spec { key: "serviceStatus", label: "widgets.kind.serviceStatus", glyph: "pulse" };
+pub const SPEC: Spec = Spec { key: "serviceStatus", label: "widgets.kind.serviceStatus", glyph: "server" };
 
 #[cfg(feature = "service-status")]
 mod parts {

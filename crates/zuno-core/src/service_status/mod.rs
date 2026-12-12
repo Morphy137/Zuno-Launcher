@@ -45,7 +45,7 @@ pub struct Reading {
     pub checked_at: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Incident {
     pub id: String,
     pub name: String,
@@ -57,6 +57,17 @@ pub struct Incident {
     /// Names of the affected components.
     pub components: Vec<String>,
     pub link: String,
+    /// What it takes from the uptime, as Statuspage counts it.
+    pub outages: Vec<Outage>,
+}
+
+/// A stretch of an incident that counts against the uptime: a major outage fully (`weight` 1),
+/// a partial one by 0.3, degraded performance not at all. `end` is `None` while it lasts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Outage {
+    pub start: i64,
+    pub end: Option<i64>,
+    pub weight: f32,
 }
 
 /// A day of the uptime bar.
