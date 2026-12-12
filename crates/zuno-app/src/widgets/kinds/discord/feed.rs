@@ -237,3 +237,27 @@ fn schedule(cx: &mut App) {
     });
     cx.default_global::<Feed>().timer = Some(timer);
 }
+
+#[cfg(test)]
+mod tests {
+    use zuno_core::focus::{Quiet, set_quiet};
+
+    use super::*;
+
+    #[test]
+    fn text_is_withheld_for_focus_and_screen_sharing() {
+        let settings = DiscordSettings::default();
+        let off = DiscordSettings { hide_in_focus: false, hide_while_sharing: false, ..settings.clone() };
+        set_quiet(Quiet::default());
+        assert!(!hidden(&settings, false));
+        assert!(hidden(&settings, true));
+        assert!(!hidden(&off, true));
+        set_quiet(Quiet { focusing: true, hide_discord_previews: false });
+        assert!(hidden(&settings, false));
+        assert!(!hidden(&off, false));
+        // Focus asking for it wins over the widget's own switch.
+        set_quiet(Quiet { focusing: true, hide_discord_previews: true });
+        assert!(hidden(&off, false));
+        set_quiet(Quiet::default());
+    }
+}
