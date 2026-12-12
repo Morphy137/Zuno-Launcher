@@ -497,7 +497,7 @@ fn options_card(options: &Options, theme: &Theme, cx: &mut Context<Hub>) -> AnyE
         .shadow(shadows)
         .child(labelled(theme, t(cx, "subs.opt.highlight"), highlight))
         .child(labelled(theme, t(cx, "subs.opt.currency"), currency))
-        .child(toggles.w(theme.px(210.0)))
+        .child(toggles.flex_none().min_w(theme.px(210.0)))
         .into_any_element()
 }
 
