@@ -12,6 +12,7 @@ use zuno_ui::{
     theme::hsla,
 };
 
+#[cfg_attr(not(any(feature = "github", feature = "service-status")), allow(unused_imports))]
 use super::{Control, Dock, Mode, layout, view::text_width};
 use crate::hub::ui::NavTargets;
 #[cfg(feature = "github")]

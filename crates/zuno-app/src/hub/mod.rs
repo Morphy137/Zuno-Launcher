@@ -821,14 +821,14 @@ impl Hub {
             let placed = self.widgets.iter().any(|w| w.kind() == WidgetKind::AgentUsage);
             feed::set_visible(feed::Place::Hub, shown && placed, cx);
         }
-        #[cfg(not(feature = "agent-usage"))]
-        let _ = (shown, cx);
         #[cfg(feature = "agents")]
         {
             use crate::widgets::kinds::agents::feed;
             let placed = self.widgets.iter().any(|w| w.kind() == WidgetKind::Agents);
             feed::set_visible(feed::Place::Hub, shown && placed, cx);
         }
+        #[cfg(not(any(feature = "agent-usage", feature = "discord", feature = "agents")))]
+        let _ = (shown, cx);
     }
 
     // ---- Data -------------------------------------------------------------------------------------
@@ -1147,6 +1147,7 @@ impl Hub {
         self.model.sets.iter().find(|s| &s.id == id)
     }
 
+    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
     pub fn launch_set(&mut self, set_id: &str, cx: &mut Context<Self>) {
         let store = Store::of(cx);
         let Some(set) = store.config.set(set_id).cloned() else { return };

@@ -58,7 +58,10 @@ pub enum Input {
     /// A Zuno actions key was pressed or edited.
     #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
     ZunoActions(zuno_actions::Command),
+    /// Progress of `Hub::launch_set`, whose only caller is the Zuno actions widget.
+    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
     SetProgress(String, Progress),
+    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
     SetDone(String, Vec<Report>),
 }
 

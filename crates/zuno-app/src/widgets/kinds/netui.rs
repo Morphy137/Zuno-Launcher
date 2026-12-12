@@ -3,6 +3,9 @@
 //! The designs are drawn for Frost: text, tracks and surfaces come from the theme, the status
 //! colours are the widgets' own.
 
+// Each of the two widgets uses only part of it.
+#![cfg_attr(not(all(feature = "github", feature = "service-status")), allow(dead_code))]
+
 use gpui_base::input::InputEvent;
 use zuno_core::{service_status::Health, tokens::Shadow};
 use zuno_shell::gpui::{
