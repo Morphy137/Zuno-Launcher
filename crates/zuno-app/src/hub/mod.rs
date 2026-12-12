@@ -809,6 +809,12 @@ impl Hub {
 
     /// The usage logs are read while the hub shows that widget.
     fn watch_usage(&self, shown: bool, cx: &mut Context<Self>) {
+        #[cfg(feature = "discord")]
+        {
+            use crate::widgets::kinds::discord::feed;
+            let placed = self.widgets.iter().any(|w| w.kind() == WidgetKind::Discord);
+            feed::set_visible(feed::Place::Hub, shown && placed, cx);
+        }
         #[cfg(feature = "agent-usage")]
         {
             use crate::widgets::kinds::agent_usage::feed;
@@ -1685,6 +1691,7 @@ pub(crate) fn has_settings(kind: WidgetKind) -> bool {
         WidgetKind::Media
             | WidgetKind::Subscriptions
             | WidgetKind::AgentUsage
+            | WidgetKind::Discord
             | WidgetKind::OpenApps
             | WidgetKind::Focus
             | WidgetKind::GameReminders

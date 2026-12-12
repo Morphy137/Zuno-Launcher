@@ -686,7 +686,8 @@ fn heading(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Div {
         feature = "focus",
         feature = "game-reminders",
         feature = "zuno-actions",
-        feature = "agents"
+        feature = "agents",
+        feature = "discord"
     )),
     allow(dead_code)
 )]
@@ -737,6 +738,14 @@ fn widgets_page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Ve
         }
         Some(WidgetKind::OpenApps) => return open_apps::page(hub, window, cx),
         Some(WidgetKind::Subscriptions) => return subscriptions::page(hub, window, cx),
+        #[cfg(feature = "discord")]
+        Some(WidgetKind::Discord) => {
+            let Some((options, columns)) = crate::widgets::kinds::discord::settings::panes(window, cx) else {
+                return Vec::new();
+            };
+            let header = widget_header(WidgetKind::Discord, "widgets.discord.settings.subtitle", Some(options), cx);
+            return vec![header, columns];
+        }
         #[cfg(feature = "focus")]
         Some(WidgetKind::Focus) => return focus::page(window, cx),
         #[cfg(feature = "game-reminders")]

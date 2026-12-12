@@ -10,7 +10,9 @@ use crate::{
     config::{Config, Item, Pinned, Target},
     placement::layout::Display,
     recent::RecentList,
-    widgets::{self, AgentUsageSettings, Date, Widget, WidgetKind, games::GameReminders, subs, zuno_actions},
+    widgets::{
+        self, AgentUsageSettings, Date, DiscordSettings, Widget, WidgetKind, games::GameReminders, subs, zuno_actions,
+    },
 };
 
 /// Mini icons shown on a set tile (2×2).
@@ -409,6 +411,10 @@ pub enum WidgetView {
     Agents {
         settings: crate::widgets::AgentsSettings,
     },
+    /// The notices are live state of the app; the view carries what shapes them.
+    Discord {
+        settings: DiscordSettings,
+    },
 }
 
 impl WidgetView {
@@ -423,6 +429,7 @@ impl WidgetView {
             Self::GameReminders { .. } => WidgetKind::GameReminders,
             Self::ZunoActions(_) => WidgetKind::ZunoActions,
             Self::Agents { .. } => WidgetKind::Agents,
+            Self::Discord { .. } => WidgetKind::Discord,
         }
     }
 }
@@ -468,6 +475,7 @@ fn view_of(
         Widget::AgentUsage(settings) => WidgetView::AgentUsage { settings: settings.clone() },
         Widget::GameReminders(data) => WidgetView::GameReminders { data: data.clone() },
         Widget::Agents(settings) => WidgetView::Agents { settings: settings.clone() },
+        Widget::Discord(settings) => WidgetView::Discord { settings: settings.clone() },
         Widget::ZunoActions(settings) => WidgetView::ZunoActions(Box::new(zuno_actions::View {
             settings: settings.clone(),
             state: zuno_actions::State::of(config),

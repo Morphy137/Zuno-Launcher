@@ -8,6 +8,7 @@ use crate::focus::FocusSettings;
 pub mod agent_usage;
 pub mod agents;
 pub mod desktop;
+pub mod discord;
 pub mod games;
 pub mod media;
 pub mod subs;
@@ -16,6 +17,7 @@ pub mod zuno_actions;
 pub use agent_usage::AgentUsageSettings;
 pub use agents::AgentsSettings;
 pub use desktop::{DesktopWidget, WidgetSize};
+pub use discord::DiscordSettings;
 pub use media::MediaSettings;
 pub use subs::{Repeat, Subscription};
 
@@ -49,6 +51,8 @@ pub enum Widget {
     ZunoActions(zuno_actions::Settings),
     /// Live coding-agent sessions and their permission requests.
     Agents(AgentsSettings),
+    /// Direct messages and mentions read from Discord's Windows notifications.
+    Discord(DiscordSettings),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -63,11 +67,12 @@ pub enum WidgetKind {
     GameReminders,
     ZunoActions,
     Agents,
+    Discord,
 }
 
 impl WidgetKind {
     /// The registry, in the order the add-widget picker lists it.
-    pub const ALL: [WidgetKind; 9] = [
+    pub const ALL: [WidgetKind; 10] = [
         WidgetKind::Media,
         WidgetKind::RunningSets,
         WidgetKind::Subscriptions,
@@ -77,6 +82,7 @@ impl WidgetKind {
         WidgetKind::GameReminders,
         WidgetKind::ZunoActions,
         WidgetKind::Agents,
+        WidgetKind::Discord,
     ];
     /// The panel of a new install, in order; the other kinds are added from the picker.
     pub const DEFAULT: [WidgetKind; 3] = [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions];
@@ -92,6 +98,7 @@ impl WidgetKind {
             WidgetKind::GameReminders => Widget::GameReminders(Default::default()),
             WidgetKind::ZunoActions => Widget::ZunoActions(Default::default()),
             WidgetKind::Agents => Widget::Agents(AgentsSettings::default()),
+            WidgetKind::Discord => Widget::Discord(Default::default()),
         }
     }
 }
@@ -108,6 +115,7 @@ impl Widget {
             Widget::GameReminders(_) => WidgetKind::GameReminders,
             Widget::ZunoActions(_) => WidgetKind::ZunoActions,
             Widget::Agents(_) => WidgetKind::Agents,
+            Widget::Discord(_) => WidgetKind::Discord,
         }
     }
 }

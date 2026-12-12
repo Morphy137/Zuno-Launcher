@@ -444,6 +444,28 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - **Per-key global shortcuts**, registered only while the widget is added; one already used by Zuno or refused
     by Windows is rejected and the old one stays.
   - Glyphs come from the design (Solar Linear) in `resources/icons/actions/`.
+- **Discord** (feature `discord`; design row «Discord» and its settings frame; not added by default): mentions and
+  direct messages read from **Discord's Windows notifications only**. No sign-in, token or self-bot, nothing is
+  sent, and message text stays in memory (never written to disk). A click anywhere opens Discord (`discord://`).
+  - **Source:** `UserNotificationListener` works for the unpackaged `zuno.exe`, so no package identity, installer
+    or signing change. Its `NotificationChanged` event does not (it fails with `0x80070490`, "Element not found",
+    without identity), so the list is **polled**: every 3 s while a surface shows the widget, every 30 s otherwise,
+    and only while the widget is placed. The seam is `zuno_core::discord::source::Source`; debug builds read fixed
+    messages with `ZUNO_DISCORD_SAMPLE=1`.
+  - **What a toast says:** `Name`, `Name (Group)` or `Name (#channel, Server)` plus the text. It cannot tell a
+    role mention from a mention of the user, so "Role mentions" is drawn but unavailable. An image-only message is
+    recognised by an empty text or Discord's English / Spanish "sent an image" line. Server messages only show what
+    Discord itself notifies. Servers are learnt from notifications and listed in the settings.
+  - **Kept** for 15 minutes to 1 day (default 1 hour), also after Windows drops the notification. Zuno cannot know
+    what was read; the badge counts conversations. Favourite people come first.
+  - **Privacy:** text is withheld while a Focus session asks for it (`zuno_core::focus::quiet()`) or, with "Hide in
+    Focus sessions", during any focus phase. "Hide while screen sharing" has no public API: it reads the capture
+    records Windows keeps under `CapabilityAccessManager\ConsentStore\graphicsCapture*`; it covers apps that use
+    Windows Graphics Capture, not older capture methods. "Blur text until hover" covers bubbles of the desktop
+    card until the pointer is on them (GPUI has no text blur, so a bar stands in); the dock preview already opens
+    on hover.
+  - **Surfaces:** dock well and hover preview, rail icon, panel card, desktop S (the panel card) / M (the designed
+    340 px card) / L (120 %), and Settings › Widgets › Discord. No ⋯ button and no voice controls.
 
 - **Agents widget** (2026-12-12): live coding-agent sessions and their permission requests (feature `agents`;
   nothing starts until the widget is placed).

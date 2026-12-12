@@ -13,6 +13,8 @@
 mod agents;
 mod bake;
 mod card;
+#[cfg_attr(not(feature = "discord"), path = "discord_off.rs")]
+mod discord;
 #[cfg(feature = "focus")]
 mod focus;
 #[cfg(feature = "game-reminders")]
@@ -139,6 +141,9 @@ pub enum Control {
     /// The Agent usage well.
     #[cfg_attr(not(feature = "agent-usage"), allow(dead_code))]
     Usage,
+    /// The Discord well.
+    #[cfg_attr(not(feature = "discord"), allow(dead_code))]
+    Discord,
     /// The Game reminders well and the complete button inside it.
     #[cfg_attr(not(feature = "game-reminders"), allow(dead_code))]
     Games,
@@ -311,6 +316,9 @@ fn window_height(cx: &App) -> f32 {
     }
     #[cfg(feature = "agents")]
     if crate::widgets::kinds::agents::dock::enabled(cx) {
+        height = height.max(DOCK_WINDOW_HEIGHT_RICH as f32);
+    }
+    if cfg!(feature = "discord") && config.discord().is_some() {
         height = height.max(DOCK_WINDOW_HEIGHT_RICH as f32);
     }
     height
@@ -1122,6 +1130,12 @@ impl Dock {
     }
 
     fn watch_usage(&self, cx: &mut Context<Self>) {
+        #[cfg(feature = "discord")]
+        {
+            use crate::widgets::kinds::discord::feed;
+            let shown = self.mode != Mode::Hidden && Store::of(cx).config.discord().is_some();
+            feed::set_visible(feed::Place::Dock, shown, cx);
+        }
         #[cfg(feature = "agent-usage")]
         {
             use crate::widgets::kinds::agent_usage::{dock, feed};
@@ -1307,6 +1321,10 @@ impl Dock {
             }
             #[cfg(not(feature = "focus"))]
             Control::FocusToggle | Control::FocusStop => {}
+            #[cfg(feature = "discord")]
+            Control::Discord => crate::widgets::kinds::discord::feed::open(cx),
+            #[cfg(not(feature = "discord"))]
+            Control::Discord => {}
             #[cfg(feature = "game-reminders")]
             Control::GamesDone => self.games_done(cx),
             #[cfg(not(feature = "game-reminders"))]

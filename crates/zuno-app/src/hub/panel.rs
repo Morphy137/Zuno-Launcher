@@ -441,6 +441,10 @@ fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
         // The rail builds this one's hint with its icon.
         WidgetView::GameReminders { .. } => SharedString::default(),
         WidgetView::ZunoActions(view) => zuno_actions::status(&view.state, Some(false), cx),
+        #[cfg(feature = "discord")]
+        WidgetView::Discord { .. } => crate::widgets::kinds::discord::hint(cx),
+        #[cfg(not(feature = "discord"))]
+        WidgetView::Discord { .. } => SharedString::default(),
     }
 }
 
@@ -583,6 +587,13 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 live_icon = true;
                 vec![zuno_actions::rail(view, &theme)]
             }
+            #[cfg(feature = "discord")]
+            WidgetView::Discord { .. } => {
+                live_icon = true;
+                vec![crate::widgets::kinds::discord::rail(cx)]
+            }
+            #[cfg(not(feature = "discord"))]
+            WidgetView::Discord { .. } => Vec::new(),
         };
         let is_lifted = lifted.as_ref().is_some_and(|(k, _)| *k == kind_key(kind));
         let grow = ui::eased(

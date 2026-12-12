@@ -64,6 +64,7 @@ pub fn spec(kind: WidgetKind) -> Spec {
         WidgetKind::GameReminders => GAME_REMINDERS,
         WidgetKind::ZunoActions => kinds::zuno_actions::SPEC,
         WidgetKind::Agents => kinds::agents::SPEC,
+        WidgetKind::Discord => kinds::discord::SPEC,
     }
 }
 
@@ -78,6 +79,7 @@ pub fn available(kind: WidgetKind) -> bool {
         WidgetKind::GameReminders => cfg!(feature = "game-reminders"),
         WidgetKind::ZunoActions => cfg!(feature = "zuno-actions"),
         WidgetKind::Agents => cfg!(feature = "agents"),
+        WidgetKind::Discord => cfg!(feature = "discord"),
         WidgetKind::RunningSets | WidgetKind::Subscriptions => true,
     }
 }
@@ -115,6 +117,8 @@ pub fn own_card(
             CardPlace::Panel => kinds::subscriptions::panel::panel_card(data, on_menu, window, cx),
             CardPlace::Desktop(size) => kinds::subscriptions::card::desktop_card(data, size, on_menu, window, cx),
         }),
+        #[cfg(feature = "discord")]
+        WidgetView::Discord { .. } => Some(kinds::discord::own_card(place, on_menu, window, cx)),
         // The panel draws its own, with the hub's drag-aware press (`hub::panel`).
         WidgetView::ZunoActions(view) => match place {
             CardPlace::Panel => None,
@@ -148,6 +152,7 @@ pub fn own_radius(kind: WidgetKind, size: WidgetSize) -> f32 {
         #[cfg(feature = "focus")]
         WidgetKind::Focus => kinds::focus::card::radius(kinds::focus::Place::Widget(size)),
         WidgetKind::ZunoActions => kinds::zuno_actions::radius(size),
+        WidgetKind::Discord if size != WidgetSize::Small => 14.0,
         _ if size == WidgetSize::Small => 8.0,
         _ => 14.0,
     }
@@ -182,7 +187,8 @@ pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window
         | WidgetView::Focus
         | WidgetView::ZunoActions(_)
         | WidgetView::Agents { .. }
-        | WidgetView::Subscriptions { .. } => Vec::new(),
+        | WidgetView::Subscriptions { .. }
+        | WidgetView::Discord { .. } => Vec::new(),
         WidgetView::OpenApps => kinds::open_apps::body(size, window, cx),
         #[cfg(feature = "game-reminders")]
         WidgetView::GameReminders { data } => kinds::game_reminders::body(data, size, live.host.key(), window, cx),

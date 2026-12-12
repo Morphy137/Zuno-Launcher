@@ -46,6 +46,7 @@ pub enum PartKind {
     Running,
     Usage,
     OpenApps,
+    Discord,
     Games,
     Agents,
     Media,
@@ -66,6 +67,8 @@ pub struct Content {
     pub usage: Option<f32>,
     /// Width of the Open apps well.
     pub open_apps: Option<f32>,
+    /// Width of the Discord well.
+    pub discord: Option<f32>,
     /// Width of the Game reminders well.
     pub games: Option<f32>,
     /// Width of the Agents well.
@@ -151,8 +154,16 @@ pub fn row(content: &Content) -> Row {
     push(PartKind::Left, LEFT);
     push(PartKind::Divider, DIVIDER);
     push(PartKind::Apps, apps_width(content.apps));
-    let wells =
-        [content.renewal, content.running, content.focus, content.usage, content.open_apps, content.games, content.agents];
+    let wells = [
+        content.renewal,
+        content.running,
+        content.focus,
+        content.usage,
+        content.open_apps,
+        content.discord,
+        content.games,
+        content.agents,
+    ];
     if wells.iter().any(Option::is_some) || content.media.is_some() || content.actions.is_some() {
         push(PartKind::WellsDivider, DIVIDER);
     }
@@ -170,6 +181,9 @@ pub fn row(content: &Content) -> Row {
     }
     if let Some(width) = content.open_apps {
         push(PartKind::OpenApps, width);
+    }
+    if let Some(width) = content.discord {
+        push(PartKind::Discord, width);
     }
     if let Some(width) = content.games {
         push(PartKind::Games, width);

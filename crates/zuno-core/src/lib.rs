@@ -11,6 +11,7 @@ pub mod catalog;
 pub mod config;
 #[cfg(windows)]
 pub mod dialog;
+pub mod discord;
 #[cfg(windows)]
 pub mod dock;
 pub mod ffi;

@@ -2,6 +2,7 @@
 
 pub mod agent_usage;
 pub mod agents;
+pub mod discord;
 #[cfg(feature = "focus")]
 pub mod focus;
 #[cfg(feature = "game-reminders")]
