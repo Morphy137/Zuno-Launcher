@@ -31,6 +31,10 @@ impl WidgetSize {
             (WidgetKind::AgentUsage, WidgetSize::Small) => 260.0,
             (WidgetKind::AgentUsage, WidgetSize::Medium) => 500.0,
             (WidgetKind::AgentUsage, WidgetSize::Large) => 600.0,
+            // The designed card is 340 px; Small is the panel card and Large is 120 % of it.
+            (WidgetKind::Discord, WidgetSize::Small) => 240.0,
+            (WidgetKind::Discord, WidgetSize::Medium) => 340.0,
+            (WidgetKind::Discord, WidgetSize::Large) => 408.0,
             _ => self.width(),
         }
     }

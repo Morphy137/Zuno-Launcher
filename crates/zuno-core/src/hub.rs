@@ -11,7 +11,7 @@ use crate::{
     placement::layout::Display,
     recent::RecentList,
     widgets::{
-        self, AgentUsageSettings, Date, Repeat, Subscription, Widget, WidgetKind, games::GameReminders, zuno_actions,
+        self, AgentUsageSettings, Date, DiscordSettings, Repeat, Subscription, Widget, WidgetKind, games::GameReminders, zuno_actions,
     },
 };
 
@@ -406,6 +406,10 @@ pub enum WidgetView {
         data: GameReminders,
     },
     ZunoActions(Box<zuno_actions::View>),
+    /// The notices are live state of the app; the view carries what shapes them.
+    Discord {
+        settings: DiscordSettings,
+    },
 }
 
 impl WidgetView {
@@ -419,6 +423,7 @@ impl WidgetView {
             Self::Focus => WidgetKind::Focus,
             Self::GameReminders { .. } => WidgetKind::GameReminders,
             Self::ZunoActions(_) => WidgetKind::ZunoActions,
+            Self::Discord { .. } => WidgetKind::Discord,
         }
     }
 }
@@ -480,6 +485,7 @@ fn view_of(
         }
         Widget::AgentUsage(settings) => WidgetView::AgentUsage { settings: settings.clone() },
         Widget::GameReminders(data) => WidgetView::GameReminders { data: data.clone() },
+        Widget::Discord(settings) => WidgetView::Discord { settings: settings.clone() },
         Widget::ZunoActions(settings) => WidgetView::ZunoActions(Box::new(zuno_actions::View {
             settings: settings.clone(),
             state: zuno_actions::State::of(config),

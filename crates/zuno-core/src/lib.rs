@@ -11,6 +11,7 @@ pub mod config;
 pub mod dialog;
 #[cfg(windows)]
 pub mod dock;
+pub mod discord;
 pub mod ffi;
 pub mod focus;
 mod fsutil;

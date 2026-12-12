@@ -6,7 +6,7 @@ use super::{Config, Item, Pinned, Set, Target, WindowLayout};
 use crate::{
     catalog::model::{AppKind, CatalogApp},
     focus::FocusSettings,
-    widgets::{AgentUsageSettings, DesktopWidget, Subscription, Widget, WidgetKind},
+    widgets::{AgentUsageSettings, DesktopWidget, DiscordSettings, Subscription, Widget, WidgetKind},
 };
 
 impl Item {
@@ -156,6 +156,27 @@ impl Config {
             Widget::AgentUsage(settings) => Some(settings),
             _ => None,
         })
+    }
+
+    /// The Discord widget's settings, when it is placed.
+    pub fn discord(&self) -> Option<&DiscordSettings> {
+        self.widgets.iter().find_map(|w| match w {
+            Widget::Discord(settings) => Some(settings),
+            _ => None,
+        })
+    }
+
+    /// Changes the Discord settings. False when it is not placed or nothing changes.
+    pub fn edit_discord(&mut self, f: impl FnOnce(&mut DiscordSettings)) -> bool {
+        let Some(settings) = self.widgets.iter_mut().find_map(|w| match w {
+            Widget::Discord(settings) => Some(settings),
+            _ => None,
+        }) else {
+            return false;
+        };
+        let before = settings.clone();
+        f(settings);
+        *settings != before
     }
 
     /// The Focus widget's settings, when it is added.
