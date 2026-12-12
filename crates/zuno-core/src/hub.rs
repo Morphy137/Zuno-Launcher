@@ -11,7 +11,8 @@ use crate::{
     placement::layout::Display,
     recent::RecentList,
     widgets::{
-        self, AgentUsageSettings, Date, Repeat, Subscription, Widget, WidgetKind, games::GameReminders, zuno_actions,
+        self, AgentUsageSettings, Date, GithubSettings, Repeat, ServiceStatusSettings, Subscription, Widget, WidgetKind,
+        games::GameReminders, zuno_actions,
     },
 };
 
@@ -406,6 +407,13 @@ pub enum WidgetView {
         data: GameReminders,
     },
     ZunoActions(Box<zuno_actions::View>),
+    /// Live data is read by the app while the widget is placed; the view carries what shapes it.
+    Github {
+        settings: GithubSettings,
+    },
+    ServiceStatus {
+        settings: ServiceStatusSettings,
+    },
 }
 
 impl WidgetView {
@@ -419,6 +427,8 @@ impl WidgetView {
             Self::Focus => WidgetKind::Focus,
             Self::GameReminders { .. } => WidgetKind::GameReminders,
             Self::ZunoActions(_) => WidgetKind::ZunoActions,
+            Self::Github { .. } => WidgetKind::Github,
+            Self::ServiceStatus { .. } => WidgetKind::ServiceStatus,
         }
     }
 }
@@ -479,6 +489,8 @@ fn view_of(
             WidgetView::Subscriptions { entries }
         }
         Widget::AgentUsage(settings) => WidgetView::AgentUsage { settings: settings.clone() },
+        Widget::Github(settings) => WidgetView::Github { settings: settings.clone() },
+        Widget::ServiceStatus(settings) => WidgetView::ServiceStatus { settings: settings.clone() },
         Widget::GameReminders(data) => WidgetView::GameReminders { data: data.clone() },
         Widget::ZunoActions(settings) => WidgetView::ZunoActions(Box::new(zuno_actions::View {
             settings: settings.clone(),

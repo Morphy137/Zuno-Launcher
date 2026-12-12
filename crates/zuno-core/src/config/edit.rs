@@ -6,7 +6,9 @@ use super::{Config, Item, Pinned, Set, Target, WindowLayout};
 use crate::{
     catalog::model::{AppKind, CatalogApp},
     focus::FocusSettings,
-    widgets::{AgentUsageSettings, DesktopWidget, Subscription, Widget, WidgetKind},
+    widgets::{
+        AgentUsageSettings, DesktopWidget, GithubSettings, ServiceStatusSettings, Subscription, Widget, WidgetKind,
+    },
 };
 
 impl Item {
@@ -156,6 +158,48 @@ impl Config {
             Widget::AgentUsage(settings) => Some(settings),
             _ => None,
         })
+    }
+
+    /// The GitHub widget's settings, when it is placed.
+    pub fn github(&self) -> Option<&GithubSettings> {
+        self.widgets.iter().find_map(|w| match w {
+            Widget::Github(settings) => Some(settings),
+            _ => None,
+        })
+    }
+
+    /// Changes the GitHub settings. False when it is not placed or nothing changes.
+    pub fn edit_github(&mut self, f: impl FnOnce(&mut GithubSettings)) -> bool {
+        let Some(settings) = self.widgets.iter_mut().find_map(|w| match w {
+            Widget::Github(settings) => Some(settings),
+            _ => None,
+        }) else {
+            return false;
+        };
+        let before = settings.clone();
+        f(settings);
+        *settings != before
+    }
+
+    /// The Service status widget's settings, when it is placed.
+    pub fn service_status(&self) -> Option<&ServiceStatusSettings> {
+        self.widgets.iter().find_map(|w| match w {
+            Widget::ServiceStatus(settings) => Some(settings),
+            _ => None,
+        })
+    }
+
+    /// Changes the Service status settings. False when it is not placed or nothing changes.
+    pub fn edit_service_status(&mut self, f: impl FnOnce(&mut ServiceStatusSettings)) -> bool {
+        let Some(settings) = self.widgets.iter_mut().find_map(|w| match w {
+            Widget::ServiceStatus(settings) => Some(settings),
+            _ => None,
+        }) else {
+            return false;
+        };
+        let before = settings.clone();
+        f(settings);
+        *settings != before
     }
 
     /// The Focus widget's settings, when it is added.

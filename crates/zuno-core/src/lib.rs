@@ -15,17 +15,20 @@ pub mod ffi;
 pub mod focus;
 mod fsutil;
 pub mod geometry;
+pub mod github;
 pub mod hub;
 pub mod i18n;
 pub mod icons;
 #[cfg(windows)]
 pub mod launch;
+pub mod net;
 pub mod open_apps;
 pub mod personalize;
 pub mod placement;
 #[cfg(windows)]
 pub mod platform;
 pub mod recent;
+pub mod service_status;
 pub mod theme;
 pub mod tokens;
 pub mod user_themes;

@@ -8,12 +8,18 @@ use crate::focus::FocusSettings;
 pub mod agent_usage;
 pub mod desktop;
 pub mod games;
+pub mod github;
 pub mod media;
+pub mod quiet;
+pub mod service_status;
 pub mod zuno_actions;
 
 pub use agent_usage::AgentUsageSettings;
 pub use desktop::{DesktopWidget, WidgetSize};
+pub use github::GithubSettings;
 pub use media::MediaSettings;
+pub use quiet::QuietHours;
+pub use service_status::ServiceStatusSettings;
 
 /// One widget of the panel with its settings. A kind appears at most once.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -41,6 +47,10 @@ pub enum Widget {
     GameReminders(games::GameReminders),
     /// Keys that mostly control the dock.
     ZunoActions(zuno_actions::Settings),
+    /// Pull requests, CI and the contribution graph of the user's GitHub account.
+    Github(GithubSettings),
+    /// Official status pages and the user's own URLs.
+    ServiceStatus(ServiceStatusSettings),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -54,11 +64,13 @@ pub enum WidgetKind {
     Focus,
     GameReminders,
     ZunoActions,
+    Github,
+    ServiceStatus,
 }
 
 impl WidgetKind {
     /// The registry, in the order the add-widget picker lists it.
-    pub const ALL: [WidgetKind; 8] = [
+    pub const ALL: [WidgetKind; 10] = [
         WidgetKind::Media,
         WidgetKind::RunningSets,
         WidgetKind::Subscriptions,
@@ -67,6 +79,8 @@ impl WidgetKind {
         WidgetKind::Focus,
         WidgetKind::GameReminders,
         WidgetKind::ZunoActions,
+        WidgetKind::Github,
+        WidgetKind::ServiceStatus,
     ];
     /// The panel of a new install, in order; the other kinds are added from the picker.
     pub const DEFAULT: [WidgetKind; 3] = [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions];
@@ -81,6 +95,8 @@ impl WidgetKind {
             WidgetKind::Focus => Widget::Focus(FocusSettings::default()),
             WidgetKind::GameReminders => Widget::GameReminders(Default::default()),
             WidgetKind::ZunoActions => Widget::ZunoActions(Default::default()),
+            WidgetKind::Github => Widget::Github(Default::default()),
+            WidgetKind::ServiceStatus => Widget::ServiceStatus(Default::default()),
         }
     }
 }
@@ -96,6 +112,8 @@ impl Widget {
             Widget::Focus(_) => WidgetKind::Focus,
             Widget::GameReminders(_) => WidgetKind::GameReminders,
             Widget::ZunoActions(_) => WidgetKind::ZunoActions,
+            Widget::Github(_) => WidgetKind::Github,
+            Widget::ServiceStatus(_) => WidgetKind::ServiceStatus,
         }
     }
 }
