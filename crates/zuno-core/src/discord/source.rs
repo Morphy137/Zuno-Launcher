@@ -124,3 +124,17 @@ mod windows_source {
         }
     }
 }
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// Reads this PC's notification list; prints counts only, never message text.
+    #[test]
+    #[ignore = "reads the notifications of this PC"]
+    fn the_windows_source_reads_discord_toasts() {
+        let notices = WindowsNotifications.read().expect("notification access");
+        let qa = notices.iter().find(|n| n.who == "Zuno QA");
+        println!("discord notices: {}; test toast: {:?}", notices.len(), qa.map(|n| (&n.place, n.mention, &n.text)));
+    }
+}

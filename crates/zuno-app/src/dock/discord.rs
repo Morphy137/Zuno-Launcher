@@ -173,8 +173,16 @@ fn preview(data: &Data, theme: &Theme, cx: &App) -> Div {
             Place::Direct => head.child(paint.text(age(data.now - thread.latest, cx), 10.0, paint.tertiary())),
             place => head.children(paint.place(place, false)),
         };
-        let id = format!("discord-preview:{i}").into();
-        let bubble = paint.bubble(id, ui::line_of(data, message, cx), 11.0, width, 1, false);
+        // An image is a quiet line, not a bubble.
+        let line = ui::line_of(data, message, cx);
+        let bubble = if message.image && !data.hidden {
+            let row = div().flex().items_center().gap(paint.px(6.0)).h(paint.px(27.0)).opacity(0.6);
+            row.child(paint.text(line, 11.0, paint.secondary()))
+                .child(paint.icon("gallery", 13.0, paint.secondary()))
+                .into_any_element()
+        } else {
+            paint.bubble(format!("discord-preview:{i}").into(), line, 11.0, width, 1, false)
+        };
         Some(
             div()
                 .flex()

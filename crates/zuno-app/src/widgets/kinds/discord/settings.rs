@@ -367,9 +367,12 @@ fn servers(paint: &Paint, settings: &DiscordSettings, window: &mut Window, cx: &
     let add = {
         let adding = adding.clone();
         let text = t(cx, "widgets.discord.settings.add");
-        let handler = hub_ui::handler(move |_, cx| {
+        let handler = hub_ui::handler(move |window, cx| {
             adding.update(cx, |a, cx| {
                 a.open = !a.open;
+                if a.open {
+                    a.input.update(cx, |input, cx| input.focus(window, cx));
+                }
                 cx.notify();
             })
         });
