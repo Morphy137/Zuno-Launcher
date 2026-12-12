@@ -141,6 +141,7 @@ pub fn text(dock: &Dock, control: Control, cx: &App) -> (SharedString, Option<Sh
         // The preview says it all.
         Control::Games | Control::GamesDone => (SharedString::default(), None),
         Control::Agents | Control::AgentsAllow | Control::AgentsDeny => (SharedString::default(), None),
+        Control::Github | Control::GithubRerun | Control::Status => (SharedString::default(), None),
         Control::Previous => (t(cx, "dock.media.previous"), None),
         // Never shown: the actions well has its preview.
         Control::Action(_) => (SharedString::default(), None),
@@ -334,7 +335,8 @@ impl Dock {
                 | Control::AgentsAllow
                 | Control::AgentsDeny
         );
-        self.tip.visible && !self.card_open() && !inline_item && !games
+        let net = super::netflyout::owner(tip.control).is_some();
+        self.tip.visible && !self.card_open() && !inline_item && !games && !net
     }
 
     /// The pointer reached `control`.
@@ -360,6 +362,10 @@ impl Dock {
             self.open_agents(cx);
         } else {
             self.close_agents(cx);
+        }
+        match super::netflyout::owner(control) {
+            Some(which) => self.open_net(which, cx),
+            None => self.close_net(cx),
         }
         let was_visible = self.tip.visible;
         if control.is_media() {
@@ -446,6 +452,9 @@ impl Dock {
         if super::agents::owns(control) {
             self.leave_agents();
         }
+        if super::netflyout::owner(control).is_some() {
+            self.leave_net();
+        }
         let inline_item = self.tip_style() == TooltipStyle::Inline && matches!(control, Control::Item(_));
         self.start_grace(if self.card_open() || inline_item { LEAVE_GRACE_MS } else { TIP_GRACE_MS });
         cx.notify();
@@ -468,6 +477,7 @@ impl Dock {
         self.close_games(cx);
         #[cfg(feature = "agents")]
         self.close_agents(cx);
+        self.close_net(cx);
         cx.notify();
     }
 
@@ -486,6 +496,10 @@ impl Dock {
         #[cfg(feature = "agents")]
         if self.agents.open && self.mode == Mode::Expanded {
             self.leave_agents();
+            return;
+        }
+        if self.net.open.is_some() && self.mode == Mode::Expanded {
+            self.leave_net();
             return;
         }
         if self.card_open() && self.mode == Mode::Expanded {

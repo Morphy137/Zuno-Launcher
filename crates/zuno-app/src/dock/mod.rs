@@ -24,6 +24,7 @@ mod layout;
 #[cfg_attr(not(feature = "media"), path = "media_off.rs")]
 mod media;
 mod motion;
+mod netflyout;
 #[cfg_attr(not(feature = "open-apps"), path = "open_apps_off.rs")]
 mod open_apps;
 mod shape;
@@ -144,6 +145,10 @@ pub enum Control {
     /// The Discord well.
     #[cfg_attr(not(feature = "discord"), allow(dead_code))]
     Discord,
+    Github,
+    /// The re-run button inside the GitHub well.
+    GithubRerun,
+    Status,
     /// The Game reminders well and the complete button inside it.
     #[cfg_attr(not(feature = "game-reminders"), allow(dead_code))]
     Games,
@@ -249,6 +254,7 @@ pub struct Dock {
     #[cfg(feature = "agents")]
     agents: agents::State,
     subs: subs::State,
+    net: netflyout::State,
     card: Option<card::Card>,
     #[cfg_attr(not(feature = "open-apps"), allow(dead_code))]
     apps_preview: open_apps::Preview,
@@ -303,6 +309,10 @@ fn window_height(cx: &App) -> f32 {
         || (cfg!(feature = "game-reminders") && config.game_reminders().is_some())
         || config.subscriptions().is_some()
         || zuno_actions::needs_room(config);
+    #[cfg(feature = "github")]
+    let rich = rich || config.github().is_some();
+    #[cfg(feature = "service-status")]
+    let rich = rich || config.service_status().is_some();
     if rich {
         height = height.max(DOCK_WINDOW_HEIGHT_RICH as f32);
     }
@@ -373,6 +383,7 @@ impl Dock {
             #[cfg(feature = "agents")]
             agents: Default::default(),
             subs: Default::default(),
+            net: Default::default(),
             card: None,
             apps_preview: Default::default(),
             focus_preview: None,
@@ -1052,6 +1063,7 @@ impl Dock {
             #[cfg(feature = "agents")]
             NotchEvent::Timer(agents::TIMER_AGENTS) => self.agents_timer(window, cx),
             NotchEvent::Timer(subs::TIMER_SUBS) => self.subs_timer(window, cx),
+            NotchEvent::Timer(netflyout::TIMER_NET) => self.net_timer(window, cx),
             NotchEvent::Timer(TIMER_TIP) => self.tip_delay_elapsed(cx),
             NotchEvent::Timer(TIMER_GRACE) => {
                 self.hovered = None;
@@ -1342,6 +1354,7 @@ impl Dock {
                 }
                 self.actions_click(i, cx);
             }
+            Control::Github | Control::GithubRerun | Control::Status => self.net_click(control, cx),
             Control::Renewal
             | Control::Running
             | Control::Usage

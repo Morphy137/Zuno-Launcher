@@ -1697,6 +1697,8 @@ pub(crate) fn has_settings(kind: WidgetKind) -> bool {
             | WidgetKind::GameReminders
             | WidgetKind::ZunoActions
             | WidgetKind::Agents
+            | WidgetKind::Github
+            | WidgetKind::ServiceStatus
     ) && crate::widgets::available(kind)
 }
 

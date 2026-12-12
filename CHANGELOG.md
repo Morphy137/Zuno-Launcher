@@ -11,6 +11,9 @@
   old WebView2 data. The uninstaller can optionally delete your settings and app cache.
 
 ### Features
+- **GitHub widget**: reviews waiting for you, your pull requests with CI and review state, the latest workflow
+  run with re-run, and the contribution graph, in the dock, panel and desktop.
+- **Service status widget**: official status pages and your own URLs, with 30 days of history and alerts.
 - **Personalization**: accent color (theme default, 8 presets or any color), window material (Mica, Mica
   Alt, Acrylic, Solid) and panel transparency, corner style (the dock follows), hub tile size, app names and
   density, icon style and motion (follow Windows, full, reduced, off), all applied live.

@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 
 const EN: &str = include_str!("../../../resources/locales/en.json");
 const ES: &str = include_str!("../../../resources/locales/es.json");
+// The GitHub and Service status widgets keep their strings apart (merged over the main ones).
+const NET_EN: &str = include_str!("../../../resources/locales/net.en.json");
+const NET_ES: &str = include_str!("../../../resources/locales/net.es.json");
 
 /// User choice stored in the config.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,10 +45,10 @@ impl Language {
         Self::ALL.into_iter().find(|l| l.tag().eq_ignore_ascii_case(primary))
     }
 
-    fn source(self) -> &'static str {
+    fn sources(self) -> [&'static str; 2] {
         match self {
-            Self::En => EN,
-            Self::Es => ES,
+            Self::En => [EN, NET_EN],
+            Self::Es => [ES, NET_ES],
         }
     }
 }
@@ -64,7 +67,14 @@ type Dictionary = BTreeMap<String, String>;
 fn dictionary(lang: Language) -> &'static Dictionary {
     static CACHE: [OnceLock<Dictionary>; 2] = [OnceLock::new(), OnceLock::new()];
     let slot = &CACHE[lang as usize];
-    slot.get_or_init(|| serde_json::from_str(lang.source()).expect("bundled dictionary is valid JSON"))
+    slot.get_or_init(|| {
+        let mut entries = Dictionary::new();
+        for source in lang.sources() {
+            let part: Dictionary = serde_json::from_str(source).expect("bundled dictionary is valid JSON");
+            entries.extend(part);
+        }
+        entries
+    })
 }
 
 /// Messages for one language with English filled in for missing keys.

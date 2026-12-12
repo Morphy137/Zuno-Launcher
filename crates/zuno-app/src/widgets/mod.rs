@@ -65,6 +65,8 @@ pub fn spec(kind: WidgetKind) -> Spec {
         WidgetKind::ZunoActions => kinds::zuno_actions::SPEC,
         WidgetKind::Agents => kinds::agents::SPEC,
         WidgetKind::Discord => kinds::discord::SPEC,
+        WidgetKind::Github => kinds::github::SPEC,
+        WidgetKind::ServiceStatus => kinds::service_status::SPEC,
     }
 }
 
@@ -80,6 +82,8 @@ pub fn available(kind: WidgetKind) -> bool {
         WidgetKind::ZunoActions => cfg!(feature = "zuno-actions"),
         WidgetKind::Agents => cfg!(feature = "agents"),
         WidgetKind::Discord => cfg!(feature = "discord"),
+        WidgetKind::Github => cfg!(feature = "github"),
+        WidgetKind::ServiceStatus => cfg!(feature = "service-status"),
         WidgetKind::RunningSets | WidgetKind::Subscriptions => true,
     }
 }
@@ -119,6 +123,16 @@ pub fn own_card(
         }),
         #[cfg(feature = "discord")]
         WidgetView::Discord { .. } => Some(kinds::discord::own_card(place, on_menu, window, cx)),
+        #[cfg(feature = "github")]
+        WidgetView::Github { settings } => Some(match place {
+            CardPlace::Panel => kinds::github::panel_card(on_menu, window, cx),
+            CardPlace::Desktop(size) => kinds::github::desktop_card(settings, size, on_menu, window, cx),
+        }),
+        #[cfg(feature = "service-status")]
+        WidgetView::ServiceStatus { settings } => Some(match place {
+            CardPlace::Panel => kinds::service_status::panel_card(on_menu, window, cx),
+            CardPlace::Desktop(size) => kinds::service_status::desktop_card(settings, size, on_menu, window, cx),
+        }),
         // The panel draws its own, with the hub's drag-aware press (`hub::panel`).
         WidgetView::ZunoActions(view) => match place {
             CardPlace::Panel => None,
@@ -189,6 +203,8 @@ pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window
         | WidgetView::Agents { .. }
         | WidgetView::Subscriptions { .. }
         | WidgetView::Discord { .. } => Vec::new(),
+        | WidgetView::Github { .. }
+        | WidgetView::ServiceStatus { .. } => Vec::new(),
         WidgetView::OpenApps => kinds::open_apps::body(size, window, cx),
         #[cfg(feature = "game-reminders")]
         WidgetView::GameReminders { data } => kinds::game_reminders::body(data, size, live.host.key(), window, cx),

@@ -37,7 +37,10 @@ fn document(title: &str, body: &str) -> String {
     )
 }
 
-#[cfg_attr(not(any(feature = "agent-usage", feature = "game-reminders")), allow(dead_code))]
+#[cfg_attr(
+    not(any(feature = "agent-usage", feature = "game-reminders", feature = "github", feature = "service-status")),
+    allow(dead_code)
+)]
 pub fn show(title: &str, body: &str) -> windows::core::Result<()> {
     register();
     let xml = XmlDocument::new()?;

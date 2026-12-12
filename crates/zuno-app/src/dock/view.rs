@@ -26,11 +26,12 @@ use super::{
     Control, Dock, DockTheme, Gate, Mode,
     layout::{self, Content, PartKind},
     motion::MotionExt as _,
+    netflyout::Which,
     shape::{self, Stops},
 };
 
 /// Parts that slide to their new place when the section changes (the apps fade in instead).
-pub const FLIP_PARTS: [PartKind; 13] = [
+pub const FLIP_PARTS: [PartKind; 15] = [
     PartKind::Left,
     PartKind::Divider,
     PartKind::WellsDivider,
@@ -42,6 +43,8 @@ pub const FLIP_PARTS: [PartKind; 13] = [
     PartKind::Discord,
     PartKind::Games,
     PartKind::Agents,
+    PartKind::Github,
+    PartKind::Status,
     PartKind::Media,
     PartKind::Actions,
 ];
@@ -129,6 +132,8 @@ pub fn content(view: &DockView, window: &Window, cx: &App) -> Content {
         agents: super::agents::width(window, cx),
         #[cfg(not(feature = "agents"))]
         agents: None,
+        github: super::netflyout::github_width(window, cx),
+        status: super::netflyout::status_width(window, cx),
         open_apps: super::open_apps::well_width(window, cx),
         discord: super::discord::well_width(cx),
         media: super::media::measure(view.media.as_ref(), w, cx),
@@ -204,6 +209,7 @@ impl Dock {
         #[cfg(feature = "agents")]
         self.agents_pointer(at);
         self.subs_pointer(at);
+        self.net_pointer(at);
         let hit = self.hit(at);
         self.actions_pointer(hit, at, cx);
         if hit == self.pointer_on {
@@ -938,6 +944,32 @@ impl Render for Dock {
             );
             hits.push((Control::Discord, rect(x, well_y, w, u(layout::WELL_H))));
         }
+        let mut net_anchors = [0.0f32; 2];
+        for (i, which, kind, control) in [
+            (0, Which::Github, PartKind::Github, Control::Github),
+            (1, Which::Status, PartKind::Status, Control::Status),
+        ] {
+            if let Some((x, w)) = x_of(kind, self)
+                && let Some(inner) = self.net_well(which, &theme, window, cx)
+            {
+                let e = self.entrance(Duration::from_millis(75), &theme, now);
+                net_anchors[i] = x + w / 2.0;
+                parts.push(
+                    well(x, w, e, &theme)
+                        .id(("net-well", i))
+                        .role(Role::Group)
+                        .aria_label(inner.label)
+                        .child(inner.content)
+                        .child(carve())
+                        .into_any_element(),
+                );
+                // The button first: the first hit wins.
+                if let Some((bx, by, bw, bh)) = inner.button {
+                    hits.push((Control::GithubRerun, rect(x + u(bx), well_y + u(by), u(bw), u(bh))));
+                }
+                hits.push((control, rect(x, well_y, w, u(layout::WELL_H))));
+            }
+        }
         if let (Some(media), Some((x, w))) = (self.view.media.clone(), x_of(PartKind::Media, self)) {
             let e = self.entrance(Duration::from_millis(80), &theme, now);
             if let Some(content_media) = content(&self.view, window, cx).media {
@@ -1041,6 +1073,14 @@ impl Render for Dock {
         if let Some((el, bounds)) = self.render_subs(subs_anchor, full.bottom(), &theme, window, cx) {
             children.push(el);
             extra = Some(bounds);
+        }
+
+        if let Some(which) = self.net.open {
+            let anchor = net_anchors[usize::from(which == Which::Status)];
+            if let Some((el, bounds)) = self.render_net(anchor, full.bottom(), &theme, window, cx) {
+                children.push(el);
+                extra = Some(bounds);
+            }
         }
 
         if self.mode == Mode::Expanded {

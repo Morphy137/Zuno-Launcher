@@ -7,8 +7,8 @@ use crate::{
     catalog::model::{AppKind, CatalogApp},
     focus::FocusSettings,
     widgets::{
-        AgentUsageSettings, AgentsSettings, DesktopWidget, DiscordSettings, Subscription, Widget, WidgetKind,
-        subs::Options as SubscriptionOptions,
+        AgentUsageSettings, AgentsSettings, DesktopWidget, DiscordSettings, GithubSettings, ServiceStatusSettings,
+        Subscription, Widget, WidgetKind, subs::Options as SubscriptionOptions,
     },
 };
 
@@ -169,6 +169,14 @@ impl Config {
         })
     }
 
+    /// The GitHub widget's settings, when it is placed.
+    pub fn github(&self) -> Option<&GithubSettings> {
+        self.widgets.iter().find_map(|w| match w {
+            Widget::Github(settings) => Some(settings),
+            _ => None,
+        })
+    }
+
     /// The Discord widget's settings, when it is placed.
     pub fn discord(&self) -> Option<&DiscordSettings> {
         self.widgets.iter().find_map(|w| match w {
@@ -190,10 +198,44 @@ impl Config {
         *settings != before
     }
 
+    /// Changes the GitHub settings. False when it is not placed or nothing changes.
+    pub fn edit_github(&mut self, f: impl FnOnce(&mut GithubSettings)) -> bool {
+        let Some(settings) = self.widgets.iter_mut().find_map(|w| match w {
+            Widget::Github(settings) => Some(settings),
+            _ => None,
+        }) else {
+            return false;
+        };
+        let before = settings.clone();
+        f(settings);
+        *settings != before
+    }
+
     /// Changes the Discord settings. False when it is not placed or nothing changes.
     pub fn edit_discord(&mut self, f: impl FnOnce(&mut DiscordSettings)) -> bool {
         let Some(settings) = self.widgets.iter_mut().find_map(|w| match w {
             Widget::Discord(settings) => Some(settings),
+            _ => None,
+        }) else {
+            return false;
+        };
+        let before = settings.clone();
+        f(settings);
+        *settings != before
+    }
+
+    /// The Service status widget's settings, when it is placed.
+    pub fn service_status(&self) -> Option<&ServiceStatusSettings> {
+        self.widgets.iter().find_map(|w| match w {
+            Widget::ServiceStatus(settings) => Some(settings),
+            _ => None,
+        })
+    }
+
+    /// Changes the Service status settings. False when it is not placed or nothing changes.
+    pub fn edit_service_status(&mut self, f: impl FnOnce(&mut ServiceStatusSettings)) -> bool {
+        let Some(settings) = self.widgets.iter_mut().find_map(|w| match w {
+            Widget::ServiceStatus(settings) => Some(settings),
             _ => None,
         }) else {
             return false;

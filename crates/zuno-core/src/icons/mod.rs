@@ -8,6 +8,7 @@
 //! Two sets: Solar Bold Duotone (every glyph, `currentColor`, duotone layer at 50 % opacity) and
 //! Fluent Color (the "lit" version some glyphs have, with its own colors).
 
+mod logos;
 mod table;
 mod agents;
 mod usage;
@@ -67,7 +68,7 @@ pub fn asset_path(set: IconSet, name: &str) -> String {
 
 /// The bytes behind an asset path such as `icons/solar/search.svg`.
 pub fn asset(path: &str) -> Option<&'static [u8]> {
-    if let Some(svg) = usage::asset(path).or_else(|| agents::asset(path)) {
+    if let Some(svg) = usage::asset(path).or_else(|| agents::asset(path)).or_else(|| logos::asset(path)) {
         return Some(svg);
     }
     if let Some(svg) = crate::widgets::subs::presets::asset(path) {

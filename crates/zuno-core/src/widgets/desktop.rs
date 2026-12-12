@@ -41,6 +41,10 @@ impl WidgetSize {
             (WidgetKind::Discord, WidgetSize::Small) => 240.0,
             (WidgetKind::Discord, WidgetSize::Medium) => 340.0,
             (WidgetKind::Discord, WidgetSize::Large) => 408.0,
+            (WidgetKind::Github, WidgetSize::Medium) => 400.0,
+            (WidgetKind::Github, WidgetSize::Large) => 520.0,
+            (WidgetKind::ServiceStatus, WidgetSize::Medium) => 340.0,
+            (WidgetKind::ServiceStatus, WidgetSize::Large) => 400.0,
             _ => self.width(),
         }
     }

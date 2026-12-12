@@ -10,15 +10,21 @@ pub mod agents;
 pub mod desktop;
 pub mod discord;
 pub mod games;
+pub mod github;
 pub mod media;
 pub mod subs;
+pub mod quiet;
+pub mod service_status;
 pub mod zuno_actions;
 
 pub use agent_usage::AgentUsageSettings;
 pub use agents::AgentsSettings;
 pub use desktop::{DesktopWidget, WidgetSize};
 pub use discord::DiscordSettings;
+pub use github::GithubSettings;
 pub use media::MediaSettings;
+pub use quiet::QuietHours;
+pub use service_status::ServiceStatusSettings;
 pub use subs::{Repeat, Subscription};
 
 /// One widget of the panel with its settings. A kind appears at most once.
@@ -53,6 +59,10 @@ pub enum Widget {
     Agents(AgentsSettings),
     /// Direct messages and mentions read from Discord's Windows notifications.
     Discord(DiscordSettings),
+    /// Pull requests, CI and the contribution graph of the user's GitHub account.
+    Github(GithubSettings),
+    /// Official status pages and the user's own URLs.
+    ServiceStatus(ServiceStatusSettings),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -68,11 +78,13 @@ pub enum WidgetKind {
     ZunoActions,
     Agents,
     Discord,
+    Github,
+    ServiceStatus,
 }
 
 impl WidgetKind {
     /// The registry, in the order the add-widget picker lists it.
-    pub const ALL: [WidgetKind; 10] = [
+    pub const ALL: [WidgetKind; 12] = [
         WidgetKind::Media,
         WidgetKind::RunningSets,
         WidgetKind::Subscriptions,
@@ -83,6 +95,8 @@ impl WidgetKind {
         WidgetKind::ZunoActions,
         WidgetKind::Agents,
         WidgetKind::Discord,
+        WidgetKind::Github,
+        WidgetKind::ServiceStatus,
     ];
     /// The panel of a new install, in order; the other kinds are added from the picker.
     pub const DEFAULT: [WidgetKind; 3] = [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions];
@@ -99,6 +113,8 @@ impl WidgetKind {
             WidgetKind::ZunoActions => Widget::ZunoActions(Default::default()),
             WidgetKind::Agents => Widget::Agents(AgentsSettings::default()),
             WidgetKind::Discord => Widget::Discord(Default::default()),
+            WidgetKind::Github => Widget::Github(Default::default()),
+            WidgetKind::ServiceStatus => Widget::ServiceStatus(Default::default()),
         }
     }
 }
@@ -116,6 +132,8 @@ impl Widget {
             Widget::ZunoActions(_) => WidgetKind::ZunoActions,
             Widget::Agents(_) => WidgetKind::Agents,
             Widget::Discord(_) => WidgetKind::Discord,
+            Widget::Github(_) => WidgetKind::Github,
+            Widget::ServiceStatus(_) => WidgetKind::ServiceStatus,
         }
     }
 }
