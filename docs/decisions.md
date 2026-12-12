@@ -276,10 +276,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     `{ "kind": "media" }`.
 - Running sets: one row per running set ("Dev set running · 5 of 7 apps open · 2 monitors"), computed with the
   Running sets detection; kept current by window WinEvents only while the hub is visible. A click opens the set.
-- Subscriptions: manual entries (name, optional catalog app for the icon, renewal date, monthly or yearly),
-  local only, sorted by the nearest renewal and shown as Today / Tomorrow / in N days. Renewals repeat from the
-  stored date with the day clamped to short months; editing without touching the date keeps that anchor. Days
-  are computed in Rust when the hub state is built, so they recompute on every show; nothing ticks while hidden.
+- Subscriptions: manual, local entries; the 1.0 model and surfaces are described under "Subscriptions 1.0" below.
 - **Desktop widgets** (phase 6, GPUI build; owner picked v13 **A — Card**): the theme's widget card on an
   opaque base (dark themes' see-through card tints never show the wallpaper) and a soft `0 4 12` desktop
   shadow, the ⋯ button only on hover, no title row. Dragging a card or rail icon past the hub's edge turns it
@@ -291,9 +288,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   Win+D / Show desktop keeps it, no taskbar or Alt+Tab entry, never activated by a click. It shows the same
   card and body as the panel (one module per kind in `crates/zuno-app/src/widgets/kinds`), with Small (208 px),
   Medium (240 px, also used in the hub panel), and Large (300 px) scaling density, typography, icons, and
-  controls proportionally. Media buttons work in place without focus; a Running sets row opens the set and
-  Subscriptions' + or a row open the subscription dialog **in the hub**, which shows and takes focus (text
-  input needs an active window). The widget menu (⋯ or right-click: Return to panel, Lock / Unlock position,
+  controls proportionally. Media buttons work in place without focus; a Running sets row opens the set and a
+  Subscriptions row opens its editor in **Settings › Widgets › Subscriptions**, which shows the hub and takes focus
+  (text input needs an active window). The widget menu (⋯ or right-click: Return to panel, Lock / Unlock position,
   the two other sizes S 208 / M 240 / L 300 px, Remove) is the only thing that brings the widget window itself
   to the foreground, temporarily floating it above active windows (`HWND_TOPMOST`) until closed so it is never
   covered by the hub; it closes when the window loses focus. The window is the card plus room for its shadow
@@ -421,6 +418,27 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - **Per-key global shortcuts**, registered only while the widget is added; one already used by Zuno or refused
     by Windows is rejected and the old one stays.
   - Glyphs come from the design (Solar Linear) in `resources/icons/actions/`.
+
+- **Subscriptions 1.0** (rebuilt to design row 07; config kind `subscriptions` unchanged):
+  - Entry: name, plan, price, currency, weekly / monthly / yearly every N ("Custom" is N ≠ 1), next charge,
+    category, paid with, free trial, remind N days before, show in widget, paused, logo. New fields are optional
+    with defaults, so older entries load and round-trip unchanged. Charge n is computed from the stored anchor
+    (day clamped to short months); saving without touching the next charge keeps the anchor.
+  - Surfaces: dock well and month calendar (Monday first; a charge day shows only the logo, amber ring inside the
+    highlight window, past charges at 40 %; hovering a charge day lists its charges, other days do nothing), rail
+    ring with a days badge, panel card, desktop card (Small = panel card, Medium 460 px, Large 552 px; runway of
+    the next 30 days and the upcoming list) and the settings page (options, list with pause, editor, catalog).
+  - Totals: there is no exchange-rate source (nothing is fetched), so totals only add entries in the chosen
+    currency; other currencies are listed with their own symbol. "Yearly plans as monthly cost" off shows this
+    month's real charges instead of the monthly equivalent. The runway's "Due" adds the charges it shows.
+  - No polling: days are computed when a surface is built, and the desktop card recounts at local midnight.
+    Reminders are Windows toasts, once per subscription and charge date (`subscription-reminders.json` in the
+    cache folder, local to the PC), checked at start, on config changes and as the day changes.
+  - Catalog presets carry their own small SVG logos (`resources/subscription-presets`, ≈20 KB in all, CC0 sets;
+    `NOTICE.md` lists sources; trademarks belong to their owners). Disney+ and Prime Video are text marks. The
+    catalog shows eleven and "Custom"; searching reaches the rest.
+  - Uploaded logos (PNG, JPG, WebP, SVG) are copied to `%APPDATA%\Zuno\subscriptions`; only Zuno's copy is ever
+    deleted. Left out of the design: ICO and drop-onto-the-logo. The next charge is typed as `YYYY-MM-DD`.
 
 ## Interface size
 - Settings › Personalization › Interface size: 50, 75, 100 (default), 125, 150 % (`appearance.uiScale`, config
