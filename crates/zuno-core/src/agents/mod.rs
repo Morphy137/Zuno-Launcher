@@ -4,9 +4,10 @@
 //! ([`install`]). That helper ([`helper`]) hands the event to the running Zuno over a named pipe
 //! ([`pipe`]) and, for a permission request, waits for the answer the rules ([`rules`]) or the
 //! user give. When Zuno is not running the helper prints nothing and the agent behaves as usual.
-//! Codex sessions will be read from its session files (read-only, not built yet). The session model
+//! Codex sessions are read from its session files ([`codex`], read-only). The session model
 //! ([`sessions`]) is UI-agnostic; the app draws it.
 
+pub mod codex;
 pub mod helper;
 pub mod install;
 pub mod pipe;
