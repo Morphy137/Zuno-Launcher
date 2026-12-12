@@ -71,25 +71,28 @@ mod tests {
     #[test]
     fn a_304_returns_the_kept_body_and_a_new_etag_replaces_it() {
         let mut cache = Cache::default();
-        let (first, fresh) = cache.fetch(Request::get("u"), |r| {
-            assert!(r.headers.is_empty());
-            Ok(answer(200, Some("\"a\""), "one"))
-        })
-        .unwrap();
+        let (first, fresh) = cache
+            .fetch(Request::get("u"), |r| {
+                assert!(r.headers.is_empty());
+                Ok(answer(200, Some("\"a\""), "one"))
+            })
+            .unwrap();
         assert!(fresh && first.text() == "one");
-        let (second, fresh) = cache.fetch(Request::get("u"), |r| {
-            assert_eq!(r.headers, [("If-None-Match".to_string(), "\"a\"".to_string())]);
-            Ok(answer(304, None, ""))
-        })
-        .unwrap();
+        let (second, fresh) = cache
+            .fetch(Request::get("u"), |r| {
+                assert_eq!(r.headers, [("If-None-Match".to_string(), "\"a\"".to_string())]);
+                Ok(answer(304, None, ""))
+            })
+            .unwrap();
         assert!(!fresh && second.status == 200 && second.text() == "one");
         let (third, _) = cache.fetch(Request::get("u"), |_| Ok(answer(200, Some("\"b\""), "two"))).unwrap();
         assert_eq!(third.text(), "two");
-        cache.fetch(Request::get("u"), |r| {
-            assert_eq!(r.headers[0].1, "\"b\"");
-            Ok(answer(500, None, ""))
-        })
-        .unwrap();
+        cache
+            .fetch(Request::get("u"), |r| {
+                assert_eq!(r.headers[0].1, "\"b\"");
+                Ok(answer(500, None, ""))
+            })
+            .unwrap();
         assert!(cache.fetch(Request::get("other"), |_| Err(Error::Timeout)).is_err());
     }
 }

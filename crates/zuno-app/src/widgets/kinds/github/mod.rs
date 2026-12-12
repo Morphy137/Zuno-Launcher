@@ -26,7 +26,9 @@ pub const SPEC: Spec = Spec { key: "github", label: "widgets.kind.github", glyph
 #[cfg(feature = "github")]
 pub(crate) mod parts {
     use zuno_core::github::model::{Block, Check, CheckState, Ci, Pr, Review, diff_blocks};
-    use zuno_shell::gpui::{AnyElement, App, Div, IntoElement as _, ParentElement as _, SharedString, Styled as _, div};
+    use zuno_shell::gpui::{
+        AnyElement, App, Div, IntoElement as _, ParentElement as _, SharedString, Styled as _, div,
+    };
     use zuno_ui::i18n::{plural, t, t_with};
 
     use crate::widgets::kinds::netui::{self, Look, icon};
@@ -58,15 +60,6 @@ pub(crate) mod parts {
             CheckState::Failed => look.bad(),
             CheckState::Running => look.warn(),
             CheckState::Pending | CheckState::Skipped => look.ink(0.28),
-        }
-    }
-
-    pub fn ci_color(look: &Look, ci: Ci) -> zuno_shell::gpui::Hsla {
-        match ci {
-            Ci::Passing => look.ok(),
-            Ci::Failing => look.bad(),
-            Ci::Running => look.warn(),
-            Ci::None => look.ink(0.28),
         }
     }
 
@@ -150,11 +143,10 @@ pub(crate) mod parts {
         let count = jobs.len();
         div().w_full().flex().children(jobs.iter().enumerate().map(|(i, job)| {
             let line = |visible: bool, state: CheckState| {
-                div().flex_1().h(look.px(2.0)).rounded_full().when_visible(visible, if state == CheckState::Passed {
-                    look.ok().opacity(0.5)
-                } else {
-                    look.ink(0.14)
-                })
+                div().flex_1().h(look.px(2.0)).rounded_full().when_visible(
+                    visible,
+                    if state == CheckState::Passed { look.ok().opacity(0.5) } else { look.ink(0.14) },
+                )
             };
             let before = i > 0 && jobs[i - 1].state == CheckState::Passed;
             let after = job.state == CheckState::Passed;

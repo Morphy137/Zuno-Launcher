@@ -178,9 +178,7 @@ pub fn parse_url(url: &str) -> Option<Url> {
     };
     let authority = authority.rsplit('@').next().unwrap_or(authority);
     let (host, port) = match authority.rsplit_once(':') {
-        Some((host, port)) if !host.ends_with(']') || host.starts_with('[') => {
-            (host, port.parse::<u16>().ok()?)
-        }
+        Some((host, port)) if !host.ends_with(']') || host.starts_with('[') => (host, port.parse::<u16>().ok()?),
         _ => (authority, if secure { 443 } else { 80 }),
     };
     let host = host.trim_matches(['[', ']']);
@@ -259,9 +257,9 @@ mod native {
     use windows::{
         Win32::Networking::WinHttp::{
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_ADDREQ_FLAG_REPLACE,
-            WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_OPTION_DECOMPRESSION,
-            WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders,
-            WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData,
+            WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_OPTION_DECOMPRESSION, WINHTTP_QUERY_FLAG_NUMBER,
+            WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders, WinHttpCloseHandle,
+            WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData,
             WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
         },
         core::{HSTRING, PCWSTR, w},
@@ -307,9 +305,8 @@ mod native {
             return Ok(raw as *mut c_void);
         }
         // SAFETY: plain call; the session lives for the whole process, so it is never closed.
-        let raw = unsafe {
-            WinHttpOpen(w!("Zuno"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0)
-        };
+        let raw =
+            unsafe { WinHttpOpen(w!("Zuno"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0) };
         if raw.is_null() {
             return Err(last_error());
         }
@@ -447,7 +444,11 @@ mod tests {
                 if let Some(end) = text.find("\r\n\r\n") {
                     let length = text[..end]
                         .lines()
-                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap())
+                        })
                         .unwrap_or(0);
                     if text.len() >= end + 4 + length {
                         break;
@@ -471,7 +472,10 @@ mod tests {
     #[test]
     fn urls_split_into_host_port_and_target() {
         let u = parse_url("https://api.github.com/graphql?a=1#frag").unwrap();
-        assert_eq!((u.secure, u.host.as_str(), u.port, u.target.as_str()), (true, "api.github.com", 443, "/graphql?a=1"));
+        assert_eq!(
+            (u.secure, u.host.as_str(), u.port, u.target.as_str()),
+            (true, "api.github.com", 443, "/graphql?a=1")
+        );
         let u = parse_url("http://user:pw@localhost:8080").unwrap();
         assert_eq!((u.secure, u.host.as_str(), u.port, u.target.as_str()), (false, "localhost", 8080, "/"));
         assert_eq!(parse_url("http://example.com?x=1").unwrap().target, "/?x=1");
@@ -494,7 +498,9 @@ mod tests {
     #[test]
     fn get_sends_headers_and_reads_the_answer() {
         let (url, seen) = serve(|_| ok("{\"a\":1}", "ETag: \"v1\"\r\nX-Test: yes\r\n"));
-        let response = send(&Request::get(format!("{url}/path?q=1")).header("X-Token", "t").if_none_match(Some("\"v0\""))).unwrap();
+        let response =
+            send(&Request::get(format!("{url}/path?q=1")).header("X-Token", "t").if_none_match(Some("\"v0\"")))
+                .unwrap();
         assert!(response.is_success());
         assert_eq!(response.text(), "{\"a\":1}");
         assert_eq!((response.etag(), response.header("x-test")), (Some("\"v1\""), Some("yes")));
@@ -506,7 +512,8 @@ mod tests {
     #[test]
     fn post_sends_its_body_and_a_304_has_none() {
         let (url, seen) = serve(|_| "HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n".to_string());
-        let response = send(&Request::post(url, b"{\"query\":1}".to_vec()).header("Content-Type", "application/json")).unwrap();
+        let response =
+            send(&Request::post(url, b"{\"query\":1}".to_vec()).header("Content-Type", "application/json")).unwrap();
         assert!(response.not_modified() && response.body.is_empty());
         let request = seen.recv().unwrap();
         assert!(request.starts_with("POST / HTTP/1.1") && request.ends_with("{\"query\":1}"));
@@ -524,7 +531,10 @@ mod tests {
             let l = TcpListener::bind("127.0.0.1:0").unwrap();
             l.local_addr().unwrap().port()
         };
-        assert!(matches!(send(&Request::get(format!("http://127.0.0.1:{port}")).timeout(Duration::from_secs(2))), Err(Error::Network(_))));
+        assert!(matches!(
+            send(&Request::get(format!("http://127.0.0.1:{port}")).timeout(Duration::from_secs(2))),
+            Err(Error::Network(_))
+        ));
         assert_eq!(send(&Request::get("nope")).unwrap_err(), Error::InvalidUrl);
     }
 

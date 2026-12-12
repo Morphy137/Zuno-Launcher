@@ -124,7 +124,15 @@ mod tests {
         let mut history = History::default();
         history.record("a", 1, true, 1);
         history.record("a", 1 + KEEP + 5, true, 1);
-        assert_eq!(history.series("a", 1 + KEEP + 5, KEEP as usize + 10).days.iter().filter(|d| d.health == Health::Up).count(), 1);
+        assert_eq!(
+            history
+                .series("a", 1 + KEEP + 5, KEEP as usize + 10)
+                .days
+                .iter()
+                .filter(|d| d.health == Health::Up)
+                .count(),
+            1
+        );
         history.retain(&["b"]);
         assert_eq!(history, History::default());
     }

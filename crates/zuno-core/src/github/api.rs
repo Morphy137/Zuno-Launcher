@@ -231,7 +231,8 @@ fn context_check(raw: RawContext) -> Check {
         ("IN_PROGRESS", _) => CheckState::Running,
         _ => CheckState::Pending,
     };
-    let times = (raw.started_at.as_deref().and_then(parse_iso8601), raw.completed_at.as_deref().and_then(parse_iso8601));
+    let times =
+        (raw.started_at.as_deref().and_then(parse_iso8601), raw.completed_at.as_deref().and_then(parse_iso8601));
     let secs = match times {
         (Some(start), Some(end)) if end >= start => Some((end - start) as u64),
         _ => None,
@@ -377,7 +378,12 @@ query($from: DateTime!, $to: DateTime!) {
 pub fn slow_request(token: &str, now: i64) -> Request {
     let stamp = |unix: i64| {
         let date = date_of(unix.div_euclid(86_400));
-        format!("{date}T{:02}:{:02}:{:02}Z", unix.rem_euclid(86_400) / 3600, unix.rem_euclid(3600) / 60, unix.rem_euclid(60))
+        format!(
+            "{date}T{:02}:{:02}:{:02}Z",
+            unix.rem_euclid(86_400) / 3600,
+            unix.rem_euclid(3600) / 60,
+            unix.rem_euclid(60)
+        )
     };
     // The API allows a year at most.
     graphql(token, SLOW_QUERY, json!({ "from": stamp(now - 364 * 86_400), "to": stamp(now) }))
@@ -505,10 +511,8 @@ pub fn parse_jobs(body: &[u8]) -> Result<Vec<Check>, ApiError> {
         .iter()
         .map(|j| {
             let state = run_state(j["status"].as_str().unwrap_or_default(), j["conclusion"].as_str());
-            let times = (
-                j["started_at"].as_str().and_then(parse_iso8601),
-                j["completed_at"].as_str().and_then(parse_iso8601),
-            );
+            let times =
+                (j["started_at"].as_str().and_then(parse_iso8601), j["completed_at"].as_str().and_then(parse_iso8601));
             let secs = match times {
                 (Some(a), Some(b)) if b >= a => Some((b - a) as u64),
                 _ => None,
@@ -679,7 +683,9 @@ mod tests {
         let mut settings = GithubSettings::default();
         let [review, mine, merged, issues] = searches(&settings);
         assert_eq!(review, "is:pr is:open archived:false user-review-requested:@me draft:false sort:updated-desc");
-        assert!(mine.contains("author:@me draft:false") && merged.contains("is:merged") && issues.contains("assignee:@me"));
+        assert!(
+            mine.contains("author:@me draft:false") && merged.contains("is:merged") && issues.contains("assignee:@me")
+        );
         settings.direct_only = false;
         settings.review_drafts = true;
         assert_eq!(searches(&settings)[0], "is:pr is:open archived:false review-requested:@me sort:updated-desc");
@@ -735,7 +741,10 @@ mod tests {
         let runs = parse_runs(body.as_bytes()).unwrap();
         assert_eq!(latest_run(&runs, "").unwrap().id, 2);
         let ci = latest_run(&runs, "CI.yml").unwrap();
-        assert_eq!((ci.id, ci.state, ci.workflow.as_str(), ci.branch.as_str()), (3, CheckState::Failed, "ci.yml", "feature/x"));
+        assert_eq!(
+            (ci.id, ci.state, ci.workflow.as_str(), ci.branch.as_str()),
+            (3, CheckState::Failed, "ci.yml", "feature/x")
+        );
         assert!(latest_run(&runs, "none.yml").is_none());
         let jobs = r#"{ "jobs": [
           { "name": "build", "status": "completed", "conclusion": "success", "started_at": "2026-12-12T11:00:00Z", "completed_at": "2026-12-12T11:01:12Z", "steps": [] },

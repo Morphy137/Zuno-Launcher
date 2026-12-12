@@ -84,9 +84,10 @@ pub fn desktop_card(
     }
     let official: Vec<&Row> = overview.official().collect();
     if !official.is_empty() {
-        body = body.child(div().flex().flex_col().gap(look.px(9.0)).children(
-            official.iter().enumerate().map(|(i, r)| service_row(&look, r, ("status-official", i), true)),
-        ));
+        body =
+            body.child(div().flex().flex_col().gap(look.px(9.0)).children(
+                official.iter().enumerate().map(|(i, r)| service_row(&look, r, ("status-official", i), true)),
+            ));
     }
     let urls: Vec<&Row> = overview.urls().collect();
     if !urls.is_empty() {
@@ -95,7 +96,9 @@ pub fn desktop_card(
                 .flex()
                 .flex_col()
                 .gap(look.px(9.0))
-                .child(look.text(t(cx, "widgets.serviceStatus.yourUrls"), 9.0, look.tertiary()).font_weight(look.bold()))
+                .child(
+                    look.text(t(cx, "widgets.serviceStatus.yourUrls"), 9.0, look.tertiary()).font_weight(look.bold()),
+                )
                 .children(urls.iter().enumerate().map(|(i, r)| service_row(&look, r, ("status-url", i), false))),
         );
     }
@@ -129,14 +132,13 @@ fn incident(look: &Look, row: &Row, cx: &App) -> Div {
     let title = row.incident.as_ref().map_or_else(|| row.description.clone(), |i| i.name.clone());
     let since = row.incident.as_ref().map(|i| local_clock(i.started));
     let detail = match since {
-        Some(since) => t_with(
-            cx,
-            "widgets.serviceStatus.since",
-            &[("name", &row.name), ("time", &since), ("host", &row.host)],
-        ),
+        Some(since) => {
+            t_with(cx, "widgets.serviceStatus.since", &[("name", &row.name), ("time", &since), ("host", &row.host)])
+        }
         None => format!("{} · {}", row.name, row.host).into(),
     };
-    let link = row.incident.as_ref().map(|i| i.link.clone()).filter(|l| !l.is_empty()).unwrap_or_else(|| row.link.clone());
+    let link =
+        row.incident.as_ref().map(|i| i.link.clone()).filter(|l| !l.is_empty()).unwrap_or_else(|| row.link.clone());
     div()
         .flex()
         .items_center()
@@ -156,7 +158,9 @@ fn incident(look: &Look, row: &Row, cx: &App) -> Div {
             div()
                 .id("status-incident-open")
                 .cursor_pointer()
-                .child(zuno_ui::components::Glyph::new("arrowUpRight").size(14.0 * look.scale()).color(look.secondary()))
+                .child(
+                    zuno_ui::components::Glyph::new("arrowUpRight").size(14.0 * look.scale()).color(look.secondary()),
+                )
                 .on_click(move |_, _, _| netui::open(link.clone())),
         )
 }
@@ -168,7 +172,11 @@ fn service_row(look: &Look, row: &Row, id: (&'static str, usize), official: bool
     } else {
         row.latency_ms.map_or_else(|| "—".to_string(), |ms| format!("{ms} ms"))
     };
-    let color = if row.health == Health::Up || row.health == Health::Unknown { look.secondary() } else { look.health_text(row.health) };
+    let color = if row.health == Health::Up || row.health == Health::Unknown {
+        look.secondary()
+    } else {
+        look.health_text(row.health)
+    };
     let link = row.link.clone();
     div()
         .id(ElementId::from(id))
@@ -179,7 +187,14 @@ fn service_row(look: &Look, row: &Row, id: (&'static str, usize), official: bool
         .child(div().flex_none().w(look.px(16.0)).flex().justify_center().child(logo(look, row, 15.0)))
         .child(look.clipped(row.name.clone(), 11.0, look.primary()).w(look.px(74.0)).flex_none())
         .child(div().flex_1().min_w_0().child(parts::day_bars(look, &row.series, 60, 11.0, 1.0)))
-        .child(div().flex_none().w(look.px(48.0)).flex().justify_end().child(look.text(value, 10.0, color).font_weight(look.semibold())))
+        .child(
+            div()
+                .flex_none()
+                .w(look.px(48.0))
+                .flex()
+                .justify_end()
+                .child(look.text(value, 10.0, color).font_weight(look.semibold())),
+        )
         .on_click(move |_, _, _| netui::open(link.clone()))
 }
 
@@ -189,6 +204,10 @@ fn axis(look: &Look, overview: &Overview, cx: &App) -> Div {
         .justify_between()
         .pl(look.px(100.0))
         .pr(look.px(58.0))
-        .child(look.text(t_with(cx, "widgets.serviceStatus.daysAgo", &[("days", &overview.range_days)]), 9.0, look.tertiary()))
+        .child(look.text(
+            t_with(cx, "widgets.serviceStatus.daysAgo", &[("days", &overview.range_days)]),
+            9.0,
+            look.tertiary(),
+        ))
         .child(look.text(t(cx, "widgets.serviceStatus.today"), 9.0, look.tertiary()))
 }

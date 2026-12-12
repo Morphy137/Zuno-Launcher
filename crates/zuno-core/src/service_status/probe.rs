@@ -51,7 +51,12 @@ mod tests {
     use super::*;
 
     fn check(expect: u16, contains: &str) -> UrlCheck {
-        UrlCheck { url: "https://my-site.dev".into(), expect_status: expect, contains: contains.into(), ..UrlCheck::default() }
+        UrlCheck {
+            url: "https://my-site.dev".into(),
+            expect_status: expect,
+            contains: contains.into(),
+            ..UrlCheck::default()
+        }
     }
 
     fn answer(status: u16, body: &str) -> Result<Response, Error> {

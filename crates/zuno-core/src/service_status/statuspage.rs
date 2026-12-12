@@ -160,7 +160,10 @@ pub fn series(incidents: &[Incident], now: i64, days: usize) -> Series {
         lost += overlap as f32 * weight(incident.health);
     }
     let total = days as f32 * DAY as f32;
-    Series { days: worst.into_iter().map(|health| Day { health }).collect(), uptime: Some(100.0 * (1.0 - lost / total).clamp(0.0, 1.0)) }
+    Series {
+        days: worst.into_iter().map(|health| Day { health }).collect(),
+        uptime: Some(100.0 * (1.0 - lost / total).clamp(0.0, 1.0)),
+    }
 }
 
 #[cfg(test)]
@@ -194,7 +197,10 @@ mod tests {
         assert_eq!(reading.description, "Partially Degraded Service");
         assert_eq!(reading.incidents.len(), 1, "resolved incidents are history, not open");
         let open = &reading.incidents[0];
-        assert_eq!((open.name.as_str(), open.health, open.components.as_slice()), ("Elevated API errors", Health::Degraded, &["Claude API".to_string()][..]));
+        assert_eq!(
+            (open.name.as_str(), open.health, open.components.as_slice()),
+            ("Elevated API errors", Health::Degraded, &["Claude API".to_string()][..])
+        );
         assert_eq!(open.started, at("2026-12-12T14:05:00Z"));
         assert_eq!(open.link, "https://stspg.io/abc");
     }
@@ -213,7 +219,8 @@ mod tests {
 
     #[test]
     fn a_component_outage_outranks_a_calm_indicator() {
-        let body = r#"{ "status": { "indicator": "none" }, "components": [ { "name": "API", "status": "major_outage" } ] }"#;
+        let body =
+            r#"{ "status": { "indicator": "none" }, "components": [ { "name": "API", "status": "major_outage" } ] }"#;
         assert_eq!(parse_summary(body.as_bytes(), 0).unwrap().health, Health::Down);
     }
 
@@ -221,9 +228,36 @@ mod tests {
     fn the_series_marks_days_and_weighs_the_uptime() {
         let now = at("2026-12-12T12:00:00Z");
         let history = vec![
-            Incident { id: "a".into(), name: "a".into(), health: Health::Down, phase: "resolved".into(), started: now - 3 * DAY, resolved: Some(now - 3 * DAY + 6 * 3600), components: vec![], link: String::new() },
-            Incident { id: "b".into(), name: "b".into(), health: Health::Degraded, phase: "investigating".into(), started: now - 3600, resolved: None, components: vec![], link: String::new() },
-            Incident { id: "c".into(), name: "ancient".into(), health: Health::Down, phase: "resolved".into(), started: now - 90 * DAY, resolved: Some(now - 89 * DAY), components: vec![], link: String::new() },
+            Incident {
+                id: "a".into(),
+                name: "a".into(),
+                health: Health::Down,
+                phase: "resolved".into(),
+                started: now - 3 * DAY,
+                resolved: Some(now - 3 * DAY + 6 * 3600),
+                components: vec![],
+                link: String::new(),
+            },
+            Incident {
+                id: "b".into(),
+                name: "b".into(),
+                health: Health::Degraded,
+                phase: "investigating".into(),
+                started: now - 3600,
+                resolved: None,
+                components: vec![],
+                link: String::new(),
+            },
+            Incident {
+                id: "c".into(),
+                name: "ancient".into(),
+                health: Health::Down,
+                phase: "resolved".into(),
+                started: now - 90 * DAY,
+                resolved: Some(now - 89 * DAY),
+                components: vec![],
+                link: String::new(),
+            },
         ];
         let series = series(&history, now, 30);
         assert_eq!(series.days.len(), 30);

@@ -10,8 +10,8 @@ use zuno_core::{
     widgets::{GithubSettings, WidgetSize},
 };
 use zuno_shell::gpui::{
-    AnyElement, App, Div, InteractiveElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, rgb,
+    AnyElement, App, Div, InteractiveElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, rgb,
 };
 use zuno_ui::i18n::{plural, t, t_with};
 
@@ -83,7 +83,11 @@ fn header(look: &Look, data: Option<&Data>, cx: &App) -> Div {
         Some(data) => {
             let repos = data.extras.repos.iter().filter(|r| !r.contributed).count();
             let when = parts::age(cx, unix_now(), data.snapshot.fetched);
-            t_with(cx, "widgets.github.updated", &[("repos", &plural(cx, "widgets.github.repos", repos as u64, &[])), ("when", &when)])
+            t_with(
+                cx,
+                "widgets.github.updated",
+                &[("repos", &plural(cx, "widgets.github.repos", repos as u64, &[])), ("when", &when)],
+            )
         }
         None => t(cx, "widgets.github.loading"),
     };
@@ -199,8 +203,14 @@ fn reviews(look: &Look, prs: &[Pr], cx: &App) -> Div {
                         .flex_none()
                         .flex()
                         .gap(look.px(6.0))
-                        .child(look.text(format!("+{}", compact(pr.additions)), 11.0, look.ok_text()).font_weight(look.semibold()))
-                        .child(look.text(format!("−{}", compact(pr.deletions)), 11.0, look.bad_text()).font_weight(look.semibold())),
+                        .child(
+                            look.text(format!("+{}", compact(pr.additions)), 11.0, look.ok_text())
+                                .font_weight(look.semibold()),
+                        )
+                        .child(
+                            look.text(format!("−{}", compact(pr.deletions)), 11.0, look.bad_text())
+                                .font_weight(look.semibold()),
+                        ),
                 )
                 .child(parts::squares(look, pr.additions, pr.deletions, 6.0))
                 .on_click(move |_, _, _| netui::open(url.clone()))
@@ -209,12 +219,8 @@ fn reviews(look: &Look, prs: &[Pr], cx: &App) -> Div {
 
 fn mine(look: &Look, prs: &[Pr], cx: &App) -> Div {
     let now = unix_now();
-    div()
-        .flex()
-        .flex_col()
-        .gap(look.px(8.0))
-        .child(section(look, t(cx, "widgets.github.yourPrs"), prs.len()))
-        .children(prs.iter().enumerate().map(|(i, pr)| {
+    div().flex().flex_col().gap(look.px(8.0)).child(section(look, t(cx, "widgets.github.yourPrs"), prs.len())).children(
+        prs.iter().enumerate().map(|(i, pr)| {
             let url = pr.url.clone();
             let (text, color, glyph) = parts::review_text(cx, look, pr);
             let ci_state = match pr.ci {
@@ -261,7 +267,8 @@ fn mine(look: &Look, prs: &[Pr], cx: &App) -> Div {
                 )
                 .child(parts::squares(look, pr.additions, pr.deletions, 6.0))
                 .on_click(move |_, _, _| netui::open(url.clone()))
-        }))
+        }),
+    )
 }
 
 fn latest_run(look: &Look, run: &zuno_core::github::model::Run, cx: &App) -> Div {
@@ -276,7 +283,9 @@ fn latest_run(look: &Look, run: &zuno_core::github::model::Run, cx: &App) -> Div
                 .flex()
                 .items_center()
                 .gap(look.px(8.0))
-                .child(look.text(t(cx, "widgets.github.latestRun"), 11.0, look.secondary()).font_weight(look.semibold()))
+                .child(
+                    look.text(t(cx, "widgets.github.latestRun"), 11.0, look.secondary()).font_weight(look.semibold()),
+                )
                 .child(look.clipped(
                     format!("{} · {} · {}", run.title, run.workflow, parts::age(cx, now, run.created)),
                     11.0,
@@ -292,7 +301,10 @@ fn latest_run(look: &Look, run: &zuno_core::github::model::Run, cx: &App) -> Div
                             .items_center()
                             .gap(look.px(5.0))
                             .child(icon(look, "rerun", 12.0, look.secondary()))
-                            .child(look.text(t(cx, "widgets.github.rerun"), 11.0, look.secondary()).font_weight(look.semibold()))
+                            .child(
+                                look.text(t(cx, "widgets.github.rerun"), 11.0, look.secondary())
+                                    .font_weight(look.semibold()),
+                            )
                             .on_click(|_, _, cx| feed::rerun(Target::Latest, cx)),
                     )
                 }),
@@ -324,41 +336,35 @@ fn heatmap(look: &Look, graph: &zuno_core::github::model::Contributions, setting
         zuno_core::widgets::github::Graph::Months6 => "months6",
         zuno_core::widgets::github::Graph::Year => "year",
     };
-    div()
-        .flex()
-        .items_end()
-        .justify_between()
-        .gap(look.px(16.0))
-        .child(grid)
-        .child(
-            div()
-                .flex_none()
-                .flex()
-                .flex_col()
-                .gap(look.px(8.0))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            look.text(
-                                plural(cx, "widgets.github.days", u64::from(streak::current(graph, today)), &[]),
-                                18.0,
-                                look.primary(),
-                            )
+    div().flex().items_end().justify_between().gap(look.px(16.0)).child(grid).child(
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(look.px(8.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        look.text(
+                            plural(cx, "widgets.github.days", u64::from(streak::current(graph, today)), &[]),
+                            18.0,
+                            look.primary(),
+                        )
+                        .font_weight(look.bold()),
+                    )
+                    .child(look.text(t(cx, "widgets.github.streak"), 10.0, look.tertiary())),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        look.text(streak::total(graph, today, weeks).to_string(), 18.0, look.primary())
                             .font_weight(look.bold()),
-                        )
-                        .child(look.text(t(cx, "widgets.github.streak"), 10.0, look.tertiary())),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            look.text(streak::total(graph, today, weeks).to_string(), 18.0, look.primary())
-                                .font_weight(look.bold()),
-                        )
-                        .child(look.text(t(cx, &format!("widgets.github.contributions.{key}")), 10.0, look.tertiary())),
-                ),
-        )
+                    )
+                    .child(look.text(t(cx, &format!("widgets.github.contributions.{key}")), 10.0, look.tertiary())),
+            ),
+    )
 }

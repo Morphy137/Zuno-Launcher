@@ -21,6 +21,7 @@ mod layout;
 mod media;
 mod motion;
 #[cfg_attr(not(feature = "open-apps"), path = "open_apps_off.rs")]
+mod netflyout;
 mod open_apps;
 mod shape;
 mod tip;
@@ -136,6 +137,10 @@ pub enum Control {
     /// The Agent usage well.
     #[cfg_attr(not(feature = "agent-usage"), allow(dead_code))]
     Usage,
+    Github,
+    /// The re-run button inside the GitHub well.
+    GithubRerun,
+    Status,
     /// The Game reminders well and the complete button inside it.
     #[cfg_attr(not(feature = "game-reminders"), allow(dead_code))]
     Games,
@@ -231,6 +236,7 @@ pub struct Dock {
     images: Images,
     #[cfg(feature = "game-reminders")]
     games: games::State,
+    net: netflyout::State,
     card: Option<card::Card>,
     #[cfg_attr(not(feature = "open-apps"), allow(dead_code))]
     apps_preview: open_apps::Preview,
@@ -284,6 +290,10 @@ fn window_height(cx: &App) -> f32 {
     let rich = config.dock.rich_card
         || (cfg!(feature = "game-reminders") && config.game_reminders().is_some())
         || zuno_actions::needs_room(config);
+    #[cfg(feature = "github")]
+    let rich = rich || config.github().is_some();
+    #[cfg(feature = "service-status")]
+    let rich = rich || config.service_status().is_some();
     if rich {
         height = height.max(DOCK_WINDOW_HEIGHT_RICH as f32);
     }
@@ -343,6 +353,7 @@ impl Dock {
             images: Images::default(),
             #[cfg(feature = "game-reminders")]
             games: Default::default(),
+            net: Default::default(),
             card: None,
             apps_preview: Default::default(),
             focus_preview: None,
@@ -1019,6 +1030,7 @@ impl Dock {
             }
             #[cfg(feature = "game-reminders")]
             NotchEvent::Timer(games::TIMER_GAMES) => self.games_timer(window, cx),
+            NotchEvent::Timer(netflyout::TIMER_NET) => self.net_timer(window, cx),
             NotchEvent::Timer(TIMER_TIP) => self.tip_delay_elapsed(cx),
             NotchEvent::Timer(TIMER_GRACE) => {
                 self.hovered = None;
@@ -1286,6 +1298,7 @@ impl Dock {
                 }
                 self.actions_click(i, cx);
             }
+            Control::Github | Control::GithubRerun | Control::Status => self.net_click(control, cx),
             Control::Renewal
             | Control::Running
             | Control::Usage

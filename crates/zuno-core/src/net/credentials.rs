@@ -49,7 +49,11 @@ pub fn read(target: &str) -> Option<(String, String)> {
         CredReadW(&HSTRING::from(target), CRED_TYPE_GENERIC, None, &mut found).ok()?;
         let credential = &*found;
         let secret = std::slice::from_raw_parts(credential.CredentialBlob, credential.CredentialBlobSize as usize);
-        let user = if credential.UserName.is_null() { String::new() } else { credential.UserName.to_string().unwrap_or_default() };
+        let user = if credential.UserName.is_null() {
+            String::new()
+        } else {
+            credential.UserName.to_string().unwrap_or_default()
+        };
         let secret = String::from_utf8(secret.to_vec()).ok();
         CredFree(found.cast());
         secret.map(|secret| (user, secret))

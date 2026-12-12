@@ -24,8 +24,10 @@ pub const SPEC: Spec = Spec { key: "serviceStatus", label: "widgets.kind.service
 
 #[cfg(feature = "service-status")]
 mod parts {
-    use zuno_core::service_status::{Health, Series};
-    use zuno_shell::gpui::{AnyElement, App, Div, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, rgb};
+    use zuno_core::service_status::Series;
+    use zuno_shell::gpui::{
+        AnyElement, App, Div, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, rgb,
+    };
     use zuno_ui::i18n::plural;
 
     use super::feed::{Logo, Row};
@@ -59,7 +61,9 @@ mod parts {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(zuno_ui::components::Glyph::new("server").size(size * 0.8 * look.scale()).color(look.secondary()))
+                .child(
+                    zuno_ui::components::Glyph::new("server").size(size * 0.8 * look.scale()).color(look.secondary()),
+                )
                 .into_any_element(),
             Logo::Globe => div()
                 .flex_none()
@@ -90,14 +94,6 @@ mod parts {
     }
 
     /// The text of a row's current state: its incident, or what its page says.
-    pub fn state_text(row: &Row) -> String {
-        match (&row.incident, row.health) {
-            (Some(incident), _) => incident.name.clone(),
-            (None, Health::Down) | (None, Health::Degraded) if !row.description.is_empty() => row.description.clone(),
-            _ => row.description.clone(),
-        }
-    }
-
     pub fn ago_text(cx: &App, secs: i64) -> SharedString {
         let (key, count) = ago(secs);
         plural(cx, key, count, &[])

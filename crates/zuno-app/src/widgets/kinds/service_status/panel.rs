@@ -7,7 +7,7 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     actions::{CONTEXT, ShowContextMenu},
-    i18n::{plural, t, t_with},
+    i18n::{plural, t},
     style::{focus_handle, focus_ring, focus_visible},
     theme::hsla,
 };
@@ -22,7 +22,8 @@ use crate::widgets::kinds::netui::{self, Look, OnMenu, icon};
 fn headline(overview: &Overview, cx: &App) -> (SharedString, Health) {
     match overview.worst() {
         Some(row) => {
-            let short = row.incident.as_ref().map(|i| short_incident(&i.name)).unwrap_or_else(|| row.description.clone());
+            let short =
+                row.incident.as_ref().map(|i| short_incident(&i.name)).unwrap_or_else(|| row.description.clone());
             let health = row.health;
             (if short.is_empty() { row.name.clone().into() } else { format!("{} · {short}", row.name).into() }, health)
         }
@@ -68,19 +69,17 @@ pub fn panel_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElem
         .child(look.clipped(text, 10.0, look.health_text(health)).font_weight(look.semibold()).flex_1())
         .children(stamp(&overview).map(|s| look.text(s, 10.0, look.tertiary())));
     let rows: Vec<_> = overview.rows.iter().take(6).collect();
-    let grid = div().flex().flex_col().gap(look.px(10.0)).children(
-        rows.chunks(3).map(|line| {
-            let mut row = div().flex().gap(look.px(8.0));
-            for r in line {
-                row = row.child(tile(&look, r));
-            }
-            // A short last line keeps its tiles the width of the others.
-            for _ in line.len()..3 {
-                row = row.child(div().flex_1());
-            }
-            row
-        }),
-    );
+    let grid = div().flex().flex_col().gap(look.px(10.0)).children(rows.chunks(3).map(|line| {
+        let mut row = div().flex().gap(look.px(8.0));
+        for r in line {
+            row = row.child(tile(&look, r));
+        }
+        // A short last line keeps its tiles the width of the others.
+        for _ in line.len()..3 {
+            row = row.child(div().flex_1());
+        }
+        row
+    }));
     let key = on_menu.clone();
     div()
         .id("status-panel-card")
@@ -149,9 +148,4 @@ pub fn rail(cx: &mut App) -> Vec<AnyElement> {
             .child(icon(&look, "pulse", 20.0, glyph))
             .into_any_element(),
     ]
-}
-
-#[allow(dead_code)]
-fn ago_hint(overview: &Overview, cx: &App) -> SharedString {
-    t_with(cx, "widgets.serviceStatus.checked", &[("when", &parts::ago_text(cx, zuno_core::net::time::unix_now() - overview.checked_at))])
 }

@@ -312,7 +312,7 @@ pub fn refresh_now(cx: &mut App) {
 
 enum Failure {
     Api(ApiError),
-    Net(Error),
+    Net,
     /// The server said when to come back.
     Wait(Duration),
 }
@@ -328,7 +328,9 @@ struct Fetched {
 fn run_repos(settings: &GithubSettings, extras: Option<&Extras>, snapshot: &Snapshot) -> Vec<String> {
     let mut repos: Vec<String> = settings.repos.iter().filter(|r| r.enabled).map(|r| r.name.clone()).collect();
     if repos.is_empty() {
-        repos = extras.map(|e| e.repos.iter().filter(|r| !r.contributed).map(|r| r.name.clone()).collect()).unwrap_or_default();
+        repos = extras
+            .map(|e| e.repos.iter().filter(|r| !r.contributed).map(|r| r.name.clone()).collect())
+            .unwrap_or_default();
     }
     if repos.is_empty() {
         for pr in &snapshot.mine {
@@ -356,7 +358,7 @@ fn fetch_all(
     previous: Option<&Extras>,
     now: i64,
 ) -> Result<Fetched, Failure> {
-    let response = http::send(&api::pulls_request(token, settings)).map_err(Failure::Net)?;
+    let response = http::send(&api::pulls_request(token, settings)).map_err(|_| Failure::Net)?;
     if let Some(wait) = backoff::rate_limited(&response, now) {
         return Err(Failure::Wait(wait));
     }
@@ -372,7 +374,9 @@ fn fetch_all(
         let repos = run_repos(settings, extras.as_ref().or(previous), &snapshot);
         let mut best: Option<(String, api::RunHead)> = None;
         for repo in repos {
-            let Ok(response) = cached(cache, api::runs_request(token, &repo, settings, &snapshot.login)) else { continue };
+            let Ok(response) = cached(cache, api::runs_request(token, &repo, settings, &snapshot.login)) else {
+                continue;
+            };
             let Ok(heads) = api::parse_runs(&response.body) else { continue };
             if let Some(head) = api::latest_run(&heads, &settings.workflow)
                 && best.as_ref().is_none_or(|(_, b)| head.created > b.created)
@@ -477,7 +481,7 @@ fn finish(result: Result<Fetched, Failure>, cx: &mut App) {
                     feed.problem = Some(Problem::Other(other.to_string()));
                     step
                 }
-                Failure::Net(_) => {
+                Failure::Net => {
                     feed.problem = Some(Problem::Offline);
                     step
                 }
@@ -531,7 +535,8 @@ pub fn rerun(target: Target, cx: &mut App) {
                         (run.repo, run.id)
                     }
                     Target::Branch { repo, branch } => {
-                        let response = http::send(&api::branch_runs_request(&token, &repo, &branch)).map_err(|_| Rerun::Offline)?;
+                        let response = http::send(&api::branch_runs_request(&token, &repo, &branch))
+                            .map_err(|_| Rerun::Offline)?;
                         api::check(&response).map_err(Rerun::from_api)?;
                         let heads = api::parse_runs(&response.body).map_err(|_| Rerun::Nothing)?;
                         let failed = heads.into_iter().find(|h| h.state == CheckState::Failed).ok_or(Rerun::Nothing)?;

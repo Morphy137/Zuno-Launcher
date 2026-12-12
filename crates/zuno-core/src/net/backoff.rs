@@ -27,7 +27,11 @@ mod tests {
     use super::*;
 
     fn response(status: u16, headers: &[(&str, &str)]) -> Response {
-        Response { status, headers: headers.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(), body: vec![] }
+        Response {
+            status,
+            headers: headers.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(),
+            body: vec![],
+        }
     }
 
     #[test]
@@ -42,8 +46,14 @@ mod tests {
     fn a_spent_allowance_waits_for_the_reset_and_retry_after_wins() {
         let spent = response(403, &[("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", "1100")]);
         assert_eq!(rate_limited(&spent, 1000), Some(Duration::from_secs(105)));
-        assert_eq!(rate_limited(&response(200, &[("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", "1100")]), 1000), None);
-        assert_eq!(rate_limited(&response(403, &[("x-ratelimit-remaining", "40"), ("x-ratelimit-reset", "1100")]), 1000), None);
+        assert_eq!(
+            rate_limited(&response(200, &[("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", "1100")]), 1000),
+            None
+        );
+        assert_eq!(
+            rate_limited(&response(403, &[("x-ratelimit-remaining", "40"), ("x-ratelimit-reset", "1100")]), 1000),
+            None
+        );
         assert_eq!(rate_limited(&response(429, &[("retry-after", "30")]), 0), Some(Duration::from_secs(31)));
         assert_eq!(rate_limited(&response(500, &[]), 0), None);
     }

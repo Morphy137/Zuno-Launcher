@@ -6,9 +6,8 @@ use zuno_core::widgets::{
     service_status::{DockShows, Method, Official, UrlCheck},
 };
 use zuno_shell::gpui::{
-    AnyElement, App, Div, ElementId, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
+    AnyElement, App, Div, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use zuno_ui::{
     components::{Button, Glyph},
@@ -16,7 +15,10 @@ use zuno_ui::{
     theme::hsla,
 };
 
-use super::{feed::{self, Logo}, parts::logo};
+use super::{
+    feed::{self, Logo},
+    parts::logo,
+};
 use crate::{
     hub,
     state::Store,
@@ -58,13 +60,9 @@ fn options(look: &Look, settings: &ServiceStatusSettings, cx: &App) -> Div {
     let dock = t(cx, "widgets.serviceStatus.settings.dockShows");
     let range = t(cx, "widgets.serviceStatus.settings.range");
     let checks = ServiceStatusSettings::CHECK_SECS.map(|s| (s, minutes(cx, s))).to_vec();
-    let docks = [
-        (DockShows::Incidents, "incidents"),
-        (DockShows::Always, "always"),
-        (DockShows::Never, "never"),
-    ]
-    .map(|(v, k)| (v, t(cx, &format!("widgets.serviceStatus.settings.dockShows.{k}"))))
-    .to_vec();
+    let docks = [(DockShows::Incidents, "incidents"), (DockShows::Always, "always"), (DockShows::Never, "never")]
+        .map(|(v, k)| (v, t(cx, &format!("widgets.serviceStatus.settings.dockShows.{k}"))))
+        .to_vec();
     let ranges = ServiceStatusSettings::RANGE_DAYS
         .map(|d| (d, plural(cx, "widgets.serviceStatus.settings.days", u64::from(d), &[])))
         .to_vec();
@@ -73,15 +71,24 @@ fn options(look: &Look, settings: &ServiceStatusSettings, cx: &App) -> Div {
         .flex_row()
         .flex_wrap()
         .gap(look.px(16.0))
-        .child(field(look, every.clone()).child(dropdown("status-every", every, checks, &settings.check_secs, |v, cx| {
-            set(cx, |s| s.check_secs = v)
-        })))
-        .child(field(look, dock.clone()).child(dropdown("status-dock", dock, docks, &settings.dock, |v, cx| {
-            set(cx, |s| s.dock = v)
-        })))
-        .child(field(look, range.clone()).child(dropdown("status-range", range, ranges, &settings.range_days, |v, cx| {
-            set(cx, |s| s.range_days = v)
-        })))
+        .child(field(look, every.clone()).child(dropdown(
+            "status-every",
+            every,
+            checks,
+            &settings.check_secs,
+            |v, cx| set(cx, |s| s.check_secs = v),
+        )))
+        .child(
+            field(look, dock.clone())
+                .child(dropdown("status-dock", dock, docks, &settings.dock, |v, cx| set(cx, |s| s.dock = v))),
+        )
+        .child(field(look, range.clone()).child(dropdown(
+            "status-range",
+            range,
+            ranges,
+            &settings.range_days,
+            |v, cx| set(cx, |s| s.range_days = v),
+        )))
 }
 
 /// The "+ Add" link of a pane header.
@@ -125,7 +132,12 @@ fn official(look: &Look, settings: &ServiceStatusSettings, window: &mut Window, 
                 set(cx, |s| {
                     if s.services.iter().all(|o| o.url.trim_end_matches('/') != url.trim_end_matches('/')) {
                         let id = s.next_id("page");
-                        s.services.push(Official { id, name: String::new(), url: url.trim_end_matches('/').to_string(), enabled: true });
+                        s.services.push(Official {
+                            id,
+                            name: String::new(),
+                            url: url.trim_end_matches('/').to_string(),
+                            enabled: true,
+                        });
                     }
                 });
                 input.update(cx, |input, cx| input.set_value("", window, cx));
@@ -143,7 +155,11 @@ fn official(look: &Look, settings: &ServiceStatusSettings, window: &mut Window, 
             .items_start()
             .gap(look.px(6.0))
             .child(Glyph::new("info").size(14.0).color(hsla(look.theme.tokens().colors.text_tertiary)))
-            .child(look.text(t(cx, "widgets.serviceStatus.settings.anyStatuspage"), 11.0, look.tertiary()).whitespace_normal().min_w_0()),
+            .child(
+                look.text(t(cx, "widgets.serviceStatus.settings.anyStatuspage"), 11.0, look.tertiary())
+                    .whitespace_normal()
+                    .min_w_0(),
+            ),
     )
 }
 
@@ -207,14 +223,19 @@ fn service_row(look: &Look, service: &Official, cx: &App) -> Div {
                     }),
             )
         })
-        .child(toggle(SharedString::from(format!("status-official:{id}")), name.into(), service.enabled, move |on, cx| {
-            let toggled = toggled.clone();
-            set(cx, |s| {
-                if let Some(o) = s.services.iter_mut().find(|o| o.id == toggled) {
-                    o.enabled = on;
-                }
-            })
-        }))
+        .child(toggle(
+            SharedString::from(format!("status-official:{id}")),
+            name.into(),
+            service.enabled,
+            move |on, cx| {
+                let toggled = toggled.clone();
+                set(cx, |s| {
+                    if let Some(o) = s.services.iter_mut().find(|o| o.id == toggled) {
+                        o.enabled = on;
+                    }
+                })
+            },
+        ))
 }
 
 // ---- The user's own URLs ----------------------------------------------------------------------------
@@ -238,7 +259,11 @@ fn urls(
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
-    let current = selected.read(cx).clone().filter(|id| settings.urls.iter().any(|u| &u.id == id)).or_else(|| settings.urls.first().map(|u| u.id.clone()));
+    let current = selected
+        .read(cx)
+        .clone()
+        .filter(|id| settings.urls.iter().any(|u| &u.id == id))
+        .or_else(|| settings.urls.first().map(|u| u.id.clone()));
     let add_selected = selected.clone();
     let mut pane = column(
         look,
@@ -296,9 +321,20 @@ fn urls(
 }
 
 /// The edit form of the selected URL.
-fn url_form(look: &Look, check: &UrlCheck, selected: &Entity<Option<String>>, window: &mut Window, cx: &mut App) -> Div {
+fn url_form(
+    look: &Look,
+    check: &UrlCheck,
+    selected: &Entity<Option<String>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
     let id = check.id.clone();
-    let text = |key: &'static str, value: &str, title: SharedString, apply: fn(&mut UrlCheck, String), window: &mut Window, cx: &mut App| {
+    let text = |key: &'static str,
+                value: &str,
+                title: SharedString,
+                apply: fn(&mut UrlCheck, String),
+                window: &mut Window,
+                cx: &mut App| {
         let id = id.clone();
         field(look, title.clone()).child(netui::text_field(
             SharedString::from(format!("status-{key}:{id}")),
@@ -327,11 +363,25 @@ fn url_form(look: &Look, check: &UrlCheck, selected: &Entity<Option<String>>, wi
         .flex()
         .flex_col()
         .gap(look.px(10.0))
-        .child(text("url", &check.url, t(cx, "widgets.serviceStatus.settings.url"), |u, v| u.url = normalize(&v), window, cx))
+        .child(text(
+            "url",
+            &check.url,
+            t(cx, "widgets.serviceStatus.settings.url"),
+            |u, v| u.url = normalize(&v),
+            window,
+            cx,
+        ))
         .child(
             row(look)
                 .items_start()
-                .child(div().flex_1().child(text("name", &check.name, t(cx, "widgets.serviceStatus.settings.name"), |u, v| u.name = v, window, cx)))
+                .child(div().flex_1().child(text(
+                    "name",
+                    &check.name,
+                    t(cx, "widgets.serviceStatus.settings.name"),
+                    |u, v| u.name = v,
+                    window,
+                    cx,
+                )))
                 .child(field(look, method_label.clone()).child(dropdown(
                     "status-method",
                     method_label,
@@ -376,40 +426,54 @@ fn url_form(look: &Look, check: &UrlCheck, selected: &Entity<Option<String>>, wi
                     window,
                     cx,
                 )))
-                .child(field(look, every_label.clone()).child(dropdown("status-url-every", every_label, every, &check.interval_secs, move |v, cx| {
-                    let id = every_id.clone();
-                    set(cx, |s| {
-                        if let Some(u) = s.urls.iter_mut().find(|u| u.id == id) {
-                            u.interval_secs = v;
-                        }
-                    })
-                }))),
+                .child(field(look, every_label.clone()).child(dropdown(
+                    "status-url-every",
+                    every_label,
+                    every,
+                    &check.interval_secs,
+                    move |v, cx| {
+                        let id = every_id.clone();
+                        set(cx, |s| {
+                            if let Some(u) = s.urls.iter_mut().find(|u| u.id == id) {
+                                u.interval_secs = v;
+                            }
+                        })
+                    },
+                ))),
         )
-        .child(text("contains", &check.contains, t(cx, "widgets.serviceStatus.settings.contains"), |u, v| u.contains = v, window, cx))
-        .child(
-            div().flex().justify_end().child(
-                Button::subtle("status-remove-url", t(cx, "widgets.serviceStatus.settings.removeUrl")).danger().on_click(move |_, cx| {
+        .child(text(
+            "contains",
+            &check.contains,
+            t(cx, "widgets.serviceStatus.settings.contains"),
+            |u, v| u.contains = v,
+            window,
+            cx,
+        ))
+        .child(div().flex().justify_end().child(
+            Button::subtle("status-remove-url", t(cx, "widgets.serviceStatus.settings.removeUrl")).danger().on_click(
+                move |_, cx| {
                     let id = remove_id.clone();
                     set(cx, |s| s.urls.retain(|u| u.id != id));
                     after_remove.update(cx, |selected, cx| {
                         *selected = None;
                         cx.notify();
                     });
-                }),
+                },
             ),
-        )
+        ))
 }
 
 // ---- Alerts -----------------------------------------------------------------------------------------
 
 fn notify(look: &Look, settings: &ServiceStatusSettings, cx: &App) -> Div {
-    let switch = |id: &'static str, key: &str, glyph: &'static str, on: bool, apply: fn(&mut ServiceStatusSettings, bool)| {
-        let title = t(cx, key);
-        row(look)
-            .child(Glyph::new(glyph).size(16.0).color(look.secondary()))
-            .child(label(look, title.clone(), None))
-            .child(toggle(id, title, on, move |v, cx| set(cx, |s| apply(s, v))))
-    };
+    let switch =
+        |id: &'static str, key: &str, glyph: &'static str, on: bool, apply: fn(&mut ServiceStatusSettings, bool)| {
+            let title = t(cx, key);
+            row(look)
+                .child(Glyph::new(glyph).size(16.0).color(look.secondary()))
+                .child(label(look, title.clone(), None))
+                .child(toggle(id, title, on, move |v, cx| set(cx, |s| apply(s, v))))
+        };
     let after = t(cx, "widgets.serviceStatus.settings.after");
     let after_options = ServiceStatusSettings::AFTER_FAILURES
         .map(|n| (n, plural(cx, "widgets.serviceStatus.settings.failedChecks", u64::from(n), &[])))
@@ -420,14 +484,40 @@ fn notify(look: &Look, settings: &ServiceStatusSettings, cx: &App) -> Div {
         .map(|q| (q, q.map_or_else(|| t(cx, "widgets.serviceStatus.settings.quietOff"), |q| q.label().into())))
         .collect();
     column(look, t(cx, "widgets.serviceStatus.settings.notify"), None, 250.0)
-        .child(switch("status-alert-down", "widgets.serviceStatus.settings.down", "warningLine", settings.alert_down, |s, v| s.alert_down = v))
-        .child(switch("status-alert-degraded", "widgets.serviceStatus.settings.degraded", "warningLine", settings.alert_degraded, |s, v| s.alert_degraded = v))
-        .child(switch("status-alert-recovered", "widgets.serviceStatus.settings.recovered", "checkCircleLine", settings.alert_recovered, |s, v| s.alert_recovered = v))
+        .child(switch(
+            "status-alert-down",
+            "widgets.serviceStatus.settings.down",
+            "warningLine",
+            settings.alert_down,
+            |s, v| s.alert_down = v,
+        ))
+        .child(switch(
+            "status-alert-degraded",
+            "widgets.serviceStatus.settings.degraded",
+            "warningLine",
+            settings.alert_degraded,
+            |s, v| s.alert_degraded = v,
+        ))
+        .child(switch(
+            "status-alert-recovered",
+            "widgets.serviceStatus.settings.recovered",
+            "checkCircleLine",
+            settings.alert_recovered,
+            |s, v| s.alert_recovered = v,
+        ))
         .child(rule(look))
-        .child(field(look, after.clone()).child(dropdown("status-after", after, after_options, &settings.after_failures, |v, cx| {
-            set(cx, |s| s.after_failures = v)
-        })))
-        .child(field(look, quiet.clone()).child(dropdown("status-quiet", quiet, quiet_options, &settings.quiet, |v, cx| {
-            set(cx, |s| s.quiet = v)
-        })))
+        .child(field(look, after.clone()).child(dropdown(
+            "status-after",
+            after,
+            after_options,
+            &settings.after_failures,
+            |v, cx| set(cx, |s| s.after_failures = v),
+        )))
+        .child(field(look, quiet.clone()).child(dropdown(
+            "status-quiet",
+            quiet,
+            quiet_options,
+            &settings.quiet,
+            |v, cx| set(cx, |s| s.quiet = v),
+        )))
 }

@@ -25,7 +25,14 @@ pub struct Event {
 }
 
 fn event(kind: Kind, pr: &Pr) -> Event {
-    Event { kind, number: pr.number, title: pr.title.clone(), repo: pr.repo.clone(), url: pr.url.clone(), who: pr.author.clone() }
+    Event {
+        kind,
+        number: pr.number,
+        title: pr.title.clone(),
+        repo: pr.repo.clone(),
+        url: pr.url.clone(),
+        who: pr.author.clone(),
+    }
 }
 
 fn approved(review: Review) -> bool {

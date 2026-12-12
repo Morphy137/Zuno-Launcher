@@ -1,9 +1,6 @@
 //! The panel card and the folded panel's icon.
 
-use zuno_core::{
-    github::model::CheckState,
-    net::time::unix_now,
-};
+use zuno_core::{github::model::CheckState, net::time::unix_now};
 use zuno_shell::gpui::{
     AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -25,7 +22,12 @@ fn header(look: &Look, cx: &App) -> Div {
         Some(run) => (
             parts::mark(look, run.state, 18.0),
             run.title.clone(),
-            format!("{} · {} · {}", run.repo.rsplit('/').next().unwrap_or(&run.repo), run.workflow, parts::age(cx, now, run.created)),
+            format!(
+                "{} · {} · {}",
+                run.repo.rsplit('/').next().unwrap_or(&run.repo),
+                run.workflow,
+                parts::age(cx, now, run.created)
+            ),
         ),
         None => {
             let reviews = data.as_ref().map_or(0, |d| d.snapshot.reviews.len());
@@ -93,13 +95,18 @@ pub fn panel_card(on_menu: OnMenu, _window: &mut Window, cx: &mut App) -> AnyEle
         if let Some(run) = &data.run {
             body = body.child(parts::pipeline(&look, &run.jobs, false));
             if let Some(failure) = run.jobs.iter().find(|j| j.state == CheckState::Failed) {
-                let detail = if failure.detail.is_empty() { format!("{} failed", failure.name) } else { failure.detail.clone() };
+                let detail =
+                    if failure.detail.is_empty() { format!("{} failed", failure.name) } else { failure.detail.clone() };
                 body = body.child(
                     div()
                         .flex()
                         .items_center()
                         .gap(look.px(6.0))
-                        .child(zuno_ui::components::Glyph::new("warningLine").size(13.0 * look.scale()).color(look.bad_text()))
+                        .child(
+                            zuno_ui::components::Glyph::new("warningLine")
+                                .size(13.0 * look.scale())
+                                .color(look.bad_text()),
+                        )
                         .child(look.clipped(detail, 11.0, look.bad_text()).flex_1()),
                 );
             }
@@ -116,7 +123,11 @@ pub fn panel_card(on_menu: OnMenu, _window: &mut Window, cx: &mut App) -> AnyEle
                     .gap(look.px(10.0))
                     .child(avatar_stack(&look, &names, 20.0, 12.0, look.ink(0.0)))
                     .child(look.text(parts::waiting_text(cx, waiting.len()), 12.0, look.primary()).flex_1())
-                    .child(zuno_ui::components::Glyph::new("chevronRight").size(13.0 * look.scale()).color(look.tertiary()))
+                    .child(
+                        zuno_ui::components::Glyph::new("chevronRight")
+                            .size(13.0 * look.scale())
+                            .color(look.tertiary()),
+                    )
                     .on_click(|_, _, _| netui::open("https://github.com/pulls/review-requested")),
             );
         }
@@ -148,11 +159,8 @@ pub fn rail(cx: &mut App) -> Vec<AnyElement> {
     let snapshot = data.as_ref().map(|d| &d.snapshot);
     let (pass, run, fail) = snapshot.map_or((0, 0, 0), |s| s.ci_counts());
     let total = (pass + run + fail).max(1) as f32;
-    let parts = vec![
-        (fail as f32 / total, look.bad()),
-        (run as f32 / total, look.warn()),
-        (pass as f32 / total, look.ok()),
-    ];
+    let parts =
+        vec![(fail as f32 / total, look.bad()), (run as f32 / total, look.warn()), (pass as f32 / total, look.ok())];
     let reviews = snapshot.map_or(0, |s| s.reviews.len());
     let mut icon_stack = div()
         .relative()

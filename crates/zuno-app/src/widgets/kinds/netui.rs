@@ -4,17 +4,16 @@
 //! colours are the widgets' own.
 
 use gpui_base::input::InputEvent;
-use zuno_core::{service_status::Health, tokens::Shadow};
+use zuno_core::service_status::Health;
 use zuno_shell::gpui::{
-    AnyElement, App, Div, ElementId, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    LineCap, ParentElement as _, PathBuilder, PathStyle, Pixels, Point, SharedString, StatefulInteractiveElement as _,
-    MouseButton, StrokeOptions, Styled as _, Subscription, Window, canvas, div, point, prelude::FluentBuilder as _, px, rgb, svg,
+    AnyElement, App, Div, ElementId, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, LineCap,
+    MouseButton, ParentElement as _, PathBuilder, PathStyle, Pixels, Point, SharedString, StrokeOptions, Styled as _,
+    Subscription, Window, canvas, div, point, px, rgb, svg,
 };
 use zuno_ui::{
-    InputState,
+    InputState, Theme,
     components::{Dropdown, SearchInput, Toggle},
     theme::hsla,
-    Theme,
 };
 
 pub use crate::widgets::MenuAction as OnMenu;
@@ -32,10 +31,6 @@ impl Look {
     }
 
     /// Everything drawn `k` times larger.
-    pub fn scaled(cx: &App, k: f32) -> Self {
-        Self { theme: Theme::of(cx).clone(), k }
-    }
-
     /// With another theme (the dock has its own).
     pub fn of(theme: Theme) -> Self {
         Self { theme, k: 1.0 }
@@ -274,10 +269,6 @@ pub fn ago(secs: i64) -> (&'static str, u64) {
     zuno_core::hub::relative_time(secs.max(0) as u64)
 }
 
-pub fn text_on(look: &Look) -> Hsla {
-    hsla(look.theme.tokens().colors.card_solid)
-}
-
 // ---- Settings pages ---------------------------------------------------------------------------------
 
 pub fn card(look: &Look) -> Div {
@@ -353,39 +344,6 @@ pub fn dropdown<T: Clone + PartialEq + 'static, S: Fn(T, &mut App) + 'static>(
             apply(value.clone(), cx);
         }
     })
-}
-
-/// Options side by side, the chosen one lifted.
-pub fn segmented<T: Copy + PartialEq + 'static, S: Fn(T, &mut App) + Clone + 'static>(
-    look: &Look,
-    id: &'static str,
-    options: &[(T, SharedString)],
-    current: T,
-    apply: S,
-) -> Div {
-    let shadow = Shadow::new(0.0, 1.0, 2.0, look.theme.tokens().colors.shadow);
-    div().flex().flex_none().p(look.px(2.0)).gap(look.px(2.0)).rounded(look.px(6.0)).bg(look.ink(0.04)).children(
-        options.iter().enumerate().map(|(i, (value, text))| {
-            let (value, selected) = (*value, *value == current);
-            let mut text = look.text(text.clone(), 11.0, if selected { look.primary() } else { look.tertiary() });
-            if selected {
-                text = text.font_weight(look.semibold());
-            }
-            let apply = apply.clone();
-            div()
-                .id((id, i))
-                .h(look.px(24.0))
-                .px(look.px(10.0))
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(look.px(4.0))
-                .when(selected, |el| el.bg(text_on(look)).shadow(vec![look.theme.shadow(&shadow)]))
-                .child(text)
-                .on_click(move |_, _, cx| apply(value, cx))
-        }),
-    )
 }
 
 /// A text field's state: it commits on Enter and when it loses focus.

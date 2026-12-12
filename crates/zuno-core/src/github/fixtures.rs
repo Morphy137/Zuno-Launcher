@@ -128,7 +128,8 @@ fn slow(now: i64) -> String {
         total += count;
         days.push(format!(r#"{{ "date": "{}", "contributionCount": {count} }}"#, date_of(day)));
     }
-    let weeks: Vec<String> = days.chunks(7).map(|week| format!(r#"{{ "contributionDays": [{}] }}"#, week.join(","))).collect();
+    let weeks: Vec<String> =
+        days.chunks(7).map(|week| format!(r#"{{ "contributionDays": [{}] }}"#, week.join(","))).collect();
     format!(
         r#"{{ "data": {{ "viewer": {{
           "repositories": {{ "nodes": [
@@ -154,7 +155,8 @@ pub fn load(now: i64, settings: &GithubSettings) -> (Snapshot, Extras, Option<Ru
     let extras = api::parse_slow(&ok(slow(now)), now).expect("fixture calendar parses");
     let heads = api::parse_runs(dated(RUNS, now).as_bytes()).expect("fixture runs parse");
     let jobs = api::parse_jobs(dated(JOBS, now).as_bytes()).expect("fixture jobs parse");
-    let run = api::latest_run(&heads, &settings.workflow).map(|head| api::assemble_run("octo-dev/zuno-launcher", head, jobs));
+    let run =
+        api::latest_run(&heads, &settings.workflow).map(|head| api::assemble_run("octo-dev/zuno-launcher", head, jobs));
     (snapshot, extras, run)
 }
 

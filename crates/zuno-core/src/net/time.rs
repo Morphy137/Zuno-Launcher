@@ -88,7 +88,10 @@ mod tests {
     fn timestamps_parse_with_fractions_and_offsets() {
         assert_eq!(parse_iso8601("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(parse_iso8601("2026-12-11T00:49:32.191Z"), parse_iso8601("2026-12-11T01:49:32+01:00"));
-        assert_eq!(parse_iso8601("2026-12-11T00:49:32-05:00").unwrap() - parse_iso8601("2026-12-11T00:49:32Z").unwrap(), 5 * 3600);
+        assert_eq!(
+            parse_iso8601("2026-12-11T00:49:32-05:00").unwrap() - parse_iso8601("2026-12-11T00:49:32Z").unwrap(),
+            5 * 3600
+        );
         assert_eq!(parse_iso8601("2026-12-11T00:00:00Z").unwrap() % DAY, 0);
         for bad in ["", "2026-12-11", "2026-13-01T00:00:00Z", "2026-12-11T25:00:00Z", "yesterday"] {
             assert_eq!(parse_iso8601(bad), None, "{bad}");

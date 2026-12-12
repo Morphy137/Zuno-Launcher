@@ -733,12 +733,8 @@ fn widgets_page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Ve
             let Some((options, columns)) = crate::widgets::kinds::service_status::settings::panes(window, cx) else {
                 return Vec::new();
             };
-            let header = widget_header(
-                WidgetKind::ServiceStatus,
-                "widgets.serviceStatus.settings.subtitle",
-                Some(options),
-                cx,
-            );
+            let header =
+                widget_header(WidgetKind::ServiceStatus, "widgets.serviceStatus.settings.subtitle", Some(options), cx);
             return vec![header, columns];
         }
         Some(WidgetKind::OpenApps) => return open_apps::page(hub, window, cx),

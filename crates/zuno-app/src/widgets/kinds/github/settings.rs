@@ -64,12 +64,17 @@ fn options(look: &Look, settings: &GithubSettings, cx: &App) -> Div {
         .flex_row()
         .flex_wrap()
         .gap(look.px(16.0))
-        .child(field(look, every.clone()).child(dropdown("github-every", every, refresh, &settings.refresh_secs, |v, cx| {
-            set(cx, |s| s.refresh_secs = v)
-        })))
-        .child(field(look, dock.clone()).child(dropdown("github-dock", dock, docks, &settings.dock, |v, cx| {
-            set(cx, |s| s.dock = v)
-        })))
+        .child(field(look, every.clone()).child(dropdown(
+            "github-every",
+            every,
+            refresh,
+            &settings.refresh_secs,
+            |v, cx| set(cx, |s| s.refresh_secs = v),
+        )))
+        .child(
+            field(look, dock.clone())
+                .child(dropdown("github-dock", dock, docks, &settings.dock, |v, cx| set(cx, |s| s.dock = v))),
+        )
 }
 
 // ---- Account ------------------------------------------------------------------------------------------
@@ -90,7 +95,10 @@ fn account(look: &Look, window: &mut Window, cx: &mut App) -> Div {
                     .bg(look.ink(0.03))
                     .child(avatar(look, &login, 30.0))
                     .child(label(look, format!("@{login}").into(), Some(source)))
-                    .child(Button::subtle("github-sign-out", t(cx, "widgets.github.settings.signOut")).on_click(|_, cx| feed::sign_out(cx))),
+                    .child(
+                        Button::subtle("github-sign-out", t(cx, "widgets.github.settings.signOut"))
+                            .on_click(|_, cx| feed::sign_out(cx)),
+                    ),
             );
         }
         None => {
@@ -121,10 +129,15 @@ fn account(look: &Look, window: &mut Window, cx: &mut App) -> Div {
                         .flex()
                         .flex_col()
                         .gap(look.px(2.0))
-                        .child(look.text(t(cx, "widgets.github.settings.scopes"), 11.0, look.secondary()).font_weight(look.semibold()))
-                        .children(PERMISSIONS.iter().map(|(name, level)| {
-                            look.text(format!("{name} · {level}"), 11.0, look.tertiary())
-                        })),
+                        .child(
+                            look.text(t(cx, "widgets.github.settings.scopes"), 11.0, look.secondary())
+                                .font_weight(look.semibold()),
+                        )
+                        .children(
+                            PERMISSIONS
+                                .iter()
+                                .map(|(name, level)| look.text(format!("{name} · {level}"), 11.0, look.tertiary())),
+                        ),
                 )
                 .child(
                     div()
@@ -141,7 +154,10 @@ fn account(look: &Look, window: &mut Window, cx: &mut App) -> Div {
                             t(cx, "widgets.github.settings.cli"),
                             Some(t(cx, "widgets.github.settings.cliHint")),
                         ))
-                        .child(Button::subtle("github-use-cli", t(cx, "widgets.github.settings.useCli")).on_click(|_, cx| feed::use_cli(cx))),
+                        .child(
+                            Button::subtle("github-use-cli", t(cx, "widgets.github.settings.useCli"))
+                                .on_click(|_, cx| feed::use_cli(cx)),
+                        ),
                 );
             }
         }
@@ -154,24 +170,43 @@ fn account(look: &Look, window: &mut Window, cx: &mut App) -> Div {
 fn show(look: &Look, settings: &GithubSettings, window: &mut Window, cx: &mut App) -> Div {
     let switch = |id: &'static str, key: &str, on: bool, apply: fn(&mut GithubSettings, bool)| {
         let title = t(cx, key);
-        row(look).child(label(look, title.clone(), None)).child(toggle(id, title, on, move |v, cx| set(cx, |s| apply(s, v))))
+        row(look)
+            .child(label(look, title.clone(), None))
+            .child(toggle(id, title, on, move |v, cx| set(cx, |s| apply(s, v))))
     };
     let graph_title = t(cx, "widgets.github.settings.graph");
     let spans = [(Graph::Months3, "months3"), (Graph::Months6, "months6"), (Graph::Year, "year")]
         .map(|(v, k)| (v, t(cx, &format!("widgets.github.settings.graph.{k}"))))
         .to_vec();
     let pane = column(look, t(cx, "widgets.github.settings.show"), None, 290.0)
-        .child(switch("github-show-reviews", "widgets.github.settings.reviews", settings.show_reviews, |s, v| s.show_reviews = v))
-        .child(switch("github-direct", "widgets.github.settings.direct", settings.direct_only, |s, v| s.direct_only = v))
-        .child(switch("github-review-drafts", "widgets.github.settings.reviewDrafts", settings.review_drafts, |s, v| s.review_drafts = v))
+        .child(switch("github-show-reviews", "widgets.github.settings.reviews", settings.show_reviews, |s, v| {
+            s.show_reviews = v
+        }))
+        .child(switch("github-direct", "widgets.github.settings.direct", settings.direct_only, |s, v| {
+            s.direct_only = v
+        }))
+        .child(switch(
+            "github-review-drafts",
+            "widgets.github.settings.reviewDrafts",
+            settings.review_drafts,
+            |s, v| s.review_drafts = v,
+        ))
         .child(rule(look))
         .child(switch("github-show-mine", "widgets.github.settings.mine", settings.show_mine, |s, v| s.show_mine = v))
-        .child(switch("github-ready-first", "widgets.github.settings.readyFirst", settings.ready_first, |s, v| s.ready_first = v))
-        .child(switch("github-mine-drafts", "widgets.github.settings.mineDrafts", settings.mine_drafts, |s, v| s.mine_drafts = v))
+        .child(switch("github-ready-first", "widgets.github.settings.readyFirst", settings.ready_first, |s, v| {
+            s.ready_first = v
+        }))
+        .child(switch("github-mine-drafts", "widgets.github.settings.mineDrafts", settings.mine_drafts, |s, v| {
+            s.mine_drafts = v
+        }))
         .child(rule(look))
         .child(switch("github-show-run", "widgets.github.settings.run", settings.show_run, |s, v| s.show_run = v))
-        .child(switch("github-my-branches", "widgets.github.settings.myBranches", settings.only_my_branches, |s, v| s.only_my_branches = v))
-        .child(switch("github-show-issues", "widgets.github.settings.issues", settings.show_issues, |s, v| s.show_issues = v))
+        .child(switch("github-my-branches", "widgets.github.settings.myBranches", settings.only_my_branches, |s, v| {
+            s.only_my_branches = v
+        }))
+        .child(switch("github-show-issues", "widgets.github.settings.issues", settings.show_issues, |s, v| {
+            s.show_issues = v
+        }))
         .child(
             row(look)
                 .child(label(look, t(cx, "widgets.github.settings.showGraph"), None))
@@ -264,17 +299,39 @@ fn repos(look: &Look, settings: &GithubSettings, window: &mut Window, cx: &mut A
 fn notify(look: &Look, settings: &GithubSettings, cx: &App) -> Div {
     let switch = |id: &'static str, key: &str, on: bool, apply: fn(&mut GithubSettings, bool)| {
         let title = t(cx, key);
-        row(look).child(label(look, title.clone(), None)).child(toggle(id, title, on, move |v, cx| set(cx, |s| apply(s, v))))
+        row(look)
+            .child(label(look, title.clone(), None))
+            .child(toggle(id, title, on, move |v, cx| set(cx, |s| apply(s, v))))
     };
     let quiet = t(cx, "widgets.github.settings.quiet");
     column(look, t(cx, "widgets.github.settings.notify"), None, 250.0)
-        .child(switch("github-n-ci", "widgets.github.settings.nCi", settings.notify_ci_fails, |s, v| s.notify_ci_fails = v))
-        .child(switch("github-n-review", "widgets.github.settings.nReview", settings.notify_review_requested, |s, v| s.notify_review_requested = v))
-        .child(switch("github-n-changes", "widgets.github.settings.nChanges", settings.notify_changes_requested, |s, v| s.notify_changes_requested = v))
-        .child(switch("github-n-approved", "widgets.github.settings.nApproved", settings.notify_approved, |s, v| s.notify_approved = v))
-        .child(switch("github-n-merged", "widgets.github.settings.nMerged", settings.notify_merged, |s, v| s.notify_merged = v))
+        .child(switch("github-n-ci", "widgets.github.settings.nCi", settings.notify_ci_fails, |s, v| {
+            s.notify_ci_fails = v
+        }))
+        .child(switch(
+            "github-n-review",
+            "widgets.github.settings.nReview",
+            settings.notify_review_requested,
+            |s, v| s.notify_review_requested = v,
+        ))
+        .child(switch(
+            "github-n-changes",
+            "widgets.github.settings.nChanges",
+            settings.notify_changes_requested,
+            |s, v| s.notify_changes_requested = v,
+        ))
+        .child(switch("github-n-approved", "widgets.github.settings.nApproved", settings.notify_approved, |s, v| {
+            s.notify_approved = v
+        }))
+        .child(switch("github-n-merged", "widgets.github.settings.nMerged", settings.notify_merged, |s, v| {
+            s.notify_merged = v
+        }))
         .child(rule(look))
-        .child(field(look, quiet.clone()).child(dropdown("github-quiet", quiet, quiet_options(cx), &settings.quiet, |v, cx| {
-            set(cx, |s| s.quiet = v)
-        })))
+        .child(field(look, quiet.clone()).child(dropdown(
+            "github-quiet",
+            quiet,
+            quiet_options(cx),
+            &settings.quiet,
+            |v, cx| set(cx, |s| s.quiet = v),
+        )))
 }

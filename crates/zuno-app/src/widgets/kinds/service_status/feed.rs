@@ -215,7 +215,8 @@ pub fn sync(cx: &mut App) {
         return;
     };
     // What changed is checked again at once; what did not keeps its reading and schedule.
-    let ids: HashSet<&str> = settings.enabled_services().map(|s| s.id.as_str()).chain(settings.urls.iter().map(|u| u.id.as_str())).collect();
+    let ids: HashSet<&str> =
+        settings.enabled_services().map(|s| s.id.as_str()).chain(settings.urls.iter().map(|u| u.id.as_str())).collect();
     feed.readings.retain(|id, _| ids.contains(id.as_str()));
     feed.due.retain(|id, _| ids.contains(id.as_str()));
     let url_ids: Vec<&str> = settings.urls.iter().map(|u| u.id.as_str()).collect();
@@ -347,9 +348,12 @@ fn finish_official(service: &Official, result: Result<OfficialRead, Error>, cx: 
             let detail = read.reading.incidents.first().map(|i| i.name.clone()).unwrap_or_default();
             feed.readings.insert(service.id.clone(), read.reading);
             let name = display_name(feed, service);
-            feed.tracker
-                .observe(&service.id, health, 1, Rules::of(&settings), local_minute())
-                .map(|kind| Alert { id: service.id.clone(), name, kind, detail })
+            feed.tracker.observe(&service.id, health, 1, Rules::of(&settings), local_minute()).map(|kind| Alert {
+                id: service.id.clone(),
+                name,
+                kind,
+                detail,
+            })
         }
         Err(_) => {
             // Unreachable: keep the last reading, try again later and later still.
@@ -367,7 +371,11 @@ fn display_name(feed: &Feed, service: &Official) -> String {
     if !service.name.is_empty() {
         return service.name.clone();
     }
-    feed.readings.get(&service.id).map(|r| r.page_name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| service.host().to_string())
+    feed.readings
+        .get(&service.id)
+        .map(|r| r.page_name.clone())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| service.host().to_string())
 }
 
 fn finish_url(check: &UrlCheck, reading: Reading, cx: &mut App) {
@@ -418,7 +426,8 @@ fn schedule(cx: &mut App) {
     let now = Instant::now();
     let next = feed.due.values().min().copied();
     // Items without a due time are not scheduled yet (a check is running); wake in a minute at the latest.
-    let wait = next.map_or(Duration::from_secs(60), |due| due.saturating_duration_since(now)).max(Duration::from_secs(1));
+    let wait =
+        next.map_or(Duration::from_secs(60), |due| due.saturating_duration_since(now)).max(Duration::from_secs(1));
     let timer = cx.spawn(async move |cx| {
         cx.background_executor().timer(wait).await;
         cx.update(tick);

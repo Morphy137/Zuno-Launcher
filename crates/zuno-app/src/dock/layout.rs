@@ -47,6 +47,8 @@ pub enum PartKind {
     Usage,
     OpenApps,
     Games,
+    Github,
+    Status,
     Media,
     Actions,
 }
@@ -67,6 +69,10 @@ pub struct Content {
     pub open_apps: Option<f32>,
     /// Width of the Game reminders well.
     pub games: Option<f32>,
+    /// Width of the GitHub well.
+    pub github: Option<f32>,
+    /// Width of the Service status well.
+    pub status: Option<f32>,
     pub media: Option<Media>,
     /// Keys in the Zuno actions well.
     pub actions: Option<usize>,
@@ -152,7 +158,16 @@ pub fn row(content: &Content) -> Row {
     push(PartKind::Left, LEFT);
     push(PartKind::Divider, DIVIDER);
     push(PartKind::Apps, apps_width(content.apps));
-    let wells = [content.renewal, content.running, content.focus, content.usage, content.open_apps, content.games];
+    let wells = [
+        content.renewal,
+        content.running,
+        content.focus,
+        content.usage,
+        content.open_apps,
+        content.games,
+        content.github,
+        content.status,
+    ];
     if wells.iter().any(Option::is_some) || content.media.is_some() || content.actions.is_some() {
         push(PartKind::WellsDivider, DIVIDER);
     }
@@ -173,6 +188,12 @@ pub fn row(content: &Content) -> Row {
     }
     if let Some(width) = content.games {
         push(PartKind::Games, width);
+    }
+    if let Some(width) = content.github {
+        push(PartKind::Github, width);
+    }
+    if let Some(width) = content.status {
+        push(PartKind::Status, width);
     }
     if let Some(media) = &content.media {
         push(PartKind::Media, media_width(media));

@@ -39,7 +39,10 @@ pub enum Review {
     #[default]
     Waiting,
     /// `approved` of `total` reviewers asked.
-    Partial { approved: u32, total: u32 },
+    Partial {
+        approved: u32,
+        total: u32,
+    },
     Approved,
     ChangesRequested,
     /// Approved, checks green and nothing in the way.
@@ -179,7 +182,13 @@ pub fn diff_blocks(additions: u32, deletions: u32) -> [Block; 5] {
 
 /// "+86" style abbreviations: 1.2k for thousands.
 pub fn compact(n: u32) -> String {
-    if n >= 10_000 { format!("{}k", n / 1000) } else if n >= 1000 { format!("{:.1}k", n as f32 / 1000.0) } else { n.to_string() }
+    if n >= 10_000 {
+        format!("{}k", n / 1000)
+    } else if n >= 1000 {
+        format!("{:.1}k", n as f32 / 1000.0)
+    } else {
+        n.to_string()
+    }
 }
 
 #[cfg(test)]
@@ -208,7 +217,10 @@ mod tests {
     #[test]
     fn ci_counts_group_the_users_pull_requests() {
         let pr = |ci| Pr { ci, ..Pr::default() };
-        let snapshot = Snapshot { mine: vec![pr(Ci::Failing), pr(Ci::Running), pr(Ci::Passing), pr(Ci::Passing), pr(Ci::None)], ..Snapshot::default() };
+        let snapshot = Snapshot {
+            mine: vec![pr(Ci::Failing), pr(Ci::Running), pr(Ci::Passing), pr(Ci::Passing), pr(Ci::None)],
+            ..Snapshot::default()
+        };
         assert_eq!(snapshot.ci_counts(), (2, 1, 1));
     }
 }
