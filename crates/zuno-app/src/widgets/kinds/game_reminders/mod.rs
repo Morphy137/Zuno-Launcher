@@ -8,6 +8,7 @@ pub mod dock;
 pub mod rail;
 pub mod ticker;
 
+use crate::picture::{self, Fit};
 use zuno_core::{
     tokens::Rgba,
     widgets::{
@@ -16,7 +17,7 @@ use zuno_core::{
     },
 };
 use zuno_shell::gpui::{
-    AnyElement, App, BorrowAppContext as _, ElementId, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    self, AnyElement, App, BorrowAppContext as _, ElementId, Hsla, InteractiveElement as _, IntoElement, MouseButton,
     ObjectFit, ParentElement as _, SharedString, Styled as _, StyledImage as _, Window, div, img,
     prelude::FluentBuilder as _,
 };
@@ -185,7 +186,7 @@ pub fn game_icon(theme: &Theme, game: &Game, size: f32, radius: f32, cx: &App) -
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     if let Some(path) = game.icon.as_ref().map(std::path::PathBuf::from).filter(|p| p.is_file()) {
-        return img(path)
+        return img(picture::file(&path, gpui::size(s(size), s(size)), Fit::Cover))
             .flex_none()
             .aspect_square()
             .size(s(size))

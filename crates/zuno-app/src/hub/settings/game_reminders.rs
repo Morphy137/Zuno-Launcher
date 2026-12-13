@@ -15,10 +15,10 @@ use zuno_core::{
     },
 };
 use zuno_shell::gpui::{
-    AnyElement, App, Bounds, ClipboardEntry, Context, Div, ElementId, Entity, ExternalPaths, FontWeight, ImageFormat,
-    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
-    ParentElement as _, Pixels, Point, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    Window, div, img, linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px,
+    self, AnyElement, App, Bounds, ClipboardEntry, Context, Div, ElementId, Entity, ExternalPaths, FontWeight,
+    ImageFormat, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ObjectFit, ParentElement as _, Pixels, Point, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, Window, div, img, linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px,
 };
 use zuno_ui::{
     InputState, Theme,
@@ -34,6 +34,7 @@ use crate::{
         home::on_hub,
         ui::{self, handler, interactive},
     },
+    picture::{self, Fit},
     state::Store,
     widgets::kinds::game_reminders as widget,
 };
@@ -1094,7 +1095,7 @@ fn game_column(
 
     let icon_art = widget::game_icon(&theme, game, 32.0, 8.0, cx);
     let banner_art = match game.banner.as_ref().map(PathBuf::from).filter(|p| p.is_file()) {
-        Some(path) => img(path)
+        Some(path) => img(picture::file(&path, gpui::size(s(48.0), s(32.0)), Fit::Cover))
             .aspect_ratio(1.5)
             .w(s(48.0))
             .h(s(32.0))

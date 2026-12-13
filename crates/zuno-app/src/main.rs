@@ -15,6 +15,8 @@ mod hub;
 #[cfg(windows)]
 mod perf;
 #[cfg(windows)]
+mod picture;
+#[cfg(windows)]
 mod state;
 #[cfg(windows)]
 mod toast;
