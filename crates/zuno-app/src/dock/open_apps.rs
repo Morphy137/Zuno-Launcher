@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use zuno_core::{
     open_apps::{Options, Snapshot, Usage, format_bytes},
-    tokens::{DurationToken, Shadow},
+    tokens::Shadow,
     widgets::{self, WidgetKind},
 };
 use zuno_shell::gpui::{
@@ -14,7 +14,7 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{Theme, i18n::t, theme::hsla};
 
-use super::{Control, Dock, Mode, view};
+use super::{Control, Dock, Mode, flyout::Kind, view};
 use crate::{
     hub::ui::NavTargets,
     state::Store,
@@ -97,6 +97,8 @@ impl Dock {
                 self.notch.kill_timer(TIMER_PREVIEW);
                 if self.apps_preview.opened.is_none() {
                     self.close_card(cx);
+                    // A hover left on a preview that faded out must not hold this one open.
+                    self.apps_preview.over = false;
                     self.apps_preview.opened = Some(Instant::now());
                     cx.notify();
                 }
@@ -112,6 +114,10 @@ impl Dock {
         if !self.apps_preview.over && self.pointer_on != Some(Control::OpenApps) {
             self.close_apps_preview(cx);
         }
+    }
+
+    pub(super) fn apps_preview_open(&self) -> bool {
+        self.apps_preview.opened.is_some()
     }
 
     pub(super) fn close_apps_preview(&mut self, cx: &mut Context<Self>) {
@@ -209,8 +215,10 @@ impl Dock {
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<(AnyElement, Bounds<Pixels>, bool)> {
-        let opened = self.apps_preview.opened?;
+    ) -> Option<(AnyElement, Bounds<Pixels>)> {
+        if !self.flyouts.shows(Kind::OpenApps) {
+            return None;
+        }
         let z = theme.tokens().ui_scale;
         let c = &theme.tokens().colors;
         let u = |v: f32| px(v * z);
@@ -224,14 +232,6 @@ impl Dock {
         let window_w = self.window_width(window) / z;
         let left = (anchor_x / z - WIDTH / 2.0).clamp(12.0, (window_w - WIDTH - 12.0).max(12.0)).round();
         let top = body_h / z + GAP;
-        let m = &theme.tokens().motion;
-        let duration = m.duration(DurationToken::Fast);
-        let elapsed = opened.elapsed();
-        let p = if duration.is_zero() {
-            1.0
-        } else {
-            m.enter.ease((elapsed.as_secs_f32() / duration.as_secs_f32()).min(1.0))
-        };
         let height = preview_height(&options);
         let element = div()
             .id("open-apps-preview")
@@ -239,9 +239,8 @@ impl Dock {
             .aria_label(t(cx, "widgets.kind.openApps"))
             .absolute()
             .left(u(left))
-            .top(u(top - 6.0 * (1.0 - p)))
+            .top(u(top))
             .w(u(WIDTH))
-            .opacity(p)
             .p(u(PAD))
             .rounded(u(10.0))
             .text_color(hsla(c.text_primary))
@@ -268,7 +267,7 @@ impl Dock {
             });
         let extra =
             Bounds::new(point(u(left - 24.0), px(body_h - 2.0 * z)), size(u(WIDTH + 48.0), u(GAP + height + 8.0)));
-        Some((element.into_any_element(), extra, elapsed < duration))
+        Some((element.into_any_element(), extra))
     }
 }
 

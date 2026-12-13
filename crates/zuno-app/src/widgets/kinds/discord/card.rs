@@ -15,7 +15,7 @@ use zuno_ui::{
     Theme,
     actions::{Activate, CONTEXT, ShowContextMenu},
     i18n::{plural, t},
-    style::{focus_handle, focus_ring, focus_visible},
+    style::{Feedback as _, focus_handle, focus_ring, focus_visible},
     theme::hsla,
 };
 
@@ -118,6 +118,7 @@ fn shell(
         .on_action(move |_: &Activate, _, cx| act(cx))
         .on_mouse_down(MouseButton::Right, move |e, window, cx| menu(e.position, window, cx))
         .on_action(move |_: &ShowContextMenu, window, cx| menu_key(window.mouse_position(), window, cx))
+        .veiled(id, theme.px(radius), theme)
         .into_any_element()
 }
 

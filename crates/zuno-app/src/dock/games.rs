@@ -11,7 +11,7 @@ use zuno_ui::{
     theme::hsla,
 };
 
-use super::{Control, Dock, Mode, view::text_width};
+use super::{Control, Dock, Mode, flyout::Kind, view::text_width};
 use crate::{hub::ui::NavTargets, widgets::kinds::game_reminders as games};
 
 pub(super) const TIMER_GAMES: usize = 17;
@@ -114,7 +114,7 @@ impl Dock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<(AnyElement, Bounds<Pixels>)> {
-        if !self.games.open || self.mode != Mode::Expanded {
+        if !self.flyouts.shows(Kind::Games) || self.mode != Mode::Expanded {
             return None;
         }
         let nav = cx.default_global::<NavTargets>().0.len();

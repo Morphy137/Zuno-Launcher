@@ -7,13 +7,14 @@ use zuno_core::{
     widgets::github::DockShows,
 };
 use zuno_shell::gpui::{
-    AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    AnyElement, App, Div, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div,
 };
 use zuno_ui::{
     Theme,
     components::Glyph,
     i18n::{plural, t, t_with},
+    style::Feedback as _,
 };
 
 use super::{
@@ -269,16 +270,20 @@ fn reviews(look: &Look, data: &Data, cx: &App) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(look.px(6.0))
+        .gap(look.px(2.0))
         .child(section(look, t(cx, "widgets.github.waitingForYou"), prs.len()))
         .children(prs.iter().take(ROWS).enumerate().map(|(i, pr)| {
             let url = pr.url.clone();
             div()
                 .id(("github-preview-review", i))
-                .cursor_pointer()
                 .flex()
                 .items_center()
                 .gap(look.px(8.0))
+                .mx(look.px(-4.0))
+                .px(look.px(4.0))
+                .py(look.px(2.0))
+                .rounded(look.theme.radius_control())
+                .pressable(&look.theme)
                 .child(avatar(look, &pr.author, 22.0))
                 .child(two_lines(look, &pr.title, format!("{} · {}", pr.reference(), parts::age(cx, now, pr.updated))))
                 .child(parts::squares(look, pr.additions, pr.deletions, 5.0))
@@ -290,7 +295,7 @@ fn reviews(look: &Look, data: &Data, cx: &App) -> Div {
 fn mine(look: &Look, data: &Data, cx: &App) -> Div {
     let now = unix_now();
     let prs = &data.snapshot.mine;
-    div().flex().flex_col().gap(look.px(6.0)).child(section(look, t(cx, "widgets.github.yourPrs"), prs.len())).children(
+    div().flex().flex_col().gap(look.px(2.0)).child(section(look, t(cx, "widgets.github.yourPrs"), prs.len())).children(
         prs.iter().take(ROWS).enumerate().map(|(i, pr)| {
             let url = pr.url.clone();
             let action_url = pr.url.clone();
@@ -311,8 +316,11 @@ fn mine(look: &Look, data: &Data, cx: &App) -> Div {
                 .flex()
                 .items_center()
                 .justify_center()
-                .cursor_pointer()
+                .rounded(look.px(4.0))
+                .pressable(&look.theme)
                 .child(glyph)
+                // The row under it must not press or open too.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     match &target {
@@ -323,10 +331,14 @@ fn mine(look: &Look, data: &Data, cx: &App) -> Div {
                 });
             div()
                 .id(("github-preview-mine", i))
-                .cursor_pointer()
                 .flex()
                 .items_center()
                 .gap(look.px(8.0))
+                .mx(look.px(-4.0))
+                .px(look.px(4.0))
+                .py(look.px(2.0))
+                .rounded(look.theme.radius_control())
+                .pressable(&look.theme)
                 .child(
                     div().flex_none().w(look.px(22.0)).flex().justify_center().child(parts::ci_mark(look, pr.ci, 16.0)),
                 )

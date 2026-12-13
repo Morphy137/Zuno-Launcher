@@ -34,6 +34,10 @@ impl Dock {
 
     pub(super) fn actions_timer(&mut self, _: &mut Context<Self>) {}
 
+    pub(super) fn actions_open(&self) -> bool {
+        false
+    }
+
     pub(super) fn actions_close(&mut self, _: &mut Context<Self>) {}
 
     #[allow(clippy::too_many_arguments)]
@@ -58,7 +62,7 @@ impl Dock {
         _: &Theme,
         _: &mut Window,
         _: &mut App,
-    ) -> Option<(AnyElement, Bounds<Pixels>, bool)> {
+    ) -> Option<(AnyElement, Bounds<Pixels>)> {
         None
     }
 }

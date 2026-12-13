@@ -1,5 +1,5 @@
 //! The dock side of the Discord widget: its well (the mark with the count, the people) and the
-//! preview shown while the pointer rests on it. A click on the well opens Discord.
+//! preview shown while the pointer is on the well or the preview. A click on the well opens Discord.
 
 use zuno_core::{discord::Place, tokens::Shadow};
 use zuno_shell::gpui::{
@@ -11,7 +11,7 @@ use zuno_ui::{
     theme::{box_shadow, hsla},
 };
 
-use super::{Control, Dock, Mode, layout};
+use super::{Dock, Mode, flyout::Kind, layout};
 use crate::{
     state::Store,
     widgets::kinds::discord::{
@@ -109,9 +109,9 @@ impl Dock {
             .child(paint.icon("dots", DOTS, paint.secondary()))
     }
 
-    /// The newest messages under the well while the pointer rests on it, with the room it takes.
+    /// The newest messages under the well while its preview shows, with the room it takes.
     pub(super) fn discord_preview(
-        &self,
+        &mut self,
         content_left: f32,
         row: &layout::Row,
         body_h: f32,
@@ -119,7 +119,7 @@ impl Dock {
         window: &Window,
         cx: &App,
     ) -> Option<(AnyElement, Bounds<Pixels>)> {
-        if self.mode != Mode::Expanded || self.hovered != Some(Control::Discord) {
+        if self.mode != Mode::Expanded || !self.flyouts.shows(Kind::Discord) {
             return None;
         }
         let part = row.part(layout::PartKind::Discord)?;
@@ -136,6 +136,7 @@ impl Dock {
             point(px(left - 24.0 * z), px(body_h)),
             size(px(width + 48.0 * z), px(PREVIEW_GAP * z + height + 38.0 * z)),
         );
+        self.discord.set_area(bounds);
         Some((element.into_any_element(), bounds))
     }
 }

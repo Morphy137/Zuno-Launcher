@@ -5,7 +5,10 @@ use zuno_shell::gpui::{
     AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div,
 };
-use zuno_ui::i18n::{plural, t, t_with};
+use zuno_ui::{
+    i18n::{plural, t, t_with},
+    style::Feedback as _,
+};
 
 use super::{
     feed::{self, Problem, Target},
@@ -42,7 +45,10 @@ fn header(look: &Look, cx: &App) -> Div {
     let failed = run.is_some_and(|r| r.state == CheckState::Failed);
     let refresh = div()
         .id("github-refresh")
-        .cursor_pointer()
+        .m(look.px(-3.0))
+        .p(look.px(3.0))
+        .rounded(look.theme.radius_control())
+        .pressable(&look.theme)
         .child(icon(look, "rerun", 15.0, if failed { look.bad_text() } else { look.secondary() }))
         .on_click(move |_, _, cx| {
             if failed {
@@ -117,10 +123,13 @@ pub fn panel_card(on_menu: OnMenu, _window: &mut Window, cx: &mut App) -> AnyEle
             body = body.child(netui::rule(&look)).child(
                 div()
                     .id("github-waiting")
-                    .cursor_pointer()
                     .flex()
                     .items_center()
                     .gap(look.px(10.0))
+                    .m(look.px(-4.0))
+                    .p(look.px(4.0))
+                    .rounded(look.theme.radius_control())
+                    .pressable(&look.theme)
                     .child(avatar_stack(&look, &names, 20.0, 12.0, look.ink(0.0)))
                     .child(look.text(parts::waiting_text(cx, waiting.len()), 12.0, look.primary()).flex_1())
                     .child(

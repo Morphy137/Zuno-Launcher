@@ -15,6 +15,8 @@ mod bake;
 mod card;
 #[cfg_attr(not(feature = "discord"), path = "discord_off.rs")]
 mod discord;
+mod feedback;
+mod flyout;
 #[cfg(feature = "focus")]
 mod focus;
 #[cfg(feature = "game-reminders")]
@@ -31,6 +33,7 @@ mod shape;
 mod subs;
 mod tip;
 mod view;
+mod wheel;
 #[cfg_attr(not(feature = "zuno-actions"), path = "zuno_actions_off.rs")]
 mod zuno_actions;
 
@@ -55,7 +58,10 @@ use zuno_core::{
 };
 use zuno_shell::{
     Region, Shape, Surface, SurfaceKind, SurfaceOptions,
-    gpui::{App, BorrowAppContext as _, Bounds, Context, Global, Pixels, Point, Task, Window, WindowHandle, px, size},
+    gpui::{
+        App, BorrowAppContext as _, Bounds, Context, Global, Pixels, Point, ScrollEvent, Task, Window, WindowHandle,
+        px, size,
+    },
 };
 use zuno_ui::{Theme, i18n::t};
 
@@ -102,8 +108,6 @@ const SHADOW_FADE_STEP_MS: u32 = 16;
 const SHADOW_FADE_STEPS: u8 = 8;
 /// Coalesces bursts of window events into one rescan.
 const RESCAN_DELAY_MS: u32 = 60;
-/// One section per wheel gesture burst.
-const WHEEL_SWITCH_GAP: Duration = Duration::from_millis(250);
 /// The region (hit-testing only) is grown by this much so it never cuts the anti-aliased edge.
 const REGION_MARGIN: f32 = 2.0;
 /// Pointer slack around the drawn shape before it counts as having left.
@@ -121,6 +125,9 @@ pub(crate) const TIMER_GRACE: usize = 10;
 pub(crate) const TIMER_CARD: usize = 11;
 const TIMER_SWITCH: usize = 12;
 const TIMER_FOCUS_PREVIEW: usize = 16;
+/// Leave grace of the Discord and Agent usage previews.
+const TIMER_DISCORD: usize = 23;
+const TIMER_USAGE: usize = 24;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -237,7 +244,8 @@ pub struct Dock {
     settled: bool,
     /// A wider previous shape kept clickable while a narrower section animates in.
     union_width: Option<f32>,
-    last_switch: Option<Instant>,
+    /// Wheel and pan input turned into section steps.
+    wheel: wheel::WheelSteps,
     gate: Gate,
     tip: TipState,
     #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
@@ -255,6 +263,12 @@ pub struct Dock {
     agents: agents::State,
     subs: subs::State,
     net: netflyout::State,
+    #[cfg_attr(not(feature = "discord"), allow(dead_code))]
+    discord: flyout::Hold,
+    #[cfg_attr(not(feature = "agent-usage"), allow(dead_code))]
+    usage: flyout::Hold,
+    /// The previews under the wells on screen, with their open, glide and close motion.
+    flyouts: flyout::Flyouts,
     card: Option<card::Card>,
     #[cfg_attr(not(feature = "open-apps"), allow(dead_code))]
     apps_preview: open_apps::Preview,
@@ -264,8 +278,8 @@ pub struct Dock {
     window_hovered: bool,
     /// Hit areas of the controls, logical px, from the last render.
     hits: Vec<(Control, Bounds<Pixels>)>,
-    /// The left cluster, where the wheel switches sections.
-    left_part: Option<Bounds<Pixels>>,
+    /// The dock body, where the wheel switches sections.
+    body: Option<Bounds<Pixels>>,
     region: Option<Region>,
     /// Page-px shape the region was built from: `(left, spec, extra)`.
     applied: Option<(f64, NotchSpec, Option<Rect>)>,
@@ -369,7 +383,7 @@ impl Dock {
             switch: None,
             settled: false,
             union_width: None,
-            last_switch: None,
+            wheel: wheel::WheelSteps::default(),
             gate: Gate::Open,
             tip: TipState::default(),
             actions: Default::default(),
@@ -384,12 +398,15 @@ impl Dock {
             agents: Default::default(),
             subs: Default::default(),
             net: Default::default(),
+            discord: Default::default(),
+            usage: Default::default(),
+            flyouts: Default::default(),
             card: None,
             apps_preview: Default::default(),
             focus_preview: None,
             window_hovered: false,
             hits: Vec::new(),
-            left_part: None,
+            body: None,
             region: None,
             applied: None,
             shadow_shown: None,
@@ -1064,6 +1081,8 @@ impl Dock {
             NotchEvent::Timer(agents::TIMER_AGENTS) => self.agents_timer(window, cx),
             NotchEvent::Timer(subs::TIMER_SUBS) => self.subs_timer(window, cx),
             NotchEvent::Timer(netflyout::TIMER_NET) => self.net_timer(window, cx),
+            NotchEvent::Timer(TIMER_DISCORD) => self.hold_timer(TIMER_DISCORD, window, cx),
+            NotchEvent::Timer(TIMER_USAGE) => self.hold_timer(TIMER_USAGE, window, cx),
             NotchEvent::Timer(TIMER_TIP) => self.tip_delay_elapsed(cx),
             NotchEvent::Timer(TIMER_GRACE) => {
                 self.hovered = None;
@@ -1195,7 +1214,6 @@ impl Dock {
             return;
         }
         let id = target.id.clone();
-        self.last_switch = Some(Instant::now());
         self.close_card(cx);
         let old_row = self.row(window, cx);
         let old_full = self.full_outline(&old_row, window, cx);
@@ -1257,12 +1275,15 @@ impl Dock {
         self.collapse(true, window, cx);
     }
 
-    fn wheel(&mut self, delta_y: f32, window: &mut Window, cx: &mut Context<Self>) {
-        if self.last_switch.is_some_and(|t| t.elapsed() < WHEEL_SWITCH_GAP) || delta_y == 0.0 {
+    /// One section per wheel notch, one per touchpad or touch pan (inertia included). Wheel down
+    /// goes to the next section, as in a list.
+    fn wheel(&mut self, e: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let step = self.wheel.feed(e.delta, e.touch_phase, true, Instant::now());
+        if step == 0 {
             return;
         }
         let last = self.view.sections.len().saturating_sub(1);
-        let next = if delta_y > 0.0 { (self.view.active + 1).min(last) } else { self.view.active.saturating_sub(1) };
+        let next = if step > 0 { (self.view.active + 1).min(last) } else { self.view.active.saturating_sub(1) };
         self.switch_to(next, window, cx);
     }
 

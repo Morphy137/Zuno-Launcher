@@ -9,6 +9,7 @@ use zuno_shell::gpui::{
 use zuno_ui::{
     Theme,
     i18n::{plural, t, t_with},
+    style::Feedback as _,
 };
 
 use super::{
@@ -160,7 +161,10 @@ fn incident_preview(look: &Look, overview: &Overview, row: &Row, cx: &App) -> An
                 .child(
                     div()
                         .id("status-preview-open")
-                        .cursor_pointer()
+                        .m(look.px(-3.0))
+                        .p(look.px(3.0))
+                        .rounded(look.theme.radius_control())
+                        .pressable(&look.theme)
                         .child(zuno_ui::components::Glyph::new("arrowUpRight").size(14.0).color(look.secondary()))
                         .on_click(move |_, _, _| netui::open(link.clone())),
                 ),
@@ -182,10 +186,13 @@ fn list_preview(look: &Look, overview: &Overview, cx: &App) -> AnyElement {
         let value = r.series.uptime.map_or_else(|| "—".to_string(), |u| format!("{u:.1}%"));
         div()
             .id(("status-preview-row", i))
-            .cursor_pointer()
             .flex()
             .items_center()
             .gap(look.px(8.0))
+            .mx(look.px(-4.0))
+            .px(look.px(4.0))
+            .rounded(look.theme.radius_control())
+            .pressable(&look.theme)
             .h(look.px(24.0))
             .child(logo(look, r, 16.0))
             .child(look.clipped(r.name.clone(), 11.0, look.primary()).flex_1())

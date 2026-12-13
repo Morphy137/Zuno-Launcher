@@ -11,6 +11,7 @@ pub mod rail;
 
 use std::path::PathBuf;
 
+use crate::picture::{self, Fit};
 use zuno_core::widgets::{
     Date,
     subs::{
@@ -19,8 +20,9 @@ use zuno_core::widgets::{
     },
 };
 use zuno_shell::gpui::{
-    AnyElement, App, FontWeight, Hsla, IntoElement, ObjectFit, ParentElement as _, PathBuilder, PathStyle, Pixels,
-    Point, SharedString, StrokeOptions, Styled as _, StyledImage as _, canvas, div, img, point, px, relative, rgb,
+    self, AnyElement, App, FontWeight, Hsla, IntoElement, ObjectFit, ParentElement as _, PathBuilder, PathStyle,
+    Pixels, Point, SharedString, StrokeOptions, Styled as _, StyledImage as _, canvas, div, img, point, px, relative,
+    rgb,
 };
 use zuno_ui::{
     Theme,
@@ -109,9 +111,15 @@ pub fn logo(theme: &Theme, row: &Row, size: f32, radius: f32) -> AnyElement {
     if let Some(preset) = Data::preset(row) {
         let tile = tile().bg(rgb(preset.tile)).shadow(vec![theme.ring(c.card_stroke)]);
         return match preset.mark {
-            Mark::Svg(file) => tile
-                .child(img(presets::asset_path(file)).size(s(size * 0.62)).object_fit(ObjectFit::Contain))
-                .into_any_element(),
+            Mark::Svg(file) => {
+                let mark = s(size * 0.62);
+                let path = presets::asset_path(file);
+                let source = match presets::asset(&path) {
+                    Some(svg) => picture::embedded(path, svg, gpui::size(mark, mark), Fit::Contain),
+                    None => path.into(),
+                };
+                tile.child(img(source).size(mark).object_fit(ObjectFit::Contain)).into_any_element()
+            }
             Mark::Text(text) => tile
                 .text_size(s(size * if text.len() > 2 { 0.26 } else { 0.38 }))
                 .font_weight(FontWeight::BOLD)
@@ -124,7 +132,13 @@ pub fn logo(theme: &Theme, row: &Row, size: f32, radius: f32) -> AnyElement {
         return tile()
             .bg(hsla(c.card_solid))
             .shadow(vec![theme.ring(c.card_stroke)])
-            .child(img(path).size_full().object_fit(ObjectFit::Cover))
+            // Rounded itself: the tile's `overflow_hidden` clips to a rectangle, not its corners.
+            .child(
+                img(picture::file(&path, gpui::size(s(size), s(size)), Fit::Cover))
+                    .size(s(size))
+                    .rounded(s(radius))
+                    .object_fit(ObjectFit::Cover),
+            )
             .into_any_element();
     }
     if let Some(icon) = &row.icon {

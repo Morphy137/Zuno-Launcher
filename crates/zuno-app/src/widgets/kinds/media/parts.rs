@@ -266,6 +266,7 @@ pub fn transport(
         .flex()
         .items_center()
         .justify_center()
+        .when(enabled, |el| el.cursor_pointer())
         .child(Glyph::new(glyph).size(side * kit.k * scale).color(if enabled { color } else { color.opacity(0.35) }))
         .when(i.ring, |el| el.child(focus_ring(&kit.theme, kit.px(4.0), 1.0)));
     ui::measure(&id, el, window, cx).into_any_element()
@@ -286,7 +287,7 @@ pub fn play_button(
     let on = Some(handler(|_, _| super::command(MediaCommand::TogglePlayPause)));
     let (el, i) = interactive(id.clone(), label, on, window, cx);
     let scale = if i.pressed { 0.94 } else { 1.0 + 0.05 * i.hover };
-    let el = el.flex_none().size(kit.px(diameter)).flex().items_center().justify_center().child(
+    let el = el.cursor_pointer().flex_none().size(kit.px(diameter)).flex().items_center().justify_center().child(
         div()
             .flex_none()
             .size(kit.px(diameter * scale))

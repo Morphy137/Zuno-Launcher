@@ -16,6 +16,7 @@ use zuno_ui::{
     Theme,
     components::Glyph,
     i18n::{plural, t, t_with},
+    style::Feedback as _,
     style::focus_ring,
     theme::hsla,
 };
@@ -261,7 +262,7 @@ pub fn task_manager_link(surface: &str, theme: &Theme, window: &mut Window, cx: 
         .flex()
         .items_center()
         .gap(theme.px(4.0))
-        .opacity(1.0 - 0.2 * i.hover)
+        .dimming()
         .child(parts::text(theme, label, 10.0, c.accent_glyph, FontWeight::SEMIBOLD))
         .child(Glyph::new("arrowUpRight").size(11.0).color(hsla(c.accent_glyph)))
         .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 2.0)));
@@ -310,7 +311,7 @@ fn large_header(data: &Data, selection: &Selection, window: &mut Window, cx: &mu
                 if selected {
                     el.bg(hsla(c.field_focus)).shadow(theme.shadows(&theme.tokens().shadows.control))
                 } else {
-                    el.bg(hsla(c.subtle_hover).opacity(i.hover))
+                    el.pressable(theme)
                 }
             })
             .child(parts::text(

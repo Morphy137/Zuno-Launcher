@@ -221,6 +221,7 @@ fn cell(
         .child(div().flex_none().size(s(3.0)).rounded(s(1.5)).when(on, |el| el.bg(accent)));
     if available {
         el = track_pointer(el, &state)
+            .cursor_pointer()
             .track_focus(&focus)
             .key_context(zuno_ui::actions::CONTEXT)
             .on_click(move |_, window, cx| run(run_id.clone(), window, cx))

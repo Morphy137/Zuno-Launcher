@@ -11,9 +11,9 @@ use zuno_shell::gpui::{
     AnyElement, App, Bounds, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point,
     Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, point, px, size,
 };
-use zuno_ui::{Theme, i18n::t, motion::animate, style::presence, theme::hsla};
+use zuno_ui::{Theme, i18n::t, motion::animate, theme::hsla};
 
-use super::{Control, Dock, Mode, layout};
+use super::{Control, Dock, Mode, flyout::Kind, layout};
 use crate::{state::Store, widgets::kinds::zuno_actions as kind};
 
 /// Notch timer of the preview (open dwell and leave grace).
@@ -82,7 +82,9 @@ impl Dock {
             if self.actions.open {
                 self.cancel_preview_timer();
             } else if self.actions.pending != Some(true) {
-                self.arm_preview_timer(true, OPEN_DELAY_MS);
+                // A preview is already open: this one takes over without the intent delay.
+                let delay = if self.flyouts.visible() { 1 } else { OPEN_DELAY_MS };
+                self.arm_preview_timer(true, delay);
             }
         } else {
             self.actions_leave(cx);
@@ -120,6 +122,10 @@ impl Dock {
             None => return,
         }
         cx.notify();
+    }
+
+    pub(super) fn actions_open(&self) -> bool {
+        self.actions.open
     }
 
     pub(super) fn actions_close(&mut self, cx: &mut Context<Self>) {
@@ -194,14 +200,13 @@ impl Dock {
         theme: &Theme,
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<(AnyElement, Bounds<Pixels>, bool)> {
+    ) -> Option<(AnyElement, Bounds<Pixels>)> {
         let view: View = self.view.actions.clone()?;
-        let open = self.actions.open && self.mode == Mode::Expanded;
         let id: zuno_shell::gpui::ElementId = "actions-preview".into();
-        let Some(shown) = presence(&id, open, window, cx) else {
+        if !self.flyouts.shows(Kind::Actions) || self.mode != Mode::Expanded {
             self.actions.bounds = None;
             return None;
-        };
+        }
         let z = theme.tokens().ui_scale;
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
@@ -250,13 +255,12 @@ impl Dock {
             .id(id)
             .absolute()
             .left(px(left))
-            .top(px(top + (GAP - 6.0 * (1.0 - shown)) * z))
+            .top(px(top + GAP * z))
             .w(px(width))
-            .opacity(shown)
             .child(zuno_ui::style::measured(card, &height).w_full())
             .into_any_element();
         let bounds = Bounds::new(point(px(left), px(top)), size(px(width), px(measured + GAP * z)));
         self.actions.bounds = Some(bounds);
-        Some((element, bounds, open != (shown >= 1.0)))
+        Some((element, bounds))
     }
 }

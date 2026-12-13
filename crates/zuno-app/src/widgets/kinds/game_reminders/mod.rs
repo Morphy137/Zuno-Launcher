@@ -8,6 +8,7 @@ pub mod dock;
 pub mod rail;
 pub mod ticker;
 
+use crate::picture::{self, Fit};
 use zuno_core::{
     tokens::Rgba,
     widgets::{
@@ -16,15 +17,15 @@ use zuno_core::{
     },
 };
 use zuno_shell::gpui::{
-    AnyElement, App, BorrowAppContext as _, ElementId, Hsla, InteractiveElement as _, IntoElement, MouseButton,
-    ObjectFit, ParentElement as _, SharedString, Styled as _, StyledImage as _, Window, div, img,
-    prelude::FluentBuilder as _,
+    self, AnyElement, App, BorrowAppContext as _, ElementId, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    ObjectFit, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    Window, div, img, prelude::FluentBuilder as _,
 };
 use zuno_ui::{
     Theme,
     components::{AppIcon, Glyph, ItemKind},
     i18n::{t, t_with},
-    style::{focus_ring, pointer, track_pointer},
+    style::{Feedback as _, PRESSED_OPACITY, focus_ring, pointer, track_pointer},
     theme::hsla,
 };
 
@@ -185,7 +186,7 @@ pub fn game_icon(theme: &Theme, game: &Game, size: f32, radius: f32, cx: &App) -
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     if let Some(path) = game.icon.as_ref().map(std::path::PathBuf::from).filter(|p| p.is_file()) {
-        return img(path)
+        return img(picture::file(&path, gpui::size(s(size), s(size)), Fit::Cover))
             .flex_none()
             .aspect_square()
             .size(s(size))
@@ -293,11 +294,18 @@ pub fn check(
         .flex()
         .items_center()
         .justify_center()
+        .cursor_pointer()
+        .active(|s| s.opacity(PRESSED_OPACITY))
         // The press must not start a card or dock drag.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(Glyph::new(glyph).size(size * (1.0 + 0.1 * i.hover)).color(color))
         .when(i.ring, |el| el.child(focus_ring(theme, theme.px(size / 2.0), 1.0)));
     ui::measure(&id, el, window, cx).flex_none().into_any_element()
+}
+
+/// The element id of what stands for `entry` on the surface `key`.
+pub fn row_id(part: &str, key: &str, entry: &Entry<'_>) -> ElementId {
+    SharedString::from(format!("{part}:{key}:{}:{}", entry.game.id, entry.reminder.id)).into()
 }
 
 /// Right-click on a reminder edits it (the editor also deletes it).
@@ -365,6 +373,7 @@ pub fn row(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let id = row_id("games-row", key, entry);
     let check = check(theme, key, entry, 14.0, style.check, false, window, cx);
     let icon = game_icon(theme, entry.game, style.icon, style.icon * 0.28, cx);
     let time = time_text(cx, entry);
@@ -372,10 +381,14 @@ pub fn row(
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let row = div()
-        .w_full()
+        .id(id)
         .flex()
         .items_center()
         .gap(s(style.gap))
+        .mx(s(-4.0))
+        .px(s(4.0))
+        .rounded(theme.radius_control())
+        .reactive(theme)
         .child(icon)
         .child(Glyph::new(type_glyph(&entry.reminder.schedule)).size(style.glyph).color(hsla(c.text_tertiary)))
         .child(
@@ -413,14 +426,14 @@ pub fn row(
 fn empty(data: &GameReminders, window: &mut Window, cx: &mut App) -> AnyElement {
     let key = if data.games.is_empty() { "games.empty" } else { "games.nothingOn" };
     let id: ElementId = "games-empty".into();
-    let (el, i) = interactive(id.clone(), t(cx, key), Some(handler(|_, cx| open_settings(cx, None))), window, cx);
+    let (el, _) = interactive(id.clone(), t(cx, key), Some(handler(|_, cx| open_settings(cx, None))), window, cx);
     let theme = Theme::of(cx);
     let c = &theme.tokens().colors;
     let el = el
         .w_full()
         .py(theme.px(4.0))
         .rounded(theme.radius_control())
-        .bg(hsla(c.subtle_hover).opacity(i.hover))
+        .pressable(theme)
         .text_size(theme.px(11.0))
         .text_color(hsla(c.text_secondary))
         .child(t(cx, key));
@@ -526,10 +539,19 @@ fn hero(key: &str, entry: &Entry<'_>, window: &mut Window, cx: &mut App) -> Vec<
         .gap(s(8.0))
         .child(div().flex_1().child(bar(&theme, fraction(entry), 3.0, accent(entry.game, &theme))))
         .child(check);
-    vec![
-        edits_on_right_click(header, entry).into_any_element(),
-        edits_on_right_click(progress, entry).into_any_element(),
-    ]
+    // One block: the right click edits the reminder, so it answers the pointer as a whole.
+    let hero = div()
+        .id(row_id("games-hero", key, entry))
+        .flex()
+        .flex_col()
+        .gap(s(10.0))
+        .m(s(-4.0))
+        .p(s(4.0))
+        .rounded(theme.radius_control())
+        .reactive(&theme)
+        .child(header)
+        .child(progress);
+    vec![edits_on_right_click(hero, entry).into_any_element()]
 }
 
 fn next_rows(key: &str, now: &Now<'_>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {

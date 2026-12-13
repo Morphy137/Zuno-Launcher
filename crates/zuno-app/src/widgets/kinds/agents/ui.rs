@@ -464,14 +464,13 @@ pub fn icon_button(
     action: impl Fn(&mut zuno_shell::gpui::Window, &mut App) + 'static,
 ) -> AnyElement {
     use zuno_shell::gpui::{InteractiveElement as _, StatefulInteractiveElement as _};
-    let hover = look.ink(0.08);
+    use zuno_ui::style::Feedback as _;
     div()
         .id(id.into())
         .flex_none()
         .p(look.px(2.0))
         .rounded(look.px(4.0))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
+        .pressable(&look.theme)
         .child(icon(look, glyph, size, tint))
         .tooltip(zuno_ui::components::Tooltip::text(label))
         .on_mouse_down(zuno_shell::gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())

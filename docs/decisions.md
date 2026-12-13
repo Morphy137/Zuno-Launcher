@@ -117,8 +117,11 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Dock content structure: **P10 modular slots** (section, apps, media). Left cluster: **L2** (`LEFT = 50 px`) — the Open Zuno
   button (borderless `apps` glyph, 20 px in a 32 px slot, same glow as the app slots) + a 10 px vertical
   column of uniform circular pagination dots (6 px active with glow, 4.5 px inactive, scaled proportionally if
-  needed to stay within 32 px, avoiding pill+dot shapes); the section name shows in a tooltip, scroll or
-  click a dot to switch. There are no right-hand actions: the Open Zuno and Launch set buttons were removed
+  needed to stay within 32 px, avoiding pill+dot shapes); the section name shows in a tooltip; click a dot
+  to switch. The wheel, a two-finger touchpad scroll or a finger swipe anywhere on the dock body also switches
+  (owner, 2026-12-12; it used to work only over the left cluster): one section per wheel notch, one per pan
+  however long or fast (inertia included), so a touchpad never runs through every set; over the Music well
+  the wheel keeps changing the volume (one step per notch or per 40 px of pan). There are no right-hand actions: the Open Zuno and Launch set buttons were removed
   (owner feedback round 3), so the row ends with the apps or the media card and both ends keep the same inset.
 - Brand mark: `resources/windows/zuno.ico` uses the Frost rounded-square `Z` mark (replacing the placeholder
   blue circle); the dock left cluster still uses the `apps` glyph.
@@ -141,6 +144,15 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   They show only while the hub has the matching widget; the running well shows the dock's own set when it is
   running, else the first running one. Data comes with the dock state (event-driven, only while visible).
   Tokens `sheen`, `well` and `wellGlow` (artwork glow opacity) exist in every theme.
+- Well previews (every widget kind: Music, Focus, Open apps, Discord, Agent usage, Zuno actions, Game reminders, Agents,
+  Subscriptions, GitHub, Service status) share one lifecycle (`dock/flyout.rs`). Each kind keeps its own hover intent
+  and leave grace (Discord and Agent usage now use the same 250 ms grace as the others and stay while the pointer is
+  on the preview); only one preview is open at a time, the one of the well under the pointer. It opens with a fade
+  and a 6 px rise (`fast`, enter), closes with a fade and the same sink (`faster`, exit), and moving to another well
+  never closes and reopens: the card glides to the new well (`fast`, enter) while the old content fades out under the
+  new one fading in; while one is on screen the next well's preview skips its intent delay. Cards keep their own
+  size (no scale: GPUI cannot transform a div tree), so a size change reads as a crossfade. Frames run only while a
+  value moves; motion off or Windows animations off make it instant.
 - The collapsed dock is a **native layered micro-notch window** (no webview) that doubles as the
   hover hot zone. No global mouse hook, no polling (S2). *Tauri era, superseded by the GPUI dock:* the dock webview window stays shown with a
   live page and an empty region while collapsed (low WebView2 memory target, no suspend): hiding and
@@ -237,6 +249,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - The search field lights up while focused: a brighter field (`fieldFocus` token), an accent edge with a
   heavier bottom line, a soft accent glow and the magnifier in the accent (it has no Fluent Color version), all
   eased; no browser outline.
+- Every scroll area (Settings pages, hub lists, the dock) takes the mouse wheel, a precision touchpad and a
+  finger drag. Touchpad and touch go through Direct Manipulation in the vendored GPUI backend
+  (`patches/gpui-pre-windows-wheel-touch.patch`): frames are pumped only while a gesture runs or glides, so idle
+  CPU stays at zero. A finger on a caption or resize edge keeps the native drag; a tap is still a click.
 - Zuno pages behave like app surfaces, not a browser: no default context menu, zoom, pinch or swipe
   navigation, and in release builds no browser shortcuts (refresh, print, find, back) or DevTools. App
   menus still open on right-click.
@@ -350,6 +366,12 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
       desktop: Settings, Return to panel, Lock / Unlock, the two other sizes, Remove widget. Kinds that draw their
       own card (Agent usage, Focus, Zuno actions) do the same. A desktop widget window is never activated by a
       click, so its menu is reached by right-click only.
+    - **Widget hover and press (owner feedback, 2026-12-12).** Everything in a widget that answers the pointer
+      shows it with the shared look (`zuno_ui::style::Feedback`): theme wash on hover, dimmed while pressed, the
+      hand cursor only where a left click does something (elements with their own fill get a veil with a hairline;
+      rows that only right-click edits, and Subscriptions calendar days, react without the cursor). Bare action
+      icons that already grow on hover keep that. Dock wells are hit-tested by the dock, which paints the same wash
+      over them. Purely informational tiles and rows stay quiet.
     - One **Settings › Widgets** page: a row per kind with settings (Add when it is not placed) that drills into
       that kind's page; Esc or the breadcrumb goes back. Every page opens with the shared `PageHeader` (small breadcrumb,
       title, one-line description and the widget-wide options card on the right), then its panes.
@@ -678,6 +700,13 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   (a `-light` sibling file the page asks for from the theme scheme; the route falls back to the dark file),
   then the plain targetsize/scale assets. The cache schema version is hashed into icon file names, so a bump
   re-extracts every icon under new names.
+- Pictures drawn in a fixed-size box (subscription logos, game icons and banners, picked images) go
+  through `zuno-app/src/picture.rs`, never a plain `img(path)`: GPUI's D3D11 renderer samples images
+  bilinearly without mipmaps and rasterises `img` SVGs at 2× their own size, so a 128 px icon shrunk to
+  18 px came out jagged (2026-12-12). Each picture is resampled once per device size (Catmull-Rom on
+  premultiplied colour; SVGs rasterised at that size) on a background thread and drawn 1:1; the cache
+  keeps one image per picture and size. A picture rounded inside a tile is rounded itself:
+  `overflow_hidden` clips to a rectangle.
 - Scripts launch in a visible PowerShell console with `-ExecutionPolicy RemoteSigned` for that process only.
 - "Recent" lives in `%LOCALAPPDATA%\Zuno\recent.json` (state, never exported); sets and pinned items live in
   the config.

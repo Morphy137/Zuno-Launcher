@@ -32,6 +32,15 @@
   and folds back into it. All of it follows the Motion setting.
 
 ### Fixes
+- Settings and every list scroll with a precision touchpad and a finger drag, not only the mouse wheel; the
+  dock switches sets with the wheel, touchpad or a swipe anywhere on it (one set per notch or per swipe).
+- Settings › Widgets has its own icon instead of the Apps one.
+- Dock widget previews open and close with a short fade, and moving between wells glides the open preview
+  to the next one instead of closing and reopening it; Discord and Agent usage previews stay while the pointer
+  travels into them.
+- Everything in a widget that reacts to the pointer now shows hover and press feedback, with the hand cursor
+  only where a click does something.
+- Subscription logos and game art are sharp at every size instead of jagged when scaled down.
 - A desktop widget opened while Show desktop (Win+D) is active appears at once instead of staying hidden
   until the desktop is toggled.
 - The main window could freeze ("Not responding") when the widgets panel was folded or expanded while

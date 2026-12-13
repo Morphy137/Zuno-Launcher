@@ -14,6 +14,7 @@ use zuno_shell::gpui::{
     Styled as _, Window, div, prelude::FluentBuilder as _, rgb,
 };
 use zuno_ui::i18n::{plural, t, t_with};
+use zuno_ui::style::Feedback as _;
 
 use super::{
     feed::{self, Data, Target},
@@ -109,7 +110,10 @@ fn header(look: &Look, data: Option<&Data>, cx: &App) -> Div {
         .child(
             div()
                 .id("github-desktop-refresh")
-                .cursor_pointer()
+                .m(look.px(-3.0))
+                .p(look.px(3.0))
+                .rounded(look.theme.radius_control())
+                .pressable(&look.theme)
                 .child(icon(look, "rerun", 15.0, look.tertiary()))
                 .on_click(|_, _, cx| feed::refresh_now(cx)),
         )
@@ -166,16 +170,20 @@ fn reviews(look: &Look, prs: &[Pr], cx: &App) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(look.px(8.0))
+        .gap(look.px(4.0))
         .child(section(look, t(cx, "widgets.github.needsReview"), prs.len()))
         .children(prs.iter().enumerate().map(|(i, pr)| {
             let url = pr.url.clone();
             div()
                 .id(("github-review", i))
-                .cursor_pointer()
                 .flex()
                 .items_center()
                 .gap(look.px(10.0))
+                .mx(look.px(-6.0))
+                .px(look.px(6.0))
+                .py(look.px(2.0))
+                .rounded(look.theme.radius_control())
+                .pressable(&look.theme)
                 .child(avatar(look, &pr.author, 26.0))
                 .child(
                     div()
@@ -220,7 +228,7 @@ fn reviews(look: &Look, prs: &[Pr], cx: &App) -> Div {
 
 fn mine(look: &Look, prs: &[Pr], cx: &App) -> Div {
     let now = unix_now();
-    div().flex().flex_col().gap(look.px(8.0)).child(section(look, t(cx, "widgets.github.yourPrs"), prs.len())).children(
+    div().flex().flex_col().gap(look.px(4.0)).child(section(look, t(cx, "widgets.github.yourPrs"), prs.len())).children(
         prs.iter().enumerate().map(|(i, pr)| {
             let url = pr.url.clone();
             let (text, color, glyph) = parts::review_text(cx, look, pr);
@@ -232,10 +240,14 @@ fn mine(look: &Look, prs: &[Pr], cx: &App) -> Div {
             };
             div()
                 .id(("github-mine", i))
-                .cursor_pointer()
                 .flex()
                 .items_center()
                 .gap(look.px(10.0))
+                .mx(look.px(-6.0))
+                .px(look.px(6.0))
+                .py(look.px(2.0))
+                .rounded(look.theme.radius_control())
+                .pressable(&look.theme)
                 .child(div().w(look.px(26.0)).flex().justify_center().child(parts::mark(look, ci_state, 22.0)))
                 .child(
                     div()
@@ -297,7 +309,10 @@ fn latest_run(look: &Look, run: &zuno_core::github::model::Run, cx: &App) -> Div
                     el.child(
                         div()
                             .id("github-desktop-rerun")
-                            .cursor_pointer()
+                            .m(look.px(-3.0))
+                            .p(look.px(3.0))
+                            .rounded(look.theme.radius_control())
+                            .pressable(&look.theme)
                             .flex()
                             .items_center()
                             .gap(look.px(5.0))

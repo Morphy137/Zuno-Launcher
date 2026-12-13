@@ -10,7 +10,7 @@ use zuno_ui::{
     Theme,
     actions::{CONTEXT, ShowContextMenu},
     i18n::{plural, t, t_with},
-    style::{focus_handle, focus_ring, focus_visible},
+    style::{Feedback as _, focus_handle, focus_ring, focus_visible},
     theme::hsla,
 };
 
@@ -75,7 +75,7 @@ pub fn empty(
     let theme = Theme::of(cx).clone();
     let c = &theme.tokens().colors;
     let element: ElementId = SharedString::from(format!("{id}:add")).into();
-    let (el, i) = interactive(
+    let (el, _) = interactive(
         element.clone(),
         t(cx, "widgets.subscriptions.add"),
         Some(handler(|_, cx| open_editor(cx, None))),
@@ -84,7 +84,7 @@ pub fn empty(
     );
     let el = el
         .rounded(theme.px(6.0 * scale))
-        .bg(hsla(c.subtle_hover).opacity(i.hover))
+        .pressable(&theme)
         .p(theme.px(4.0 * scale))
         .text_size(theme.px(11.0 * scale))
         .text_color(hsla(c.text_secondary))
@@ -98,7 +98,7 @@ fn line(theme: &Theme, row: &Row, data: &Data, window: &mut Window, cx: &mut App
     let s = |v: f32| theme.px(v);
     let id: ElementId = SharedString::from(format!("subs-row:{}", row.id)).into();
     let target = row.id.clone();
-    let (el, i) = interactive(
+    let (el, _) = interactive(
         id.clone(),
         t_with(cx, "widgets.subscriptions.edit", &[("name", &row.name)]),
         Some(handler(move |_, cx| open_editor(cx, Some(target.clone())))),
@@ -114,7 +114,7 @@ fn line(theme: &Theme, row: &Row, data: &Data, window: &mut Window, cx: &mut App
         .px(s(4.0))
         .py(s(3.0))
         .rounded(theme.radius_control())
-        .bg(hsla(c.subtle_hover).opacity(i.hover))
+        .pressable(theme)
         .text_size(s(11.0))
         .child(logo(theme, row, 18.0, 5.0))
         .child(ui::ellipsis(row.name.clone()).font_weight(theme.semibold()))
@@ -135,7 +135,7 @@ fn head(theme: &Theme, row: &Row, data: &Data, window: &mut Window, cx: &mut App
     let s = |v: f32| theme.px(v);
     let id: ElementId = SharedString::from(format!("subs-next:{}", row.id)).into();
     let target = row.id.clone();
-    let (el, i) = interactive(
+    let (el, _) = interactive(
         id.clone(),
         t_with(cx, "widgets.subscriptions.edit", &[("name", &row.name)]),
         Some(handler(move |_, cx| open_editor(cx, Some(target.clone())))),
@@ -155,7 +155,7 @@ fn head(theme: &Theme, row: &Row, data: &Data, window: &mut Window, cx: &mut App
         .mx(s(-4.0))
         .px(s(4.0))
         .rounded(theme.radius_control())
-        .bg(hsla(c.subtle_hover).opacity(i.hover))
+        .pressable(theme)
         .child(logo_ring(theme, data, row, 44.0, 3.0, 1.0))
         .child(
             div()
