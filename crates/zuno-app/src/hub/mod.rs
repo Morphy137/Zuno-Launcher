@@ -3,10 +3,11 @@
 //! folders, drag reorder), search results, the All apps view, the Recent drawer, the footer and
 //! the widgets panel (expanded or folded into a rail); the set overlay and menus sit on top.
 //!
-//! The window opens like a vertical curtain from under the dock and folds back up on close
-//! (native motion of the window rectangle, DWM shadow and Mica kept live; the content holds its
-//! resting height so nothing reflows). Its size and position are the user's and are saved on hide
-//! and quit. Nothing runs while it is hidden: data is rebuilt on show and on changes while shown.
+//! The window behaves like any Windows app: it opens, minimizes and restores with Windows' own
+//! motions and its taskbar button minimizes it while it is active; Close hides it back to the dock.
+//! It opens under the dock until the user has a placement; its size and position are the user's
+//! and are saved on hide and quit. Nothing runs while it is hidden: data is rebuilt on show and on
+//! changes while shown.
 
 mod home;
 pub(crate) mod launch;
@@ -68,10 +69,8 @@ use crate::{
 
 /// Key context of the hub's root: its own bindings sit below every component's.
 const CONTEXT: &str = "ZunoHub";
-/// Native motion frame interval.
+/// Frame interval of the width motion.
 const FRAME: Duration = Duration::from_millis(8);
-/// Longest wait for the first fresh frame after a show before revealing anyway.
-const PAINT_WAIT: Duration = Duration::from_millis(150);
 /// A launch error stays this long in the footer.
 const NOTICE: Duration = Duration::from_secs(4);
 /// Coalesces bursts of window events into one running-sets refresh.
@@ -152,30 +151,16 @@ pub struct SetUi {
     pub tile: Option<Bounds<Pixels>>,
 }
 
-/// Window state of the open / close / width motions.
+/// Window state of the width motion and of the first show.
 #[derive(Default)]
 struct Motion {
-    visibility_gen: u64,
     resize_gen: u64,
-    open_gen: u64,
-    /// The close fold is running: shown, but on its way out.
-    hiding: bool,
-    /// Where the window rests once the running open or close ends.
-    resting: Option<Rect>,
     /// Where the running width motion ends.
     resize_target: Option<Rect>,
     /// The saved placement was maximized: the first show maximizes again.
     restore_maximized: bool,
-    /// Content height held while the window grows or folds (logical px).
-    held_height: Option<f32>,
     /// Left column width held while the window changes width (logical px).
     held_left: Option<f32>,
-    /// The content's entrance started (titlebar, workspace and items glide in).
-    entered_at: Option<Instant>,
-    closing_at: Option<Instant>,
-    /// No hover or clicks while the window opens or closes, until the pointer moves.
-    gate: bool,
-    shown_once: bool,
 }
 
 pub struct Hub {
@@ -319,17 +304,14 @@ impl Hub {
     // ---- Visibility -----------------------------------------------------------------------------
 
     fn is_shown(&self) -> bool {
-        self.surface.is_visible() && !self.motion.hiding
+        self.surface.is_visible()
     }
 
-    fn minimized(&self) -> bool {
-        platform::is_minimized(self.hwnd)
-    }
-
-    /// The hotkey and the dock's Open button: hide a shown hub, show a hidden or minimized one.
+    /// The hotkey and the dock's Open button, like a taskbar button: show a hidden hub, minimize
+    /// the active one, bring back a minimized or covered one.
     pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_shown() && !self.minimized() {
-            self.hide(window, cx);
+        if self.is_shown() && !self.surface.is_minimized() && self.surface.is_foreground() {
+            self.surface.minimize();
         } else {
             self.show(window, cx);
         }
@@ -338,95 +320,54 @@ impl Hub {
     pub fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         crate::perf::mark_hub_request();
         if self.is_shown() {
-            if self.minimized() {
-                platform::restore(self.hwnd);
-            }
             zuno_core::window::desktop::activate(self.hwnd);
             self.focus_search(window, cx);
             return;
         }
-        let was_hiding = std::mem::take(&mut self.motion.hiding);
         crate::catalog::reconcile_if_stale(cx);
         self.refresh(cx);
         winevents::watch_windows(Watcher::Hub, true);
         self.watch_usage(true, cx);
-        self.motion.gate = true;
-        self.motion.closing_at = None;
-        if was_hiding {
-            // Interrupted close: reopen from where the window rests.
-            self.open_motion(window, cx);
-            return;
+        self.place_for_show(window, cx);
+        if std::mem::take(&mut self.motion.restore_maximized) {
+            self.surface.show_maximized(window);
+        } else {
+            self.surface.show(window);
         }
-        platform::set_cloaked(self.hwnd, true);
-        self.surface.show(window);
+        cx.on_next_frame(window, |_, _, _| crate::perf::mark_hub_revealed());
         self.sync_open_apps(cx);
-        if !self.motion.shown_once {
-            self.motion.shown_once = true;
-            // The first show went through GPUI, which sized the window: put it back where it rests.
-            self.restore_placement(window, cx);
-        }
-        if std::mem::take(&mut self.motion.restore_maximized) && !window.is_maximized() {
-            window.zoom_window();
-        }
-        self.open_motion(window, cx);
         self.focus_search(window, cx);
     }
 
-    /// Esc with nothing left to close, the close button, the hotkey: folds the window up toward
-    /// the dock, then hides it and forgets the transient state (search, set, menus).
-    pub fn hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.surface.is_visible() || self.motion.hiding {
+    /// Keeps a hidden hub on screen before it shows; one the user never placed opens under the dock.
+    fn place_for_show(&self, window: &Window, cx: &App) {
+        if window.is_maximized() || self.surface.is_minimized() {
             return;
         }
-        self.motion.hiding = true;
-        self.sync_open_apps(cx);
-        self.motion.open_gen += 1;
-        self.motion.entered_at = None;
-        self.motion.closing_at = Some(Instant::now());
-        self.motion.gate = true;
-        let maximized = window.is_maximized();
-        let current = platform::window_rect(self.hwnd);
-        let at = self.motion.resting.take().or(current);
-        let (Some(at), Some(from)) = (at, current) else {
-            self.finish_hide(window, cx);
-            return;
+        let Some(rect) = platform::window_rect(self.hwnd) else { return };
+        let at = if Store::of(cx).config.main_window.is_some() {
+            rect
+        } else {
+            let (left, top) = native::dock_anchor(rect.width(), self.zoom(cx));
+            Rect { left, top, right: left + rect.width(), bottom: top + rect.height() }
         };
-        if !maximized {
-            self.motion.held_height = Some(self.page_height(at, window));
-            self.motion.resting = Some(at);
-            self.surface.set_min_size(None);
+        let at = native::inside(at, platform::work_area(self.hwnd));
+        if at != rect {
+            platform::move_window(self.hwnd, at);
         }
-        let (zoom, scale) = (self.zoom(cx), f64::from(self.surface.scale()));
-        let folded = phys(native::FOLDED_HEIGHT * zoom, scale);
-        let tuck = phys(native::CLOSE_TUCK * zoom, scale);
-        let transition = Transition::token(cx, DurationToken::Fast, EasingToken::Exit);
-        cx.notify();
-        self.run_motion(
-            MotionChannel::Visibility,
-            transition,
-            move |p| (!maximized).then(|| native::fold(from, at, folded, tuck, p)),
-            move |hub, window, cx| {
-                hub.surface.hide();
-                if !maximized {
-                    platform::move_window(hub.hwnd, at);
-                    hub.motion.resting = None;
-                }
-                hub.finish_hide(window, cx);
-            },
-            window,
-            cx,
-        );
     }
 
-    fn finish_hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        ui::clear_anchors(window, cx);
-        platform::set_cloaked(self.hwnd, false);
-        self.watch_usage(false, cx);
-        self.motion.hiding = false;
-        self.motion.held_height = None;
-        self.motion.closing_at = None;
-        self.apply_min_size(cx);
+    /// Esc with nothing left to close, the close button: hides the window (no taskbar button while
+    /// hidden; the dock and the hotkey bring it back) and forgets the transient state (search, set,
+    /// menus).
+    pub fn hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.surface.is_visible() {
+            return;
+        }
         self.save_placement(window, cx);
+        self.surface.hide();
+        ui::clear_anchors(window, cx);
+        self.watch_usage(false, cx);
         winevents::watch_windows(Watcher::Hub, false);
         self.reset_view(window, cx);
         self.sync_open_apps(cx);
@@ -434,156 +375,45 @@ impl Hub {
         cx.notify();
     }
 
-    /// Anchors the window and unfolds it from a thin strip once a fresh frame is ready.
-    fn open_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.motion.open_gen += 1;
-        let generation = self.motion.open_gen;
-        if window.is_maximized() {
-            self.motion.held_height = None;
-            self.reveal_when_painted(generation, None, window, cx);
-            return;
-        }
-        let rect = self.motion.resting.take().or_else(|| platform::window_rect(self.hwnd));
-        let Some(rect) = rect else {
-            self.motion.held_height = None;
-            self.reveal(generation, None, window, cx);
-            return;
-        };
-        let work = platform::work_area(self.hwnd);
-        let placed = Store::of(cx).config.main_window.is_some();
-        let at = if placed {
-            native::inside(rect, work)
-        } else {
-            let (left, top) = native::dock_anchor(rect.width(), self.zoom(cx));
-            native::inside(Rect { left, top, right: left + rect.width(), bottom: top + rect.height() }, work)
-        };
-        self.motion.held_height = Some(self.page_height(at, window));
-        let transition = Transition::token(cx, DurationToken::Normal, EasingToken::Enter);
-        if transition.duration.is_zero() {
-            platform::move_window(self.hwnd, at);
-            self.motion.held_height = None;
-            self.reveal_when_painted(generation, None, window, cx);
-            return;
-        }
-        let (zoom, scale) = (self.zoom(cx), f64::from(self.surface.scale()));
-        let folded = phys(native::FOLDED_HEIGHT * zoom, scale);
-        let drop = phys(native::OPEN_DROP * zoom, scale);
-        self.motion.resting = Some(at);
-        self.surface.set_min_size(None);
-        platform::move_window(self.hwnd, native::unfold(at, folded, drop, 0.0));
-        self.reveal_when_painted(generation, Some((at, folded, drop)), window, cx);
-    }
-
-    /// Uncloaks after the next frame (or [`PAINT_WAIT`] at the latest) and runs the unfold.
-    fn reveal_when_painted(
-        &mut self,
-        generation: u64,
-        unfold: Option<(Rect, i32, i32)>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        cx.notify();
-        cx.on_next_frame(window, move |hub, window, cx| hub.reveal(generation, unfold, window, cx));
-        cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(PAINT_WAIT).await;
-            let _ = this.update_in(cx, |hub, window, cx| hub.reveal(generation, unfold, window, cx));
-        })
-        .detach();
-    }
-
-    fn reveal(
-        &mut self,
-        generation: u64,
-        unfold: Option<(Rect, i32, i32)>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.motion.open_gen != generation {
-            return;
-        }
-        // Once: the other trigger finds a newer generation.
-        self.motion.open_gen += 1;
-        platform::set_cloaked(self.hwnd, false);
-        crate::perf::mark_hub_revealed();
-        self.motion.entered_at = Some(Instant::now());
-        cx.notify();
-        let Some((at, folded, drop)) = unfold else {
-            self.apply_min_size(cx);
-            return;
-        };
-        let transition = Transition::token(cx, DurationToken::Normal, EasingToken::Enter);
-        self.run_motion(
-            MotionChannel::Visibility,
-            transition,
-            move |p| Some(native::unfold(at, folded, drop, p)),
-            |hub, _, cx| {
-                hub.motion.resting = None;
-                hub.motion.held_height = None;
-                hub.apply_min_size(cx);
-                cx.notify();
-            },
-            window,
-            cx,
-        );
-    }
-
-    /// Runs a native window motion: `step(eased progress)` places the window every frame;
-    /// starting another motion on the same channel cancels this one (its `done` never runs).
+    /// Runs the width motion: `step(eased progress)` places the window every frame; starting
+    /// another one cancels this one (its `done` never runs).
     fn run_motion(
         &mut self,
-        channel: MotionChannel,
         transition: Transition,
-        step: impl Fn(f64) -> Option<Rect> + 'static,
+        step: impl Fn(f64) -> Rect + 'static,
         done: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let generation = {
-            let counter = channel.counter(&mut self.motion);
-            *counter += 1;
-            *counter
-        };
+        self.motion.resize_gen += 1;
+        let generation = self.motion.resize_gen;
         let hwnd = self.hwnd;
         if transition.duration.is_zero() {
-            if let Some(rect) = step(1.0) {
-                platform::move_window(hwnd, rect);
-            }
+            platform::move_window(hwnd, step(1.0));
             done(self, window, cx);
             return;
         }
         let start = Instant::now();
         cx.spawn_in(window, async move |this, cx| {
             loop {
-                let alive = this.update(cx, |hub, _| *channel.counter(&mut hub.motion) == generation).unwrap_or(false);
+                let alive = this.update(cx, |hub, _| hub.motion.resize_gen == generation).unwrap_or(false);
                 if !alive {
                     return;
                 }
                 let elapsed = start.elapsed();
-                if let Some(rect) = step(f64::from(transition.progress(elapsed))) {
-                    platform::move_window(hwnd, rect);
-                }
+                platform::move_window(hwnd, step(f64::from(transition.progress(elapsed))));
                 if elapsed >= transition.duration {
                     break;
                 }
                 cx.background_executor().timer(FRAME).await;
             }
             let _ = this.update_in(cx, |hub, window, cx| {
-                if *channel.counter(&mut hub.motion) == generation {
+                if hub.motion.resize_gen == generation {
                     done(hub, window, cx);
                 }
             });
         })
         .detach();
-    }
-
-    /// Client height (logical px) of the window when its outer rect is `at`.
-    fn page_height(&self, at: Rect, window: &Window) -> f32 {
-        let scale = self.surface.scale();
-        let frame = platform::window_rect(self.hwnd)
-            .map(|outer| outer.height() - phys(f64::from(f32::from(window.viewport_size().height)), f64::from(scale)))
-            .unwrap_or(0)
-            .max(0);
-        (at.height() - frame).max(1) as f32 / scale
     }
 
     fn zoom(&self, cx: &App) -> f64 {
@@ -616,16 +446,16 @@ impl Hub {
         platform::move_window(self.hwnd, rect);
     }
 
-    /// Remembers where the user left the window (restore bounds when maximized).
-    fn save_placement(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(rect) = self.motion.resting.or_else(|| platform::restore_rect(self.hwnd)) else { return };
+    /// Remembers where the user left the window (restore bounds when maximized or minimized).
+    fn save_placement(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(rect) = platform::restore_rect(self.hwnd) else { return };
         let placement = Some(MainWindow {
             x: rect.left,
             y: rect.top,
             width: rect.width(),
             height: rect.height(),
             scale: f64::from(self.surface.scale()),
-            maximized: window.is_maximized(),
+            maximized: platform::restores_maximized(self.hwnd),
         });
         if Store::of(cx).config.main_window != placement {
             edit(cx, |c| c.main_window = placement);
@@ -749,7 +579,6 @@ impl Hub {
         let anchor = (native::dock_anchor(base.width(), from).1, native::dock_anchor(width, to).1);
         let target =
             native::rescaled(base, (2 * dx, dy + dx), scale, (from, to), anchor, platform::work_area(self.hwnd));
-        self.motion.resting = None;
         let transition = if self.is_shown() {
             Transition::token(cx, DurationToken::Normal, EasingToken::Enter)
         } else {
@@ -775,9 +604,8 @@ impl Hub {
         self.motion.resize_target = Some(to);
         cx.notify();
         self.run_motion(
-            MotionChannel::Resize,
             transition,
-            move |p| Some(native::lerp_rect(from, to, p)),
+            move |p| native::lerp_rect(from, to, p),
             |hub, _, cx| {
                 hub.motion.resize_target = None;
                 hub.motion.held_left = None;
@@ -868,7 +696,6 @@ impl Hub {
     /// Tells the Open apps monitor whether its card or rail icon can be seen here.
     fn sync_open_apps(&self, cx: &mut Context<Self>) {
         let shown = self.surface.is_visible()
-            && !self.motion.hiding
             && !self.settings.open
             && self.widgets.iter().any(|w| w.kind() == WidgetKind::OpenApps);
         open_apps::in_hub(shown.then_some(self.hwnd), cx);
@@ -1568,10 +1395,6 @@ impl Hub {
     // ---- Pointer ----------------------------------------------------------------------------------
 
     fn on_mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.motion.gate && self.motion.entered_at.is_some_and(|t| t.elapsed() > Duration::from_millis(50)) {
-            self.motion.gate = false;
-            cx.notify();
-        }
         if event.pressed_button != Some(MouseButton::Left) {
             return;
         }
@@ -1662,21 +1485,6 @@ impl Hub {
     }
 }
 
-#[derive(Clone, Copy)]
-enum MotionChannel {
-    Visibility,
-    Resize,
-}
-
-impl MotionChannel {
-    fn counter(self, motion: &mut Motion) -> &mut u64 {
-        match self {
-            Self::Visibility => &mut motion.visibility_gen,
-            Self::Resize => &mut motion.resize_gen,
-        }
-    }
-}
-
 /// A deferred hub command (menu entries).
 type HubAction = Box<dyn Fn(&mut Hub, &mut Window, &mut Context<Hub>)>;
 
@@ -1745,26 +1553,6 @@ impl Render for Hub {
         let tokens = theme.tokens();
         let c = &tokens.colors;
         let s = |v: f32| theme.px(v);
-        let now = Instant::now();
-
-        // Entrance (curtain-in) and exit of the content.
-        let normal = Transition::token(cx, DurationToken::Normal, EasingToken::Enter);
-        let fast = Transition::token(cx, DurationToken::Fast, EasingToken::Enter);
-        let enter = self.motion.entered_at.map(|at| now.saturating_duration_since(at));
-        let (title_t, work_t) = match enter {
-            Some(e) => (fast.progress(e), normal.progress(e)),
-            None => (1.0, 1.0),
-        };
-        let exit = Transition::token(cx, DurationToken::Fast, EasingToken::Exit);
-        let close_t = self.motion.closing_at.map_or(0.0, |at| exit.progress(now.saturating_duration_since(at)));
-        if enter.is_some_and(|e| e < normal.duration + Duration::from_millis(200)) || (close_t > 0.0 && close_t < 1.0) {
-            window.request_animation_frame();
-        } else if enter.is_some() && !self.motion.gate {
-            self.motion.entered_at = None;
-        }
-        let title_opacity = (0.45 + 0.55 * title_t) * (1.0 - 0.4 * close_t);
-        let work_opacity = (0.25 + 0.75 * work_t) * (1.0 - 0.65 * close_t);
-        let work_dy = -16.0 * (1.0 - work_t) - 12.0 * close_t;
 
         let collapsed = self.widgets_collapsed(cx);
         let view = cx.entity().downgrade();
@@ -1776,11 +1564,7 @@ impl Render for Hub {
         let restore = move |window: &mut Window, cx: &mut App| {
             window.spawn(cx, async move |_| platform::restore(hwnd)).detach();
         };
-        let titlebar = div()
-            .relative()
-            .top(s(-6.0 * (1.0 - title_t)))
-            .opacity(title_opacity)
-            .child(TitleBar::new("hub-titlebar", t(cx, "main.title"), close).on_restore(restore));
+        let titlebar = TitleBar::new("hub-titlebar", t(cx, "main.title"), close).on_restore(restore);
 
         // Settings slides in from the right over the hub, which drifts left and fades out.
         let settings_open = self.settings.open;
@@ -1828,15 +1612,8 @@ impl Render for Hub {
                     None => div().flex_none().w(s(panel_width)).h_full().bg(hsla(c.panel)).child(panel),
                 })
         });
-        let workspace = div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .overflow_hidden()
-            .top(s(work_dy))
-            .opacity(work_opacity)
-            .children(home_layer)
-            .children(settings_layer);
+        let workspace =
+            div().relative().flex_1().min_h_0().overflow_hidden().children(home_layer).children(settings_layer);
 
         if let Some(menu) = self.menu.as_mut().filter(|m| m.open && m.return_to.is_none()) {
             menu.return_to = window.focused(cx);
@@ -1858,18 +1635,7 @@ impl Render for Hub {
         } else {
             &tokens.gradients.window_backdrop
         };
-        let stage = div()
-            .relative()
-            .w_full()
-            .flex()
-            .flex_col()
-            .map(|el| match self.motion.held_height {
-                Some(h) => el.flex_none().h(px(h)),
-                None => el.h_full(),
-            })
-            .child(titlebar)
-            .child(workspace);
-        let gate = self.motion.gate;
+        let stage = div().relative().size_full().flex().flex_col().child(titlebar).child(workspace);
         div()
             .id("hub-root")
             .key_context(CONTEXT)
@@ -1902,18 +1668,6 @@ impl Render for Hub {
             .children(settings_overlays)
             .children(quick)
             .children(menu)
-            // No hover or clicks while the window opens or closes, until the pointer moves.
-            .when(gate, |el| {
-                // Keep scroll wheel working once revealed, while still gating hover and clicks.
-                el.child(
-                    div()
-                        .id("hub-gate")
-                        .absolute()
-                        .inset_0()
-                        .block_mouse_except_scroll()
-                        .on_mouse_move(cx.listener(Self::on_mouse_move)),
-                )
-            })
     }
 }
 

@@ -5,7 +5,7 @@
 //! `zuno_core::dock::notch` (shared with the Tauri dock), which costs no GPUI frame, hit-tests on
 //! its own alpha and hosts the dock's timers. See `docs/migration-gpui.md`.
 
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::time::Duration;
 
 use gpui::{
     App, AppContext as _, Bounds, Context, DisplayId, Pixels, Render, SharedString, Size, Task, TitlebarOptions,
@@ -121,7 +121,6 @@ impl SurfaceOptions {
 pub struct Surface {
     hwnd: isize,
     kind: SurfaceKind,
-    shown_once: Rc<Cell<bool>>,
 }
 
 impl Surface {
@@ -160,9 +159,9 @@ impl Surface {
                 win::make_tool_no_activate(hwnd);
                 win::pin_to_desktop(hwnd);
             }
-            SurfaceKind::Hub => win::remove_side_frame(hwnd),
+            SurfaceKind::Hub => win::make_app_frame(hwnd),
         }
-        let surface = Self { hwnd: hwnd.0 as isize, kind, shown_once: Rc::new(Cell::new(options.show)) };
+        let surface = Self { hwnd: hwnd.0 as isize, kind };
         if kind == SurfaceKind::Dock {
             surface.set_region(Region::default());
         }
@@ -201,13 +200,12 @@ impl Surface {
         win::place_client_exact(self.hwnd(), x, y, width, height);
     }
 
-    /// Shows the surface: the hub activates (its first show goes through GPUI so the window
-    /// gets its requested size instead of `CW_USEDEFAULT`); every other kind shows in its
-    /// z-band without taking focus.
+    /// Shows the surface: the hub activates with Windows' own restore motion (never through
+    /// GPUI's first activation, which would put back the bounds it was created with, so place
+    /// the hub before its first show); every other kind shows in its z-band without taking focus.
     pub fn show(&self, window: &mut Window) {
         match self.kind {
-            SurfaceKind::Hub if !self.shown_once.replace(true) => window.activate_window(),
-            SurfaceKind::Hub => win::show_activate(self.hwnd()),
+            SurfaceKind::Hub => win::show_activate(self.hwnd(), false),
             SurfaceKind::Widget => {
                 let floating = !win::with_behavior(self.hwnd(), |b| b.bottom);
                 win::show_no_activate(self.hwnd(), if floating { HWND_TOPMOST } else { HWND_BOTTOM });
@@ -217,8 +215,31 @@ impl Surface {
         window.refresh();
     }
 
-    /// Smallest size (logical client px) the user can resize the window to; `None` lifts it
-    /// (e.g. while a native open motion grows the window from a thin strip).
+    /// Hub only: shows it maximized (its restore bounds stay where the window was placed).
+    pub fn show_maximized(&self, window: &mut Window) {
+        if self.kind == SurfaceKind::Hub {
+            win::show_activate(self.hwnd(), true);
+            window.refresh();
+        }
+    }
+
+    /// Hub only: minimizes it to its taskbar button with Windows' own motion.
+    pub fn minimize(&self) {
+        if self.kind == SurfaceKind::Hub {
+            win::minimize(self.hwnd());
+        }
+    }
+
+    pub fn is_minimized(&self) -> bool {
+        win::is_minimized(self.hwnd())
+    }
+
+    /// The surface is the foreground window (the one the keyboard goes to).
+    pub fn is_foreground(&self) -> bool {
+        win::is_foreground(self.hwnd())
+    }
+
+    /// Smallest size (logical client px) the user can resize the window to; `None` lifts it.
     pub fn set_min_size(&self, size: Option<(f32, f32)>) {
         win::with_behavior(self.hwnd(), |b| b.min_size = size);
     }

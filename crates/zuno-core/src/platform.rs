@@ -6,7 +6,7 @@ use windows::{
         Foundation::{FILETIME, HWND, POINT, SYSTEMTIME},
         Globalization::{ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetUserPreferredUILanguages, MUI_LANGUAGE_NAME},
         Graphics::Dwm::{
-            DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_CLOAK, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE,
+            DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE,
             DWMWCP_DONOTROUND, DWMWCP_ROUND, DwmSetWindowAttribute,
         },
         Graphics::Gdi::{
@@ -17,9 +17,10 @@ use windows::{
         UI::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             WindowsAndMessaging::{
-                GetCaretBlinkTime, GetCursorPos, GetWindowPlacement, GetWindowRect, IsIconic, SPI_GETCARETTIMEOUT,
-                SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER,
-                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowPos, ShowWindow, SystemParametersInfoW, WINDOWPLACEMENT,
+                GetCaretBlinkTime, GetCursorPos, GetWindowPlacement, GetWindowRect, IsIconic, IsZoomed,
+                SPI_GETCARETTIMEOUT, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_RESTORE, SWP_NOACTIVATE,
+                SWP_NOOWNERZORDER, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowPos, ShowWindow,
+                SystemParametersInfoW, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
             },
         },
     },
@@ -162,17 +163,21 @@ pub fn set_rounded_corners(raw: isize, round: bool) {
     }
 }
 
-/// Cloaks (or uncloaks) a window: DWM composes nothing of it while its page keeps rendering, so
-/// it can be shown and painted before anything of it is seen.
-pub fn set_cloaked(raw: isize, cloaked: bool) {
-    let value = i32::from(cloaked);
-    unsafe {
-        let _ = DwmSetWindowAttribute(hwnd(raw), DWMWA_CLOAK, (&raw const value).cast(), size_of_val(&value) as u32);
-    }
-}
-
 pub fn is_minimized(raw: isize) -> bool {
     unsafe { IsIconic(hwnd(raw)).as_bool() }
+}
+
+/// The window is maximized, or minimized from maximized (it comes back maximized).
+pub fn restores_maximized(raw: isize) -> bool {
+    unsafe {
+        if IsZoomed(hwnd(raw)).as_bool() {
+            return true;
+        }
+        let mut placement = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        IsIconic(hwnd(raw)).as_bool()
+            && GetWindowPlacement(hwnd(raw), &mut placement).is_ok()
+            && placement.flags.contains(WPF_RESTORETOMAXIMIZED)
+    }
 }
 
 /// Restores a minimized window (and shows it).
