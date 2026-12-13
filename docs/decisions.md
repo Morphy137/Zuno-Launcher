@@ -152,8 +152,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   never closes and reopens: **one card** (2026-12-13) glides to the new well and takes the new preview's width and
   height (`fast`, enter) while the old content fades out inside it (`faster`) and the new one fades in a beat later,
   clipped to the card, so two cards are never on screen. Each kind lays out only its content; the shared card draws
-  its background (the kind's own: `popup`, `cardSolid`, the card or popup gradient, the media surface gradient, or
-  the Focus scene), 10 px corners, `cardStroke` ring, top highlight and the popup shadow (0 10 28 `shadowPopup`).
+  its background (one preview surface for every kind, `gradients.preview`, since 2026-12-13; the Focus scene keeps
+  its sky), 10 px corners (Focus too: its 16 px corners jumped during the glide), `cardStroke` ring, top highlight
+  and the popup shadow (0 10 28 `shadowPopup`). Previews are 260 (Music, Focus, Discord, GitHub, Service status) or
+  300 px wide with 12 px padding.
   Every preview sits one 8 px gap under the dock, centred on its well and kept 8 px inside the screen. While one is on
   screen the next well's preview skips its intent delay. Frames run only while a value moves; motion off or Windows
   animations off make it instant.
@@ -621,6 +623,30 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Window radii follow Windows 11 (8 px window, 4 px controls); no exaggerated curves.
 - Each design iteration is a new page in `design/zuno-launcher.fig`; superseded versions are
   moved (never deleted) into a single **History** page, one labeled row per version.
+- **Fixed sizes, adaptive content** (owner rule, 2026-12-13): no component resizes with what it shows.
+  Every dock well, preview, rail tile, badge and widget card has a fixed size (per widget size or per
+  setting, never per text, value, track, name or count) and its content adapts: text truncates with an
+  ellipsis, values sit in fixed columns (right-aligned where they line up: reminder times, prices, the
+  Game reminders value with its complete button). Only the dock bar grows, with the number of wells. Well
+  widths (unscaled px): Subscriptions 220, Running sets 150, Focus 146, Agent usage 128 (cost) / 255 (with
+  the hours), Open apps 212, Discord 132 (room for three people), Game reminders 179, Agents 213 (the
+  request pill, Allow and Deny fill the same width), GitHub by what it shows (reviews, CI or both, room for
+  two reviewers and the re-run button), Service status 182, Music by its settings (text column 112 and the
+  chosen buttons; nothing playing spans the same width). The app card (T5) is one width (room for three
+  window previews). Before, each well measured its live text, so a countdown, a cost or a new track moved
+  every other well and resized the dock window.
+- **Tabular digits**: changing numbers (countdowns, costs, tokens, percentages, sizes, timers) draw with the
+  `tnum` OpenType feature (`zuno_ui::style::Numeric`, set once on the dock, the widgets panel and the
+  desktop widget roots, and on the well columns that tick), so a value keeps its width as it changes. The
+  dock measures labels with the same weight and features it draws them with (`view::text_width`).
+- **Shared layout tokens** are defined once: `zuno_core::tokens::sizes` (well height 34, rail tile 48,
+  preview widths narrow 260 / regular 300, preview padding 12 and radius 10, popup gap 8, screen margin 8,
+  the badge's 16 px height, 16–30 px width and `99+` cap, and the elevations preview 0 10 28, app card
+  0 12 28, capsule 0 6 16, desktop card 0 4 12, lifted card 0 10 16), the theme's `gradients.preview`
+  (the popup surface, the fill of every dock preview card), `Theme::card_radius` / `Theme::corners` (card
+  radii follow Personalization › Corners, Sharp included) and `dock/tokens.rs` (hover grace 250 / 300 ms,
+  open delays Music 450, Focus 150, actions 120, labels 100, app card 900, fallback preview heights 220 /
+  170, entrance staggers; values unchanged). A shared value is never repeated as a literal.
 
 ## Activation & behavior (all user-configurable)
 - Show via hotkey and/or mouse proximity to the edge.
