@@ -3,7 +3,7 @@
 
 use zuno_core::widgets::games::{Entry, Game, GameReminders, Region, Schedule, engine, engine::Span};
 use zuno_shell::gpui::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ObjectFit,
+    self, AnyElement, App, ElementId, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ObjectFit,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Toggled, Window,
     div, img, linear_color_stop, linear_gradient, prelude::FluentBuilder as _,
 };
@@ -19,7 +19,10 @@ use super::{
     Now, accent, bar, check, detail, duration, edits_on_right_click, fraction, game_icon, marks, marks_in, short_date,
     ticker, time_of_day, time_text, type_glyph, type_key, weekday_name,
 };
-use crate::hub::ui::{self, handler, interactive};
+use crate::{
+    hub::ui::{self, handler, interactive},
+    picture::{self, Fit},
+};
 
 const BOLD: FontWeight = FontWeight::BOLD;
 
@@ -238,7 +241,7 @@ fn hero(
         Some(path) => el
             .child(
                 // A picture is never shorter than its width over its ratio, so the box's ratio is given.
-                img(path)
+                img(picture::file(&path, gpui::size(s(260.0), s(112.0)), Fit::Cover))
                     .aspect_ratio(260.0 / 112.0)
                     .w(s(260.0))
                     .h(s(112.0))

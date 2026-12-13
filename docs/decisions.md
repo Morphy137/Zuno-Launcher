@@ -687,6 +687,13 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   (a `-light` sibling file the page asks for from the theme scheme; the route falls back to the dark file),
   then the plain targetsize/scale assets. The cache schema version is hashed into icon file names, so a bump
   re-extracts every icon under new names.
+- Pictures drawn in a fixed-size box (subscription logos, game icons and banners, picked images) go
+  through `zuno-app/src/picture.rs`, never a plain `img(path)`: GPUI's D3D11 renderer samples images
+  bilinearly without mipmaps and rasterises `img` SVGs at 2× their own size, so a 128 px icon shrunk to
+  18 px came out jagged (2026-12-12). Each picture is resampled once per device size (Catmull-Rom on
+  premultiplied colour; SVGs rasterised at that size) on a background thread and drawn 1:1; the cache
+  keeps one image per picture and size. A picture rounded inside a tile is rounded itself:
+  `overflow_hidden` clips to a rectangle.
 - Scripts launch in a visible PowerShell console with `-ExecutionPolicy RemoteSigned` for that process only.
 - "Recent" lives in `%LOCALAPPDATA%\Zuno\recent.json` (state, never exported); sets and pinned items live in
   the config.
