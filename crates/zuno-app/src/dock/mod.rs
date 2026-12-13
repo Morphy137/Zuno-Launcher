@@ -32,6 +32,7 @@ mod open_apps;
 mod shape;
 mod subs;
 mod tip;
+mod tokens;
 mod view;
 mod wheel;
 #[cfg_attr(not(feature = "zuno-actions"), path = "zuno_actions_off.rs")]
@@ -504,8 +505,8 @@ impl Dock {
     }
 
     /// The expanded row for the current view.
-    fn row(&self, window: &mut Window, cx: &App) -> Row {
-        layout::row(&view::content(&self.view, window, cx))
+    fn row(&self, cx: &App) -> Row {
+        layout::row(&view::content(&self.view, cx))
     }
 
     /// The expanded outline in logical px, centred on whole device pixels.
@@ -542,7 +543,7 @@ impl Dock {
     // ---- Notch ----------------------------------------------------------------------------------
 
     fn paint_notch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let row = self.row(window, cx);
+        let row = self.row(cx);
         let z = f64::from(self.zoom(cx));
         // The band (hot zone) is as wide as the dock it reveals; page px like the Tauri dock.
         let band = f64::from(self.full_outline(&row, window, cx).width) / z;
@@ -960,7 +961,7 @@ impl Dock {
         self.sync_open_apps(cx);
         // Also re-asserts the z-order over other topmost windows.
         self.surface.show(window);
-        let row = self.row(window, cx);
+        let row = self.row(cx);
         let full = self.full_outline(&row, window, cx);
         let notch = self.notch_outline(window, cx);
         let m = &self.theme(cx).tokens().motion;
@@ -1262,13 +1263,13 @@ impl Dock {
         }
         let id = target.id.clone();
         self.close_card(cx);
-        let old_row = self.row(window, cx);
+        let old_row = self.row(cx);
         let old_full = self.full_outline(&old_row, window, cx);
         cx.update_global(|store: &mut Store, _| store.edit(|c| c.dock.active_section = Some(id)));
         zuno_actions::section_changed(cx);
         self.tracker.rescan();
         self.rebuild_view(true, cx);
-        let row = self.row(window, cx);
+        let row = self.row(cx);
         let full = self.full_outline(&row, window, cx);
         let m = self.theme(cx).tokens().motion.clone();
         let now = Instant::now();

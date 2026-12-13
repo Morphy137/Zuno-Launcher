@@ -21,7 +21,7 @@ impl Control {
     }
 }
 
-pub(super) fn measure(_: Option<&MediaView>, _: impl Fn(&str, f32, bool) -> f32, _: &App) -> Option<layout::Media> {
+pub(super) fn measure(_: Option<&MediaView>, _: &App) -> Option<layout::Media> {
     None
 }
 

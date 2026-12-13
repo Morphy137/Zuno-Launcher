@@ -1,11 +1,12 @@
 //! The dock well (agents, today's cost or tokens, the day hour by hour) and the preview shown
 //! while the pointer rests on it. The dock places both.
 
-use zuno_core::{agent_usage::report::Snapshot, widgets::agent_usage::DockShows};
+use zuno_core::{agent_usage::report::Snapshot, tokens::sizes, widgets::agent_usage::DockShows};
 use zuno_shell::gpui::{App, Div, Hsla, ParentElement as _, SharedString, Styled as _, div, rgb};
 use zuno_ui::{
     Theme,
     i18n::{plural, t, t_with},
+    style::Numeric as _,
     theme::hsla,
 };
 
@@ -25,8 +26,13 @@ const OFFSET: f32 = 14.0;
 const CELL: f32 = 7.0;
 const CELL_GAP: f32 = 2.0;
 const GRID: f32 = 12.0 * CELL + 11.0 * CELL_GAP;
+/// The agents' circles: room for every agent the widget reads, however many have logs.
+const AGENTS_W: f32 = CIRCLE + OFFSET * (AGENTS - 1) as f32;
+const AGENTS: usize = 2;
+/// The cost and tokens column (`$1,234.56`, `12.3M tokens` in tabular digits; longer truncates).
+const TEXT_W: f32 = 64.0;
 
-pub const PREVIEW_WIDTH: f32 = 300.0;
+pub const PREVIEW_WIDTH: f32 = sizes::preview::REGULAR;
 
 /// What the well shows, when the widget is placed and the well is not turned off.
 pub fn shows(cx: &App) -> Option<DockShows> {
@@ -48,11 +54,10 @@ pub fn lines(cx: &App) -> Option<(SharedString, SharedString)> {
     })
 }
 
-/// The well's width, given the width of its text column.
-pub fn width(shows: DockShows, text: f32, cx: &App) -> f32 {
-    let agents = ui::shown_agents(feed::data(cx).as_deref()).len().saturating_sub(1) as f32 * OFFSET + CIRCLE;
+/// The well's one width for what it shows (a setting), whatever today's numbers are.
+pub fn width(shows: DockShows) -> f32 {
     let grid = if shows == DockShows::Cost { 0.0 } else { GAP + 1.0 + GAP + GRID };
-    PAD_LEFT + agents + GAP + text.ceil() + grid + PAD_RIGHT
+    PAD_LEFT + AGENTS_W + GAP + TEXT_W + grid + PAD_RIGHT
 }
 
 /// The inside of the well, `height` tall.
@@ -73,13 +78,28 @@ pub fn well(theme: Theme, height: f32, cx: &App) -> Div {
         .items_center()
         .gap(look.px(GAP))
         .pl(look.px(PAD_LEFT))
-        .child(ui::agents(&look, &ui::shown_agents(data.as_deref()), CIRCLE, OFFSET, ring, 12.0))
+        .child(div().flex_none().w(look.px(AGENTS_W)).child(ui::agents(
+            &look,
+            &ui::shown_agents(data.as_deref()),
+            CIRCLE,
+            OFFSET,
+            ring,
+            12.0,
+        )))
         .child(
             div()
+                .flex_none()
+                .w(look.px(TEXT_W))
                 .flex()
                 .flex_col()
-                .child(look.text(big, 13.0, look.primary()).font_weight(look.bold()).line_height(look.px(15.0)))
-                .child(look.text(small, 9.0, look.secondary()).line_height(look.px(11.0))),
+                .child(
+                    look.text(big, 13.0, look.primary())
+                        .truncate()
+                        .numeric()
+                        .font_weight(look.bold())
+                        .line_height(look.px(15.0)),
+                )
+                .child(look.text(small, 9.0, look.secondary()).truncate().numeric().line_height(look.px(11.0))),
         );
     if shows != DockShows::Cost {
         row = row.child(div().w(look.px(1.0)).h(look.px(18.0)).bg(look.ink(0.12))).child(hours(
@@ -140,7 +160,7 @@ pub fn preview(theme: Theme, cx: &App) -> Div {
         .flex()
         .flex_col()
         .gap(look.px(10.0))
-        .p(look.px(12.0))
+        .p(look.px(sizes::preview::PAD))
         .text_color(look.primary());
     let Some(data) = feed::data(cx) else {
         return card.child(look.text(t(cx, "widgets.agentUsage.loading"), 11.0, look.tertiary()));

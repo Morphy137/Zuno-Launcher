@@ -2,6 +2,7 @@
 //! Both exist only while a session is under way with "Keep the timer in the dock" on.
 
 use std::time::Instant;
+use zuno_core::tokens::sizes::WELL_HEIGHT;
 
 use zuno_core::dock::view::FocusWell;
 use zuno_shell::gpui::{
@@ -13,28 +14,22 @@ use zuno_ui::{
     components::Glyph,
     i18n::t,
     motion::{Transition, animate},
+    style::Numeric as _,
     theme::hsla,
 };
 
 use super::{
     Control, Dock, TIMER_GRACE,
     flyout::{self, Card, Kind},
-    layout, view,
+    layout,
 };
 use crate::{
     hub::ui::NavTargets,
     widgets::kinds::focus::{self, Place, card, scene},
 };
 
-/// Gap between the dock body and the preview card.
 /// Resting this long on the well opens the preview.
-pub(super) const PREVIEW_DELAY_MS: u32 = 150;
-
-/// The width of the countdown, measured with every digit as `0` so it never jitters.
-pub(super) fn text_width(well: &FocusWell, window: &Window, cx: &zuno_shell::gpui::App) -> f32 {
-    let sample: String = well.time.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
-    view::text_width(&sample, 13.0, true, window, cx)
-}
+pub(super) const PREVIEW_DELAY_MS: u32 = super::tokens::FOCUS_OPEN_MS;
 
 /// A clickable area of the well, logical px from its top-left.
 pub(super) type Target = (Control, f32, f32, f32, f32);
@@ -52,11 +47,10 @@ impl Dock {
         let z = theme.tokens().ui_scale;
         let u = |v: f32| px(v * z);
         let p = scene::palette(well.scene);
-        let tw = layout::text_width(text_width(well, window, cx));
         let hover = Transition::spring(cx);
-        let pause_x = 42.0 + tw + 10.0 + 7.0;
+        let pause_x = layout::FOCUS_TIME_X + layout::FOCUS_TIME + 10.0 + 7.0;
         let stop_x = pause_x + 7.0 + 10.0 + 6.0;
-        let mid = layout::WELL_H / 2.0;
+        let mid = WELL_HEIGHT / 2.0;
         let mut el = el
             .bg(scene::vertical(p.well[0], p.well[1]))
             .aria_label(well.time.clone())
@@ -65,11 +59,14 @@ impl Dock {
             .child(
                 div()
                     .absolute()
-                    .left(u(42.0))
+                    .left(u(layout::FOCUS_TIME_X))
                     .top(u(mid - 9.0))
+                    .w(u(layout::FOCUS_TIME))
                     .h(u(18.0))
                     .text_size(u(13.0))
                     .line_height(u(18.0))
+                    .truncate()
+                    .numeric()
                     .font_weight(zuno_shell::gpui::FontWeight::BOLD)
                     .text_color(hsla(p.text))
                     .child(well.time.clone()),
@@ -107,7 +104,7 @@ impl Dock {
             targets.push((control, u_f(x - 11.0, z), u_f(mid - 11.0, z), u_f(22.0, z), u_f(22.0, z)));
         }
         // The rest of the well only opens the preview; listed last so the buttons win.
-        targets.push((Control::Focus, 0.0, 0.0, u_f(layout::focus_width(tw), z), u_f(layout::WELL_H, z)));
+        targets.push((Control::Focus, 0.0, 0.0, u_f(layout::FOCUS_W, z), u_f(WELL_HEIGHT, z)));
         (el, targets)
     }
 
@@ -151,7 +148,7 @@ impl Dock {
                 if *hovered {
                     this.notch.kill_timer(TIMER_GRACE);
                 } else {
-                    this.notch.set_timer(TIMER_GRACE, 250);
+                    this.notch.set_timer(TIMER_GRACE, super::tokens::LEAVE_GRACE_MS);
                 }
                 cx.notify();
             }))

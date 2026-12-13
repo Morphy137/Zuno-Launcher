@@ -2,6 +2,7 @@
 //! (the dock hit-tests them); the preview is a small card under the well whose keys take their own
 //! clicks. One-shot timers on the notch open and close it; nothing runs otherwise.
 
+use zuno_core::tokens::sizes::WELL_HEIGHT;
 use zuno_core::{
     dock::view::DockView,
     widgets::zuno_actions::{Command, Key, View},
@@ -21,10 +22,10 @@ use crate::{state::Store, widgets::kinds::zuno_actions as kind};
 
 /// Notch timer of the preview (open dwell and leave grace).
 pub const TIMER_PREVIEW: usize = 20;
-const OPEN_DELAY_MS: u32 = 120;
-const CLOSE_DELAY_MS: u32 = 300;
+const OPEN_DELAY_MS: u32 = super::tokens::ACTIONS_OPEN_MS;
+const CLOSE_DELAY_MS: u32 = super::tokens::WIDE_LEAVE_GRACE_MS;
 /// Preview width, page px.
-const WIDTH: f32 = 300.0;
+const WIDTH: f32 = zuno_core::tokens::sizes::preview::REGULAR;
 
 #[derive(Default)]
 pub struct Preview {
@@ -171,7 +172,7 @@ impl Dock {
                     .aria_label(kind::action_name(&key.action, cx))
                     .absolute()
                     .left(px((left + layout::ACTION_ICON / 2.0 - icon / 2.0) * z))
-                    .top(px((layout::WELL_H - icon) / 2.0 * z))
+                    .top(px((WELL_HEIGHT - icon) / 2.0 * z))
                     .opacity(if available { 1.0 } else { 0.45 })
                     .child(kind::glyph(key.glyph(), icon, ink, theme)),
             );
@@ -180,7 +181,7 @@ impl Dock {
                 control,
                 Bounds::new(
                     point(px(x + (left - reach) * z), px(well_y)),
-                    size(px((layout::ACTION_ICON + 2.0 * reach) * z), px(layout::WELL_H * z)),
+                    size(px((layout::ACTION_ICON + 2.0 * reach) * z), px(WELL_HEIGHT * z)),
                 ),
             ));
         }
@@ -215,13 +216,13 @@ impl Dock {
             .height
             .get_or_insert_with(|| zuno_ui::style::bounds_state(&"actions-preview-size".into(), window, cx))
             .clone();
-        let measured = height.read(cx).map_or(170.0 * z, |b| f32::from(b.size.height));
+        let measured = height.read(cx).map_or(super::tokens::FALLBACK_ACTIONS_H * z, |b| f32::from(b.size.height));
         let card = div()
             .w_full()
             .flex()
             .flex_col()
             .gap(s(14.0))
-            .p(s(14.0))
+            .p(s(zuno_core::tokens::sizes::preview::PAD))
             .text_color(hsla(c.text_primary))
             .child(
                 div()
@@ -243,7 +244,6 @@ impl Dock {
         let element = div().id(id).w(px(width)).child(zuno_ui::style::measured(card, &height).w_full());
         let card = Bounds::new(at, size(px(width), px(measured)));
         self.actions.bounds = Some(Bounds::new(point(at.x, px(top)), size(px(width), card.bottom() - px(top))));
-        let fill = theme.gradient(&theme.tokens().gradients.popup);
-        Some(Card::new(element.into_any_element(), card, fill, theme))
+        Some(Card::new(element.into_any_element(), card, theme))
     }
 }

@@ -1,7 +1,8 @@
 //! The dock side of the Discord widget: its well (the mark with the count, the people) and the
 //! preview shown while the pointer is on the well or the preview. A click on the well opens Discord.
 
-use zuno_core::discord::Place;
+use zuno_core::tokens::sizes::WELL_HEIGHT;
+use zuno_core::{discord::Place, tokens::sizes};
 use zuno_shell::gpui::{
     App, Bounds, Div, FontWeight, IntoElement as _, ParentElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px, size,
@@ -30,8 +31,12 @@ const OVERLAP: f32 = 16.0;
 const DOTS: f32 = 14.0;
 const PEOPLE: usize = 3;
 
-const PREVIEW_WIDTH: f32 = 260.0;
-const PREVIEW_PAD: f32 = 12.0;
+const PREVIEW_WIDTH: f32 = sizes::preview::NARROW;
+const PREVIEW_PAD: f32 = sizes::preview::PAD;
+/// Room for every person the well shows, however many wrote.
+const PEOPLE_W: f32 = AVATAR + (PEOPLE - 1) as f32 * OVERLAP;
+/// The well's one width, whoever wrote.
+const WELL_W: f32 = PAD_LEFT + TILE + GAP + PEOPLE_W + GAP + DOTS + PAD_RIGHT;
 /// A conversation of the preview: the name line, 4 px and a one-line bubble.
 const ROW: f32 = 46.0;
 const ROW_GAP: f32 = 10.0;
@@ -42,11 +47,7 @@ fn placed(cx: &App) -> bool {
 
 /// Page-px width of the well, `None` when the widget is not added.
 pub(super) fn well_width(cx: &App) -> Option<f32> {
-    placed(cx).then(|| {
-        let people = feed::data(cx).count().min(PEOPLE);
-        let avatars = if people == 0 { 0.0 } else { AVATAR + (people - 1) as f32 * OVERLAP + GAP };
-        PAD_LEFT + TILE + GAP + avatars + DOTS + PAD_RIGHT
-    })
+    placed(cx).then_some(WELL_W)
 }
 
 fn preview_height(data: &Data) -> f32 {
@@ -75,7 +76,7 @@ impl Dock {
             .when(data.settings.badge && count > 0, |el| {
                 el.child(
                     paint
-                        .badge(count.to_string(), ui::red(), well, 15.0)
+                        .badge(sizes::badge_count(count), ui::red(), well, 15.0)
                         .absolute()
                         .top(paint.px(-5.0))
                         .right(paint.px(-6.0)),
@@ -91,21 +92,17 @@ impl Dock {
                 .left(paint.px(i as f32 * OVERLAP))
                 .top_0()
         });
-        let shown = count.min(PEOPLE);
         div()
             .absolute()
             .left_0()
             .top_0()
-            .h(paint.px(layout::WELL_H))
+            .h(paint.px(WELL_HEIGHT))
             .flex()
             .items_center()
             .gap(paint.px(GAP))
             .pl(paint.px(PAD_LEFT))
             .child(tile)
-            .when(shown > 0, |el| {
-                let width = AVATAR + (shown - 1) as f32 * OVERLAP;
-                el.child(div().relative().flex_none().w(paint.px(width)).h(paint.px(AVATAR)).children(people))
-            })
+            .child(div().relative().flex_none().w(paint.px(PEOPLE_W)).h(paint.px(AVATAR)).children(people))
             .child(paint.icon("dots", DOTS, paint.secondary()))
     }
 
@@ -130,8 +127,7 @@ impl Dock {
         let at = flyout::slot(anchor, width, body_h, self.screen_width(window), z);
         let bounds = Bounds::new(at, size(px(width), px(height)));
         self.discord.set_area(flyout::card_region(bounds, body_h, z));
-        let fill = hsla(theme.tokens().colors.popup);
-        Some(Card::new(preview(&data, theme, cx).into_any_element(), bounds, fill, theme))
+        Some(Card::new(preview(&data, theme, cx).into_any_element(), bounds, theme))
     }
 }
 

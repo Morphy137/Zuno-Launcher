@@ -12,7 +12,10 @@ use std::time::{Duration, Instant};
 
 use zuno_core::{
     dock::notch::Notch,
-    tokens::{Motion, Shadow},
+    tokens::{
+        Motion, Shadow,
+        sizes::{self, Elevation},
+    },
 };
 use zuno_shell::gpui::{
     AnyElement, Background, Bounds, Context, IntoElement as _, ParentElement as _, Pixels, Point, Styled as _, Window,
@@ -27,18 +30,17 @@ use super::{
 };
 
 /// Gap between the dock and every preview, page px.
-pub(super) const GAP: f32 = 8.0;
+pub(super) const GAP: f32 = sizes::POPUP_GAP;
 /// Previews keep this far from the screen edges, page px.
-const MARGIN: f32 = 8.0;
+const MARGIN: f32 = sizes::SCREEN_MARGIN;
 /// Corner radius of a preview card, page px.
-pub(super) const RADIUS: f32 = 10.0;
+pub(super) const RADIUS: f32 = sizes::preview::RADIUS;
 /// How far a preview rises into place on open and sinks on close, page px.
 const RISE: f32 = 6.0;
 /// The card's drop shadow: offset and blur, CSS px.
-const SHADOW_Y: f32 = 10.0;
-const SHADOW_BLUR: f32 = 28.0;
+const SHADOW: Elevation = Elevation::PREVIEW;
 /// The pointer's time to travel from a Discord or Agent usage well into its preview.
-const HOLD_GRACE_MS: u32 = 250;
+const HOLD_GRACE_MS: u32 = super::tokens::LEAVE_GRACE_MS;
 /// Contents kept at once: the shown one and the ones still fading out under it.
 const MAX_LAYERS: usize = 3;
 
@@ -88,8 +90,10 @@ pub(super) struct Card {
 }
 
 impl Card {
-    pub(super) fn new(content: AnyElement, bounds: Bounds<Pixels>, fill: impl Into<Background>, theme: &Theme) -> Self {
-        Self { content, bounds, fill: Some(fill.into()), radius: theme.px(RADIUS) }
+    /// A card on the shared preview surface (`gradients.preview`).
+    pub(super) fn new(content: AnyElement, bounds: Bounds<Pixels>, theme: &Theme) -> Self {
+        let fill = theme.gradient(&theme.tokens().gradients.preview);
+        Self { content, bounds, fill: Some(fill), radius: theme.px(RADIUS) }
     }
 }
 
@@ -112,7 +116,7 @@ pub(super) fn shadow_reach(y: f32, blur: f32) -> (f32, f32) {
 /// The window region a card at `card` needs: its shadow, and the way up to the dock's `bottom` so
 /// the pointer can travel from the well into it.
 pub(super) fn card_region(card: Bounds<Pixels>, bottom: f32, z: f32) -> Bounds<Pixels> {
-    let (side, below) = shadow_reach(SHADOW_Y, SHADOW_BLUR);
+    let (side, below) = shadow_reach(SHADOW.y, SHADOW.blur);
     let (side, below) = (px(side * z), px(below * z));
     let top = px(bottom).min(card.origin.y);
     Bounds::new(point(card.origin.x - side, top), size(card.size.width + side * 2.0, card.bottom() + below - top))
@@ -304,7 +308,7 @@ pub(super) fn draw(frame: Frame, contents: Vec<(Card, f32)>, theme: &Theme) -> A
         .rounded(radius)
         // Under the crossfade, so two half-faded contents never show the shadow through.
         .bg(hsla(c.card_solid))
-        .shadow(vec![theme.shadow(&Shadow::new(0.0, SHADOW_Y, SHADOW_BLUR, c.shadow_popup))])
+        .shadow(vec![theme.elevation(SHADOW, c.shadow_popup)])
         .overflow_hidden()
         .children(layers)
         .child(
@@ -476,7 +480,7 @@ mod tests {
     #[test]
     fn the_region_holds_the_whole_shadow_and_the_way_up() {
         let region = card_region(card(100.0, 300.0, 200.0), 48.0, 1.0);
-        let (side, below) = shadow_reach(SHADOW_Y, SHADOW_BLUR);
+        let (side, below) = shadow_reach(SHADOW.y, SHADOW.blur);
         assert_eq!(region.origin, point(px(100.0 - side), px(48.0)));
         assert_eq!(region.right(), px(400.0 + side));
         assert_eq!(region.bottom(), px(256.0 + below));

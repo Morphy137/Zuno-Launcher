@@ -1,7 +1,8 @@
 //! The dock row (P10 + L2) laid out in CSS px of the Tauri dock, so the shape is known before
 //! anything paints (no measuring pass, no one-frame lag on reveal): left cluster (Open Zuno +
-//! section dots), engraved divider, app slots, divider, then the wells. Text widths come from the
-//! caller (measured with the text system). Pure.
+//! section dots), engraved divider, app slots, divider, then the wells. Every well has a fixed
+//! width (per its settings, never per what it shows: its text truncates), so a ticking countdown
+//! or a new track never moves the others; only the number of wells grows the row. Pure.
 
 /// Row padding at both ends and gap between its parts.
 pub const PAD: f32 = 10.0;
@@ -15,18 +16,18 @@ pub const DIVIDER: f32 = 2.0;
 pub const SLOT_W: f32 = 38.0;
 pub const SLOT_H: f32 = 40.0;
 pub const SLOT_GAP: f32 = 6.0;
-pub const WELL_H: f32 = 34.0;
-/// Longest title or subtitle line in a well.
-pub const TEXT_MAX: f32 = 120.0;
+/// Text column of the Running sets well.
+pub const RUNNING_TEXT: f32 = 104.0;
+/// Countdown column of the Focus well: `0:00:00` in tabular digits.
+pub const FOCUS_TIME: f32 = 46.0;
 /// Width of a media button slot.
 pub const CONTROL: f32 = 21.0;
 /// Gap inside a well.
 pub const WELL_GAP: f32 = 7.0;
 pub const ART: f32 = 26.0;
-/// Gap and shortest text column of the media well.
+/// Gap and text column of the media well.
 pub const MEDIA_GAP: f32 = 8.0;
-#[cfg_attr(not(feature = "media"), allow(dead_code))]
-pub const MEDIA_TEXT_MIN: f32 = 84.0;
+pub const MEDIA_TEXT: f32 = 112.0;
 /// Room between the text and the first button slot, and after the last one.
 pub const CONTROLS_LEAD: f32 = 4.0;
 pub const CONTROLS_TRAIL: f32 = 6.0;
@@ -55,16 +56,15 @@ pub enum PartKind {
     Actions,
 }
 
-/// What the row holds; text widths are unclamped measurements.
+/// What the row holds: which wells show and their fixed widths.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Content {
     /// App slots in the active section (0 shows the `+` slot).
     pub apps: usize,
     /// Width of the whole Subscriptions well.
     pub renewal: Option<f32>,
-    pub running: Option<f32>,
-    /// Width of the Focus countdown.
-    pub focus: Option<f32>,
+    pub running: bool,
+    pub focus: bool,
     /// Width of the whole Agent usage well.
     pub usage: Option<f32>,
     /// Width of the Open apps well.
@@ -86,8 +86,8 @@ pub struct Content {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Media {
-    /// Widest text line; 0: the well shows no text.
-    pub text: f32,
+    /// The well shows the track's title and artist.
+    pub text: bool,
     pub buttons: usize,
 }
 
@@ -105,23 +105,16 @@ pub struct Row {
     pub width: f32,
 }
 
-/// Width of a well's text column.
-pub fn text_width(measured: f32) -> f32 {
-    measured.ceil().min(TEXT_MAX)
-}
-
-pub fn running_width(text: f32) -> f32 {
-    8.0 + 22.0 + WELL_GAP + text_width(text) + 9.0
-}
+pub const RUNNING_W: f32 = 8.0 + 22.0 + WELL_GAP + RUNNING_TEXT + 9.0;
 
 /// The track column (artwork, gap, text) of the media well.
 pub fn media_info_width(media: &Media) -> f32 {
-    ART + if media.text > 0.0 { MEDIA_GAP + text_width(media.text) } else { 0.0 }
+    ART + if media.text { MEDIA_GAP + MEDIA_TEXT } else { 0.0 }
 }
 
 pub fn media_width(media: &Media) -> f32 {
     let end = match media.buttons {
-        0 if media.text > 0.0 => 10.0,
+        0 if media.text => 10.0,
         0 => 4.0,
         n => CONTROLS_LEAD + n as f32 * CONTROL + CONTROLS_TRAIL,
     };
@@ -142,10 +135,10 @@ pub fn apps_width(apps: usize) -> f32 {
     n * SLOT_W + (n - 1.0) * SLOT_GAP
 }
 
+/// Left edge of the Focus countdown, after the sky picture.
+pub const FOCUS_TIME_X: f32 = 8.0 + 24.0 + 10.0;
 /// Sky picture, countdown, pause and stop.
-pub fn focus_width(text: f32) -> f32 {
-    8.0 + 24.0 + 10.0 + text + 10.0 + 14.0 + 10.0 + 12.0 + 12.0
-}
+pub const FOCUS_W: f32 = FOCUS_TIME_X + FOCUS_TIME + 10.0 + 14.0 + 10.0 + 12.0 + 12.0;
 
 pub fn row(content: &Content) -> Row {
     let mut parts = Vec::new();
@@ -162,8 +155,8 @@ pub fn row(content: &Content) -> Row {
     push(PartKind::Apps, apps_width(content.apps));
     let wells = [
         content.renewal,
-        content.running,
-        content.focus,
+        content.running.then_some(RUNNING_W),
+        content.focus.then_some(FOCUS_W),
         content.usage,
         content.open_apps,
         content.discord,
@@ -178,11 +171,11 @@ pub fn row(content: &Content) -> Row {
     if let Some(width) = content.renewal {
         push(PartKind::Renewal, width);
     }
-    if let Some(text) = content.running {
-        push(PartKind::Running, running_width(text));
+    if content.running {
+        push(PartKind::Running, RUNNING_W);
     }
-    if let Some(text) = content.focus {
-        push(PartKind::Focus, focus_width(text_width(text)));
+    if content.focus {
+        push(PartKind::Focus, FOCUS_W);
     }
     if let Some(width) = content.usage {
         push(PartKind::Usage, width);
@@ -261,8 +254,8 @@ mod tests {
     }
 
     #[test]
-    fn wells_follow_a_second_divider_and_clamp_text() {
-        let media = Some(Media { text: 300.0, buttons: 3 });
+    fn wells_follow_a_second_divider_with_fixed_widths() {
+        let media = Some(Media { text: true, buttons: 3 });
         let content = Content { apps: 2, renewal: Some(91.0), media, ..Content::default() };
         let row = row(&content);
         let kinds: Vec<_> = row.parts.iter().map(|p| p.kind).collect();
@@ -278,7 +271,7 @@ mod tests {
             ]
         );
         assert_eq!(row.part(PartKind::Renewal).unwrap().width, 91.0);
-        assert_eq!(row.part(PartKind::Media).unwrap().width, 4.0 + 26.0 + 8.0 + 120.0 + 4.0 + 63.0 + 6.0);
+        assert_eq!(row.part(PartKind::Media).unwrap().width, 4.0 + 26.0 + 8.0 + MEDIA_TEXT + 4.0 + 63.0 + 6.0);
         let last = row.parts.last().unwrap();
         assert_eq!(row.width, last.x + last.width + PAD);
     }
@@ -289,6 +282,15 @@ mod tests {
         let row = row(&Content { apps: 1, actions: Some(4), ..Content::default() });
         assert!(row.part(PartKind::WellsDivider).is_some());
         assert_eq!(row.parts.last().map(|p| p.kind), Some(PartKind::Actions));
+    }
+
+    #[test]
+    fn content_never_changes_a_well_width() {
+        let a = row(&Content { apps: 3, running: true, focus: true, ..Content::default() });
+        let b = row(&Content { apps: 3, running: true, focus: true, ..Content::default() });
+        assert_eq!(a, b);
+        assert_eq!(a.part(PartKind::Focus).unwrap().width, FOCUS_W);
+        assert_eq!(a.part(PartKind::Running).unwrap().width, RUNNING_W);
     }
 
     #[test]

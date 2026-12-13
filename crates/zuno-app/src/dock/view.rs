@@ -5,20 +5,21 @@
 //! grace work exactly like the Tauri dock.
 
 use std::time::{Duration, Instant};
+use zuno_core::tokens::sizes::WELL_HEIGHT;
 
 use zuno_core::dock::view::DockView;
 use zuno_shell::gpui::{
-    AnyElement, App, Bounds, Context, Div, Hsla, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder, Pixels, Point, Render, Role, ScrollEvent,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TextRun, Window, canvas, div, img, linear_color_stop,
-    linear_gradient, point, px, size,
+    AnyElement, App, Bounds, Context, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder, Pixels, Point, Render, Role,
+    ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _, TextRun, Window, canvas, div, img,
+    linear_color_stop, linear_gradient, point, px, size,
 };
 use zuno_ui::{
     Theme,
     components::{AppIcon, Glyph, ItemKind},
     i18n::{t, t_with},
     motion::{Transition, animate},
-    style::{mix, press_scale},
+    style::{Numeric as _, mix, press_scale},
     theme::hsla,
 };
 
@@ -29,6 +30,7 @@ use super::{
     motion::MotionExt as _,
     netflyout::Which,
     shape::{self, Stops},
+    tokens,
 };
 
 /// Parts that slide to their new place when the section changes (the apps fade in instead).
@@ -50,9 +52,6 @@ pub const FLIP_PARTS: [PartKind; 15] = [
     PartKind::Actions,
 ];
 
-/// Longest stagger of the controls' entrance.
-const STAGGER_MAX: Duration = Duration::from_millis(130);
-
 const DOT_ACTIVE_DIAMETER: f32 = 6.0;
 const DOT_INACTIVE_DIAMETER: f32 = 4.5;
 const DOT_GAP: f32 = 4.5;
@@ -69,15 +68,14 @@ fn section_dots_layout(count: usize) -> (f32, f32, f32) {
     (DOT_ACTIVE_DIAMETER * fit, DOT_INACTIVE_DIAMETER * fit, DOT_GAP * fit)
 }
 
-/// Width of `text` in CSS px at `size` px (the text system measures at the unscaled size; the
-/// interface size scales every length alike).
-pub fn text_width(text: &str, size: f32, semibold: bool, window: &Window, cx: &App) -> f32 {
+/// Width of `text` in CSS px at `size` px, measured as it is drawn: at `weight`, with tabular
+/// digits when `numeric` ([`zuno_ui::style::Numeric`]). The text system measures at the unscaled
+/// size; the interface size scales every length alike.
+pub fn text_width(text: &str, size: f32, weight: FontWeight, numeric: bool, window: &Window, cx: &App) -> f32 {
     if text.is_empty() {
         return 0.0;
     }
-    let theme = DockTheme::of(cx);
-    let mut font = zuno_shell::gpui::font(theme.font_family());
-    font.weight = if semibold { theme.semibold() } else { theme.regular() };
+    let font = DockTheme::of(cx).numeric_font(weight, numeric);
     let run = TextRun {
         len: text.len(),
         font,
@@ -110,50 +108,42 @@ pub fn live_dot(theme: &Theme) -> Div {
         .shadow(theme.shadows(&theme.tokens().shadows.success))
 }
 
-/// The row's content with its measured texts.
-pub fn content(view: &DockView, window: &Window, cx: &App) -> Content {
-    let w = |text: &str, size: f32, semibold: bool| text_width(text, size, semibold, window, cx);
+/// What the row holds. Every well has a fixed width: nothing here is measured.
+pub fn content(view: &DockView, cx: &App) -> Content {
     Content {
         apps: view.section().map_or(0, |s| s.items.len()),
         #[cfg(feature = "game-reminders")]
-        games: super::games::width(view, window, cx),
+        games: super::games::width(view),
         #[cfg(not(feature = "game-reminders"))]
         games: None,
-        renewal: super::subs::width(view, window, cx),
-        running: view.running_set.as_ref().map(|r| {
-            let detail = t_with(cx, "widgets.running.detail", &[("open", &r.open), ("total", &r.total)]);
-            w(&r.name, 11.0, true).max(10.0 + w(&detail, 10.0, false))
-        }),
+        renewal: super::subs::width(view),
+        running: view.running_set.is_some(),
         #[cfg(feature = "focus")]
-        focus: view.focus.as_ref().map(|f| super::focus::text_width(f, window, cx)),
+        focus: view.focus.is_some(),
         #[cfg(not(feature = "focus"))]
-        focus: None,
-        usage: usage_width(window, cx),
+        focus: false,
+        usage: usage_width(cx),
         #[cfg(feature = "agents")]
-        agents: super::agents::width(window, cx),
+        agents: super::agents::width(cx),
         #[cfg(not(feature = "agents"))]
         agents: None,
-        github: super::netflyout::github_width(window, cx),
-        status: super::netflyout::status_width(window, cx),
-        open_apps: super::open_apps::well_width(window, cx),
+        github: super::netflyout::github_width(cx),
+        status: super::netflyout::status_width(cx),
+        open_apps: super::open_apps::well_width(cx),
         discord: super::discord::well_width(cx),
-        media: super::media::measure(view.media.as_ref(), w, cx),
+        media: super::media::measure(view.media.as_ref(), cx),
         actions: super::zuno_actions::count(view),
     }
 }
 
 #[cfg(feature = "agent-usage")]
-fn usage_width(window: &Window, cx: &App) -> Option<f32> {
+fn usage_width(cx: &App) -> Option<f32> {
     use crate::widgets::kinds::agent_usage::dock as usage;
-    let shows = usage::shows(cx)?;
-    let (big, small) = usage::lines(cx)?;
-    // The big line is bold, a little wider than the measured semibold.
-    let text = (text_width(&big, 13.0, true, window, cx) + 3.0).max(text_width(&small, 9.0, false, window, cx));
-    Some(usage::width(shows, text, cx))
+    usage::shows(cx).map(usage::width)
 }
 
 #[cfg(not(feature = "agent-usage"))]
-fn usage_width(_: &Window, _: &App) -> Option<f32> {
+fn usage_width(_: &App) -> Option<f32> {
     None
 }
 
@@ -247,7 +237,7 @@ impl Dock {
         let m = &theme.tokens().motion;
         self.mode == Mode::Expanded
             && m.enabled
-            && now < self.revealed_at + m.dock_content_delay() + STAGGER_MAX + m.duration_normal()
+            && now < self.revealed_at + m.dock_content_delay() + tokens::stagger::MAX + m.duration_normal()
     }
 
     /// FLIP offset of a part during a section switch.
@@ -298,8 +288,7 @@ impl Dock {
         let at = flyout::slot(anchor, width, body_h, self.screen_width(window), z);
         let bounds = Bounds::new(at, size(px(width), px(height)));
         self.usage.set_area(flyout::card_region(bounds, body_h, z));
-        let fill = hsla(theme.tokens().colors.popup);
-        Some(Card::new(usage::preview(theme.clone(), cx).into_any_element(), bounds, fill, theme))
+        Some(Card::new(usage::preview(theme.clone(), cx).into_any_element(), bounds, theme))
     }
 
     #[cfg(not(feature = "agent-usage"))]
@@ -357,7 +346,7 @@ impl Render for Dock {
         let theme = DockTheme::of(cx).clone();
         let tokens = theme.tokens();
         let (z, dpr) = (tokens.ui_scale, window.scale_factor());
-        let row = self.row(window, cx);
+        let row = self.row(cx);
         let full = self.full_outline(&row, window, cx);
         let m = tokens.motion.clone();
         if self.mode == Mode::Expanded && self.morph.target() != full {
@@ -583,7 +572,7 @@ impl Render for Dock {
                 let push = animate(("push", i), push, faster_enter, window, cx);
                 let sx = ax + u(i as f32 * (layout::SLOT_W + layout::SLOT_GAP) + push);
                 let sy = body_h / 2.0 - u(layout::SLOT_H / 2.0) + dy;
-                let e = self.entrance(Duration::from_millis((i as u64 * 22).min(130)), &theme, now);
+                let e = self.entrance(tokens::stagger::app(i), &theme, now);
                 let hot = self.hot(control);
                 let labelled = inline == Some(i);
                 let near = inline.is_some() && rel.unsigned_abs() == 1;
@@ -717,7 +706,7 @@ impl Render for Dock {
             }
             if items.is_empty() {
                 let control = Control::Add;
-                let e = self.entrance(Duration::from_millis(20), &theme, now);
+                let e = self.entrance(tokens::stagger::ADD_SLOT, &theme, now);
                 let hot = self.hot(control);
                 let t_hover = animate("add-hover", f32::from(u8::from(hot)), hover, window, cx);
                 let g_scale = animate("add-scale", if hot { 1.12 } else { 1.0 }, enter_fast, window, cx);
@@ -775,14 +764,14 @@ impl Render for Dock {
         }
 
         // Wells: carved into the slab.
-        let well_y = body_h / 2.0 - u(layout::WELL_H / 2.0);
+        let well_y = body_h / 2.0 - u(WELL_HEIGHT / 2.0);
         let well = |x: f32, w: f32, e: f32, theme: &Theme| {
             div()
                 .absolute()
                 .left(px(x))
                 .top(px(well_y - u(6.0) * (1.0 - e)))
                 .w(px(w))
-                .h(px(u(layout::WELL_H)))
+                .h(px(u(WELL_HEIGHT)))
                 .opacity(e)
                 .rounded(px(u(look.well_radius)))
                 .overflow_hidden()
@@ -824,9 +813,9 @@ impl Render for Dock {
         };
         let mut subs_anchor = 0.0;
         if let Some((x, w)) = x_of(PartKind::Renewal, self)
-            && let Some(inner) = self.subs_well(&theme, window, cx)
+            && let Some(inner) = self.subs_well(&theme, cx)
         {
-            let e = self.entrance(Duration::from_millis(60), &theme, now);
+            let e = self.entrance(tokens::stagger::RENEWAL, &theme, now);
             subs_anchor = x + w / 2.0;
             parts.push(
                 well(x, w, e, &theme)
@@ -837,11 +826,11 @@ impl Render for Dock {
                     .child(carve())
                     .into_any_element(),
             );
-            hits.push((Control::Renewal, rect(x, well_y, w, u(layout::WELL_H))));
+            hits.push((Control::Renewal, rect(x, well_y, w, u(WELL_HEIGHT))));
         }
         if let (Some(r), Some((x, w))) = (self.view.running_set.clone(), x_of(PartKind::Running, self)) {
-            let e = self.entrance(Duration::from_millis(70), &theme, now);
-            let text_w = layout::text_width(content(&self.view, window, cx).running.unwrap_or(0.0));
+            let e = self.entrance(tokens::stagger::RUNNING, &theme, now);
+            let text_w = layout::RUNNING_TEXT;
             let detail = t_with(cx, "widgets.running.detail", &[("open", &r.open), ("total", &r.total)]);
             let minis = r.items.iter().enumerate().map(|(i, g)| {
                 let (col, row_i) = ((i % 2) as f32, (i / 2) as f32);
@@ -878,12 +867,12 @@ impl Render for Dock {
                     .child(carve())
                     .into_any_element(),
             );
-            hits.push((Control::Running, rect(x, well_y, w, u(layout::WELL_H))));
+            hits.push((Control::Running, rect(x, well_y, w, u(WELL_HEIGHT))));
         }
         self.music.well = None;
         #[cfg(feature = "focus")]
         if let (Some(data), Some((x, w))) = (self.view.focus.clone(), x_of(PartKind::Focus, self)) {
-            let e = self.entrance(Duration::from_millis(75), &theme, now);
+            let e = self.entrance(tokens::stagger::WELL, &theme, now);
             let el = well(x, w, e, &theme).id("focus").role(Role::Group);
             let (el, targets) = self.focus_well(el, &data, &theme, window, cx);
             for (control, bx, by, bw, bh) in targets {
@@ -895,9 +884,9 @@ impl Render for Dock {
         let mut games_anchor = 0.0;
         #[cfg(feature = "game-reminders")]
         if let Some((x, w)) = x_of(PartKind::Games, self)
-            && let Some(inner) = self.games_well(&theme, window, cx)
+            && let Some(inner) = self.games_well(&theme, cx)
         {
-            let e = self.entrance(Duration::from_millis(75), &theme, now);
+            let e = self.entrance(tokens::stagger::WELL, &theme, now);
             games_anchor = x + w / 2.0;
             parts.push(
                 well(x, w, e, &theme)
@@ -912,12 +901,12 @@ impl Render for Dock {
             if let Some((cx_, cy_, cw, ch)) = inner.check {
                 hits.push((Control::GamesDone, rect(x + u(cx_), well_y + u(cy_), u(cw), u(ch))));
             }
-            hits.push((Control::Games, rect(x, well_y, w, u(layout::WELL_H))));
+            hits.push((Control::Games, rect(x, well_y, w, u(WELL_HEIGHT))));
         }
         #[cfg(feature = "agent-usage")]
         if let Some((x, w)) = x_of(PartKind::Usage, self) {
-            let e = self.entrance(Duration::from_millis(75), &theme, now);
-            let inside = crate::widgets::kinds::agent_usage::dock::well(theme.clone(), layout::WELL_H, cx);
+            let e = self.entrance(tokens::stagger::WELL, &theme, now);
+            let inside = crate::widgets::kinds::agent_usage::dock::well(theme.clone(), WELL_HEIGHT, cx);
             parts.push(
                 well(x, w, e, &theme)
                     .id("usage")
@@ -927,15 +916,15 @@ impl Render for Dock {
                     .child(carve())
                     .into_any_element(),
             );
-            hits.push((Control::Usage, rect(x, well_y, w, u(layout::WELL_H))));
+            hits.push((Control::Usage, rect(x, well_y, w, u(WELL_HEIGHT))));
         }
         #[cfg(feature = "agents")]
         let mut agents_anchor = 0.0;
         #[cfg(feature = "agents")]
         if let Some((x, w)) = x_of(PartKind::Agents, self)
-            && let Some((inside, label, buttons)) = self.agents_well(&theme, layout::WELL_H, cx)
+            && let Some((inside, label, buttons)) = self.agents_well(&theme, WELL_HEIGHT, cx)
         {
-            let e = self.entrance(Duration::from_millis(75), &theme, now);
+            let e = self.entrance(tokens::stagger::WELL, &theme, now);
             agents_anchor = x + w / 2.0;
             parts.push(
                 well(x, w, e, &theme)
@@ -949,20 +938,20 @@ impl Render for Dock {
             // The buttons first: the first hit wins.
             if let Some((allow, deny)) = buttons {
                 let side = crate::widgets::kinds::agents::dock::BUTTON_SIZE + 4.0;
-                let y = well_y + u((layout::WELL_H - side) / 2.0);
+                let y = well_y + u((WELL_HEIGHT - side) / 2.0);
                 hits.push((Control::AgentsAllow, rect(x + u(allow - 2.0), y, u(side), u(side))));
                 hits.push((Control::AgentsDeny, rect(x + u(deny - 2.0), y, u(side), u(side))));
             }
-            hits.push((Control::Agents, rect(x, well_y, w, u(layout::WELL_H))));
+            hits.push((Control::Agents, rect(x, well_y, w, u(WELL_HEIGHT))));
         }
         if let Some((x, w)) = x_of(PartKind::OpenApps, self) {
-            let e = self.entrance(Duration::from_millis(75), &theme, now);
+            let e = self.entrance(tokens::stagger::WELL, &theme, now);
             let base = well(x, w, e, &theme).child(carve());
-            parts.push(self.open_apps_well(base, &theme, window, cx));
-            hits.push((Control::OpenApps, rect(x, well_y, w, u(layout::WELL_H))));
+            parts.push(self.open_apps_well(base, &theme, cx));
+            hits.push((Control::OpenApps, rect(x, well_y, w, u(WELL_HEIGHT))));
         }
         if let Some((x, w)) = x_of(PartKind::Discord, self) {
-            let e = self.entrance(Duration::from_millis(75), &theme, now);
+            let e = self.entrance(tokens::stagger::WELL, &theme, now);
             parts.push(
                 well(x, w, e, &theme)
                     .id("discord")
@@ -972,7 +961,7 @@ impl Render for Dock {
                     .child(carve())
                     .into_any_element(),
             );
-            hits.push((Control::Discord, rect(x, well_y, w, u(layout::WELL_H))));
+            hits.push((Control::Discord, rect(x, well_y, w, u(WELL_HEIGHT))));
         }
         let mut net_anchors = [0.0f32; 2];
         for (i, which, kind, control) in [
@@ -982,7 +971,7 @@ impl Render for Dock {
             if let Some((x, w)) = x_of(kind, self)
                 && let Some(inner) = self.net_well(which, &theme, window, cx)
             {
-                let e = self.entrance(Duration::from_millis(75), &theme, now);
+                let e = self.entrance(tokens::stagger::WELL, &theme, now);
                 net_anchors[i] = x + w / 2.0;
                 parts.push(
                     well(x, w, e, &theme)
@@ -997,12 +986,12 @@ impl Render for Dock {
                 if let Some((bx, by, bw, bh)) = inner.button {
                     hits.push((Control::GithubRerun, rect(x + u(bx), well_y + u(by), u(bw), u(bh))));
                 }
-                hits.push((control, rect(x, well_y, w, u(layout::WELL_H))));
+                hits.push((control, rect(x, well_y, w, u(WELL_HEIGHT))));
             }
         }
         if let (Some(media), Some((x, w))) = (self.view.media.clone(), x_of(PartKind::Media, self)) {
-            let e = self.entrance(Duration::from_millis(80), &theme, now);
-            if let Some(content_media) = content(&self.view, window, cx).media {
+            let e = self.entrance(tokens::stagger::MEDIA, &theme, now);
+            if let Some(content_media) = content(&self.view, cx).media {
                 let el = well(x, w, e, &theme)
                     .id("media")
                     .role(Role::Group)
@@ -1013,7 +1002,7 @@ impl Render for Dock {
         }
         parts.extend(self.well_feedback(&hits, &theme, look.well, look.well_radius * z));
         if let Some((x, w)) = x_of(PartKind::Actions, self) {
-            let e = self.entrance(Duration::from_millis(90), &theme, now);
+            let e = self.entrance(tokens::stagger::ACTIONS, &theme, now);
             parts.extend(self.actions_well(well(x, w, e, &theme), carve(), x, well_y, &theme, &mut hits, window, cx));
         }
 
@@ -1144,6 +1133,8 @@ impl Render for Dock {
             .relative()
             .when_active(hand, |el| el.cursor_pointer())
             .font_family(theme.font_family())
+            // Live numbers in the wells and previews keep their width while they tick.
+            .numeric()
             .on_mouse_move(
                 cx.listener(|this, e: &MouseMoveEvent, _, cx| this.pointer_moved(this.on_screen(e.position), cx)),
             )

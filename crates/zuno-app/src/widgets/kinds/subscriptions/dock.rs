@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use zuno_core::tokens::sizes;
 use zuno_core::widgets::{
     Date,
     subs::{Charge, Data, Row},
@@ -15,7 +16,7 @@ use zuno_ui::{
     Theme,
     components::Glyph,
     i18n::{t, t_with},
-    style::Feedback as _,
+    style::{Feedback as _, Numeric as _},
     theme::hsla,
 };
 
@@ -24,17 +25,16 @@ use super::{amber, date_text, logo, logo_ring, month_long, month_short, paid_bar
 /// Left padding, ring and gap before the text.
 const TEXT_X: f32 = 8.0 + 26.0 + 7.0;
 const RIGHT_GAP: f32 = 9.0;
-/// Longest text column of the well.
-const TEXT_MAX: f32 = 140.0;
-/// Preview width.
-pub const PREVIEW_W: f32 = 300.0;
-/// Inside padding of the preview card (set by the dock).
-pub const PREVIEW_PAD: f32 = 12.0;
+/// The name and "in 3 days · $15.49" column, and the month total column.
+const TEXT: f32 = 96.0;
+const TOTALS: f32 = 52.0;
+/// The well's one width: both columns, whatever they say (they truncate).
+pub const WIDTH: f32 = TEXT_X + TEXT + RIGHT_GAP + 1.0 + RIGHT_GAP + TOTALS + 12.0;
+/// Preview width and inside padding of the preview card (set by the dock).
+pub const PREVIEW_W: f32 = sizes::preview::REGULAR;
+pub const PREVIEW_PAD: f32 = sizes::preview::PAD;
 const CELL: f32 = 34.0;
 const ROW: f32 = 40.0;
-
-/// Text widths measured by the dock: `(text, size, semibold) -> width`.
-pub type Measure<'a> = dyn Fn(&str, f32, bool) -> f32 + 'a;
 
 /// What the well says on its second line: "in 3 days · $15.49", split to colour the first part.
 fn when(row: &Row, cx: &App) -> (SharedString, String) {
@@ -45,48 +45,16 @@ fn left_text(data: &Data, cx: &App) -> SharedString {
     t_with(cx, "subs.leftShort", &[("month", &month_short(cx, data.today.month))])
 }
 
-/// Every text [`width`] and [`well`] measure.
-pub fn measurements(data: &Data, cx: &App) -> Vec<(String, f32, bool)> {
-    let seen = std::cell::RefCell::new(Vec::new());
-    let record = |text: &str, size: f32, semibold: bool| {
-        seen.borrow_mut().push((text.to_string(), size, semibold));
-        0.0
-    };
-    columns(data, &record, cx);
-    seen.into_inner()
-}
-
-/// Widths of the text column and the totals column.
-fn columns(data: &Data, measure: &Measure<'_>, cx: &App) -> (f32, f32) {
-    let Some(next) = data.next() else {
-        return (measure(&t(cx, "widgets.subscriptions.none"), 11.0, true).ceil().min(TEXT_MAX), 0.0);
-    };
-    let (soon, rest) = when(next, cx);
-    let sub = measure(&soon, 10.0, true) + measure(&rest, 10.0, false);
-    let text = measure(&next.name, 11.0, true).max(sub).ceil().min(TEXT_MAX);
-    let right = measure(&total(data, data.left), 12.0, true).max(measure(&left_text(data, cx), 9.0, false)).ceil();
-    (text, right)
-}
-
-pub fn width(data: &Data, measure: &Measure<'_>, cx: &App) -> f32 {
-    let (text, right) = columns(data, measure, cx);
-    if data.next().is_none() {
-        TEXT_X + text + 12.0
-    } else {
-        TEXT_X + text + RIGHT_GAP + 1.0 + RIGHT_GAP + right + 12.0
-    }
-}
-
 pub struct Well {
     pub content: AnyElement,
     pub label: SharedString,
 }
 
 /// What the well holds.
-pub fn well(theme: &Theme, data: &Data, measure: &Measure<'_>, cx: &App) -> Well {
+pub fn well(theme: &Theme, data: &Data, cx: &App) -> Well {
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
-    let (text, right) = columns(data, measure, cx);
+    let (text, right) = (TEXT, TOTALS);
     let Some(next) = data.next() else {
         let name = t(cx, "widgets.subscriptions.none");
         let content = div()
@@ -98,7 +66,14 @@ pub fn well(theme: &Theme, data: &Data, measure: &Measure<'_>, cx: &App) -> Well
             .items_center()
             .gap(s(8.0))
             .child(Glyph::new("calendar").size(18.0).color(hsla(c.glyph)))
-            .child(div().w(s(text)).text_size(s(11.0)).font_weight(theme.semibold()).truncate().child(name.clone()))
+            .child(
+                div()
+                    .w(s(WIDTH - 8.0 - 18.0 - 8.0 - 12.0))
+                    .text_size(s(11.0))
+                    .font_weight(theme.semibold())
+                    .truncate()
+                    .child(name.clone()),
+            )
             .into_any_element();
         return Well { content, label: name };
     };
@@ -128,13 +103,16 @@ pub fn well(theme: &Theme, data: &Data, measure: &Measure<'_>, cx: &App) -> Well
                 .child(
                     line(10.0, 13.0)
                         .flex()
+                        .overflow_hidden()
                         .text_color(hsla(c.text_secondary))
                         .child(
                             div()
+                                .flex_none()
+                                .numeric()
                                 .when(soon, |el| el.text_color(amber(theme)).font_weight(FontWeight::BOLD))
                                 .child(soon_text),
                         )
-                        .child(rest),
+                        .child(div().min_w_0().truncate().numeric().child(rest)),
                 ),
         )
         .child(div().absolute().left(s(TEXT_X + text + RIGHT_GAP)).top(s(8.0)).w(s(1.0)).h(s(18.0)).bg(hsla(c.stroke)))
@@ -146,8 +124,14 @@ pub fn well(theme: &Theme, data: &Data, measure: &Measure<'_>, cx: &App) -> Well
                 .w(s(right))
                 .flex()
                 .flex_col()
-                .child(line(12.0, 13.0).font_weight(FontWeight::BOLD).child(SharedString::from(total(data, data.left))))
-                .child(line(9.0, 13.0).text_color(hsla(c.text_tertiary)).child(left_text(data, cx))),
+                .child(
+                    line(12.0, 13.0)
+                        .truncate()
+                        .numeric()
+                        .font_weight(FontWeight::BOLD)
+                        .child(SharedString::from(total(data, data.left))),
+                )
+                .child(line(9.0, 13.0).truncate().text_color(hsla(c.text_tertiary)).child(left_text(data, cx))),
         )
         .into_any_element();
     Well { content, label: format!("{} · {}", next.name, renewal(next.days, cx)).into() }

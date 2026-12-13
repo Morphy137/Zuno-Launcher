@@ -17,13 +17,12 @@ use zuno_ui::{
 use super::{
     Control, Dock, Mode,
     flyout::{self, Card, Kind},
-    view::text_width,
 };
 use crate::widgets::kinds::subscriptions::dock as calendar;
 
 pub(super) const TIMER_SUBS: usize = 21;
 /// Time to travel from the well into the preview.
-const GRACE_MS: u32 = 250;
+const GRACE_MS: u32 = super::tokens::LEAVE_GRACE_MS;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -38,27 +37,16 @@ pub(super) fn owns(control: Control) -> bool {
     control == Control::Renewal
 }
 
-/// The well's width in unscaled px, for the row layout.
-pub(super) fn width(dock: &DockView, window: &Window, cx: &App) -> Option<f32> {
-    let data = dock.subscriptions.as_deref()?;
-    let measure = |text: &str, size: f32, semibold: bool| text_width(text, size, semibold, window, cx);
-    Some(calendar::width(data, &measure, cx))
+/// The well's width in unscaled px, for the row layout: fixed, whatever the next charge says.
+pub(super) fn width(dock: &DockView) -> Option<f32> {
+    dock.subscriptions.as_ref().map(|_| calendar::WIDTH)
 }
 
 impl Dock {
     /// The well's content.
-    pub(super) fn subs_well(&mut self, theme: &Theme, window: &mut Window, cx: &mut App) -> Option<calendar::Well> {
+    pub(super) fn subs_well(&mut self, theme: &Theme, cx: &mut App) -> Option<calendar::Well> {
         let data = self.view.subscriptions.as_deref()?;
-        let measure = |text: &str, size: f32, semibold: bool| text_width(text, size, semibold, window, cx);
-        // `width` measures through the window and the text system only.
-        let measured: Vec<_> = calendar::measurements(data, cx)
-            .into_iter()
-            .map(|(text, size, semibold)| (measure(&text, size, semibold), text, size))
-            .collect();
-        let lookup = |text: &str, size: f32, _: bool| {
-            measured.iter().find(|(_, t, s)| t == text && *s == size).map_or(0.0, |(w, ..)| *w)
-        };
-        Some(calendar::well(theme, data, &lookup, cx))
+        Some(calendar::well(theme, data, cx))
     }
 
     pub(super) fn open_subs(&mut self, cx: &mut Context<Self>) {
@@ -142,6 +130,6 @@ impl Dock {
             .child(body);
         let bounds = Bounds::new(at, size(px(width), height));
         self.subs.area = Some(Bounds::new(point(at.x, px(bottom)), size(px(width), bounds.bottom() - px(bottom))));
-        Some(Card::new(measured(card, &state).into_any_element(), bounds, hsla(c.card_solid), theme))
+        Some(Card::new(measured(card, &state).into_any_element(), bounds, theme))
     }
 }
