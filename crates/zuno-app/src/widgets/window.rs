@@ -485,7 +485,7 @@ impl Render for WidgetWindow {
             .on_menu(move |at, window, cx| on_menu(at, window, cx));
         let radius = match self.kind {
             // A kind that draws its own card rounds it itself.
-            _ if own.is_some() => super::own_radius(self.kind, widget_size),
+            _ if own.is_some() => theme.corners(super::own_radius(self.kind, widget_size)),
             WidgetKind::Media => {
                 theme.corners(media::card_radius(Host::Desktop(self.surface.raw_handle()), self.media.as_ref(), cx))
             }

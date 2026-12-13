@@ -336,7 +336,7 @@ pub fn card(
         .flex_col()
         .gap(s(gap))
         .p(s(pad))
-        .rounded(s(radius(size)))
+        .rounded(s(theme.corners(radius(size))))
         .bg(theme.gradient(&theme.tokens().gradients.card))
         .shadow(shadows)
         .text_color(hsla(c.text_primary))

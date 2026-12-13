@@ -308,7 +308,8 @@ pub fn card(snapshot: &Snapshot, place: Place, key: &'static str, window: &mut W
         .pt(s(m.pad.0))
         .px(s(m.pad.1))
         .pb(s(m.pad.2))
-        .rounded(s(m.radius))
+        // The dock preview's corners are the shared preview card's; widget cards follow Corners.
+        .rounded(s(if place == Place::DockPreview { m.radius } else { theme.corners(m.radius) }))
         .overflow_hidden()
         .bg(hsla(p.base))
         .children(scene::sky(

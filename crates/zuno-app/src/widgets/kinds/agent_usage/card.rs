@@ -112,7 +112,7 @@ pub fn desktop_card(
         .overflow_hidden()
         .w_full()
         .p(look.px(20.0))
-        .rounded(look.px(14.0))
+        .rounded(look.px(look.theme.corners(14.0)))
         .bg(theme.gradient(&theme.tokens().gradients.card))
         .shadow(vec![theme.ring(c.card_stroke)])
         .text_color(hsla(c.text_primary))

@@ -50,7 +50,7 @@ pub fn own_card(place: CardPlace, on_menu: MenuAction, window: &mut Window, cx: 
             let c = &theme.tokens().colors;
             let mut shadows = vec![theme.ring(c.card_stroke)];
             shadows.extend(theme.shadows(&theme.tokens().shadows.card_raised));
-            el.rounded(theme.px(card::radius(Place::Widget(size)))).shadow(shadows).into_any_element()
+            el.rounded(theme.px(theme.corners(card::radius(Place::Widget(size))))).shadow(shadows).into_any_element()
         }
     }
 }
