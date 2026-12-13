@@ -152,11 +152,13 @@ pub fn hsla(color: Rgba) -> Hsla {
     zuno_shell::gpui::Rgba { r, g, b, a }.into()
 }
 
+/// A CSS `box-shadow` at the interface `scale`. CSS blur is twice the gaussian's sigma, GPUI's
+/// blur radius is the sigma itself: passed as is, every shadow spread twice as far as designed.
 pub fn box_shadow(shadow: &Shadow, scale: f32) -> BoxShadow {
     BoxShadow {
         color: hsla(shadow.color),
         offset: point(px(shadow.x * scale), px(shadow.y * scale)),
-        blur_radius: px(shadow.blur * scale),
+        blur_radius: px(shadow.blur * scale / 2.0),
         spread_radius: px(shadow.spread * scale),
         inset: shadow.inset,
     }
@@ -202,7 +204,7 @@ mod tests {
         let s = Shadow { spread: 1.0, ..Shadow::inset(2.0, 4.0, 6.0, Rgba::new(0, 0, 0, 255)) };
         let b = box_shadow(&s, 1.25);
         assert_eq!((b.offset.x, b.offset.y), (px(2.5), px(5.0)));
-        assert_eq!((b.blur_radius, b.spread_radius), (px(7.5), px(1.25)));
+        assert_eq!((b.blur_radius, b.spread_radius), (px(3.75), px(1.25)));
         assert!(b.inset);
         assert!(!box_shadow(&Shadow::new(0.0, 1.0, 2.0, Rgba::TRANSPARENT), 1.0).inset);
     }
