@@ -38,6 +38,11 @@
 - Dock widget previews open and close with a short fade, and moving between wells glides the open preview
   to the next one instead of closing and reopening it; Discord and Agent usage previews stay while the pointer
   travels into them.
+- No more dark rectangle behind dock previews and tooltips: shadows are as soft and short as designed, and the
+  dock window covers only the dock and what it shows, so a window capture holds just the dock.
+- Every dock preview opens at the same height under the dock, and switching wells moves and resizes one card
+  instead of showing two.
+- The dock's tooltips use the dock's own colours in every theme.
 - Everything in a widget that reacts to the pointer now shows hover and press feedback, with the hand cursor
   only where a click does something.
 - Subscription logos and game art are sharp at every size instead of jagged when scaled down.
