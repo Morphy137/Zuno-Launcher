@@ -151,7 +151,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   and a 6 px rise (`fast` × 1.2 ≈ 230 ms) and closes with a fade and the same sink (`fast`), both on the standard
   ease-in-out (2026-12-13: the front-loaded enter curve and the 120 ms ease-in exit read as instant on and cut off;
   now the first visible frame is nearly clear and the last ones nearly gone). The open waits, shown clear, until the
-  dock window has grown to hold the card (at most 100 ms), so its fade starts on a frame that is seen. A close always
+  dock window has grown to hold the card (at most 100 ms; also with motion off, so it never shows cut for a
+  frame), so its fade starts on a frame that is seen. A close always
   runs to its end: when the dock collapses (auto-hide) the card fades out during the collapse instead of vanishing
   with its first frame, and a label (T1/T3) slides away under a preview that takes over instead of being dropped,
   also on collapse. While the card moves the window region holds both its last and its new frame, so a glide never
