@@ -9,7 +9,7 @@ use zuno_core::{
         media::{MediaCommand, Repeat},
         volume,
     },
-    tokens::{DurationToken, Shadow},
+    tokens::Shadow,
     widgets::media::{ArtworkLook, WellShows},
 };
 use zuno_shell::gpui::{
@@ -26,7 +26,7 @@ use zuno_ui::{
     theme::hsla,
 };
 
-use super::{Control, Dock, Mode, layout};
+use super::{Control, Dock, Mode, flyout::Kind, layout};
 use crate::{
     state::Store,
     widgets::kinds::media::{self as music, Artwork, Blob, Now, parts::Kit},
@@ -98,9 +98,14 @@ pub(super) fn measure(
 
 impl Dock {
     /// The pointer is on a media control: the preview follows after a short rest.
-    pub(super) fn hover_media(&mut self) {
+    pub(super) fn hover_media(&mut self, cx: &mut Context<Self>) {
         if self.music.preview.is_none() && self.media.is_some() {
-            self.notch.set_timer(TIMER_PREVIEW, PREVIEW_DELAY_MS);
+            if self.flyouts.visible() {
+                // A preview is already open: this one takes over without the intent delay.
+                self.open_preview(cx);
+            } else {
+                self.notch.set_timer(TIMER_PREVIEW, PREVIEW_DELAY_MS);
+            }
         }
     }
 
@@ -366,8 +371,10 @@ impl Dock {
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<(AnyElement, Bounds<Pixels>, bool)> {
-        let opened = self.music.preview?;
+    ) -> Option<(AnyElement, Bounds<Pixels>)> {
+        if !self.flyouts.shows(Kind::Media) {
+            return None;
+        }
         let info = self.media.clone()?;
         let well = self.music.well?;
         let z = theme.tokens().ui_scale;
@@ -521,20 +528,14 @@ impl Dock {
         let center = f32::from(well.center().x) / z;
         let left = (center - PREVIEW_W / 2.0).clamp(12.0, (window_w - PREVIEW_W - 12.0).max(12.0)).round();
         let top = body_h / z + GAP;
-        let m = &theme.tokens().motion;
-        let normal = m.duration(DurationToken::Normal);
-        let elapsed = opened.elapsed();
-        let p =
-            if normal.is_zero() { 1.0 } else { m.enter.ease((elapsed.as_secs_f32() / normal.as_secs_f32()).min(1.0)) };
         let element = div()
             .id("media-preview")
             .role(Role::Dialog)
             .aria_label(t(cx, "widgets.kind.media"))
             .absolute()
             .left(u(left))
-            .top(u(top - 6.0 * (1.0 - p)))
+            .top(u(top))
             .w(u(PREVIEW_W))
-            .opacity(p)
             .p(u(12.0))
             .flex()
             .flex_col()
@@ -564,6 +565,6 @@ impl Dock {
             .child(volume_row);
         let extra =
             Bounds::new(point(u(left - 24.0), px(body_h - 2.0 * z)), size(u(PREVIEW_W + 48.0), u(GAP + height + 30.0)));
-        Some((element.into_any_element(), extra, elapsed < normal))
+        Some((element.into_any_element(), extra))
     }
 }

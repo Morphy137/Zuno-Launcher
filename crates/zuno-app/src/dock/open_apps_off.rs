@@ -27,6 +27,10 @@ impl Dock {
 
     pub(super) fn apps_timer(&mut self, _: &mut Context<Self>) {}
 
+    pub(super) fn apps_preview_open(&self) -> bool {
+        false
+    }
+
     pub(super) fn close_apps_preview(&mut self, _: &mut Context<Self>) {}
 
     pub(super) fn open_apps_well(&self, well: Div, _: &Theme, _: &mut Window, _: &mut Context<Self>) -> AnyElement {
@@ -40,7 +44,7 @@ impl Dock {
         _: &Theme,
         _: &mut Window,
         _: &mut Context<Self>,
-    ) -> Option<(AnyElement, Bounds<Pixels>, bool)> {
+    ) -> Option<(AnyElement, Bounds<Pixels>)> {
         None
     }
 }

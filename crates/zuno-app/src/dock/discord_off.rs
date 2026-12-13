@@ -15,7 +15,7 @@ impl Dock {
     }
 
     pub(super) fn discord_preview(
-        &self,
+        &mut self,
         _: f32,
         _: &layout::Row,
         _: f32,

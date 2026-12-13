@@ -334,6 +334,8 @@ impl Dock {
                 | Control::Agents
                 | Control::AgentsAllow
                 | Control::AgentsDeny
+                | Control::Discord
+                | Control::Usage
         );
         let net = super::netflyout::owner(tip.control).is_some();
         self.tip.visible && !self.card_open() && !inline_item && !games && !net
@@ -367,6 +369,12 @@ impl Dock {
             Some(which) => self.open_net(which, cx),
             None => self.close_net(cx),
         }
+        self.sync_holds(control, cx);
+        #[cfg(feature = "focus")]
+        if !control.is_focus() && self.focus_preview.take().is_some() {
+            // One preview at a time: the next well's takes over.
+            cx.notify();
+        }
         let was_visible = self.tip.visible;
         if control.is_media() {
             // The media well has its preview instead of labels.
@@ -377,7 +385,7 @@ impl Dock {
             }
             self.tip.visible = false;
             self.tip.tip = None;
-            self.hover_media();
+            self.hover_media(cx);
             cx.notify();
             return;
         }
@@ -395,7 +403,12 @@ impl Dock {
             self.tip.visible = false;
             self.tip.tip = None;
             if self.focus_preview.is_none() {
-                self.notch.set_timer(super::TIMER_FOCUS_PREVIEW, super::focus::PREVIEW_DELAY_MS);
+                if self.flyouts.visible() {
+                    // A preview is already open: this one takes over without the intent delay.
+                    self.focus_preview_delay_elapsed(cx);
+                } else {
+                    self.notch.set_timer(super::TIMER_FOCUS_PREVIEW, super::focus::PREVIEW_DELAY_MS);
+                }
             }
             cx.notify();
             return;
@@ -468,7 +481,7 @@ impl Dock {
             self.leave_net();
             return true;
         }
-        false
+        self.leave_hold(control)
     }
 
     fn start_grace(&mut self, ms: u32) {
@@ -489,6 +502,7 @@ impl Dock {
         #[cfg(feature = "agents")]
         self.close_agents(cx);
         self.close_net(cx);
+        self.close_holds(cx);
         cx.notify();
     }
 
@@ -511,6 +525,9 @@ impl Dock {
         }
         if self.net.open.is_some() && self.mode == Mode::Expanded {
             self.leave_net();
+            return;
+        }
+        if self.mode == Mode::Expanded && self.reset_holds() {
             return;
         }
         if self.card_open() && self.mode == Mode::Expanded {

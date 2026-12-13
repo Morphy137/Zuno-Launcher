@@ -15,6 +15,7 @@ mod bake;
 mod card;
 #[cfg_attr(not(feature = "discord"), path = "discord_off.rs")]
 mod discord;
+mod flyout;
 #[cfg(feature = "focus")]
 mod focus;
 #[cfg(feature = "game-reminders")]
@@ -121,6 +122,9 @@ pub(crate) const TIMER_GRACE: usize = 10;
 pub(crate) const TIMER_CARD: usize = 11;
 const TIMER_SWITCH: usize = 12;
 const TIMER_FOCUS_PREVIEW: usize = 16;
+/// Leave grace of the Discord and Agent usage previews.
+const TIMER_DISCORD: usize = 23;
+const TIMER_USAGE: usize = 24;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -255,6 +259,12 @@ pub struct Dock {
     agents: agents::State,
     subs: subs::State,
     net: netflyout::State,
+    #[cfg_attr(not(feature = "discord"), allow(dead_code))]
+    discord: flyout::Hold,
+    #[cfg_attr(not(feature = "agent-usage"), allow(dead_code))]
+    usage: flyout::Hold,
+    /// The previews under the wells on screen, with their open, glide and close motion.
+    flyouts: flyout::Flyouts,
     card: Option<card::Card>,
     #[cfg_attr(not(feature = "open-apps"), allow(dead_code))]
     apps_preview: open_apps::Preview,
@@ -384,6 +394,9 @@ impl Dock {
             agents: Default::default(),
             subs: Default::default(),
             net: Default::default(),
+            discord: Default::default(),
+            usage: Default::default(),
+            flyouts: Default::default(),
             card: None,
             apps_preview: Default::default(),
             focus_preview: None,
@@ -1064,6 +1077,8 @@ impl Dock {
             NotchEvent::Timer(agents::TIMER_AGENTS) => self.agents_timer(window, cx),
             NotchEvent::Timer(subs::TIMER_SUBS) => self.subs_timer(window, cx),
             NotchEvent::Timer(netflyout::TIMER_NET) => self.net_timer(window, cx),
+            NotchEvent::Timer(TIMER_DISCORD) => self.hold_timer(TIMER_DISCORD, window, cx),
+            NotchEvent::Timer(TIMER_USAGE) => self.hold_timer(TIMER_USAGE, window, cx),
             NotchEvent::Timer(TIMER_TIP) => self.tip_delay_elapsed(cx),
             NotchEvent::Timer(TIMER_GRACE) => {
                 self.hovered = None;

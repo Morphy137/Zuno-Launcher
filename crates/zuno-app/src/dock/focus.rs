@@ -16,7 +16,7 @@ use zuno_ui::{
     theme::hsla,
 };
 
-use super::{Control, Dock, TIMER_GRACE, layout, motion::MotionExt as _, view};
+use super::{Control, Dock, TIMER_GRACE, flyout::Kind, layout, view};
 use crate::{
     hub::ui::NavTargets,
     widgets::kinds::focus::{self, Place, card, scene},
@@ -126,18 +126,16 @@ impl Dock {
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<(AnyElement, Bounds<Pixels>, bool)> {
-        let opened = self.focus_preview?;
+    ) -> Option<(AnyElement, Bounds<Pixels>)> {
+        if !self.flyouts.shows(Kind::Focus) {
+            return None;
+        }
         self.view.focus.as_ref()?;
         let z = theme.tokens().ui_scale;
         let (width, height) = card::size(Place::DockPreview);
         let window_w = self.window_width(window) / z;
         let left = (anchor_x / z - width / 2.0).clamp(12.0, (window_w - width - 12.0).max(12.0)).round();
         let top = body_h / z + PREVIEW_GAP;
-        let m = &theme.tokens().motion;
-        let fast = m.duration_fast();
-        let elapsed = opened.elapsed();
-        let p = if fast.is_zero() { 1.0 } else { m.enter.ease((elapsed.as_secs_f32() / fast.as_secs_f32()).min(1.0)) };
         let snapshot = focus::snapshot(cx);
         // The card's buttons register as arrow-key targets of the hub; the dock takes no keys.
         let nav = cx.default_global::<NavTargets>().0.len();
@@ -150,9 +148,8 @@ impl Dock {
             .aria_label(card::title(&snapshot, cx))
             .absolute()
             .left(u(left))
-            .top(u(top - 8.0 * (1.0 - p)))
+            .top(u(top))
             .w(u(width))
-            .opacity(p)
             .rounded(u(card::radius(Place::DockPreview)))
             .shadow(vec![theme.shadow(&Shadow::new(0.0, 10.0, 28.0, zuno_core::tokens::Rgba::new(27, 38, 59, 0x33)))])
             .font_family(theme.font_family())
@@ -169,7 +166,7 @@ impl Dock {
             point(u(left - 24.0), px(body_h - 2.0 * z)),
             size(u(width + 48.0), u(PREVIEW_GAP + height + 36.0)),
         );
-        Some((element.into_any_element(), extra, elapsed < fast))
+        Some((element.into_any_element(), extra))
     }
 }
 

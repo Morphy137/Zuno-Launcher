@@ -11,7 +11,7 @@ use zuno_ui::{
     style::{bounds_state, measured},
 };
 
-use super::{Control, Dock, Mode, view::text_width};
+use super::{Control, Dock, Mode, flyout::Kind, view::text_width};
 use crate::widgets::kinds::agents::{dock as look, feed};
 
 /// The well's content, its accessible label and its Allow / Deny left edges.
@@ -110,7 +110,7 @@ impl Dock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<(AnyElement, Bounds<Pixels>)> {
-        if !self.agents.open || self.mode != Mode::Expanded {
+        if !self.flyouts.shows(Kind::Agents) || self.mode != Mode::Expanded {
             return None;
         }
         let card = look::preview(theme.clone(), cx)?;

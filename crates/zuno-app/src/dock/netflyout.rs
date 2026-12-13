@@ -13,7 +13,7 @@ use zuno_ui::{
 };
 
 #[cfg_attr(not(any(feature = "github", feature = "service-status")), allow(unused_imports))]
-use super::{Control, Dock, Mode, layout, view::text_width};
+use super::{Control, Dock, Mode, flyout::Kind, layout, view::text_width};
 use crate::hub::ui::NavTargets;
 #[cfg(feature = "github")]
 use crate::widgets::kinds::github::{self, dock as github_dock};
@@ -185,13 +185,16 @@ impl Dock {
     /// it needs.
     pub(super) fn render_net(
         &mut self,
+        which: Which,
         anchor_x: f32,
         bottom: f32,
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<(AnyElement, Bounds<Pixels>)> {
-        let which = self.net.open.filter(|_| self.mode == Mode::Expanded)?;
+        if self.mode != Mode::Expanded || !self.flyouts.shows(Kind::Net(which)) {
+            return None;
+        }
         let nav = cx.default_global::<NavTargets>().0.len();
         let content: Option<(AnyElement, f32)> = match which {
             #[cfg(feature = "github")]

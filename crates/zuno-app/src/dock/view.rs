@@ -24,6 +24,7 @@ use zuno_ui::{
 
 use super::{
     Control, Dock, DockTheme, Gate, Mode,
+    flyout::{self, Kind},
     layout::{self, Content, PartKind},
     motion::MotionExt as _,
     netflyout::Which,
@@ -210,6 +211,7 @@ impl Dock {
         self.agents_pointer(at);
         self.subs_pointer(at);
         self.net_pointer(at);
+        self.holds_pointer(at);
         let hit = self.hit(at);
         self.actions_pointer(hit, at, cx);
         if hit == self.pointer_on {
@@ -273,10 +275,10 @@ impl Dock {
 }
 
 impl Dock {
-    /// Today's usage under the well while the pointer rests on it, with the room it takes.
+    /// Today's usage under the well while its preview shows, with the room it takes.
     #[cfg(feature = "agent-usage")]
     fn usage_preview(
-        &self,
+        &mut self,
         content_left: f32,
         row: &layout::Row,
         body_h: f32,
@@ -286,7 +288,7 @@ impl Dock {
     ) -> Option<(AnyElement, Bounds<Pixels>)> {
         use crate::widgets::kinds::agent_usage::dock as usage;
         const GAP: f32 = 8.0;
-        if self.mode != Mode::Expanded || self.hovered != Some(Control::Usage) {
+        if self.mode != Mode::Expanded || !self.flyouts.shows(Kind::Usage) {
             return None;
         }
         let part = row.part(PartKind::Usage)?;
@@ -299,12 +301,13 @@ impl Dock {
         let element = div().absolute().left(px(left)).top(px(top)).child(usage::preview(theme.clone(), cx));
         // The room includes the card's shadow.
         let bounds = rect(left - 24.0 * z, body_h, width + 48.0 * z, GAP * z + height + 38.0 * z);
+        self.usage.set_area(bounds);
         Some((element.into_any_element(), bounds))
     }
 
     #[cfg(not(feature = "agent-usage"))]
     fn usage_preview(
-        &self,
+        &mut self,
         _: f32,
         _: &layout::Row,
         _: f32,
@@ -313,6 +316,43 @@ impl Dock {
         _: &App,
     ) -> Option<(AnyElement, Bounds<Pixels>)> {
         None
+    }
+}
+
+impl Dock {
+    /// The preview that should show now: the one of the well under the pointer when it is open,
+    /// else the first open one. An open app card leaves room only for the Open apps and Focus ones.
+    fn wanted_flyout(&self) -> Option<Kind> {
+        let mut open = Vec::with_capacity(2);
+        if self.apps_preview_open() {
+            open.push(Kind::OpenApps);
+        }
+        if self.focus_preview.is_some() {
+            open.push(Kind::Focus);
+        }
+        if self.card.is_none() {
+            let held = [
+                (self.preview_open(), Kind::Media),
+                (self.discord.open, Kind::Discord),
+                (self.usage.open, Kind::Usage),
+                (self.actions_open(), Kind::Actions),
+            ];
+            open.extend(held.into_iter().filter(|(on, _)| *on).map(|(_, kind)| kind));
+            #[cfg(feature = "game-reminders")]
+            if self.games.open {
+                open.push(Kind::Games);
+            }
+            #[cfg(feature = "agents")]
+            if self.agents.open {
+                open.push(Kind::Agents);
+            }
+            if self.subs.open {
+                open.push(Kind::Subs);
+            }
+            open.extend(self.net.open.map(Kind::Net));
+        }
+        let pointed = self.pointer_on.and_then(Kind::of).filter(|kind| open.contains(kind));
+        pointed.or_else(|| open.first().copied())
     }
 }
 
@@ -1008,78 +1048,73 @@ impl Render for Dock {
                 .into_any_element(),
         );
 
-        // ---- Label or card ----
+        // ---- Previews under the wells, card or label ----
         let mut extra = None;
         let mut overlay_animating = false;
-        let apps_anchor = row.part(PartKind::OpenApps).map(|p| content_left + u(p.x + p.width / 2.0));
-        #[cfg_attr(not(feature = "focus"), allow(unused_mut))]
-        let mut preview = apps_anchor
-            .filter(|_| self.mode == Mode::Expanded)
-            .and_then(|x| self.render_apps_preview(x, full.bottom(), &theme, window, cx));
+        if self.mode == Mode::Expanded {
+            let wanted = self.wanted_flyout();
+            self.flyouts.want(wanted, &m, now);
+        } else {
+            self.flyouts.clear();
+        }
+        let anchor_of = |kind: PartKind| row.part(kind).map(|p| content_left + u(p.x + p.width / 2.0));
+        let (apps_anchor, actions_anchor) = (anchor_of(PartKind::OpenApps), anchor_of(PartKind::Actions));
         #[cfg(feature = "focus")]
-        if preview.is_none() && self.mode == Mode::Expanded && self.focus_preview.is_some() {
-            preview = x_of(PartKind::Focus, self)
-                .and_then(|(x, w)| self.render_focus_preview(x + w / 2.0, full.bottom(), &theme, window, cx));
-        }
-        if let Some((el, bounds, animating)) = preview {
-            children.push(el);
-            extra = Some(bounds);
-            overlay_animating = animating;
-        } else if self.mode == Mode::Expanded && self.card.is_some() {
-            let anchor = match self.card_item() {
-                Some(i) => content_left + u(row.slot_center(i)),
-                None => content_left,
+        let focus_anchor = x_of(PartKind::Focus, self).map(|(x, w)| x + w / 2.0);
+        let bottom = full.bottom();
+        let mut layers = Vec::new();
+        // Newest first: it sets where the ones fading out under it are drawn.
+        for kind in self.flyouts.kinds() {
+            let drawn = match kind {
+                Kind::OpenApps => apps_anchor.and_then(|x| self.render_apps_preview(x, bottom, &theme, window, cx)),
+                #[cfg(feature = "focus")]
+                Kind::Focus => focus_anchor.and_then(|x| self.render_focus_preview(x, bottom, &theme, window, cx)),
+                Kind::Media => self.render_preview(bottom, &theme, window, cx),
+                Kind::Discord => self.discord_preview(content_left, &row, bottom, &theme, window, cx),
+                Kind::Usage => self.usage_preview(content_left, &row, bottom, &theme, window, cx),
+                Kind::Actions => {
+                    actions_anchor.and_then(|x| self.render_actions_preview(x, bottom, &theme, window, cx))
+                }
+                #[cfg(feature = "game-reminders")]
+                Kind::Games => self.render_games(games_anchor, bottom, &theme, window, cx),
+                #[cfg(feature = "agents")]
+                Kind::Agents => self.render_agents(agents_anchor, bottom, &theme, window, cx),
+                Kind::Subs => self.render_subs(subs_anchor, bottom, &theme, window, cx),
+                Kind::Net(which) => {
+                    let anchor = net_anchors[usize::from(which == Which::Status)];
+                    self.render_net(which, anchor, bottom, &theme, window, cx)
+                }
+                #[allow(unreachable_patterns)]
+                _ => None,
             };
-            if let Some((el, bounds, animating)) = self.render_card(anchor, full.bottom(), &theme, window, cx) {
-                children.push(el);
-                extra = Some(bounds);
-                overlay_animating = animating;
+            if let Some((el, region)) = drawn {
+                let placement = self.flyouts.place(kind, f32::from(region.center().x), z, &m, now);
+                layers.push(flyout::wrap(el, region, placement));
             }
-        } else if self.mode == Mode::Expanded && self.preview_open() {
-            if let Some((el, bounds, animating)) = self.render_preview(full.bottom(), &theme, window, cx) {
+        }
+        for (el, region) in layers.into_iter().rev() {
+            children.push(el);
+            extra = Some(flyout::union(extra, region));
+        }
+        overlay_animating |= self.flyouts.running(now);
+        self.flyouts.prune(now);
+        if self.flyouts.wanted().is_none() {
+            if self.mode == Mode::Expanded && self.card.is_some() {
+                let anchor = match self.card_item() {
+                    Some(i) => content_left + u(row.slot_center(i)),
+                    None => content_left,
+                };
+                if let Some((el, bounds, animating)) = self.render_card(anchor, bottom, &theme, window, cx) {
+                    children.push(el);
+                    extra = Some(flyout::union(extra, bounds));
+                    overlay_animating |= animating;
+                }
+            } else if let Some((el, bounds, animating)) = self.render_tip(&full, &theme, now, window, cx) {
                 children.push(el);
-                extra = Some(bounds);
-                overlay_animating = animating;
-            }
-        } else if let Some((el, bounds)) = self.discord_preview(content_left, &row, full.bottom(), &theme, window, cx) {
-            children.push(el);
-            extra = Some(bounds);
-        } else if let Some((el, bounds)) = self.usage_preview(content_left, &row, full.bottom(), &theme, window, cx) {
-            children.push(el);
-            extra = Some(bounds);
-        } else if let Some((el, bounds, animating)) = {
-            let anchor = row.part(PartKind::Actions).map(|p| content_left + u(p.x + p.width / 2.0));
-            anchor.and_then(|x| self.render_actions_preview(x, full.bottom(), &theme, window, cx))
-        } {
-            children.push(el);
-            extra = Some(bounds);
-            overlay_animating = animating;
-        } else if let Some((el, bounds, animating)) = self.render_tip(&full, &theme, now, window, cx) {
-            children.push(el);
-            extra = (self.mode == Mode::Expanded).then_some(bounds);
-            overlay_animating = animating;
-        }
-
-        #[cfg(feature = "game-reminders")]
-        if let Some((el, bounds)) = self.render_games(games_anchor, full.bottom(), &theme, window, cx) {
-            children.push(el);
-            extra = Some(bounds);
-        }
-        #[cfg(feature = "agents")]
-        if let Some((el, bounds)) = self.render_agents(agents_anchor, full.bottom(), &theme, window, cx) {
-            children.push(el);
-            extra = Some(bounds);
-        }
-        if let Some((el, bounds)) = self.render_subs(subs_anchor, full.bottom(), &theme, window, cx) {
-            children.push(el);
-            extra = Some(bounds);
-        }
-
-        if let Some(which) = self.net.open {
-            let anchor = net_anchors[usize::from(which == Which::Status)];
-            if let Some((el, bounds)) = self.render_net(anchor, full.bottom(), &theme, window, cx) {
-                children.push(el);
-                extra = Some(bounds);
+                if self.mode == Mode::Expanded {
+                    extra = Some(flyout::union(extra, bounds));
+                }
+                overlay_animating |= animating;
             }
         }
 

@@ -14,7 +14,7 @@ use zuno_ui::{
     theme::hsla,
 };
 
-use super::{Control, Dock, Mode, view::text_width};
+use super::{Control, Dock, Mode, flyout::Kind, view::text_width};
 use crate::widgets::kinds::subscriptions::dock as calendar;
 
 pub(super) const TIMER_SUBS: usize = 21;
@@ -115,7 +115,7 @@ impl Dock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<(AnyElement, Bounds<Pixels>)> {
-        if !self.subs.open || self.mode != Mode::Expanded {
+        if !self.flyouts.shows(Kind::Subs) || self.mode != Mode::Expanded {
             return None;
         }
         let data = self.view.subscriptions.as_deref()?;

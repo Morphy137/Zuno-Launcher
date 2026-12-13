@@ -27,7 +27,7 @@ pub(super) fn measure(_: Option<&MediaView>, _: impl Fn(&str, f32, bool) -> f32,
 }
 
 impl Dock {
-    pub(super) fn hover_media(&mut self) {}
+    pub(super) fn hover_media(&mut self, _: &mut Context<Self>) {}
 
     pub(super) fn open_preview(&mut self, _: &mut Context<Self>) {}
 
@@ -63,7 +63,7 @@ impl Dock {
         _: &Theme,
         _: &mut Window,
         _: &mut Context<Self>,
-    ) -> Option<(AnyElement, Bounds<Pixels>, bool)> {
+    ) -> Option<(AnyElement, Bounds<Pixels>)> {
         None
     }
 }
