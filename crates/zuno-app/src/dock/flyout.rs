@@ -37,11 +37,9 @@ const MARGIN: f32 = sizes::SCREEN_MARGIN;
 pub(super) const RADIUS: f32 = sizes::preview::RADIUS;
 /// How far a preview rises into place on open and sinks on close, page px.
 const RISE: f32 = 6.0;
-/// The card's open takes this many `fast` beats: a little longer than its close, so the fade is
-/// seen from its first frames instead of landing almost opaque.
-const OPEN_BEATS: f32 = 1.2;
-/// A card waits at most this long for the window to grow before it opens anyway.
-const ROOM_WAIT: Duration = Duration::from_millis(100);
+/// The card's open length in `fast` beats, and its longest wait for the window to grow.
+const OPEN_BEATS: f32 = super::tokens::PREVIEW_OPEN_BEATS;
+const ROOM_WAIT: Duration = super::tokens::PREVIEW_ROOM_WAIT;
 /// The card's drop shadow: offset and blur, CSS px.
 const SHADOW: Elevation = Elevation::PREVIEW;
 /// The pointer's time to travel from a Discord or Agent usage well into its preview.

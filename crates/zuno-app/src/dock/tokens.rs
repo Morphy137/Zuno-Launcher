@@ -25,6 +25,12 @@ pub const TOOLTIP_OPEN_MS: u32 = 100;
 /// Resting this long on an app opens its app card (T5).
 pub const APP_CARD_OPEN_MS: u32 = 900;
 
+/// A preview card's open takes this many `fast` beats: a little longer than its close, so the
+/// fade is seen from its first frames instead of landing almost opaque.
+pub const PREVIEW_OPEN_BEATS: f32 = 1.2;
+/// A preview card waits at most this long for the dock window to grow before it opens anyway.
+pub const PREVIEW_ROOM_WAIT: Duration = Duration::from_millis(100);
+
 /// Height of a measured preview before its first layout, unscaled px.
 pub const FALLBACK_PREVIEW_H: f32 = 220.0;
 /// The same for the Zuno actions flyout.

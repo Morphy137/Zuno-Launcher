@@ -653,8 +653,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   0 12 28, capsule 0 6 16, desktop card 0 4 12, lifted card 0 10 16), the theme's `gradients.preview`
   (the popup surface, the fill of every dock preview card), `Theme::card_radius` / `Theme::corners` (card
   radii follow Personalization › Corners, Sharp included) and `dock/tokens.rs` (hover grace 250 / 300 ms,
-  open delays Music 450, Focus 150, actions 120, labels 100, app card 900, fallback preview heights 220 /
-  170, entrance staggers; values unchanged). A shared value is never repeated as a literal.
+  open delays Music 450, Focus 150, actions 120, labels 100, app card 900, the preview card's open length
+  (`fast` × 1.2) and its wait for the window (≤ 100 ms), fallback preview heights 220 / 170, entrance staggers). A shared value is never repeated as a literal.
 
 ## Activation & behavior (all user-configurable)
 - Show via hotkey and/or mouse proximity to the edge.
