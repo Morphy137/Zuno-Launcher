@@ -260,28 +260,39 @@ pub(crate) fn disable_dwm_frame(hwnd: HWND) {
 /// screen, and kept at the bottom of the z-order.
 pub(crate) fn pin_to_desktop(hwnd: HWND) {
     with_behavior(hwnd, |b| b.bottom = true);
+    own_by_desktop(hwnd, true);
     unsafe {
-        if let Ok(progman) = FindWindowW(w!("Progman"), None) {
-            SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, progman.0 as isize);
-        }
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
         let _ = SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
         let _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, flags);
     }
 }
 
-/// A desktop widget floats over every window while it is dragged out of the hub, then goes back
-/// to the bottom of the z-order.
+/// A desktop widget floats over every window while it is dragged out of the hub or moved, or
+/// while its menu is open, then goes back to the bottom of the z-order.
+///
+/// Windows never makes a window owned by the desktop topmost, so it lets go of its owner while
+/// floating.
 pub(crate) fn set_floating(hwnd: HWND, floating: bool) {
     with_behavior(hwnd, |b| b.bottom = !floating);
     unsafe {
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
         if floating {
+            own_by_desktop(hwnd, false);
             let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
         } else {
             let _ = SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
+            own_by_desktop(hwnd, true);
             let _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, flags);
         }
+    }
+}
+
+/// Makes the shell's desktop window (`Progman`) the window's owner, or drops the owner.
+fn own_by_desktop(hwnd: HWND, owned: bool) {
+    unsafe {
+        let owner = if owned { FindWindowW(w!("Progman"), None).map_or(0, |p| p.0 as isize) } else { 0 };
+        SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner);
     }
 }
 
