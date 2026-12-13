@@ -3,7 +3,6 @@
 //! clicks. One-shot timers on the notch open and close it; nothing runs otherwise.
 
 use zuno_core::{
-    config::Config,
     dock::view::DockView,
     widgets::zuno_actions::{Command, Key, View},
 };
@@ -13,7 +12,11 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{Theme, i18n::t, motion::animate, theme::hsla};
 
-use super::{Control, Dock, Mode, flyout::Kind, layout};
+use super::{
+    Control, Dock, Mode,
+    flyout::{self, Card, Kind},
+    layout,
+};
 use crate::{state::Store, widgets::kinds::zuno_actions as kind};
 
 /// Notch timer of the preview (open dwell and leave grace).
@@ -22,8 +25,6 @@ const OPEN_DELAY_MS: u32 = 120;
 const CLOSE_DELAY_MS: u32 = 300;
 /// Preview width, page px.
 const WIDTH: f32 = 300.0;
-/// Between the dock and the preview.
-const GAP: f32 = 10.0;
 
 #[derive(Default)]
 pub struct Preview {
@@ -40,11 +41,6 @@ pub struct Preview {
 pub fn count(view: &DockView) -> Option<usize> {
     let n = view.actions.as_ref()?.settings.well().count();
     (n > 0).then_some(n)
-}
-
-/// The dock needs the room below it for the preview.
-pub fn needs_room(config: &Config) -> bool {
-    config.zuno_actions().is_some()
 }
 
 fn well_key(view: &DockView, i: usize) -> Option<&Key> {
@@ -200,7 +196,7 @@ impl Dock {
         theme: &Theme,
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<(AnyElement, Bounds<Pixels>)> {
+    ) -> Option<Card> {
         let view: View = self.view.actions.clone()?;
         let id: zuno_shell::gpui::ElementId = "actions-preview".into();
         if !self.flyouts.shows(Kind::Actions) || self.mode != Mode::Expanded {
@@ -211,8 +207,7 @@ impl Dock {
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
         let width = WIDTH * z;
-        let max = (self.window_width(window) - width - 8.0).max(8.0);
-        let left = layout::snap((anchor - width / 2.0).clamp(8.0, max), window.scale_factor());
+        let at = flyout::slot(anchor, width, top, self.screen_width(window), z);
         let status = view.settings.status.then(|| kind::status(&view.state, Some(false), cx));
         let keys = kind::grid("dock-key", &view, kind::Metrics::PREVIEW, &kind::press(), theme, window, cx);
         let height = self
@@ -221,18 +216,12 @@ impl Dock {
             .get_or_insert_with(|| zuno_ui::style::bounds_state(&"actions-preview-size".into(), window, cx))
             .clone();
         let measured = height.read(cx).map_or(170.0 * z, |b| f32::from(b.size.height));
-        let mut shadows = vec![theme.ring(c.stroke_strong)];
-        shadows.push(theme.shadow(&zuno_core::tokens::Shadow::inset(0.0, 1.0, 0.0, c.highlight)));
-        shadows.extend(theme.popup_shadows(10.0, 28.0, c.shadow_popup));
         let card = div()
             .w_full()
             .flex()
             .flex_col()
             .gap(s(14.0))
             .p(s(14.0))
-            .rounded(s(10.0))
-            .bg(theme.gradient(&theme.tokens().gradients.popup))
-            .shadow(shadows)
             .text_color(hsla(c.text_primary))
             .child(
                 div()
@@ -251,16 +240,10 @@ impl Dock {
                     })),
             )
             .child(keys);
-        let element = div()
-            .id(id)
-            .absolute()
-            .left(px(left))
-            .top(px(top + GAP * z))
-            .w(px(width))
-            .child(zuno_ui::style::measured(card, &height).w_full())
-            .into_any_element();
-        let bounds = Bounds::new(point(px(left), px(top)), size(px(width), px(measured + GAP * z)));
-        self.actions.bounds = Some(bounds);
-        Some((element, bounds))
+        let element = div().id(id).w(px(width)).child(zuno_ui::style::measured(card, &height).w_full());
+        let card = Bounds::new(at, size(px(width), px(measured)));
+        self.actions.bounds = Some(Bounds::new(point(at.x, px(top)), size(px(width), card.bottom() - px(top))));
+        let fill = theme.gradient(&theme.tokens().gradients.popup);
+        Some(Card::new(element.into_any_element(), card, fill, theme))
     }
 }

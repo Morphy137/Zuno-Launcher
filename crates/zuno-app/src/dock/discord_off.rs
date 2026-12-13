@@ -1,9 +1,9 @@
 //! Discord left out of the build: no well and no preview.
 
-use zuno_shell::gpui::{AnyElement, App, Bounds, Div, Pixels, Window, div};
+use zuno_shell::gpui::{App, Div, Window, div};
 use zuno_ui::Theme;
 
-use super::{Dock, layout};
+use super::{Dock, flyout::Card, layout};
 
 pub(super) fn well_width(_: &App) -> Option<f32> {
     None
@@ -22,7 +22,7 @@ impl Dock {
         _: &Theme,
         _: &Window,
         _: &App,
-    ) -> Option<(AnyElement, Bounds<Pixels>)> {
+    ) -> Option<Card> {
         None
     }
 }

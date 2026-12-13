@@ -1,9 +1,9 @@
 //! Open apps left out of the build: no well and no preview.
 
-use zuno_shell::gpui::{AnyElement, App, Bounds, Context, Div, IntoElement as _, Pixels, Window};
+use zuno_shell::gpui::{AnyElement, App, Context, Div, IntoElement as _, Window};
 use zuno_ui::Theme;
 
-use super::{Control, Dock};
+use super::{Control, Dock, flyout::Card};
 
 pub(super) const TIMER_PREVIEW: usize = 15;
 
@@ -12,10 +12,6 @@ pub struct Preview;
 
 pub(super) fn well_width(_: &Window, _: &App) -> Option<f32> {
     None
-}
-
-pub(super) fn window_height(_: f32, _: &App) -> f32 {
-    0.0
 }
 
 impl Dock {
@@ -44,7 +40,7 @@ impl Dock {
         _: &Theme,
         _: &mut Window,
         _: &mut Context<Self>,
-    ) -> Option<(AnyElement, Bounds<Pixels>)> {
+    ) -> Option<Card> {
         None
     }
 }

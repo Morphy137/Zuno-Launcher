@@ -24,7 +24,7 @@ use zuno_ui::{
 
 use super::{
     Control, Dock, DockTheme, Gate, Mode,
-    flyout::{self, Kind},
+    flyout::{self, Card, Kind},
     layout::{self, Content, PartKind},
     motion::MotionExt as _,
     netflyout::Which,
@@ -165,8 +165,9 @@ fn gradient(stops: Stops, alpha: f32) -> zuno_shell::gpui::Background {
     )
 }
 
-fn points(pts: &[(f32, f32)]) -> Vec<Point<Pixels>> {
-    pts.iter().map(|&(x, y)| point(px(x), px(y))).collect()
+/// `pts` drawn by a canvas whose top left is at `origin` in the window.
+fn points(pts: &[(f32, f32)], origin: Point<Pixels>) -> Vec<Point<Pixels>> {
+    pts.iter().map(|&(x, y)| point(origin.x + px(x), origin.y + px(y))).collect()
 }
 
 /// Bounds in logical px.
@@ -285,9 +286,8 @@ impl Dock {
         theme: &Theme,
         window: &Window,
         cx: &App,
-    ) -> Option<(AnyElement, Bounds<Pixels>)> {
+    ) -> Option<Card> {
         use crate::widgets::kinds::agent_usage::dock as usage;
-        const GAP: f32 = 8.0;
         if self.mode != Mode::Expanded || !self.flyouts.shows(Kind::Usage) {
             return None;
         }
@@ -295,26 +295,15 @@ impl Dock {
         let z = theme.tokens().ui_scale;
         let (width, height) = (usage::PREVIEW_WIDTH * z, usage::preview_height(cx) * z);
         let anchor = content_left + (part.x + part.width / 2.0) * z;
-        let room = (self.window_width(window) - width - 12.0 * z).max(12.0 * z);
-        let left = (anchor - width / 2.0).clamp(12.0 * z, room).round();
-        let top = body_h + GAP * z;
-        let element = div().absolute().left(px(left)).top(px(top)).child(usage::preview(theme.clone(), cx));
-        // The room includes the card's shadow.
-        let bounds = rect(left - 24.0 * z, body_h, width + 48.0 * z, GAP * z + height + 38.0 * z);
-        self.usage.set_area(bounds);
-        Some((element.into_any_element(), bounds))
+        let at = flyout::slot(anchor, width, body_h, self.screen_width(window), z);
+        let bounds = Bounds::new(at, size(px(width), px(height)));
+        self.usage.set_area(flyout::card_region(bounds, body_h, z));
+        let fill = hsla(theme.tokens().colors.popup);
+        Some(Card::new(usage::preview(theme.clone(), cx).into_any_element(), bounds, fill, theme))
     }
 
     #[cfg(not(feature = "agent-usage"))]
-    fn usage_preview(
-        &mut self,
-        _: f32,
-        _: &layout::Row,
-        _: f32,
-        _: &Theme,
-        _: &Window,
-        _: &App,
-    ) -> Option<(AnyElement, Bounds<Pixels>)> {
+    fn usage_preview(&mut self, _: f32, _: &layout::Row, _: f32, _: &Theme, _: &Window, _: &App) -> Option<Card> {
         None
     }
 }
@@ -358,6 +347,7 @@ impl Dock {
 
 impl Render for Dock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_offset(window);
         let hovered = window.is_window_hovered();
         if hovered != self.window_hovered {
             self.window_hovered = hovered;
@@ -396,7 +386,7 @@ impl Render for Dock {
         }
         if !visible {
             self.hits.clear();
-            self.sync_natives(&full, None, window, cx);
+            self.sync_natives(&full, None, None, true, window, cx);
             return div().id("dock").size_full().into_any_element();
         }
 
@@ -415,8 +405,8 @@ impl Render for Dock {
         children.push(
             canvas(
                 |_, _, _| (),
-                move |_, _, window, _| {
-                    let pts = points(&outline.points());
+                move |bounds, _, window, _| {
+                    let pts = points(&outline.points(), bounds.origin);
                     let mut fill = PathBuilder::fill();
                     fill.add_polygon(&pts, true);
                     if let Ok(path) = fill.build() {
@@ -430,7 +420,7 @@ impl Render for Dock {
                         }
                     }
                     let mut stroke = PathBuilder::stroke(px(1.0));
-                    stroke.add_polygon(&points(&outline.rim()), outline.rim_closed());
+                    stroke.add_polygon(&points(&outline.rim(), bounds.origin), outline.rim_closed());
                     if let Ok(path) = stroke.build() {
                         window.paint_path(path, hsla(rim.with_opacity(alpha)));
                     }
@@ -1042,7 +1032,7 @@ impl Render for Dock {
                         .absolute()
                         .left(px(-b0))
                         .top_0()
-                        .w(px(self.window_width(window)))
+                        .w(px(self.screen_width(window)))
                         .h(px(body_h))
                         .children(parts),
                 )
@@ -1051,6 +1041,8 @@ impl Render for Dock {
 
         // ---- Previews under the wells, card or label ----
         let mut extra = None;
+        // Where the overlays are heading: the window must hold it before they get there.
+        let mut reach = None;
         let mut overlay_animating = false;
         if self.mode == Mode::Expanded {
             let wanted = self.wanted_flyout();
@@ -1063,8 +1055,8 @@ impl Render for Dock {
         #[cfg(feature = "focus")]
         let focus_anchor = x_of(PartKind::Focus, self).map(|(x, w)| x + w / 2.0);
         let bottom = full.bottom();
-        let mut layers = Vec::new();
-        // Newest first: it sets where the ones fading out under it are drawn.
+        let mut contents = Vec::new();
+        // Newest first: the wanted preview's card is where the shared card heads.
         for kind in self.flyouts.kinds() {
             let drawn = match kind {
                 Kind::OpenApps => apps_anchor.and_then(|x| self.render_apps_preview(x, bottom, &theme, window, cx)),
@@ -1088,14 +1080,20 @@ impl Render for Dock {
                 #[allow(unreachable_patterns)]
                 _ => None,
             };
-            if let Some((el, region)) = drawn {
-                let placement = self.flyouts.place(kind, f32::from(region.center().x), z, &m, now);
-                layers.push(flyout::wrap(el, region, placement));
+            if let Some(card) = drawn {
+                if self.flyouts.wanted() == Some(kind) {
+                    self.flyouts.aim(card.bounds, z, &m, now);
+                }
+                contents.push((card, self.flyouts.alpha(kind, now)));
             }
         }
-        for (el, region) in layers.into_iter().rev() {
-            children.push(el);
-            extra = Some(flyout::union(extra, region));
+        if let Some(target) = self.flyouts.target() {
+            reach = Some(flyout::card_region(target, bottom, z));
+        }
+        if let Some(frame) = self.flyouts.frame(now).filter(|_| !contents.is_empty()) {
+            contents.reverse();
+            children.push(flyout::draw(frame, contents, &theme));
+            extra = Some(flyout::union(extra, flyout::card_region(frame.bounds, bottom, z)));
         }
         overlay_animating |= self.flyouts.running(now);
         self.flyouts.prune(now);
@@ -1128,7 +1126,11 @@ impl Render for Dock {
             self.hits = Vec::new();
         }
         self.body = Some(rect(full.left, full.top, full.width, body_h));
-        self.sync_natives(&full, extra, window, cx);
+        let reach = match (reach, extra) {
+            (Some(reach), Some(extra)) => Some(reach.union(&extra)),
+            (reach, extra) => reach.or(extra),
+        };
+        self.sync_natives(&full, extra, reach, !(finite || overlay_animating), window, cx);
         if finite || overlay_animating {
             window.request_animation_frame();
         }
@@ -1142,12 +1144,14 @@ impl Render for Dock {
             .relative()
             .when_active(hand, |el| el.cursor_pointer())
             .font_family(theme.font_family())
-            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.pointer_moved(e.position, cx)))
+            .on_mouse_move(
+                cx.listener(|this, e: &MouseMoveEvent, _, cx| this.pointer_moved(this.on_screen(e.position), cx)),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, _, cx| {
                     if this.gate == Gate::Open {
-                        this.pressed = this.hit(e.position);
+                        this.pressed = this.hit(this.on_screen(e.position));
                         cx.notify();
                     }
                 }),
@@ -1156,7 +1160,7 @@ impl Render for Dock {
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseUpEvent, window, cx| {
                     let pressed = this.pressed.take();
-                    if pressed.is_some() && pressed == this.hit(e.position) {
+                    if pressed.is_some() && pressed == this.hit(this.on_screen(e.position)) {
                         this.click(pressed.unwrap_or(Control::Open), window, cx);
                     }
                     cx.notify();
@@ -1166,7 +1170,7 @@ impl Render for Dock {
                 MouseButton::Right,
                 cx.listener(|this, e: &MouseDownEvent, _, cx| {
                     if this.gate == Gate::Open {
-                        this.actions_right_click(e.position, cx);
+                        this.actions_right_click(this.on_screen(e.position), cx);
                     }
                 }),
             )
@@ -1174,11 +1178,11 @@ impl Render for Dock {
                 if this.gate != Gate::Open || this.media_wheel(e, cx) {
                     return;
                 }
-                if this.body.is_some_and(|b| contains(&b, e.position)) {
+                if this.body.is_some_and(|b| contains(&b, this.on_screen(e.position))) {
                     this.wheel(e, window, cx);
                 }
             }))
-            .children(children)
+            .child(self.on_window(window).children(children))
             .into_any_element()
     }
 }

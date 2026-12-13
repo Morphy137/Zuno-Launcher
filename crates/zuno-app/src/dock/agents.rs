@@ -2,16 +2,18 @@
 //! the pointer is on either. The look lives in `widgets::kinds::agents::dock`.
 
 use zuno_core::agents::protocol::Decision;
-use zuno_shell::gpui::{
-    AnyElement, App, Bounds, Context, IntoElement, ParentElement as _, Pixels, Point, Styled as _, Window, div, point,
-    px, size,
-};
+use zuno_shell::gpui::{App, Bounds, Context, IntoElement, Pixels, Point, Window, point, px, size};
 use zuno_ui::{
     Theme,
     style::{bounds_state, measured},
+    theme::hsla,
 };
 
-use super::{Control, Dock, Mode, flyout::Kind, view::text_width};
+use super::{
+    Control, Dock, Mode,
+    flyout::{self, Card, Kind},
+    view::text_width,
+};
 use crate::widgets::kinds::agents::{dock as look, feed};
 
 /// The well's content, its accessible label and its Allow / Deny left edges.
@@ -20,10 +22,6 @@ type Well = (zuno_shell::gpui::Div, zuno_shell::gpui::SharedString, Option<(f32,
 pub(super) const TIMER_AGENTS: usize = 22;
 /// Time to travel from the well into the preview.
 const GRACE_MS: u32 = 250;
-/// Below the dock body.
-const GAP: f32 = 8.0;
-/// Room the window region keeps around the preview for its shadow.
-const SHADOW: f32 = 28.0;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -92,7 +90,7 @@ impl Dock {
     }
 
     pub(super) fn agents_timer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let at = window.mouse_position();
+        let at = self.on_screen(window.mouse_position());
         let on_it = window.is_window_hovered() && self.agents.area.is_some_and(|area| area.contains(&at));
         if on_it {
             self.notch.set_timer(TIMER_AGENTS, GRACE_MS);
@@ -109,27 +107,24 @@ impl Dock {
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<(AnyElement, Bounds<Pixels>)> {
+    ) -> Option<Card> {
         if !self.flyouts.shows(Kind::Agents) || self.mode != Mode::Expanded {
             return None;
         }
         let card = look::preview(theme.clone(), cx)?;
         let request = feed::sessions(cx).is_some_and(|s| s.first_request().is_some());
-        let width = theme.px(if request { look::REQUEST_WIDTH } else { look::LIST_WIDTH });
-        let top = px(bottom) + theme.px(GAP);
-        let margin = theme.px(8.0);
-        let left = (px(anchor_x) - width / 2.0).min(window.viewport_size().width - width - margin).max(margin);
+        let z = theme.tokens().ui_scale;
+        let width = z * if request { look::REQUEST_WIDTH } else { look::LIST_WIDTH };
+        let at = flyout::slot(anchor_x, width, bottom, self.screen_width(window), z);
         let state = bounds_state(&"agents-preview".into(), window, cx);
         let height = state.read(cx).map(|b| b.size.height);
         if height.is_none() {
             window.request_animation_frame();
         }
         let height = height.unwrap_or_else(|| theme.px(220.0));
-        let element = div().absolute().left(left).top(top).child(measured(card, &state)).into_any_element();
-        let pad = theme.px(SHADOW);
-        let area = Bounds::new(point(left, px(bottom)), size(width, top - px(bottom) + height));
-        self.agents.area = Some(area);
-        let region = Bounds::new(point(left - pad, px(bottom)), size(width + pad * 2.0, area.size.height + pad));
-        Some((element, region))
+        let bounds = Bounds::new(at, size(px(width), height));
+        self.agents.area = Some(Bounds::new(point(at.x, px(bottom)), size(px(width), bounds.bottom() - px(bottom))));
+        let fill = hsla(theme.tokens().colors.popup);
+        Some(Card::new(measured(card, &state).into_any_element(), bounds, fill, theme))
     }
 }

@@ -2,8 +2,7 @@
 //! the pointer is on either. The look lives in `widgets::kinds::game_reminders::dock`.
 
 use zuno_shell::gpui::{
-    AnyElement, App, Bounds, Context, IntoElement, ParentElement as _, Pixels, Point, Styled as _, Window, div, point,
-    px, size,
+    App, Bounds, Context, IntoElement, ParentElement as _, Pixels, Point, Styled as _, Window, div, point, px, size,
 };
 use zuno_ui::{
     Theme,
@@ -11,16 +10,16 @@ use zuno_ui::{
     theme::hsla,
 };
 
-use super::{Control, Dock, Mode, flyout::Kind, view::text_width};
+use super::{
+    Control, Dock, Mode,
+    flyout::{self, Card, Kind},
+    view::text_width,
+};
 use crate::{hub::ui::NavTargets, widgets::kinds::game_reminders as games};
 
 pub(super) const TIMER_GAMES: usize = 17;
 /// Time to travel from the well into the preview.
 const GRACE_MS: u32 = 250;
-/// Below the dock body.
-const GAP: f32 = 12.0;
-/// Room the window region keeps around the preview for its shadow.
-const SHADOW: f32 = 28.0;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -87,7 +86,7 @@ impl Dock {
     }
 
     pub(super) fn games_timer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let at = window.mouse_position();
+        let at = self.on_screen(window.mouse_position());
         let on_it = window.is_window_hovered() && self.games.area.is_some_and(|area| area.contains(&at));
         if on_it {
             self.notch.set_timer(TIMER_GAMES, GRACE_MS);
@@ -113,7 +112,7 @@ impl Dock {
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<(AnyElement, Bounds<Pixels>)> {
+    ) -> Option<Card> {
         if !self.flyouts.shows(Kind::Games) || self.mode != Mode::Expanded {
             return None;
         }
@@ -123,31 +122,23 @@ impl Dock {
         cx.default_global::<NavTargets>().0.truncate(nav);
         let body = body?;
         let c = &theme.tokens().colors;
-        let (width, top) = (theme.px(games::dock::PREVIEW_W), px(bottom) + theme.px(GAP));
-        let margin = theme.px(8.0);
-        let left = (px(anchor_x) - width / 2.0).min(window.viewport_size().width - width - margin).max(margin);
+        let z = theme.tokens().ui_scale;
+        let width = games::dock::PREVIEW_W * z;
+        let at = flyout::slot(anchor_x, width, bottom, self.screen_width(window), z);
         let state = bounds_state(&"games-preview".into(), window, cx);
         let height = state.read(cx).map(|b| b.size.height);
         if height.is_none() {
             window.request_animation_frame();
         }
         let height = height.unwrap_or_else(|| theme.px(220.0));
-        let mut shadows = vec![theme.ring(c.card_stroke)];
-        shadows.extend(theme.popup_shadows(10.0, 28.0, c.shadow_popup));
         let card = div()
-            .w(width)
+            .w(px(width))
             .p(theme.px(12.0))
-            .rounded(theme.px(10.0))
-            .bg(hsla(c.card_solid))
-            .shadow(shadows)
             .font_family(theme.font_family())
             .text_color(hsla(c.text_primary))
             .child(body);
-        let element = div().absolute().left(left).top(top).child(measured(card, &state)).into_any_element();
-        let pad = theme.px(SHADOW);
-        let area = Bounds::new(point(left, px(bottom)), size(width, top - px(bottom) + height));
-        self.games.area = Some(area);
-        let region = Bounds::new(point(left - pad, px(bottom)), size(width + pad * 2.0, area.size.height + pad));
-        Some((element, region))
+        let bounds = Bounds::new(at, size(px(width), height));
+        self.games.area = Some(Bounds::new(point(at.x, px(bottom)), size(px(width), bounds.bottom() - px(bottom))));
+        Some(Card::new(measured(card, &state).into_any_element(), bounds, hsla(c.card_solid), theme))
     }
 }

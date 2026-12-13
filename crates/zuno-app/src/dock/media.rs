@@ -14,10 +14,10 @@ use zuno_core::{
     widgets::media::{ArtworkLook, WellShows},
 };
 use zuno_shell::gpui::{
-    AnyElement, App, Bounds, Context, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement as _, Pixels, Point, Role, ScrollEvent, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, canvas, div, img, linear_color_stop,
-    linear_gradient, point, prelude::FluentBuilder as _, px, size,
+    App, Bounds, Context, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, MouseMoveEvent,
+    ParentElement as _, Pixels, Point, Role, ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, Window, canvas, div, img, linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _,
+    px, size,
 };
 use zuno_ui::{
     Theme,
@@ -27,18 +27,19 @@ use zuno_ui::{
     theme::hsla,
 };
 
-use super::{Control, Dock, Mode, flyout::Kind, layout};
+use super::{
+    Control, Dock, Mode,
+    flyout::{self, Card, Kind},
+    layout,
+};
 use crate::{
     state::Store,
     widgets::kinds::media::{self as music, Artwork, Blob, Now, parts::Kit},
 };
 
-/// Window height in page px while the Music widget is added: room for the preview.
-pub(super) const WINDOW_HEIGHT: f32 = 260.0;
 pub(super) const TIMER_PREVIEW: usize = 14;
 const PREVIEW_DELAY_MS: u32 = 450;
 const PREVIEW_W: f32 = 250.0;
-const GAP: f32 = 8.0;
 /// One wheel notch.
 const VOLUME_STEP: f32 = 0.05;
 
@@ -144,7 +145,9 @@ impl Dock {
     /// The wheel over the well changes the player's volume: one step per notch, or per stretch
     /// of a touchpad pan.
     pub(super) fn media_wheel(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) -> bool {
-        if !self.music.well.is_some_and(|b| b.contains(&e.position)) || !music::settings(cx).scroll_volume {
+        if !self.music.well.is_some_and(|b| b.contains(&self.on_screen(e.position)))
+            || !music::settings(cx).scroll_volume
+        {
             return false;
         }
         let Some(source) = self.media.as_ref().map(|m| m.source.clone()) else { return false };
@@ -379,7 +382,7 @@ impl Dock {
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<(AnyElement, Bounds<Pixels>)> {
+    ) -> Option<Card> {
         if !self.flyouts.shows(Kind::Media) {
             return None;
         }
@@ -535,34 +538,17 @@ impl Dock {
                     .shadow(vec![theme.ring(c.stroke_strong), theme.shadow(&Shadow::new(0.0, 1.0, 2.0, c.shadow))]),
             );
         let height = 12.0 + 62.0 + 10.0 + if round { 0.0 } else { 20.0 + 10.0 } + 14.0 + 12.0;
-        let window_w = self.window_width(window) / z;
-        let center = f32::from(well.center().x) / z;
-        let left = (center - PREVIEW_W / 2.0).clamp(12.0, (window_w - PREVIEW_W - 12.0).max(12.0)).round();
-        let top = body_h / z + GAP;
+        let at = flyout::slot(f32::from(well.center().x), PREVIEW_W * z, body_h, self.screen_width(window), z);
         let element = div()
             .id("media-preview")
             .role(Role::Dialog)
             .aria_label(t(cx, "widgets.kind.media"))
-            .absolute()
-            .left(u(left))
-            .top(u(top))
             .w(u(PREVIEW_W))
             .p(u(12.0))
             .flex()
             .flex_col()
             .gap(u(10.0))
-            .rounded(u(10.0))
             .text_color(hsla(c.text_primary))
-            .bg(linear_gradient(
-                180.,
-                linear_color_stop(hsla(c.surface_top), 0.0),
-                linear_color_stop(hsla(c.surface_solid), 1.0),
-            ))
-            .shadow(vec![
-                theme.ring(c.card_stroke),
-                theme.shadow(&Shadow::inset(0.0, 1.0, 0.0, c.highlight)),
-                theme.shadow(&Shadow::new(0.0, 10.0, 28.0, c.shadow)),
-            ])
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if *hovered {
                     this.notch.kill_timer(super::TIMER_GRACE);
@@ -574,8 +560,12 @@ impl Dock {
             .child(head)
             .children(progress)
             .child(volume_row);
-        let extra =
-            Bounds::new(point(u(left - 24.0), px(body_h - 2.0 * z)), size(u(PREVIEW_W + 48.0), u(GAP + height + 30.0)));
-        Some((element.into_any_element(), extra))
+        let fill = linear_gradient(
+            180.,
+            linear_color_stop(hsla(c.surface_top), 0.0),
+            linear_color_stop(hsla(c.surface_solid), 1.0),
+        );
+        let bounds = Bounds::new(at, size(u(PREVIEW_W), u(height)));
+        Some(Card::new(element.into_any_element(), bounds, fill, theme))
     }
 }

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use zuno_core::{config::TooltipStyle, tokens::Shadow};
 use zuno_shell::gpui::{
     AnyElement, App, Bounds, Context, FontWeight, IntoElement as _, ParentElement as _, PathBuilder, SharedString,
-    Styled as _, Window, canvas, div, linear_color_stop, linear_gradient, point, px, size,
+    Styled as _, Window, canvas, div, point, px, size,
 };
 use zuno_ui::{
     Theme,
@@ -553,7 +553,7 @@ impl Dock {
         let floating = self.floating();
         let active_tip = if floating { self.tip.tip } else { self.tip.shown };
         let z = theme.tokens().ui_scale;
-        let window_w = self.window_width(window);
+        let window_w = self.screen_width(window);
 
         let (label, sub, layout) = if let Some(target_tip) = active_tip {
             let (label, sub) = text(self, target_tip.control, cx);
@@ -615,8 +615,8 @@ impl Dock {
             Kind::Drip => {
                 let top = body_bottom - z;
                 let look = &theme.tokens().dock;
-                let (joint, surface_top, rim) = (look.drip_joint, c.surface_top, look.rim);
-                let blend = (look.drip_blend / TIP_HEIGHT).clamp(0.0, 1.0);
+                // The dock's own lower edge and rim: the tab reads as the slab flowing down.
+                let (edge, rim) = (look.edge, look.rim);
                 let outline = drip_outline(width, h, z);
                 let shadow = box_shadow(&Shadow { ..look.drip_shadow }, z);
                 let body = div()
@@ -646,14 +646,7 @@ impl Dock {
                                 let mut fill = PathBuilder::fill();
                                 fill.add_polygon(&pts, true);
                                 if let Ok(path) = fill.build() {
-                                    window.paint_path(
-                                        path,
-                                        linear_gradient(
-                                            180.,
-                                            linear_color_stop(hsla(joint), 0.0),
-                                            linear_color_stop(hsla(surface_top), blend),
-                                        ),
-                                    );
+                                    window.paint_path(path, hsla(edge));
                                 }
                                 let rim_pts: Vec<_> = o.rim().iter().map(|&(x, y)| point(px(x), px(y + y0))).collect();
                                 let mut stroke = PathBuilder::stroke(px(1.0));
@@ -685,7 +678,7 @@ impl Dock {
                 let entering = self.tip.presence.target() > 0.5;
                 let (scale, dy) = if entering { (0.6 + 0.4 * p, 0.0) } else { (0.9 + 0.1 * p, -(1.0 - p) * 6.0 * z) };
                 let (w, hh) = (width * scale, h * scale);
-                let gradients = &theme.tokens().gradients;
+                let look = &theme.tokens().dock;
                 let body = div()
                     .absolute()
                     .left(px(left + (width - w) / 2.0))
@@ -695,18 +688,16 @@ impl Dock {
                     .overflow_hidden()
                     .opacity(p.clamp(0.0, 1.0))
                     .rounded(px(15.0 * z * scale))
-                    .bg(theme.gradient(&gradients.window_solid))
-                    .shadow(vec![
-                        theme.ring(c.card_stroke),
-                        theme.shadow(&Shadow::inset(0.0, 1.0, 0.0, c.highlight)),
-                        theme.shadow(&Shadow::new(0.0, 6.0, 16.0, c.shadow)),
-                    ])
+                    // A small piece of the dock: its slab, sheen and rim.
+                    .bg(theme.gradient(&look.slab))
+                    .shadow(vec![theme.shadow(&Shadow::new(0.0, 6.0, 16.0, c.shadow))])
                     .child(
                         div()
                             .absolute()
                             .size_full()
                             .rounded(px(15.0 * z * scale))
-                            .bg(theme.gradient(&theme.tokens().dock.sheen)),
+                            .bg(theme.gradient(&look.sheen))
+                            .shadow(vec![theme.ring(look.rim)]),
                     )
                     .child(text.left(px((w - width) / 2.0)).top(px((hh - h) / 2.0)));
                 (body.into_any_element(), top)
@@ -719,7 +710,7 @@ impl Dock {
         let extra_right = (left + width + 24.0 * z).min(window_w);
         let extra = Bounds::new(
             point(px(extra_left), px(top - 6.0 * z)),
-            size(px((extra_right - extra_left).max(0.0)), px(top - body_bottom + h + 22.0 * z)),
+            size(px((extra_right - extra_left).max(0.0)), px(top - body_bottom + h + 28.0 * z)),
         );
         Some((element, extra, animating))
     }

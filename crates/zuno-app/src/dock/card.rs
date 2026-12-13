@@ -29,6 +29,9 @@ use crate::state::Store;
 
 const PREVIEWS: usize = 3;
 const GAP: f32 = 8.0;
+/// The card's drop shadow: offset and blur, CSS px.
+const CARD_SHADOW_Y: f32 = 12.0;
+const CARD_SHADOW_BLUR: f32 = 28.0;
 const PAD: f32 = 12.0;
 const PREVIEW_W: f32 = 128.0;
 const THUMB_H: f32 = 72.0;
@@ -190,7 +193,7 @@ impl Dock {
             + 11.0
             + 26.0
             + PAD;
-        let window_w = self.window_width(window) / z;
+        let window_w = self.screen_width(window) / z;
         let left = (anchor_x / z - width / 2.0).clamp(12.0, (window_w - width - 12.0).max(12.0)).round();
         let top = body_h / z + GAP;
         let m = &theme.tokens().motion;
@@ -306,7 +309,7 @@ impl Dock {
             .shadow(vec![
                 theme.ring(c.card_stroke),
                 theme.shadow(&Shadow::inset(0.0, 1.0, 0.0, c.highlight)),
-                theme.shadow(&Shadow::new(0.0, 12.0, 28.0, c.shadow)),
+                theme.shadow(&Shadow::new(0.0, CARD_SHADOW_Y, CARD_SHADOW_BLUR, c.shadow)),
             ])
             // Lower-half sheen, as on the slab.
             .child(div().absolute().left_0().top_0().size_full().rounded(u(12.0)).bg(linear_gradient(
@@ -365,8 +368,11 @@ impl Dock {
                     .child(new_window)
                     .children(close_all),
             );
-        let extra =
-            Bounds::new(point(u(left - 24.0), px(body_h - 2.0 * z)), size(u(width + 48.0), u(GAP + height + 30.0)));
+        let (side, below) = super::flyout::shadow_reach(CARD_SHADOW_Y, CARD_SHADOW_BLUR);
+        let extra = Bounds::new(
+            point(u(left - side), px(body_h - 2.0 * z)),
+            size(u(width + 2.0 * side), u(2.0 + GAP + height + below)),
+        );
         Some((element.into_any_element(), extra, animating))
     }
 }

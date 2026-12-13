@@ -155,10 +155,12 @@ fn midnight_dock_look_uses_its_own_tokens() {
 }
 
 #[test]
-fn drip_joint_is_the_css_color_mix_of_surface_top_over_solid() {
-    // color-mix(in srgb, #F6F7F9 70%, #ECEFF3)
+fn the_dock_edge_is_surface_top_under_the_full_sheen() {
+    // Graphite: #27272C under #FFFFFF0F; Frost: #F6F7F9 under #FFFFFF2E.
+    let graphite = ResolvedTheme::of_palette(&Theme::resolve("graphite"));
+    assert_eq!(graphite.dock.edge, Rgba::new(52, 52, 56, 255));
     let frost = ResolvedTheme::of_palette(&Theme::resolve("frost"));
-    assert_eq!(frost.dock.drip_joint, Rgba::new(0xF3, 0xF5, 0xF7, 255));
+    assert_eq!(frost.dock.edge, Rgba::new(248, 248, 250, 255));
     let mixed = Rgba::new(255, 0, 0, 255).mix(0.5, Rgba::new(0, 0, 255, 0));
     assert_eq!(mixed, Rgba::new(255, 0, 0, 128), "premultiplied: the transparent side adds no color");
 }

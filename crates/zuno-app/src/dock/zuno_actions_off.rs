@@ -1,11 +1,11 @@
 //! Stands in for [`zuno_actions.rs`](zuno_actions.rs) when the `zuno-actions` feature is off: the
 //! dock has no actions well.
 
-use zuno_core::{config::Config, dock::view::DockView};
+use zuno_core::dock::view::DockView;
 use zuno_shell::gpui::{AnyElement, App, Bounds, Context, Div, Pixels, Point, Window};
 use zuno_ui::Theme;
 
-use super::{Control, Dock};
+use super::{Control, Dock, flyout::Card};
 
 pub const TIMER_PREVIEW: usize = 20;
 
@@ -14,10 +14,6 @@ pub struct Preview;
 
 pub fn count(_: &DockView) -> Option<usize> {
     None
-}
-
-pub fn needs_room(_: &Config) -> bool {
-    false
 }
 
 pub fn section_changed(_: &mut App) {}
@@ -62,7 +58,7 @@ impl Dock {
         _: &Theme,
         _: &mut Window,
         _: &mut App,
-    ) -> Option<(AnyElement, Bounds<Pixels>)> {
+    ) -> Option<Card> {
         None
     }
 }

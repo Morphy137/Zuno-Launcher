@@ -1,17 +1,18 @@
 //! The dock side of the Discord widget: its well (the mark with the count, the people) and the
 //! preview shown while the pointer is on the well or the preview. A click on the well opens Discord.
 
-use zuno_core::{discord::Place, tokens::Shadow};
+use zuno_core::discord::Place;
 use zuno_shell::gpui::{
-    AnyElement, App, Bounds, Div, FontWeight, IntoElement as _, ParentElement as _, Pixels, Styled as _, Window, div,
-    point, prelude::FluentBuilder as _, px, size,
+    App, Bounds, Div, FontWeight, IntoElement as _, ParentElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px, size,
 };
-use zuno_ui::{
-    Theme,
-    theme::{box_shadow, hsla},
-};
+use zuno_ui::{Theme, theme::hsla};
 
-use super::{Dock, Mode, flyout::Kind, layout};
+use super::{
+    Dock, Mode,
+    flyout::{self, Card, Kind},
+    layout,
+};
 use crate::{
     state::Store,
     widgets::kinds::discord::{
@@ -30,7 +31,6 @@ const DOTS: f32 = 14.0;
 const PEOPLE: usize = 3;
 
 const PREVIEW_WIDTH: f32 = 260.0;
-const PREVIEW_GAP: f32 = 8.0;
 const PREVIEW_PAD: f32 = 12.0;
 /// A conversation of the preview: the name line, 4 px and a one-line bubble.
 const ROW: f32 = 46.0;
@@ -118,7 +118,7 @@ impl Dock {
         theme: &Theme,
         window: &Window,
         cx: &App,
-    ) -> Option<(AnyElement, Bounds<Pixels>)> {
+    ) -> Option<Card> {
         if self.mode != Mode::Expanded || !self.flyouts.shows(Kind::Discord) {
             return None;
         }
@@ -127,24 +127,16 @@ impl Dock {
         let z = theme.tokens().ui_scale;
         let (width, height) = (PREVIEW_WIDTH * z, preview_height(&data) * z);
         let anchor = content_left + (part.x + part.width / 2.0) * z;
-        let room = (self.window_width(window) - width - 12.0 * z).max(12.0 * z);
-        let left = (anchor - width / 2.0).clamp(12.0 * z, room).round();
-        let top = body_h + PREVIEW_GAP * z;
-        let element = div().absolute().left(px(left)).top(px(top)).child(preview(&data, theme, cx));
-        // The room includes the card's shadow.
-        let bounds = Bounds::new(
-            point(px(left - 24.0 * z), px(body_h)),
-            size(px(width + 48.0 * z), px(PREVIEW_GAP * z + height + 38.0 * z)),
-        );
-        self.discord.set_area(bounds);
-        Some((element.into_any_element(), bounds))
+        let at = flyout::slot(anchor, width, body_h, self.screen_width(window), z);
+        let bounds = Bounds::new(at, size(px(width), px(height)));
+        self.discord.set_area(flyout::card_region(bounds, body_h, z));
+        let fill = hsla(theme.tokens().colors.popup);
+        Some(Card::new(preview(&data, theme, cx).into_any_element(), bounds, fill, theme))
     }
 }
 
 fn preview(data: &Data, theme: &Theme, cx: &App) -> Div {
     let paint = Paint::new(theme.clone(), 1.0);
-    let c = &theme.tokens().colors;
-    let shadow = Shadow::new(0.0, 10.0, 28.0, c.shadow_popup);
     let card = div()
         .w(paint.px(PREVIEW_WIDTH))
         .h(paint.px(preview_height(data)))
@@ -152,10 +144,7 @@ fn preview(data: &Data, theme: &Theme, cx: &App) -> Div {
         .flex()
         .flex_col()
         .gap(paint.px(ROW_GAP))
-        .p(paint.px(PREVIEW_PAD))
-        .rounded(paint.px(10.0))
-        .bg(hsla(c.popup))
-        .shadow(vec![theme.ring(c.card_stroke), box_shadow(&shadow, theme.tokens().ui_scale)]);
+        .p(paint.px(PREVIEW_PAD));
     if data.threads.is_empty() {
         let key = if data.status == feed::Status::Denied { "widgets.discord.denied" } else { "widgets.discord.empty" };
         return card.justify_center().child(paint.line(zuno_ui::i18n::t(cx, key), 11.0, paint.tertiary()));
