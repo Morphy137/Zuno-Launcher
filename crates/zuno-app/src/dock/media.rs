@@ -14,9 +14,9 @@ use zuno_core::{
 };
 use zuno_shell::gpui::{
     AnyElement, App, Bounds, Context, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement as _, Pixels, Point, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, Window, canvas, div, img, linear_color_stop, linear_gradient, point,
-    prelude::FluentBuilder as _, px, size,
+    MouseMoveEvent, ParentElement as _, Pixels, Point, Role, ScrollEvent, SharedString,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, canvas, div, img, linear_color_stop,
+    linear_gradient, point, prelude::FluentBuilder as _, px, size,
 };
 use zuno_ui::{
     Theme,
@@ -53,6 +53,7 @@ pub struct State {
     track: Rc<Cell<Bounds<Pixels>>>,
     /// The well, where the wheel changes the volume.
     pub well: Option<Bounds<Pixels>>,
+    wheel: super::wheel::WheelSteps,
 }
 
 impl Control {
@@ -134,13 +135,19 @@ impl Dock {
         self.music.writer = None;
     }
 
-    /// The wheel over the well changes the player's volume.
-    pub(super) fn media_wheel(&mut self, at: Point<Pixels>, delta: f32, cx: &mut Context<Self>) -> bool {
-        if delta == 0.0 || !self.music.well.is_some_and(|b| b.contains(&at)) || !music::settings(cx).scroll_volume {
+    /// The wheel over the well changes the player's volume: one step per notch, or per stretch
+    /// of a touchpad pan.
+    pub(super) fn media_wheel(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) -> bool {
+        if !self.music.well.is_some_and(|b| b.contains(&e.position)) || !music::settings(cx).scroll_volume {
             return false;
         }
         let Some(source) = self.media.as_ref().map(|m| m.source.clone()) else { return false };
-        let step = VOLUME_STEP.copysign(delta);
+        let steps = self.music.wheel.feed(e.delta, e.touch_phase, false, Instant::now());
+        if steps == 0 {
+            return true;
+        }
+        // Wheel up (a negative step) turns it up.
+        let step = -VOLUME_STEP * steps as f32;
         let level = cx.background_executor().spawn(async move { volume::nudge(&source, step) });
         cx.spawn(async move |this, cx| {
             let level = level.await;

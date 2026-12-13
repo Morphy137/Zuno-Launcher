@@ -2,7 +2,7 @@
 //! starts, so none of this is reached.
 
 use zuno_core::dock::view::MediaView;
-use zuno_shell::gpui::{AnyElement, App, Bounds, Context, Div, Pixels, Point, Stateful, Window};
+use zuno_shell::gpui::{AnyElement, App, Bounds, Context, Div, Pixels, ScrollEvent, Stateful, Window};
 use zuno_ui::Theme;
 
 use super::{Control, Dock, layout};
@@ -37,7 +37,7 @@ impl Dock {
 
     pub(super) fn close_preview(&mut self) {}
 
-    pub(super) fn media_wheel(&mut self, _: Point<Pixels>, _: f32, _: &mut Context<Self>) -> bool {
+    pub(super) fn media_wheel(&mut self, _: &ScrollEvent, _: &mut Context<Self>) -> bool {
         false
     }
 
