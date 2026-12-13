@@ -14,7 +14,7 @@ use windows::{
                 DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY, DWMWA_TRANSITIONS_FORCEDISABLED,
                 DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
             },
-            Gdi::ClientToScreen,
+            Gdi::{ClientToScreen, RDW_INVALIDATE, RedrawWindow, ValidateRect},
         },
         UI::{
             Controls::MARGINS,
@@ -53,6 +53,16 @@ pub(crate) struct Behavior {
     pub min_size: Option<(f32, f32)>,
     /// The client area is the whole window, with no non-client frame (see [`make_app_frame`]).
     pub frameless: bool,
+    /// Moving as the image it last drew (see [`freeze`]).
+    pub frozen: Option<Frozen>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Frozen {
+    /// DPI GPUI drew at when the window froze.
+    dpi: u32,
+    /// Latest DPI Windows reported while frozen, applied on thaw.
+    pending_dpi: Option<u32>,
 }
 
 thread_local! {
@@ -95,9 +105,25 @@ unsafe extern "system" fn subclass_proc(
 
 unsafe fn subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, id: usize) -> LRESULT {
     let key = hwnd.0 as isize;
-    let flags = BEHAVIORS.with(|map| map.borrow().get(&key).map(|b| (b.no_activate, b.bottom)));
-    let (no_activate, bottom) = flags.unwrap_or_default();
+    let flags = BEHAVIORS.with(|map| map.borrow().get(&key).map(|b| (b.no_activate, b.bottom, b.frozen.is_some())));
+    let (no_activate, bottom, frozen) = flags.unwrap_or_default();
     match msg {
+        // GPUI never hears of a frozen window's moves (a move would relayout and redraw it)
+        // and draws nothing in it; the DPI change waits for the thaw.
+        WM_MOVE if frozen => return LRESULT(0),
+        WM_PAINT if frozen => unsafe {
+            let _ = ValidateRect(Some(hwnd), None);
+            return LRESULT(0);
+        },
+        WM_DPICHANGED if frozen => {
+            let dpi = u32::from(wparam.0 as u16);
+            with_behavior(hwnd, |b| {
+                if let Some(f) = b.frozen.as_mut() {
+                    f.pending_dpi = Some(dpi);
+                }
+            });
+            return LRESULT(0);
+        }
         WM_MOUSEACTIVATE if no_activate => return LRESULT(MA_NOACTIVATE as isize),
         // Passive surfaces (dock, widgets) have no taskbar button to come back from: "minimize
         // all" (Win+M, Win+D on some builds) must not leave them as minimized bars.
@@ -260,28 +286,39 @@ pub(crate) fn disable_dwm_frame(hwnd: HWND) {
 /// screen, and kept at the bottom of the z-order.
 pub(crate) fn pin_to_desktop(hwnd: HWND) {
     with_behavior(hwnd, |b| b.bottom = true);
+    own_by_desktop(hwnd, true);
     unsafe {
-        if let Ok(progman) = FindWindowW(w!("Progman"), None) {
-            SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, progman.0 as isize);
-        }
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
         let _ = SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
         let _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, flags);
     }
 }
 
-/// A desktop widget floats over every window while it is dragged out of the hub, then goes back
-/// to the bottom of the z-order.
+/// A desktop widget floats over every window while it is dragged out of the hub or moved, or
+/// while its menu is open, then goes back to the bottom of the z-order.
+///
+/// Windows never makes a window owned by the desktop topmost, so it lets go of its owner while
+/// floating.
 pub(crate) fn set_floating(hwnd: HWND, floating: bool) {
     with_behavior(hwnd, |b| b.bottom = !floating);
     unsafe {
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
         if floating {
+            own_by_desktop(hwnd, false);
             let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
         } else {
             let _ = SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
+            own_by_desktop(hwnd, true);
             let _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, flags);
         }
+    }
+}
+
+/// Makes the shell's desktop window (`Progman`) the window's owner, or drops the owner.
+fn own_by_desktop(hwnd: HWND, owned: bool) {
+    unsafe {
+        let owner = if owned { FindWindowW(w!("Progman"), None).map_or(0, |p| p.0 as isize) } else { 0 };
+        SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner);
     }
 }
 
@@ -338,6 +375,43 @@ pub(crate) fn align_client(hwnd: HWND, x: i32, y: i32) {
             let _ = SetWindowPos(hwnd, None, window.left + dx, window.top + dy, 0, 0, flags);
         }
     }
+}
+
+/// Freezes the window: it keeps showing its last frame while it moves, and GPUI neither hears
+/// of the moves nor draws.
+pub(crate) fn freeze(hwnd: HWND) {
+    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    with_behavior(hwnd, |b| b.frozen = Some(Frozen { dpi, pending_dpi: None }));
+}
+
+/// Ends [`freeze`]: GPUI learns the DPI change it missed (with the size Windows would have
+/// suggested), the window's new place, and draws again. Call it outside GPUI updates: GPUI
+/// drops a resize that arrives while the app is borrowed.
+pub(crate) fn thaw(hwnd: HWND) {
+    let Some(frozen) = with_behavior(hwnd, |b| b.frozen.take()) else { return };
+    unsafe {
+        if let Some(dpi) = frozen.pending_dpi.filter(|d| *d != frozen.dpi) {
+            let (window, _) = rects(hwnd);
+            let grow = |v: i32| (v as f32 * dpi as f32 / frozen.dpi as f32).round() as i32;
+            let suggested = RECT {
+                left: window.left,
+                top: window.top,
+                right: window.left + grow(window.right - window.left),
+                bottom: window.top + grow(window.bottom - window.top),
+            };
+            let wparam = WPARAM(((dpi << 16) | dpi) as usize);
+            SendMessageW(hwnd, WM_DPICHANGED, Some(wparam), Some(LPARAM(&raw const suggested as isize)));
+        }
+        let (_, client) = rects(hwnd);
+        SendMessageW(hwnd, WM_MOVE, None, Some(point_lparam(client.x, client.y)));
+        // Frames skipped while frozen left GPUI dirty without a pending paint.
+        let _ = RedrawWindow(Some(hwnd), None, None, RDW_INVALIDATE);
+    }
+}
+
+/// `WM_MOVE`'s packing of a screen point: two signed 16-bit words, y high.
+fn point_lparam(x: i32, y: i32) -> LPARAM {
+    LPARAM((((y as u16 as u32) << 16) | x as u16 as u32) as isize)
 }
 
 /// Moves and sizes the window so its client area covers `(x, y, width, height)` physical px.
@@ -436,6 +510,16 @@ mod tests {
         assert_eq!(hit(497, 397), Some(HTBOTTOMRIGHT));
         assert_eq!(hit(106, 200), None);
         assert_eq!(hit(300, 102), None);
+    }
+
+    #[test]
+    fn a_thawed_window_reports_points_left_of_and_above_the_primary_display() {
+        let at = |x, y| {
+            let l = point_lparam(x, y).0;
+            (i32::from(l as u16 as i16), i32::from((l >> 16) as u16 as i16))
+        };
+        assert_eq!(at(-1500, -200), (-1500, -200));
+        assert_eq!(at(3840, 1080), (3840, 1080));
     }
 
     #[test]

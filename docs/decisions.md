@@ -350,8 +350,15 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   covered by the hub; it closes when the window loses focus. The window is the card plus room for its shadow
   (a few px around the card do not reach the desktop below) and grows while the menu is open.
 - Dragging a desktop widget moves it (5 px threshold, unless locked) with gentle snapping: within 16 px an
-  edge lands 12 px inside the work area or 12 px beside another widget, or lines up with its edge. The place
-  is saved on release.
+  edge lands 12 px inside the work area or 12 px beside another widget, or lines up with its edge. The card
+  moves **frozen** (owner feedback, 2026-12-13: its content re-rendered on every step): only the window moves
+  (`SWP_NOSIZE`, no activation), floating over every window; GPUI never hears of the moves and draws nothing
+  (the shell's window subclass swallows `WM_MOVE` / `WM_PAINT` and holds back a `WM_DPICHANGED`), so live
+  content, relayout and re-measuring wait. On release the card goes back to the bottom of the z-order, GPUI
+  catches up once (the held DPI change, the new place, one frame), and the card is clamped into the work
+  area of its display and saved. No vendored GPUI patch is needed. Windows never makes a window owned by the
+  desktop (`Progman`) topmost, so a floating widget (moved, ghost, menu open) lets go of that owner until it
+  goes back to the bottom.
 - Config (`desktopWidgets`, additive, no version bump; local to the PC, never exported): kind, display id
   (`QueryDisplayConfig` target path), the card's top-left in logical px of that display, size and lock. The
   widget's settings stay in `widgets`, so a build without desktop widgets (such as the 0.1.0 Tauri release) still

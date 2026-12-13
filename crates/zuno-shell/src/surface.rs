@@ -261,6 +261,26 @@ impl Surface {
         }
     }
 
+    /// Widget only: the surface moves as the image it last drew until [`Surface::thaw`]; GPUI
+    /// neither relayouts nor draws it meanwhile, and a DPI change waits for the thaw.
+    pub fn freeze(&self) {
+        if self.kind == SurfaceKind::Widget {
+            win::freeze(self.hwnd());
+        }
+    }
+
+    /// Ends [`Surface::freeze`]: GPUI catches up with the move (and DPI) and draws once. Call it
+    /// outside GPUI updates (e.g. from a spawned task), like [`Surface::place_exact`].
+    pub fn thaw(&self) {
+        win::thaw(self.hwnd());
+    }
+
+    /// Moves the client area's top-left to `(x, y)` physical screen px, keeping its size and
+    /// z-order, without activation.
+    pub fn move_to(&self, x: i32, y: i32) {
+        win::align_client(self.hwnd(), x, y);
+    }
+
     /// Brings a passive surface to the foreground on purpose (a widget's own menu); clicks
     /// still never activate it.
     pub fn activate(&self) {
