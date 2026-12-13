@@ -15,7 +15,7 @@ use zuno_ui::{
 };
 
 use super::{
-    Control, Dock, Mode,
+    Control, Dock,
     flyout::{self, Card, Kind},
 };
 use crate::widgets::kinds::subscriptions::dock as calendar;
@@ -96,7 +96,7 @@ impl Dock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Card> {
-        if !self.flyouts.shows(Kind::Subs) || self.mode != Mode::Expanded {
+        if !self.flyouts.shows(Kind::Subs) {
             return None;
         }
         let data = self.view.subscriptions.as_deref()?;

@@ -10,7 +10,7 @@ use zuno_shell::gpui::{
 use zuno_ui::{Theme, theme::hsla};
 
 use super::{
-    Dock, Mode,
+    Dock,
     flyout::{self, Card, Kind},
     layout,
 };
@@ -116,7 +116,7 @@ impl Dock {
         window: &Window,
         cx: &App,
     ) -> Option<Card> {
-        if self.mode != Mode::Expanded || !self.flyouts.shows(Kind::Discord) {
+        if !self.flyouts.shows(Kind::Discord) {
             return None;
         }
         let part = row.part(layout::PartKind::Discord)?;

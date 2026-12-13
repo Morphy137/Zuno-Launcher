@@ -9,7 +9,7 @@ use zuno_ui::{
 };
 
 use super::{
-    Control, Dock, Mode,
+    Control, Dock,
     flyout::{self, Card, Kind},
 };
 use crate::widgets::kinds::agents::{dock as look, feed};
@@ -104,7 +104,7 @@ impl Dock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Card> {
-        if !self.flyouts.shows(Kind::Agents) || self.mode != Mode::Expanded {
+        if !self.flyouts.shows(Kind::Agents) {
             return None;
         }
         let card = look::preview(theme.clone(), cx)?;

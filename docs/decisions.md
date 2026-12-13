@@ -148,7 +148,15 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   Subscriptions, GitHub, Service status) share one lifecycle (`dock/flyout.rs`). Each kind keeps its own hover intent
   and leave grace (Discord and Agent usage now use the same 250 ms grace as the others and stay while the pointer is
   on the preview); only one preview is open at a time, the one of the well under the pointer. It opens with a fade
-  and a 6 px rise (`fast`, enter), closes with a fade and the same sink (`faster`, exit), and moving to another well
+  and a 6 px rise (`fast` × 1.2 ≈ 230 ms) and closes with a fade and the same sink (`fast`), both on the standard
+  ease-in-out (2026-12-13: the front-loaded enter curve and the 120 ms ease-in exit read as instant on and cut off;
+  now the first visible frame is nearly clear and the last ones nearly gone). The open waits, shown clear, until the
+  dock window has grown to hold the card (at most 100 ms; also with motion off, so it never shows cut for a
+  frame), so its fade starts on a frame that is seen. A close always
+  runs to its end: when the dock collapses (auto-hide) the card fades out during the collapse instead of vanishing
+  with its first frame, and a label (T1/T3) slides away under a preview that takes over instead of being dropped,
+  also on collapse. While the card moves the window region holds both its last and its new frame, so a glide never
+  clips an edge of the frame still on screen. Moving to another well
   never closes and reopens: **one card** (2026-12-13) glides to the new well and takes the new preview's width and
   height (`fast`, enter) while the old content fades out inside it (`faster`) and the new one fades in a beat later,
   clipped to the card, so two cards are never on screen. Each kind lays out only its content; the shared card draws

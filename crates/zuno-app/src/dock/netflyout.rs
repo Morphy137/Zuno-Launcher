@@ -16,7 +16,7 @@ use zuno_ui::{
 
 #[cfg_attr(not(any(feature = "github", feature = "service-status")), allow(unused_imports))]
 use super::{
-    Control, Dock, Mode,
+    Control, Dock,
     flyout::{self, Card, Kind},
 };
 use crate::hub::ui::NavTargets;
@@ -181,7 +181,7 @@ impl Dock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Card> {
-        if self.mode != Mode::Expanded || !self.flyouts.shows(Kind::Net(which)) {
+        if !self.flyouts.shows(Kind::Net(which)) {
             return None;
         }
         let nav = cx.default_global::<NavTargets>().0.len();

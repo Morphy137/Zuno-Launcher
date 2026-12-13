@@ -488,6 +488,15 @@ impl Dock {
         }
     }
 
+    /// Whether the window has taken the size it was last asked for (GPUI learns a new size from
+    /// `WM_SIZE`, and draws at it from then on).
+    pub(super) fn window_fits(&self, window: &Window) -> bool {
+        let Some(band) = self.band else { return true };
+        let (size, dpr) = (window.viewport_size(), window.scale_factor());
+        let device = |v: Pixels| (f32::from(v) * dpr).round() as i32;
+        (device(size.width) - band.width()).abs() <= 1 && (device(size.height) - band.height()).abs() <= 1
+    }
+
     /// The client area in physical screen px.
     pub(super) fn client_rect(&self) -> Option<Rect> {
         use windows::Win32::{

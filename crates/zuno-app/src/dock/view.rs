@@ -278,7 +278,7 @@ impl Dock {
         cx: &App,
     ) -> Option<Card> {
         use crate::widgets::kinds::agent_usage::dock as usage;
-        if self.mode != Mode::Expanded || !self.flyouts.shows(Kind::Usage) {
+        if !self.flyouts.shows(Kind::Usage) {
             return None;
         }
         let part = row.part(PartKind::Usage)?;
@@ -1036,6 +1036,10 @@ impl Render for Dock {
         if self.mode == Mode::Expanded {
             let wanted = self.wanted_flyout();
             self.flyouts.want(wanted, &m, now);
+        } else if self.leaving {
+            // The dock collapses: the card finishes its own fade out meanwhile (it is shorter
+            // than the collapse), instead of vanishing with the first frame.
+            self.flyouts.want(None, &m, now);
         } else {
             self.flyouts.clear();
         }
@@ -1082,28 +1086,31 @@ impl Render for Dock {
         if let Some(frame) = self.flyouts.frame(now).filter(|_| !contents.is_empty()) {
             contents.reverse();
             children.push(flyout::draw(frame, contents, &theme));
-            extra = Some(flyout::union(extra, flyout::card_region(frame.bounds, bottom, z)));
+            let region = self.flyouts.region(flyout::card_region(frame.bounds, bottom, z));
+            extra = Some(flyout::union(extra, region));
         }
         overlay_animating |= self.flyouts.running(now);
         self.flyouts.prune(now);
-        if self.flyouts.wanted().is_none() {
-            if self.mode == Mode::Expanded && self.card.is_some() {
-                let anchor = match self.card_item() {
-                    Some(i) => content_left + u(row.slot_center(i)),
-                    None => content_left,
-                };
-                if let Some((el, bounds, animating)) = self.render_card(anchor, bottom, &theme, window, cx) {
-                    children.push(el);
-                    extra = Some(flyout::union(extra, bounds));
-                    overlay_animating |= animating;
-                }
-            } else if let Some((el, bounds, animating)) = self.render_tip(&full, &theme, now, window, cx) {
+        // A wanted preview takes over from the label, which slides away under it instead of
+        // vanishing; the app card only shows without a preview.
+        let preview = self.flyouts.wanted().is_some();
+        if !preview && self.mode == Mode::Expanded && self.card.is_some() {
+            let anchor = match self.card_item() {
+                Some(i) => content_left + u(row.slot_center(i)),
+                None => content_left,
+            };
+            if let Some((el, bounds, animating)) = self.render_card(anchor, bottom, &theme, window, cx) {
                 children.push(el);
-                if self.mode == Mode::Expanded {
-                    extra = Some(flyout::union(extra, bounds));
-                }
+                extra = Some(flyout::union(extra, bounds));
                 overlay_animating |= animating;
             }
+        } else if let Some((el, bounds, animating)) = self.render_tip(&full, &theme, !preview, now, window, cx) {
+            children.push(el);
+            // Also while the dock collapses, so the label's own exit is not cut by the region.
+            if visible {
+                extra = Some(flyout::union(extra, bounds));
+            }
+            overlay_animating |= animating;
         }
 
         if self.mode == Mode::Expanded {
@@ -1120,6 +1127,8 @@ impl Render for Dock {
             (reach, extra) => reach.or(extra),
         };
         self.sync_natives(&full, extra, reach, !(finite || overlay_animating), window, cx);
+        // After `sync_natives`, which asks the window to grow for a card that just opened.
+        self.flyouts.room(self.window_fits(window), now);
         if finite || overlay_animating {
             window.request_animation_frame();
         }
