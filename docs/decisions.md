@@ -141,6 +141,15 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   They show only while the hub has the matching widget; the running well shows the dock's own set when it is
   running, else the first running one. Data comes with the dock state (event-driven, only while visible).
   Tokens `sheen`, `well` and `wellGlow` (artwork glow opacity) exist in every theme.
+- Well previews (every widget kind: Music, Focus, Open apps, Discord, Agent usage, Zuno actions, Game reminders, Agents,
+  Subscriptions, GitHub, Service status) share one lifecycle (`dock/flyout.rs`). Each kind keeps its own hover intent
+  and leave grace (Discord and Agent usage now use the same 250 ms grace as the others and stay while the pointer is
+  on the preview); only one preview is open at a time, the one of the well under the pointer. It opens with a fade
+  and a 6 px rise (`fast`, enter), closes with a fade and the same sink (`faster`, exit), and moving to another well
+  never closes and reopens: the card glides to the new well (`fast`, enter) while the old content fades out under the
+  new one fading in; while one is on screen the next well's preview skips its intent delay. Cards keep their own
+  size (no scale: GPUI cannot transform a div tree), so a size change reads as a crossfade. Frames run only while a
+  value moves; motion off or Windows animations off make it instant.
 - The collapsed dock is a **native layered micro-notch window** (no webview) that doubles as the
   hover hot zone. No global mouse hook, no polling (S2). *Tauri era, superseded by the GPUI dock:* the dock webview window stays shown with a
   live page and an empty region while collapsed (low WebView2 memory target, no suspend): hiding and
