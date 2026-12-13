@@ -10,12 +10,12 @@ use zuno_core::{
 };
 use zuno_shell::gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use zuno_ui::{
     actions::{CONTEXT, ShowContextMenu},
     i18n::{plural, t},
-    style::{focus_handle, focus_ring, focus_visible},
+    style::{Feedback as _, focus_handle, focus_ring, focus_visible},
     theme::hsla,
 };
 
@@ -148,7 +148,11 @@ fn session_card(look: &Look, session: &Session, settings: &AgentsSettings, index
         card = card.children(diff);
         if settings.open_on_click {
             let owned = session.clone();
-            card = card.cursor_pointer().on_click(move |_, _, cx| feed::open(&owned, cx));
+            card = card.cursor_pointer().on_click(move |_, _, cx| feed::open(&owned, cx)).veiled(
+                SharedString::from(id.clone()),
+                look.px(9.0),
+                &look.theme,
+            );
         }
     }
     card.into_any_element()

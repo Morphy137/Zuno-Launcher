@@ -15,6 +15,7 @@ mod bake;
 mod card;
 #[cfg_attr(not(feature = "discord"), path = "discord_off.rs")]
 mod discord;
+mod feedback;
 #[cfg(feature = "focus")]
 mod focus;
 #[cfg(feature = "game-reminders")]

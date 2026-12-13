@@ -11,7 +11,7 @@ use zuno_ui::{
     Theme,
     components::Glyph,
     i18n::{plural, t, t_with},
-    style::focus_ring,
+    style::{Feedback as _, focus_ring},
     theme::hsla,
 };
 
@@ -155,7 +155,7 @@ fn chip(key: &str, game: Option<&Game>, on: bool, window: &mut Window, cx: &mut 
             if on {
                 el.bg(hsla(c.card_solid)).shadow(theme.shadows(&theme.tokens().shadows.card))
             } else {
-                el.bg(hsla(c.subtle).opacity(0.5 + 0.5 * i.hover)).text_color(hsla(c.text_secondary))
+                el.text_color(hsla(c.text_secondary)).pressable(&theme)
             }
         })
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -175,6 +175,7 @@ fn hero(
     cx: &mut App,
 ) -> AnyElement {
     let theme = Theme::of(cx).clone();
+    let id = super::row_id("games-spotlight", key, entry);
     let done = check(&theme, &format!("{key}:hero"), entry, 20.0, 28.0, true, window, cx);
     let icon = game_icon(&theme, entry.game, 40.0, 10.0, cx);
     let kind = SharedString::from(format!("{} · {}", entry.game.name, t(cx, type_key(&entry.reminder.schedule))));
@@ -259,6 +260,7 @@ fn hero(
         )),
     });
     let hero = div()
+        .id(id)
         .relative()
         .w_full()
         .h(s(112.0))
@@ -326,7 +328,8 @@ fn hero(
                 .bg(hsla(c.card_solid).opacity(0.9))
                 .shadow(theme.shadows(&theme.tokens().shadows.card))
                 .child(done),
-        );
+        )
+        .veiled(SharedString::from(format!("games-spotlight:{key}")), s(10.0), &theme);
     edits_on_right_click(hero, entry).into_any_element()
 }
 
@@ -354,6 +357,7 @@ fn energy_tiles(entries: &[Entry<'_>], cx: &mut App) -> Option<AnyElement> {
             let s = |v: f32| theme.px(v);
             let tone = hsla(if energy.full() { c.warning } else { c.text_secondary });
             let tile = div()
+                .id(super::row_id("games-energy", "board", entry))
                 .flex_1()
                 .min_w_0()
                 .flex()
@@ -394,7 +398,8 @@ fn energy_tiles(entries: &[Entry<'_>], cx: &mut App) -> Option<AnyElement> {
                                 .text_color(tone)
                                 .child(state),
                         ),
-                );
+                )
+                .veiled(SharedString::from(format!("games-energy:{}", entry.game.id)), s(8.0), theme);
             edits_on_right_click(tile, entry).into_any_element()
         })
         .collect();
@@ -473,11 +478,15 @@ fn agenda_row(key: &str, entry: &Entry<'_>, now: &Now<'_>, window: &mut Window, 
     let s = |v: f32| theme.px(v);
     let ink = if entry.done { c.text_tertiary } else { c.text_primary };
     let row = div()
-        .w_full()
+        .id(super::row_id("games-agenda", key, entry))
         .h(s(26.0))
         .flex()
         .items_center()
         .gap(s(8.0))
+        .mx(s(-4.0))
+        .px(s(4.0))
+        .rounded(theme.radius_control())
+        .reactive(&theme)
         .child(icon)
         .child(
             div()

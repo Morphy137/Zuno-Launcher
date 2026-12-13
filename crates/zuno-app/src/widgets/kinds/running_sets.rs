@@ -8,7 +8,7 @@ use zuno_shell::gpui::{
 use zuno_ui::{
     Theme,
     i18n::{plural, t, t_with},
-    style::focus_ring,
+    style::{Feedback as _, focus_ring},
     theme::{TextSize, hsla},
 };
 
@@ -149,7 +149,7 @@ pub fn body(
                 .py(s(m.pad_y))
                 .left(s(slide))
                 .rounded(theme.radius_control())
-                .bg(hsla(c.subtle_hover).opacity(i.hover))
+                .pressable(&theme)
                 .child(head(true, name, false, cx))
                 .child(detail(text.into()))
                 .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 0.0)));

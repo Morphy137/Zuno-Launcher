@@ -3,6 +3,7 @@
 //! opens and written from one short-lived thread; nothing runs while the preview is closed.
 
 use std::{cell::Cell, rc::Rc, sync::mpsc, time::Instant};
+use zuno_ui::style::Feedback as _;
 
 use zuno_core::{
     dock::{
@@ -422,6 +423,7 @@ impl Dock {
                     .role(Role::Button)
                     .aria_label(t(cx, "widgets.media.openPlayer"))
                     .flex_none()
+                    .dimming()
                     .child(cover)
                     .on_click(cx.listener(|this, _, _, cx| this.open_current_player(cx))),
             )
@@ -486,6 +488,8 @@ impl Dock {
                     .h(u(14.0))
                     .flex()
                     .items_center()
+                    .rounded(u(4.0))
+                    .pressable(theme)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, e: &MouseDownEvent, _, cx| this.set_volume_at(e.position, cx)),

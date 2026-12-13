@@ -13,7 +13,7 @@ use zuno_ui::{
     Theme,
     components::{AppIcon, Glyph, ItemKind, Tooltip},
     i18n::{plural, t, t_with},
-    style::focus_ring,
+    style::{PRESSED_OPACITY, focus_ring},
     theme::hsla,
 };
 
@@ -177,6 +177,8 @@ pub fn end_icon(
         .flex()
         .items_center()
         .justify_center()
+        .cursor_pointer()
+        .active(|s| s.opacity(PRESSED_OPACITY))
         .tooltip(Tooltip::text(tip))
         .child(Glyph::new("cancel").size(size * (1.0 + 0.15 * i.hover)).color(hsla(c.danger)))
         .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 1.0)));
@@ -204,6 +206,8 @@ pub fn text_button(
         .items_center()
         .gap(theme.px(4.0))
         .rounded(theme.px(6.0))
+        .cursor_pointer()
+        .active(|s| s.opacity(PRESSED_OPACITY))
         .map(|el| {
             if tinted {
                 el.h(theme.px(24.0)).px(theme.px(8.0)).bg(hsla(color).opacity(0.06 + 0.06 * i.hover))

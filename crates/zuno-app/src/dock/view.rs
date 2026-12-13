@@ -981,6 +981,7 @@ impl Render for Dock {
                 parts.push(el.child(carve()).into_any_element());
             }
         }
+        parts.extend(self.well_feedback(&hits, &theme, look.well, look.well_radius * z));
         if let Some((x, w)) = x_of(PartKind::Actions, self) {
             let e = self.entrance(Duration::from_millis(90), &theme, now);
             parts.extend(self.actions_well(well(x, w, e, &theme), carve(), x, well_y, &theme, &mut hits, window, cx));
@@ -1097,12 +1098,14 @@ impl Render for Dock {
             window.request_animation_frame();
         }
 
+        let hand = self.pointer_on.is_some_and(|control| self.clickable(control, cx));
         div()
             .id("dock")
             .role(Role::Group)
             .aria_label(t(cx, "dock.label"))
             .size_full()
             .relative()
+            .when_active(hand, |el| el.cursor_pointer())
             .font_family(theme.font_family())
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.pointer_moved(e.position, cx)))
             .on_mouse_down(

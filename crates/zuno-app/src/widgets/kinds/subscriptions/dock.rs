@@ -1,5 +1,5 @@
 //! The dock well (the next charge in its ring and what is left this month) and the calendar that
-//! opens under it. Hovering a charge day shows that subscription; other days do nothing.
+//! opens under it. Every day answers the pointer; a charge day also shows its subscriptions.
 
 use std::rc::Rc;
 
@@ -15,6 +15,7 @@ use zuno_ui::{
     Theme,
     components::Glyph,
     i18n::{t, t_with},
+    style::Feedback as _,
     theme::hsla,
 };
 
@@ -231,10 +232,18 @@ fn day_cell(
     let today = date == data.today;
     let past = date < data.today;
     let slot = div().relative().flex_none().w(relative_cell()).h(s(ROW)).flex().items_center().justify_center();
+    // The veil over each day; it is a wrapper so a faded past day does not brighten when pressed.
+    let answers = |content: zuno_shell::gpui::Div| {
+        div().id(("subs-cell", day as usize)).size(s(CELL)).child(content).veiled(
+            format!("subs-cell:{day}"),
+            s(8.0),
+            theme,
+        )
+    };
     let Some(charge) = charge else {
         let cell = div().size(s(CELL)).flex().items_center().justify_center().rounded(s(8.0)).text_size(s(12.0));
         return slot
-            .child(
+            .child(answers(
                 if today {
                     cell.bg(hsla(c.accent)).text_color(hsla(c.text_on_accent)).font_weight(FontWeight::BOLD)
                 } else if past {
@@ -243,7 +252,7 @@ fn day_cell(
                     cell.text_color(hsla(c.text_secondary))
                 }
                 .child(SharedString::from(day.to_string())),
-            )
+            ))
             .into_any_element();
     };
     let row = &data.rows[charge.row];
@@ -270,7 +279,7 @@ fn day_cell(
         .child(logo(theme, row, CELL, 8.0));
     slot.id(("subs-day", day as usize))
         .on_hover(move |inside, window, cx| report(day, *inside, window, cx))
-        .child(tile)
+        .child(answers(tile))
         .when(hovered == Some(day), |el| el.child(details(theme, data, date, cx, (row_index < 3, column >= 4))))
         .into_any_element()
 }

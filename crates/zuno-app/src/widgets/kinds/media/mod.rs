@@ -8,6 +8,7 @@ mod desktop;
 pub mod parts;
 
 use std::time::Duration;
+use zuno_ui::style::Feedback as _;
 
 use zuno_core::{
     catalog::lookup::Lookup,
@@ -280,8 +281,8 @@ fn opens_player(
     }
     let source = now.info.source.clone();
     let label = t(cx, "widgets.media.openPlayer");
-    let (el, i) = interactive(id, label, Some(handler(move |_, cx| open_player(&source, cx))), window, cx);
-    el.flex_none().opacity(1.0 - 0.12 * i.hover).child(child).into_any_element()
+    let (el, _) = interactive(id, label, Some(handler(move |_, cx| open_player(&source, cx))), window, cx);
+    el.flex_none().dimming().child(child).into_any_element()
 }
 
 fn panel(now: &Now, hwnd: isize, art: &mut Artwork, theme: Theme, window: &mut Window, cx: &mut App) -> AnyElement {
