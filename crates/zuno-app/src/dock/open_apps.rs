@@ -5,19 +5,18 @@ use std::time::Instant;
 
 use zuno_core::{
     open_apps::{Options, Snapshot, Usage, format_bytes},
-    tokens::Shadow,
+    tokens::{Shadow, sizes},
     widgets::{self, WidgetKind},
 };
 use zuno_shell::gpui::{
     AnyElement, App, Bounds, Context, Div, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
     Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px, size,
 };
-use zuno_ui::{Theme, i18n::t, theme::hsla};
+use zuno_ui::{Theme, i18n::t, style::Numeric as _, theme::hsla};
 
 use super::{
     Control, Dock, Mode,
     flyout::{self, Card, Kind},
-    view,
 };
 use crate::{
     hub::ui::NavTargets,
@@ -27,14 +26,19 @@ use crate::{
 
 pub(super) const TIMER_PREVIEW: usize = 15;
 /// Pointer travel time from the well into the preview.
-const GRACE_MS: u32 = 300;
-const WIDTH: f32 = 300.0;
-const PAD: f32 = 12.0;
+const GRACE_MS: u32 = super::tokens::WIDE_LEAVE_GRACE_MS;
+const WIDTH: f32 = sizes::preview::REGULAR;
+const PAD: f32 = sizes::preview::PAD;
 /// A preview row and the gap above it.
 const ROW: f32 = 37.0;
 /// The preview lists at most this many apps (a dock flyout, not a task manager).
 const MAX_APPS: u32 = 8;
 const ICONS_W: f32 = 44.0;
+/// The CPU and RAM columns: label and value (`100%`, `1023 MB` in tabular digits).
+const CPU_W: f32 = 54.0;
+const RAM_W: f32 = 76.0;
+/// The well's one width, whatever the readings are.
+const WELL_W: f32 = 6.0 + ICONS_W + 10.0 + CPU_W + 10.0 + RAM_W + 12.0;
 
 #[derive(Default)]
 pub struct Preview {
@@ -54,20 +58,9 @@ fn options(cx: &App) -> Options {
     options
 }
 
-/// Width of each stat column of the well: wide enough for its largest value, so it never jitters.
-fn columns(window: &Window, cx: &App) -> (f32, f32) {
-    let column = |label: &str, value: &str| {
-        view::text_width(&t(cx, label), 9.0, true, window, cx) + 4.0 + view::text_width(value, 12.0, true, window, cx)
-    };
-    (column("widgets.openApps.cpu", "100%").ceil(), column("widgets.openApps.ram", "88.8 GB").ceil())
-}
-
 /// Page-px width of the well, `None` when the widget is not added.
-pub(super) fn well_width(window: &Window, cx: &App) -> Option<f32> {
-    placed(cx).then(|| {
-        let (cpu, ram) = columns(window, cx);
-        6.0 + ICONS_W + 10.0 + cpu + 10.0 + ram + 12.0
-    })
+pub(super) fn well_width(cx: &App) -> Option<f32> {
+    placed(cx).then_some(WELL_W)
 }
 
 fn preview_height(options: &Options) -> f32 {
@@ -128,13 +121,7 @@ impl Dock {
     }
 
     /// The well's content: the three heaviest apps, CPU and RAM.
-    pub(super) fn open_apps_well(
-        &self,
-        well: Div,
-        theme: &Theme,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn open_apps_well(&self, well: Div, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
         let options = options(cx);
@@ -153,7 +140,6 @@ impl Dock {
                 .shadow(vec![theme.shadow(&Shadow::new(0.0, 1.0, 2.0, c.shadow_popup))])
                 .child(parts::tile(theme, usage, 22.0, false))
         });
-        let (cpu_width, ram_width) = columns(window, cx);
         let column = |label: SharedString, value: SharedString, fraction: f32, color, width: f32| {
             div()
                 .flex_none()
@@ -166,8 +152,15 @@ impl Dock {
                         .flex()
                         .items_baseline()
                         .gap(s(4.0))
+                        .overflow_hidden()
                         .child(parts::text(theme, label, 9.0, c.text_tertiary, FontWeight::SEMIBOLD))
-                        .child(parts::text(theme, value, 12.0, c.text_primary, FontWeight::BOLD)),
+                        .child(
+                            parts::text(theme, value, 12.0, c.text_primary, FontWeight::BOLD)
+                                .flex_shrink(1.0)
+                                .min_w_0()
+                                .truncate()
+                                .numeric(),
+                        ),
                 )
                 .child(parts::bar(theme, fraction, color))
         };
@@ -177,14 +170,14 @@ impl Dock {
             system.map_or_else(|| "—".into(), |s| parts::whole_percent(s.cpu)),
             system.map_or(0.0, |s| s.cpu / 100.0),
             c.accent,
-            cpu_width,
+            CPU_W,
         );
         let ram = column(
             t(cx, "widgets.openApps.ram"),
             system.map_or_else(|| "—".into(), |s| format_bytes(s.memory_used).into()),
             system.map_or(0.0, |s| s.memory_percent() / 100.0),
             c.chart_memory,
-            ram_width,
+            RAM_W,
         );
         well.id("open-apps")
             .role(Role::Group)
@@ -252,8 +245,7 @@ impl Dock {
                 }
             });
         let bounds = Bounds::new(at, size(u(WIDTH), u(height)));
-        let fill = theme.gradient(&theme.tokens().gradients.card);
-        Some(Card::new(element.into_any_element(), bounds, fill, theme))
+        Some(Card::new(element.into_any_element(), bounds, theme))
     }
 }
 

@@ -3,6 +3,7 @@
 //! opens and written from one short-lived thread; nothing runs while the preview is closed.
 
 use std::{cell::Cell, rc::Rc, sync::mpsc, time::Instant};
+use zuno_core::tokens::sizes::WELL_HEIGHT;
 use zuno_ui::style::Feedback as _;
 
 use zuno_core::{
@@ -16,8 +17,7 @@ use zuno_core::{
 use zuno_shell::gpui::{
     App, Bounds, Context, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, MouseMoveEvent,
     ParentElement as _, Pixels, Point, Role, ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Window, canvas, div, img, linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _,
-    px, size,
+    StyledImage as _, Window, canvas, div, img, point, prelude::FluentBuilder as _, px, size,
 };
 use zuno_ui::{
     Theme,
@@ -38,8 +38,8 @@ use crate::{
 };
 
 pub(super) const TIMER_PREVIEW: usize = 14;
-const PREVIEW_DELAY_MS: u32 = 450;
-const PREVIEW_W: f32 = 250.0;
+const PREVIEW_DELAY_MS: u32 = super::tokens::MEDIA_OPEN_MS;
+const PREVIEW_W: f32 = zuno_core::tokens::sizes::preview::NARROW;
 /// One wheel notch.
 const VOLUME_STEP: f32 = 0.05;
 
@@ -72,23 +72,12 @@ impl Control {
     }
 }
 
-/// What the row layout needs of the well: its text column (0: none) and its button count.
-pub(super) fn measure(
-    media: Option<&zuno_core::dock::view::MediaView>,
-    text: impl Fn(&str, f32, bool) -> f32,
-    cx: &App,
-) -> Option<layout::Media> {
-    let media = media?;
+/// What the row layout needs of the well: whether it has a text column and its button count.
+/// Both come from the settings only, so the well keeps its width whatever plays (or nothing).
+pub(super) fn measure(media: Option<&zuno_core::dock::view::MediaView>, cx: &App) -> Option<layout::Media> {
+    media?;
     let settings = music::settings(cx);
-    // Sessions always have a title: without one the widget is added and nothing plays.
-    if media.title.is_empty() {
-        let idle = t(cx, "widgets.media.idle");
-        return Some(layout::Media { text: text(&idle, 11.0, false), buttons: 0 });
-    }
-    let text = match settings.dock_shows {
-        WellShows::Artwork => 0.0,
-        _ => text(&media.title, 11.0, true).max(text(&media.artist, 10.0, false)).max(layout::MEDIA_TEXT_MIN),
-    };
+    let text = settings.dock_shows != WellShows::Artwork;
     let b = settings.buttons;
     let buttons = match settings.dock_shows {
         WellShows::ArtworkControls => {
@@ -211,7 +200,7 @@ impl Dock {
         let u = |v: f32| v * z;
         let rect = |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
         let c = &theme.tokens().colors;
-        self.music.well = Some(rect(x, well_y, w, u(layout::WELL_H)));
+        self.music.well = Some(rect(x, well_y, w, u(WELL_HEIGHT)));
         let kit = Kit::new(theme.clone(), 1.0);
         let text_x = u(4.0 + layout::ART + layout::MEDIA_GAP);
         let line = |top: f32, size: f32, text: SharedString, width: f32| {
@@ -228,16 +217,18 @@ impl Dock {
         };
         let Some(info) = self.media.clone() else {
             let note = Glyph::new("music").size(16.0).color(hsla(c.text_secondary));
+            // Nothing plays: the note and the idle text take the whole well, buttons' room included.
+            let idle = (w / z - layout::ART - layout::MEDIA_GAP - 14.0).max(0.0);
             return well
                 .child(div().absolute().left(px(u(9.0))).top(px(u(9.0))).child(note))
-                .child(line(10.5, 11.0, t(cx, "widgets.media.idle"), media.text).text_color(hsla(c.text_secondary)));
+                .child(line(10.5, 11.0, t(cx, "widgets.media.idle"), idle).text_color(hsla(c.text_secondary)));
         };
         let now = Now::of(&info, theme, cx);
         let glow_w = (w / z).min(110.0);
         let opacity = if theme.tokens().dock.well_glow > 0.5 { 0.5 } else { 0.35 };
         let device = (
             (u(glow_w) * window.scale_factor() / 2.0).round() as u32,
-            (u(layout::WELL_H) * window.scale_factor() / 2.0).round() as u32,
+            (u(WELL_HEIGHT) * window.scale_factor() / 2.0).round() as u32,
         );
         let accent = now.accent;
         let scale = device.0 as f32 / glow_w;
@@ -255,7 +246,7 @@ impl Dock {
                 .left_0()
                 .top_0()
                 .w(px(u(glow_w)))
-                .h(px(u(layout::WELL_H)))
+                .h(px(u(WELL_HEIGHT)))
                 .object_fit(zuno_shell::gpui::ObjectFit::Fill)
                 .rounded(px(u(theme.tokens().dock.well_radius))),
         );
@@ -271,8 +262,8 @@ impl Dock {
             window,
         );
         well = well.child(cover.absolute().left(px(u(4.0))).top(px(u(4.0))));
-        if media.text > 0.0 {
-            let width = layout::text_width(media.text);
+        if media.text {
+            let width = layout::MEDIA_TEXT;
             if info.artist.is_empty() {
                 well = well.child(line(10.5, 11.0, info.title.clone().into(), width).font_weight(theme.semibold()));
             } else {
@@ -282,7 +273,7 @@ impl Dock {
             }
         }
         let info_w = u(layout::media_info_width(media));
-        hits.push((Control::Track, rect(x + u(4.0), well_y, info_w, u(layout::WELL_H))));
+        hits.push((Control::Track, rect(x + u(4.0), well_y, info_w, u(WELL_HEIGHT))));
         if media.buttons == 0 {
             return well;
         }
@@ -338,7 +329,7 @@ impl Dock {
                     .left(px(bx))
                     .top_0()
                     .w(px(u(layout::CONTROL)))
-                    .h(px(u(layout::WELL_H)))
+                    .h(px(u(WELL_HEIGHT)))
                     .opacity(if enabled { 1.0 } else { 0.35 })
                     .flex()
                     .items_center()
@@ -346,7 +337,7 @@ impl Dock {
                     .child(Glyph::new(glyph).size(glyph_size * grow * press).color(color)),
             );
             if enabled {
-                hits.push((control, rect(x + bx, well_y, u(layout::CONTROL), u(layout::WELL_H))));
+                hits.push((control, rect(x + bx, well_y, u(layout::CONTROL), u(WELL_HEIGHT))));
             }
         }
         well
@@ -544,7 +535,7 @@ impl Dock {
             .role(Role::Dialog)
             .aria_label(t(cx, "widgets.kind.media"))
             .w(u(PREVIEW_W))
-            .p(u(12.0))
+            .p(u(zuno_core::tokens::sizes::preview::PAD))
             .flex()
             .flex_col()
             .gap(u(10.0))
@@ -553,19 +544,14 @@ impl Dock {
                 if *hovered {
                     this.notch.kill_timer(super::TIMER_GRACE);
                 } else {
-                    this.notch.set_timer(super::TIMER_GRACE, 250);
+                    this.notch.set_timer(super::TIMER_GRACE, super::tokens::LEAVE_GRACE_MS);
                 }
                 cx.notify();
             }))
             .child(head)
             .children(progress)
             .child(volume_row);
-        let fill = linear_gradient(
-            180.,
-            linear_color_stop(hsla(c.surface_top), 0.0),
-            linear_color_stop(hsla(c.surface_solid), 1.0),
-        );
         let bounds = Bounds::new(at, size(u(PREVIEW_W), u(height)));
-        Some(Card::new(element.into_any_element(), bounds, fill, theme))
+        Some(Card::new(element.into_any_element(), bounds, theme))
     }
 }

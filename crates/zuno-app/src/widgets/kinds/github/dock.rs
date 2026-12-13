@@ -14,7 +14,7 @@ use zuno_ui::{
     Theme,
     components::Glyph,
     i18n::{plural, t, t_with},
-    style::Feedback as _,
+    style::{Feedback as _, Numeric as _},
 };
 
 use super::{
@@ -26,7 +26,7 @@ use crate::{
     widgets::kinds::netui::{self, Look, avatar, avatar_stack, icon},
 };
 
-pub const PREVIEW_W: f32 = 268.0;
+pub const PREVIEW_W: f32 = zuno_core::tokens::sizes::preview::NARROW;
 const PAD: f32 = 10.0;
 const GAP: f32 = 8.0;
 const MARK: f32 = 16.0;
@@ -34,6 +34,22 @@ const AVATAR: f32 = 20.0;
 const AVATAR_STEP: f32 = 12.0;
 const BARS_W: f32 = 40.0;
 const BUTTON: f32 = 22.0;
+/// The reviews column (`3 to review`, `#123 · #456`) and the CI column (bars, `2 failing`).
+const LEFT_W: f32 = 96.0;
+const RIGHT_W: f32 = 56.0;
+/// Reviewers' avatars the well shows at most.
+const AVATARS: usize = 2;
+
+/// The well's one width for what it shows (a setting), whatever the numbers and names are.
+pub fn width(dock: DockShows) -> f32 {
+    let reviews = PAD + MARK + GAP + AVATAR + AVATAR_STEP * (AVATARS - 1) as f32 + GAP + LEFT_W;
+    let ci = RIGHT_W + GAP + BUTTON + PAD;
+    match dock {
+        DockShows::Reviews => reviews + PAD,
+        DockShows::Ci => PAD + MARK + GAP + ci,
+        _ => reviews + GAP + 1.0 + GAP + ci,
+    }
+}
 /// Rows a preview section shows at most.
 const ROWS: usize = 3;
 
@@ -44,6 +60,8 @@ pub fn shows(cx: &App) -> bool {
 
 /// What the well says, computed once so that measuring and drawing agree.
 pub struct Summary {
+    /// The well's width, from the settings.
+    width: f32,
     avatars: Vec<String>,
     /// Bold line and the small one under it.
     left: Option<(SharedString, SharedString)>,
@@ -59,6 +77,7 @@ pub fn summary(cx: &App) -> Summary {
     let Some(data) = feed::data(cx) else {
         let sub = feed::problem(cx).map_or_else(|| t(cx, "widgets.github.loading"), |_| t(cx, "widgets.github.signIn"));
         return Summary {
+            width: width(dock),
             avatars: Vec::new(),
             left: Some((t(cx, "widgets.kind.github"), sub)),
             right: None,
@@ -92,6 +111,7 @@ pub fn summary(cx: &App) -> Summary {
         (plural(cx, key, count as u64, &[]), failing > 0)
     });
     Summary {
+        width: width(dock),
         avatars: if reviews { snapshot.reviews.iter().take(2).map(|p| p.author.clone()).collect() } else { Vec::new() },
         left,
         right,
@@ -104,62 +124,13 @@ pub fn summary(cx: &App) -> Summary {
 }
 
 impl Summary {
-    /// Texts to measure: `(text, size, semibold)`.
-    pub fn measurements(&self) -> Vec<(SharedString, f32, bool)> {
-        let mut out = Vec::new();
-        if let Some((big, small)) = &self.left {
-            out.push((big.clone(), 11.0, true));
-            out.push((small.clone(), 9.0, false));
-        }
-        if let Some((text, _)) = &self.right {
-            out.push((text.clone(), 9.0, true));
-        }
-        out
+    pub fn width(&self) -> f32 {
+        self.width
     }
 
-    fn columns(&self, measured: &[f32]) -> (f32, f32) {
-        let mut at = measured.iter().copied();
-        let mut next = || at.next().unwrap_or(0.0);
-        let left = if self.left.is_some() {
-            let (big, small) = (next(), next());
-            big.max(small).ceil().min(120.0)
-        } else {
-            0.0
-        };
-        let right = if self.right.is_some() { next().ceil().max(BARS_W) } else { 0.0 };
-        (left, right)
-    }
-
-    fn avatars_width(&self) -> f32 {
-        match self.avatars.len() {
-            0 => 0.0,
-            n => AVATAR + AVATAR_STEP * (n - 1) as f32,
-        }
-    }
-
-    /// The well's width for the measured texts, and where the re-run button sits.
-    pub fn width(&self, measured: &[f32]) -> (f32, Option<f32>) {
-        let (left, right) = self.columns(measured);
-        let mut width = PAD + MARK;
-        if !self.avatars.is_empty() {
-            width += GAP + self.avatars_width();
-        }
-        if self.left.is_some() {
-            width += GAP + left;
-        }
-        if self.right.is_some() {
-            width += GAP + if self.left.is_some() { 1.0 + GAP } else { 0.0 } + right;
-        }
-        let button = self.failing.as_ref().map(|_| {
-            width += GAP + BUTTON;
-            width - BUTTON
-        });
-        (width + PAD, button)
-    }
-
-    /// The re-run button's rectangle inside the well (`x, y, w, h`).
-    pub fn button(&self, measured: &[f32], height: f32) -> Option<(f32, f32, f32, f32)> {
-        self.width(measured).1.map(|x| (x, (height - BUTTON) / 2.0, BUTTON, BUTTON))
+    /// The re-run button's rectangle inside the well (`x, y, w, h`): at its right end.
+    pub fn button(&self, height: f32) -> Option<(f32, f32, f32, f32)> {
+        self.failing.as_ref().map(|_| (self.width - PAD - BUTTON, (height - BUTTON) / 2.0, BUTTON, BUTTON))
     }
 
     /// What the re-run button starts again.
@@ -169,16 +140,16 @@ impl Summary {
 }
 
 /// The inside of the well.
-pub fn well(theme: Theme, height: f32, summary: &Summary, measured: &[f32], button_hot: bool) -> Div {
+pub fn well(theme: Theme, height: f32, summary: &Summary, button_hot: bool) -> Div {
     let look = Look::of(theme);
-    let (left_w, right_w) = summary.columns(measured);
-    let column = |width: f32| div().flex_none().flex().flex_col().w(look.px(width));
     let mut row = div()
         .absolute()
         .left_0()
         .top_0()
+        .w(look.px(summary.width))
         .h(look.px(height))
         .pl(look.px(PAD))
+        .pr(look.px(PAD))
         .flex()
         .items_center()
         .gap(look.px(GAP))
@@ -188,13 +159,17 @@ pub fn well(theme: Theme, height: f32, summary: &Summary, measured: &[f32], butt
     }
     if let Some((big, small)) = &summary.left {
         row = row.child(
-            column(left_w)
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
                 .child(
                     look.clipped(big.clone(), 11.0, look.primary())
                         .font_weight(look.semibold())
                         .line_height(look.px(13.0)),
                 )
-                .child(look.clipped(small.clone(), 9.0, look.tertiary()).line_height(look.px(11.0))),
+                .child(look.clipped(small.clone(), 9.0, look.tertiary()).numeric().line_height(look.px(11.0))),
         );
     }
     if let Some((text, failing)) = &summary.right {
@@ -209,10 +184,19 @@ pub fn well(theme: Theme, height: f32, summary: &Summary, measured: &[f32], butt
             .collect();
         let color = if *failing { look.bad_text() } else { look.secondary() };
         row = row.child(
-            column(right_w)
+            div()
+                .flex_none()
+                .w(look.px(RIGHT_W))
+                .flex()
+                .flex_col()
                 .gap(look.px(3.0))
                 .child(div().w(look.px(BARS_W)).child(netui::bars(&look, &colors, 3.0, 2.0, 1.5)))
-                .child(look.text(text.clone(), 9.0, color).font_weight(look.semibold()).line_height(look.px(11.0))),
+                .child(
+                    look.clipped(text.clone(), 9.0, color)
+                        .numeric()
+                        .font_weight(look.semibold())
+                        .line_height(look.px(11.0)),
+                ),
         );
     }
     if summary.failing.is_some() {

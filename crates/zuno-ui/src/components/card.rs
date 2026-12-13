@@ -24,7 +24,7 @@ pub struct WidgetCard {
     size: WidgetSize,
     children: Vec<AnyElement>,
     on_menu: Option<ContextHandler>,
-    radius: f32,
+    radius: Option<f32>,
     bare: bool,
 }
 
@@ -37,7 +37,7 @@ impl WidgetCard {
             size: WidgetSize::Medium,
             children: Vec::new(),
             on_menu: None,
-            radius: 8.0,
+            radius: None,
             bare: false,
         }
     }
@@ -48,9 +48,9 @@ impl WidgetCard {
         self
     }
 
-    /// Corner radius of the card, unscaled px (8 by default).
+    /// Corner radius of the card, unscaled px (the theme's card radius by default).
     pub fn radius(mut self, radius: f32) -> Self {
-        self.radius = radius;
+        self.radius = Some(radius);
         self
     }
 
@@ -81,6 +81,7 @@ impl RenderOnce for WidgetCard {
         let theme = Theme::of(cx);
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
+        let radius = self.radius.unwrap_or_else(|| theme.card_radius());
         let (pad, gap) = match (self.bare, self.size) {
             (true, _) => (0.0, 0.0),
             (false, WidgetSize::Small) => (10.0, 6.0),
@@ -99,7 +100,7 @@ impl RenderOnce for WidgetCard {
             .flex_col()
             .gap(s(gap))
             .p(s(pad))
-            .rounded(s(self.radius))
+            .rounded(s(radius))
             .bg(theme.gradient(&theme.tokens().gradients.card))
             .shadow(shadows)
             .text_color(hsla(c.text_primary))
@@ -112,7 +113,7 @@ impl RenderOnce for WidgetCard {
             card = card
                 .track_focus(&focus)
                 .key_context(CONTEXT)
-                .when(ring, |el| el.child(focus_ring(theme, s(self.radius), 1.0)))
+                .when(ring, |el| el.child(focus_ring(theme, s(radius), 1.0)))
                 .on_mouse_down(MouseButton::Right, move |e, window, cx| right(e.position, window, cx))
                 .on_action(move |_: &ShowContextMenu, window, cx| key(window.mouse_position(), window, cx));
         }

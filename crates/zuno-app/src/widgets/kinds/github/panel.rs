@@ -174,11 +174,11 @@ pub fn rail(cx: &mut App) -> Vec<AnyElement> {
     let mut icon_stack = div()
         .relative()
         .flex_none()
-        .size(look.px(48.0))
+        .size(look.px(zuno_core::tokens::sizes::RAIL_TILE))
         .flex()
         .items_center()
         .justify_center()
-        .child(netui::ring(&look, 48.0, 3.4, parts, look.ink(0.08)))
+        .child(netui::ring(&look, zuno_core::tokens::sizes::RAIL_TILE, 3.4, parts, look.ink(0.08)))
         .child(icon(&look, "github", 24.0, look.primary()));
     if reviews > 0 {
         icon_stack = icon_stack.child(

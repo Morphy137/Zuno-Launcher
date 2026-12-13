@@ -26,13 +26,13 @@ use super::{
 };
 
 /// A label waits this long before it first appears.
-const TOOLTIP_DELAY_MS: u32 = 100;
+const TOOLTIP_DELAY_MS: u32 = super::tokens::TOOLTIP_OPEN_MS;
 /// A label outlives its control this long, so moving to the next one glides it.
-const TIP_GRACE_MS: u32 = 140;
+const TIP_GRACE_MS: u32 = super::tokens::TIP_GRACE_MS;
 /// Time to travel between a slot and the card, or across the gaps between inline slots.
-const LEAVE_GRACE_MS: u32 = 250;
+const LEAVE_GRACE_MS: u32 = super::tokens::LEAVE_GRACE_MS;
 /// Resting this long on an app opens the rich card.
-const CARD_DELAY_MS: u32 = 900;
+const CARD_DELAY_MS: u32 = super::tokens::APP_CARD_OPEN_MS;
 /// Concave fillet where the drip meets the dock body, and its rounded lower corners.
 const DRIP_FILLET: f32 = 10.0;
 const DRIP_ROUND: f32 = 13.0;
@@ -43,7 +43,7 @@ const DRIP_PAD_MIN: f32 = DRIP_FILLET + DRIP_INNER_PAD_MIN;
 const CAPSULE_PAD: f32 = 14.0;
 const TIP_GAP: f32 = 6.0;
 const TIP_HEIGHT: f32 = 30.0;
-const TIP_MARGIN: f32 = 12.0;
+const TIP_MARGIN: f32 = zuno_core::tokens::sizes::SCREEN_MARGIN;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tip {
@@ -539,18 +539,20 @@ impl Dock {
         self.hide_tooltip(cx);
     }
 
-    /// The floating label (drip or capsule) and the window region it needs, or nothing.
+    /// The floating label (drip or capsule) and the window region it needs, or nothing. Without
+    /// `allowed` (a preview took over) a shown label plays its exit.
     pub(super) fn render_tip(
         &mut self,
         full: &Outline,
         theme: &Theme,
+        allowed: bool,
         now: Instant,
         window: &mut Window,
         cx: &App,
     ) -> Option<(AnyElement, Bounds<zuno_shell::gpui::Pixels>, bool)> {
         let configured = self.tip_kind();
         let m = &theme.tokens().motion;
-        let floating = self.floating();
+        let floating = allowed && self.floating();
         let active_tip = if floating { self.tip.tip } else { self.tip.shown };
         let z = theme.tokens().ui_scale;
         let window_w = self.screen_width(window);
@@ -559,8 +561,8 @@ impl Dock {
             let (label, sub) = text(self, target_tip.control, cx);
             let item = matches!(target_tip.control, Control::Item(_));
             let sub = sub.filter(|_| !item);
-            let label_w = view::text_width(&label, 12.0, true, window, cx);
-            let sub_w = sub.as_ref().map(|s| view::text_width(s, 12.0, false, window, cx));
+            let label_w = view::text_width(&label, 12.0, theme.semibold(), true, window, cx);
+            let sub_w = sub.as_ref().map(|s| view::text_width(s, 12.0, theme.regular(), true, window, cx));
             let layout = resolve_tip_layout(configured, full, window_w, target_tip.anchor_x, label_w, sub_w, z);
             (label, sub, Some(layout))
         } else {
@@ -674,7 +676,7 @@ impl Dock {
                 (frame.into_any_element(), top)
             }
             Kind::Capsule => {
-                let top = body_bottom + 10.0 * z;
+                let top = body_bottom + zuno_core::tokens::sizes::POPUP_GAP * z;
                 let entering = self.tip.presence.target() > 0.5;
                 let (scale, dy) = if entering { (0.6 + 0.4 * p, 0.0) } else { (0.9 + 0.1 * p, -(1.0 - p) * 6.0 * z) };
                 let (w, hh) = (width * scale, h * scale);
@@ -690,7 +692,7 @@ impl Dock {
                     .rounded(px(15.0 * z * scale))
                     // A small piece of the dock: its slab, sheen and rim.
                     .bg(theme.gradient(&look.slab))
-                    .shadow(vec![theme.shadow(&Shadow::new(0.0, 6.0, 16.0, c.shadow))])
+                    .shadow(vec![theme.elevation(zuno_core::tokens::sizes::Elevation::CAPSULE, c.shadow)])
                     .child(
                         div()
                             .absolute()

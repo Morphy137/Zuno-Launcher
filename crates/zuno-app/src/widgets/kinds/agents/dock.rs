@@ -3,6 +3,7 @@
 
 use zuno_core::{
     agents::sessions::{Session, State},
+    tokens::sizes,
     widgets::agents::DockShows,
 };
 use zuno_shell::gpui::{
@@ -22,21 +23,22 @@ const GAP: f32 = 8.0;
 const RING: f32 = 24.0;
 const PILL_PAD: f32 = 7.0;
 const BUTTON: f32 = 18.0;
-const TEXT_MAX: f32 = 104.0;
-const COMMAND_MAX: f32 = 120.0;
-/// Advance of Cascadia Mono, in em.
-const MONO_EM: f32 = 0.6;
+/// The title and what the session is doing.
+const TEXT_W: f32 = 104.0;
+/// The diff column: `+999 −999` in the mono font (10 px, 0.6 em a character).
+const DIFF_W: f32 = 9.0 * 10.0 * 0.6;
+const LEAD: f32 = PAD_LEFT + RING + GAP;
+/// The well's one width, request or not, whatever the session says (its texts truncate).
+pub const WIDTH: f32 = LEAD + TEXT_W + GAP + DIFF_W + PAD_RIGHT;
+/// Allow and Deny sit at the well's right end; the command pill takes the rest.
+const ALLOW_X: f32 = WIDTH - PAD_RIGHT - BUTTON - GAP - BUTTON;
+const PILL_W: f32 = ALLOW_X - GAP - LEAD;
 
 /// Width of the request preview and of the session list preview.
-pub const REQUEST_WIDTH: f32 = 290.0;
-pub const LIST_WIDTH: f32 = 300.0;
+pub const REQUEST_WIDTH: f32 = sizes::preview::REGULAR;
+pub const LIST_WIDTH: f32 = sizes::preview::REGULAR;
 /// Sessions the list preview shows.
 const LIST_MAX: usize = 5;
-
-/// Width of `text` in the mono font at `size`.
-pub fn mono_width(text: &str, size: f32) -> f32 {
-    text.chars().count() as f32 * size * MONO_EM
-}
 
 /// The session the well follows, when the widget is placed and the well is not turned off.
 pub fn followed(cx: &App) -> Option<Session> {
@@ -75,23 +77,10 @@ fn doing_label(session: &Session, cx: &App) -> SharedString {
     }
 }
 
-/// The well's width; `measure` gives the width of a line in the UI font.
-pub fn width(session: &Session, measure: &dyn Fn(&str, f32, bool) -> f32, cx: &App) -> f32 {
-    let lead = PAD_LEFT + RING + GAP;
-    if session.request.is_some() {
-        let pill = PILL_PAD * 2.0 + mono_width(&command_label(session), 10.0).min(COMMAND_MAX);
-        return lead + pill.ceil() + GAP + BUTTON + GAP + BUTTON + PAD_RIGHT;
-    }
-    let text = measure(&session.title, 11.0, true).max(14.0 + mono_width(&doing_label(session, cx), 9.0));
-    lead + text.min(TEXT_MAX).ceil() + GAP + mono_width(&diff_label(session, cx), 10.0).ceil() + PAD_RIGHT
-}
-
 /// Left edges of Allow and Deny in the well, unscaled, when it shows a request.
 pub fn buttons(session: &Session) -> Option<(f32, f32)> {
     session.request.as_ref()?;
-    let pill = PILL_PAD * 2.0 + mono_width(&command_label(session), 10.0).min(COMMAND_MAX);
-    let allow = PAD_LEFT + RING + GAP + pill.ceil() + GAP;
-    Some((allow, allow + BUTTON + GAP))
+    Some((ALLOW_X, ALLOW_X + BUTTON + GAP))
 }
 
 pub const BUTTON_SIZE: f32 = BUTTON;
@@ -118,9 +107,11 @@ pub fn well(theme: Theme, session: &Session, total: usize, height: f32, hot: Opt
         .child(ring);
     if session.request.is_some() {
         let pill = div()
+            .flex_none()
             .h(look.px(22.0))
             .px(look.px(PILL_PAD))
-            .max_w(look.px(COMMAND_MAX + PILL_PAD * 2.0))
+            .w(look.px(PILL_W))
+            .overflow_hidden()
             .flex()
             .items_center()
             .rounded(look.px(5.0))
@@ -149,8 +140,7 @@ pub fn well(theme: Theme, session: &Session, total: usize, height: f32, hot: Opt
     };
     row.child(
         div()
-            .w(look.px(TEXT_MAX))
-            .max_w(look.px(TEXT_MAX))
+            .flex_1()
             .min_w_0()
             .flex()
             .flex_col()
@@ -161,8 +151,15 @@ pub fn well(theme: Theme, session: &Session, total: usize, height: f32, hot: Opt
                 look.secondary(),
             ))),
     )
+    .w(look.px(WIDTH))
+    .pr(look.px(PAD_RIGHT))
     .when(!diff_label(session, cx).is_empty(), |row| {
-        row.child(ui::diff_text(&look, session.added, session.removed, 10.0))
+        row.child(div().flex_none().max_w(look.px(DIFF_W)).overflow_hidden().child(ui::diff_text(
+            &look,
+            session.added,
+            session.removed,
+            10.0,
+        )))
     })
 }
 
@@ -172,7 +169,9 @@ pub fn preview(theme: Theme, cx: &App) -> Option<Div> {
     let look = Look::of(theme);
     let sessions = feed::sessions(cx)?;
     let settings = Store::of(cx).config.agents()?.clone();
-    let base = |width: f32| div().w(look.px(width)).flex().flex_col().p(look.px(12.0)).text_color(look.primary());
+    let base = |width: f32| {
+        div().w(look.px(width)).flex().flex_col().p(look.px(sizes::preview::PAD)).text_color(look.primary())
+    };
     if let Some((session, request)) = sessions.first_request() {
         let tool = div()
             .flex()

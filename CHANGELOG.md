@@ -73,6 +73,12 @@
 - Dock labels stay inside the dock's edge; on narrow docks they fall back to a capsule.
 - Closing an overlay no longer blocks clicks behind it, and the title bar buttons respond to clicks reliably.
 - Arrow-key navigation in the hub, hover highlights in overlays, and the dialog and settings layouts were fixed.
+- Dock wells keep one width: a ticking countdown, a new cost, track or name no longer pushes the other wells
+  aside; long text ends with an ellipsis, numbers use tabular digits, and Spanish texts fit.
+- Every dock preview shares one surface, width set and corner radius, so the glide between wells no longer
+  changes colour or corners; previews fade in from clear and fade out fully, also when the dock hides.
+- The Sharp and Rounded corner styles now reach every widget card, in the panel and on the desktop.
+- Desktop widgets move frozen while dragged and update once on drop, and floating ones stay on top.
 
 ## 0.1.0 — MVP
 

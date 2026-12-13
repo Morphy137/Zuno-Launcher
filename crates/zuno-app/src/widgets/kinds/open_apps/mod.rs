@@ -25,7 +25,7 @@ use super::super::Spec;
 pub const SPEC: Spec = Spec { key: "openApps", label: "widgets.kind.openApps", glyph: "cpu" };
 
 /// Rail icon size: a ring around the heaviest app (the rail's own circle is 34 px).
-const RAIL: f32 = 48.0;
+const RAIL: f32 = zuno_core::tokens::sizes::RAIL_TILE;
 
 /// Redraws `view` on new readings while `shown` says it is on screen.
 pub fn observe<V: 'static>(shown: impl Fn(&V) -> bool + 'static, cx: &mut Context<V>) {

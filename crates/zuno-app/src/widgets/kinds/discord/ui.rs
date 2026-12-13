@@ -6,7 +6,7 @@ use zuno_shell::gpui::{
     AnyElement, App, Background, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
     Pixels, SharedString, Styled as _, div, linear_color_stop, linear_gradient, rgb, svg,
 };
-use zuno_ui::{Theme, i18n::t, theme::hsla};
+use zuno_ui::{Theme, i18n::t, style::Numeric as _, theme::hsla};
 
 use super::feed::Data;
 
@@ -114,6 +114,8 @@ impl Paint {
         div()
             .flex_none()
             .min_w(self.px(size))
+            .max_w(self.px(size * 2.0))
+            .overflow_hidden()
             .h(self.px(size))
             .px(self.px(3.0))
             .rounded_full()
@@ -125,6 +127,7 @@ impl Paint {
             .justify_center()
             .child(
                 self.text(label, (size * 0.56).round(), white())
+                    .numeric()
                     .line_height(self.px(size - 4.0))
                     .font_weight(FontWeight::BOLD),
             )

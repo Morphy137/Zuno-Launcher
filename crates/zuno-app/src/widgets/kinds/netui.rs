@@ -442,7 +442,7 @@ pub fn surface(
         .w_full()
         .min_w_0()
         .p(look.px(pad))
-        .rounded(look.px(radius))
+        .rounded(look.px(theme.corners(radius)))
         .bg(theme.gradient(&theme.tokens().gradients.card))
         .shadow(shadows)
         .text_color(hsla(c.text_primary))

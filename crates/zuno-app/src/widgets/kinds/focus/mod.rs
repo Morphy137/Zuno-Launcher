@@ -50,13 +50,13 @@ pub fn own_card(place: CardPlace, on_menu: MenuAction, window: &mut Window, cx: 
             let c = &theme.tokens().colors;
             let mut shadows = vec![theme.ring(c.card_stroke)];
             shadows.extend(theme.shadows(&theme.tokens().shadows.card_raised));
-            el.rounded(theme.px(card::radius(Place::Widget(size)))).shadow(shadows).into_any_element()
+            el.rounded(theme.px(theme.corners(card::radius(Place::Widget(size))))).shadow(shadows).into_any_element()
         }
     }
 }
 
 /// Size of the rail icon, logical px.
-pub const RAIL: f32 = 48.0;
+pub const RAIL: f32 = zuno_core::tokens::sizes::RAIL_TILE;
 
 /// One line for the rail tooltip.
 pub fn hint(snapshot: &Snapshot, cx: &App) -> SharedString {

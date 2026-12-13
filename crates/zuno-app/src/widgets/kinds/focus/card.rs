@@ -3,7 +3,7 @@
 
 use zuno_core::{
     focus::{Dot, Phase},
-    tokens::Shadow,
+    tokens::{Shadow, sizes},
     widgets::WidgetSize,
 };
 use zuno_shell::gpui::{
@@ -107,11 +107,12 @@ fn metrics(place: Place) -> Metrics {
             stop_glyph: 17.0,
             footer: true,
         },
+        // The dock's shared preview card: its width, radius and padding.
         Place::DockPreview => Metrics {
-            width: 260.0,
+            width: sizes::preview::NARROW,
             height: 290.0,
-            radius: 16.0,
-            pad: (16.0, 18.0, 14.0),
+            radius: sizes::preview::RADIUS,
+            pad: (sizes::preview::PAD, sizes::preview::PAD, sizes::preview::PAD),
             label: 11.0,
             above_time: 26.0,
             time: 40.0,
@@ -307,7 +308,8 @@ pub fn card(snapshot: &Snapshot, place: Place, key: &'static str, window: &mut W
         .pt(s(m.pad.0))
         .px(s(m.pad.1))
         .pb(s(m.pad.2))
-        .rounded(s(m.radius))
+        // The dock preview's corners are the shared preview card's; widget cards follow Corners.
+        .rounded(s(if place == Place::DockPreview { m.radius } else { theme.corners(m.radius) }))
         .overflow_hidden()
         .bg(hsla(p.base))
         .children(scene::sky(

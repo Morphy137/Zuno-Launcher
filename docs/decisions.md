@@ -148,12 +148,22 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   Subscriptions, GitHub, Service status) share one lifecycle (`dock/flyout.rs`). Each kind keeps its own hover intent
   and leave grace (Discord and Agent usage now use the same 250 ms grace as the others and stay while the pointer is
   on the preview); only one preview is open at a time, the one of the well under the pointer. It opens with a fade
-  and a 6 px rise (`fast`, enter), closes with a fade and the same sink (`faster`, exit), and moving to another well
+  and a 6 px rise (`fast` × 1.2 ≈ 230 ms) and closes with a fade and the same sink (`fast`), both on the standard
+  ease-in-out (2026-12-13: the front-loaded enter curve and the 120 ms ease-in exit read as instant on and cut off;
+  now the first visible frame is nearly clear and the last ones nearly gone). The open waits, shown clear, until the
+  dock window has grown to hold the card (at most 100 ms; also with motion off, so it never shows cut for a
+  frame), so its fade starts on a frame that is seen. A close always
+  runs to its end: when the dock collapses (auto-hide) the card fades out during the collapse instead of vanishing
+  with its first frame, and a label (T1/T3) slides away under a preview that takes over instead of being dropped,
+  also on collapse. While the card moves the window region holds both its last and its new frame, so a glide never
+  clips an edge of the frame still on screen. Moving to another well
   never closes and reopens: **one card** (2026-12-13) glides to the new well and takes the new preview's width and
   height (`fast`, enter) while the old content fades out inside it (`faster`) and the new one fades in a beat later,
   clipped to the card, so two cards are never on screen. Each kind lays out only its content; the shared card draws
-  its background (the kind's own: `popup`, `cardSolid`, the card or popup gradient, the media surface gradient, or
-  the Focus scene), 10 px corners, `cardStroke` ring, top highlight and the popup shadow (0 10 28 `shadowPopup`).
+  its background (one preview surface for every kind, `gradients.preview`, since 2026-12-13; the Focus scene keeps
+  its sky), 10 px corners (Focus too: its 16 px corners jumped during the glide), `cardStroke` ring, top highlight
+  and the popup shadow (0 10 28 `shadowPopup`). Previews are 260 (Music, Focus, Discord, GitHub, Service status) or
+  300 px wide with 12 px padding.
   Every preview sits one 8 px gap under the dock, centred on its well and kept 8 px inside the screen. While one is on
   screen the next well's preview skips its intent delay. Frames run only while a value moves; motion off or Windows
   animations off make it instant.
@@ -340,8 +350,15 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   covered by the hub; it closes when the window loses focus. The window is the card plus room for its shadow
   (a few px around the card do not reach the desktop below) and grows while the menu is open.
 - Dragging a desktop widget moves it (5 px threshold, unless locked) with gentle snapping: within 16 px an
-  edge lands 12 px inside the work area or 12 px beside another widget, or lines up with its edge. The place
-  is saved on release.
+  edge lands 12 px inside the work area or 12 px beside another widget, or lines up with its edge. The card
+  moves **frozen** (owner feedback, 2026-12-13: its content re-rendered on every step): only the window moves
+  (`SWP_NOSIZE`, no activation), floating over every window; GPUI never hears of the moves and draws nothing
+  (the shell's window subclass swallows `WM_MOVE` / `WM_PAINT` and holds back a `WM_DPICHANGED`), so live
+  content, relayout and re-measuring wait. On release the card goes back to the bottom of the z-order, GPUI
+  catches up once (the held DPI change, the new place, one frame), and the card is clamped into the work
+  area of its display and saved. No vendored GPUI patch is needed. Windows never makes a window owned by the
+  desktop (`Progman`) topmost, so a floating widget (moved, ghost, menu open) lets go of that owner until it
+  goes back to the bottom.
 - Config (`desktopWidgets`, additive, no version bump; local to the PC, never exported): kind, display id
   (`QueryDisplayConfig` target path), the card's top-left in logical px of that display, size and lock. The
   widget's settings stay in `widgets`, so a build without desktop widgets (such as the 0.1.0 Tauri release) still
@@ -621,6 +638,30 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Window radii follow Windows 11 (8 px window, 4 px controls); no exaggerated curves.
 - Each design iteration is a new page in `design/zuno-launcher.fig`; superseded versions are
   moved (never deleted) into a single **History** page, one labeled row per version.
+- **Fixed sizes, adaptive content** (owner rule, 2026-12-13): no component resizes with what it shows.
+  Every dock well, preview, rail tile, badge and widget card has a fixed size (per widget size or per
+  setting, never per text, value, track, name or count) and its content adapts: text truncates with an
+  ellipsis, values sit in fixed columns (right-aligned where they line up: reminder times, prices, the
+  Game reminders value with its complete button). Only the dock bar grows, with the number of wells. Well
+  widths (unscaled px): Subscriptions 220, Running sets 150, Focus 146, Agent usage 128 (cost) / 255 (with
+  the hours), Open apps 212, Discord 132 (room for three people), Game reminders 179, Agents 213 (the
+  request pill, Allow and Deny fill the same width), GitHub by what it shows (reviews, CI or both, room for
+  two reviewers and the re-run button), Service status 182, Music by its settings (text column 112 and the
+  chosen buttons; nothing playing spans the same width). The app card (T5) is one width (room for three
+  window previews). Before, each well measured its live text, so a countdown, a cost or a new track moved
+  every other well and resized the dock window.
+- **Tabular digits**: changing numbers (countdowns, costs, tokens, percentages, sizes, timers) draw with the
+  `tnum` OpenType feature (`zuno_ui::style::Numeric`, set once on the dock, the widgets panel and the
+  desktop widget roots, and on the well columns that tick), so a value keeps its width as it changes. The
+  dock measures labels with the same weight and features it draws them with (`view::text_width`).
+- **Shared layout tokens** are defined once: `zuno_core::tokens::sizes` (well height 34, rail tile 48,
+  preview widths narrow 260 / regular 300, preview padding 12 and radius 10, popup gap 8, screen margin 8,
+  the badge's 16 px height, 16–30 px width and `99+` cap, and the elevations preview 0 10 28, app card
+  0 12 28, capsule 0 6 16, desktop card 0 4 12, lifted card 0 10 16), the theme's `gradients.preview`
+  (the popup surface, the fill of every dock preview card), `Theme::card_radius` / `Theme::corners` (card
+  radii follow Personalization › Corners, Sharp included) and `dock/tokens.rs` (hover grace 250 / 300 ms,
+  open delays Music 450, Focus 150, actions 120, labels 100, app card 900, the preview card's open length
+  (`fast` × 1.2) and its wait for the window (≤ 100 ms), fallback preview heights 220 / 170, entrance staggers). A shared value is never repeated as a literal.
 
 ## Activation & behavior (all user-configurable)
 - Show via hotkey and/or mouse proximity to the edge.

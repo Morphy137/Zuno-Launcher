@@ -6,11 +6,14 @@
 
 use std::sync::Arc;
 
-use zuno_core::tokens::{Gradient, ResolvedTheme, Rgba, Shadow, Shadows};
+use zuno_core::tokens::{Gradient, ResolvedTheme, Rgba, Shadow, Shadows, sizes::Elevation};
 use zuno_shell::gpui::{
-    App, Background, BoxShadow, FontWeight, Global, Hsla, Pixels, SharedString, linear_color_stop, linear_gradient,
-    point, px,
+    App, Background, BoxShadow, Font, FontWeight, Global, Hsla, Pixels, SharedString, font, linear_color_stop,
+    linear_gradient, point, px,
 };
+
+/// The window radius of the default Corners setting.
+const DEFAULT_WINDOW_RADIUS: f32 = 8.0;
 
 /// Families tried when none of the theme's families is installed (DirectWrite names).
 const SYSTEM_FAMILIES: [&str; 2] = ["Segoe UI Variable Text", "Segoe UI"];
@@ -104,6 +107,29 @@ impl Theme {
         self.px(self.tokens.radii.control)
     }
 
+    /// Corner radius of a widget card, unscaled px: the window radius, so Personalization ›
+    /// Corners (Sharp included) reaches every card.
+    pub fn card_radius(&self) -> f32 {
+        self.tokens.radii.window
+    }
+
+    /// A radius designed for the default corners, following Personalization › Corners: scaled
+    /// by the window radius over its default (8 px), so Sharp squares it and Rounded rounds it.
+    pub fn corners(&self, designed: f32) -> f32 {
+        designed * self.tokens.radii.window / DEFAULT_WINDOW_RADIUS
+    }
+
+    /// The UI font at `weight`, with tabular digits when `numeric`: what text drawn with
+    /// [`crate::style::Numeric`] is measured with.
+    pub fn numeric_font(&self, weight: FontWeight, numeric: bool) -> Font {
+        let mut f = font(self.font_family());
+        f.weight = weight;
+        if numeric {
+            f.features = crate::style::tabular();
+        }
+        f
+    }
+
     pub fn gradient(&self, gradient: &Gradient) -> Background {
         gradient_background(gradient)
     }
@@ -115,6 +141,11 @@ impl Theme {
 
     pub fn shadow(&self, shadow: &Shadow) -> BoxShadow {
         box_shadow(shadow, self.tokens.ui_scale)
+    }
+
+    /// The drop shadow of an [`Elevation`] in `color`.
+    pub fn elevation(&self, elevation: Elevation, color: Rgba) -> BoxShadow {
+        self.shadow(&elevation.shadow(color))
     }
 
     /// `inset 0 0 0 1px color`: a hairline ring that takes no layout room.

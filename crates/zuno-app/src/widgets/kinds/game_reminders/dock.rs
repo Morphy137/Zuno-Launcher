@@ -1,7 +1,7 @@
 //! The dock well (art, name, value or countdown with its complete button, rotation marks) and the
 //! preview that opens under it.
 
-use zuno_core::widgets::games::{GameReminders, engine};
+use zuno_core::widgets::games::GameReminders;
 use zuno_shell::gpui::{
     AnyElement, App, FontWeight, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
     prelude::FluentBuilder as _,
@@ -10,74 +10,30 @@ use zuno_ui::{
     Theme,
     components::Glyph,
     i18n::{t, t_with},
+    style::Numeric as _,
     theme::hsla,
 };
 
-use super::{Now, RowStyle, accent, bar, check, clock, fraction, game_icon, marks, row, time_text};
+use super::{Now, RowStyle, accent, bar, check, fraction, game_icon, marks, marks_up_to, row, time_text};
 
 /// Left padding, icon and gap before the text.
 const TEXT_X: f32 = 6.0 + 22.0 + 8.0;
 const CHECK: f32 = 13.0;
 const CHECK_GAP: f32 = 5.0;
 const RIGHT: f32 = 12.0;
+/// The value column (`88 h 88 m`, `160/160`, Done in tabular digits); the value is right-aligned
+/// in it so the complete button never moves.
+const VALUE_W: f32 = 64.0;
+/// Text column next to the rotation marks: the value, its gap and the button.
+const TEXT_W: f32 = VALUE_W + CHECK_GAP + CHECK;
+/// Rotation marks the well shows at most (a longer rotation scrolls them).
+const WELL_MARKS: usize = 5;
+/// The divider before the marks, and the marks themselves.
+const MARKS_AREA: f32 = 8.0 + 1.0 + 8.0 + 8.0 + (WELL_MARKS - 1) as f32 * (4.0 + 2.0);
+/// The well's one width, whatever reminder it shows.
+pub const WIDTH: f32 = TEXT_X + TEXT_W + MARKS_AREA + RIGHT;
 /// Preview width.
-pub const PREVIEW_W: f32 = 300.0;
-/// Longest name line of the well.
-const NAME_MAX: f32 = 110.0;
-
-/// Text widths measured by the dock: `(text, size, semibold) -> width`.
-pub type Measure<'a> = dyn Fn(&str, f32, bool) -> f32 + 'a;
-
-fn marks_width(count: usize) -> f32 {
-    let n = count.min(super::MARKS) as f32;
-    if n < 1.0 { 0.0 } else { 8.0 + (n - 1.0) * (4.0 + 2.0) }
-}
-
-/// Every text [`width`] and [`well`] measure.
-pub fn measurements(data: &GameReminders, cx: &App) -> Vec<(String, f32, bool)> {
-    let seen = std::cell::RefCell::new(Vec::new());
-    let record = |text: &str, size: f32, semibold: bool| {
-        seen.borrow_mut().push((text.to_string(), size, semibold));
-        0.0
-    };
-    columns(data, &record, cx);
-    let clock = clock();
-    for entry in engine::entries(data, &clock) {
-        let value = match entry.energy {
-            Some(e) => format!("{}/{}", e.value, e.cap),
-            None => time_text(cx, &entry).to_string(),
-        };
-        record(&value, 12.0, true);
-    }
-    seen.into_inner()
-}
-
-/// The widest name and value over the rotation, so the dock keeps its width while it rotates.
-fn columns(data: &GameReminders, measure: &Measure<'_>, cx: &App) -> (f32, usize) {
-    let clock = clock();
-    let entries = engine::entries(data, &clock);
-    let rotation = engine::rotation(data, &entries);
-    let text = rotation
-        .iter()
-        .chain(entries.first())
-        .map(|e| {
-            let name = measure(&e.reminder.name, 9.0, true).min(NAME_MAX);
-            let value = match e.energy {
-                Some(energy) => measure(&format!("{}/{}", energy.cap, energy.cap), 12.0, true),
-                // Countdowns change by the minute: reserve the widest form.
-                None => measure("88h 88m", 12.0, true).max(measure(&t(cx, "games.done"), 12.0, true)),
-            };
-            name.max(value + CHECK_GAP + CHECK)
-        })
-        .fold(measure(&t(cx, "widgets.gameReminders"), 9.0, true), f32::max);
-    (text.ceil(), rotation.len())
-}
-
-pub fn width(data: &GameReminders, measure: &Measure<'_>, cx: &App) -> f32 {
-    let (text, count) = columns(data, measure, cx);
-    let marks = if count > 1 { 8.0 + 1.0 + 8.0 + marks_width(count) } else { 0.0 };
-    TEXT_X + text + marks + RIGHT
-}
+pub const PREVIEW_W: f32 = zuno_core::tokens::sizes::preview::REGULAR;
 
 pub struct Well {
     pub content: AnyElement,
@@ -87,15 +43,7 @@ pub struct Well {
 }
 
 /// What the well holds. `hovered` holds the rotation while the pointer is on it or its preview.
-pub fn well(
-    theme: &Theme,
-    data: &GameReminders,
-    hovered: bool,
-    check_hot: bool,
-    measure: &Measure<'_>,
-    cx: &mut App,
-) -> Well {
-    let (text, _) = columns(data, measure, cx);
+pub fn well(theme: &Theme, data: &GameReminders, hovered: bool, check_hot: bool, cx: &mut App) -> Well {
     let now = Now::of(data, "dock", hovered, cx);
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
@@ -114,7 +62,7 @@ pub fn well(
             .items_center()
             .gap(s(8.0))
             .child(Glyph::new("boltLine").size(18.0).color(hsla(c.glyph)))
-            .child(div().w(s(text)).child(name_line(name.clone())))
+            .child(div().w(s(WIDTH - 6.0 - 18.0 - 8.0 - RIGHT)).child(name_line(name.clone())))
             .into_any_element();
         return Well { content, check: None, label: name };
     };
@@ -122,12 +70,13 @@ pub fn well(
         Some(e) => format!("{}/{}", e.value, e.cap).into(),
         None => time_text(cx, &entry),
     };
-    let value_w = measure(&value, 12.0, true).ceil();
     let icon = game_icon(theme, entry.game, 22.0, 6.0, cx);
     let prominent = entry.energy.is_some() || entry.done;
     let color = if prominent || check_hot { c.success } else { c.text_tertiary };
     let glyph = if entry.done { "checkCircleFilled" } else { "checkCircleLine" };
     let count = now.rotation.len();
+    // Without a rotation the text takes the marks' room too.
+    let text = if count > 1 { TEXT_W } else { TEXT_W + MARKS_AREA };
     let content = div()
         .absolute()
         .left_0()
@@ -149,26 +98,32 @@ pub fn well(
                         .items_center()
                         .gap(s(CHECK_GAP))
                         .child(
-                            div()
-                                .font_weight(FontWeight::BOLD)
-                                .when(entry.done, |el| el.text_color(hsla(c.success)))
-                                .child(value),
+                            div().flex_none().w(s(VALUE_W)).flex().justify_end().child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .numeric()
+                                    .font_weight(FontWeight::BOLD)
+                                    .when(entry.done, |el| el.text_color(hsla(c.success)))
+                                    .child(value),
+                            ),
                         )
                         .child(Glyph::new(glyph).size(CHECK).color(hsla(color))),
                 ),
         )
         .when(count > 1, |el| {
             el.child(div().absolute().left(s(TEXT_X + text + 8.0)).top(s(9.0)).w(s(1.0)).h(s(16.0)).bg(hsla(c.stroke)))
-                .child(
-                    div()
-                        .absolute()
-                        .left(s(TEXT_X + text + 17.0))
-                        .top(s(16.0))
-                        .child(marks(theme, count, now.index, 8.0, 4.0)),
-                )
+                .child(div().absolute().left(s(TEXT_X + text + 17.0)).top(s(16.0)).child(marks_up_to(
+                    theme,
+                    count,
+                    now.index,
+                    WELL_MARKS,
+                    (8.0, 4.0),
+                    (hsla(c.text_primary), hsla(c.stroke_strong)),
+                )))
         })
         .into_any_element();
-    let check = Some((TEXT_X + value_w + CHECK_GAP - 2.0, 16.0, CHECK + 4.0, 16.0));
+    let check = Some((TEXT_X + VALUE_W + CHECK_GAP - 2.0, 16.0, CHECK + 4.0, 16.0));
     Well { content, check, label: format!("{} · {}", entry.game.name, entry.reminder.name).into() }
 }
 
@@ -231,7 +186,7 @@ pub fn preview(theme: &Theme, data: &GameReminders, window: &mut Window, cx: &mu
                 .flex()
                 .flex_col()
                 .items_end()
-                .child(div().text_size(s(16.0)).font_weight(FontWeight::BOLD).child(value))
+                .child(div().text_size(s(16.0)).font_weight(FontWeight::BOLD).numeric().child(value))
                 .children(sub.map(|t| div().text_size(s(10.0)).text_color(hsla(c.text_tertiary)).child(t))),
         )
         .child(done);

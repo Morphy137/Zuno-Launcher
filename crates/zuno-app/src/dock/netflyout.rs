@@ -2,6 +2,8 @@
 //! under one while the pointer is on it or on the preview. The looks live in
 //! `widgets::kinds::{github, service_status}::dock`.
 
+#[cfg_attr(not(any(feature = "github", feature = "service-status")), allow(unused_imports))]
+use zuno_core::tokens::sizes::WELL_HEIGHT;
 use zuno_shell::gpui::{
     AnyElement, App, Bounds, Context, IntoElement as _, ParentElement as _, Pixels, Point, SharedString, Styled as _,
     Window, div, point, px, size,
@@ -14,10 +16,8 @@ use zuno_ui::{
 
 #[cfg_attr(not(any(feature = "github", feature = "service-status")), allow(unused_imports))]
 use super::{
-    Control, Dock, Mode,
+    Control, Dock,
     flyout::{self, Card, Kind},
-    layout,
-    view::text_width,
 };
 use crate::hub::ui::NavTargets;
 #[cfg(feature = "github")]
@@ -27,7 +27,7 @@ use crate::widgets::kinds::service_status::dock as status_dock;
 
 pub(super) const TIMER_NET: usize = 31;
 /// Time to travel from the well into the preview.
-const GRACE_MS: u32 = 250;
+const GRACE_MS: u32 = super::tokens::LEAVE_GRACE_MS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Which {
@@ -57,32 +57,22 @@ pub(super) struct Well {
     pub button: Option<(f32, f32, f32, f32)>,
 }
 
-#[cfg(feature = "github")]
-fn github_measured(summary: &github_dock::Summary, window: &Window, cx: &App) -> Vec<f32> {
-    summary.measurements().iter().map(|(text, size, bold)| text_width(text, *size, *bold, window, cx)).collect()
-}
-
-/// The GitHub well's width in unscaled px, for the row layout.
-pub(super) fn github_width(window: &Window, cx: &App) -> Option<f32> {
+/// The GitHub well's width in unscaled px, for the row layout: fixed by its settings.
+pub(super) fn github_width(cx: &App) -> Option<f32> {
     #[cfg(feature = "github")]
     if github_dock::shows(cx) {
-        let summary = github_dock::summary(cx);
-        return Some(summary.width(&github_measured(&summary, window, cx)).0);
+        return Some(github_dock::summary(cx).width());
     }
-    let _ = (window, cx);
+    let _ = cx;
     None
 }
 
-pub(super) fn status_width(window: &Window, cx: &App) -> Option<f32> {
+pub(super) fn status_width(cx: &App) -> Option<f32> {
     #[cfg(feature = "service-status")]
-    if let Some(overview) = status_dock::shows(cx) {
-        let widest = status_dock::measurements(&overview, cx)
-            .into_iter()
-            .map(|(text, size, bold)| text_width(&text, size, bold, window, cx))
-            .fold(0.0, f32::max);
-        return Some(status_dock::width(widest));
+    if status_dock::shows(cx).is_some() {
+        return Some(status_dock::WIDTH);
     }
-    let _ = (window, cx);
+    let _ = cx;
     None
 }
 
@@ -95,20 +85,18 @@ impl Dock {
                     return None;
                 }
                 let summary = github_dock::summary(cx);
-                let measured = github_measured(&summary, window, cx);
                 let hot = self.pointer_on == Some(Control::GithubRerun);
                 Some(Well {
-                    content: github_dock::well(theme.clone(), layout::WELL_H, &summary, &measured, hot)
-                        .into_any_element(),
+                    content: github_dock::well(theme.clone(), WELL_HEIGHT, &summary, hot).into_any_element(),
                     label: zuno_ui::i18n::t(cx, "widgets.kind.github"),
-                    button: summary.button(&measured, layout::WELL_H),
+                    button: summary.button(WELL_HEIGHT),
                 })
             }
             #[cfg(feature = "service-status")]
             Which::Status => {
                 let overview = status_dock::shows(cx)?;
                 Some(Well {
-                    content: status_dock::well(theme.clone(), layout::WELL_H, &overview, cx).into_any_element(),
+                    content: status_dock::well(theme.clone(), WELL_HEIGHT, &overview, cx).into_any_element(),
                     label: zuno_ui::i18n::t(cx, "widgets.kind.serviceStatus"),
                     button: None,
                 })
@@ -193,7 +181,7 @@ impl Dock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Card> {
-        if self.mode != Mode::Expanded || !self.flyouts.shows(Kind::Net(which)) {
+        if !self.flyouts.shows(Kind::Net(which)) {
             return None;
         }
         let nav = cx.default_global::<NavTargets>().0.len();
@@ -221,15 +209,15 @@ impl Dock {
         if height.is_none() {
             window.request_animation_frame();
         }
-        let height = height.unwrap_or_else(|| theme.px(220.0));
+        let height = height.unwrap_or_else(|| theme.px(super::tokens::FALLBACK_PREVIEW_H));
         let card = div()
             .w(px(width))
-            .p(theme.px(12.0))
+            .p(theme.px(zuno_core::tokens::sizes::preview::PAD))
             .font_family(theme.font_family())
             .text_color(hsla(c.text_primary))
             .child(body);
         let bounds = Bounds::new(at, size(px(width), height));
         self.net.area = Some(Bounds::new(point(at.x, px(bottom)), size(px(width), bounds.bottom() - px(bottom))));
-        Some(Card::new(measured(card, &state).into_any_element(), bounds, hsla(c.card_solid), theme))
+        Some(Card::new(measured(card, &state).into_any_element(), bounds, theme))
     }
 }

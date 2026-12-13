@@ -6,13 +6,11 @@ use zuno_shell::gpui::{App, Bounds, Context, IntoElement, Pixels, Point, Window,
 use zuno_ui::{
     Theme,
     style::{bounds_state, measured},
-    theme::hsla,
 };
 
 use super::{
-    Control, Dock, Mode,
+    Control, Dock,
     flyout::{self, Card, Kind},
-    view::text_width,
 };
 use crate::widgets::kinds::agents::{dock as look, feed};
 
@@ -21,7 +19,7 @@ type Well = (zuno_shell::gpui::Div, zuno_shell::gpui::SharedString, Option<(f32,
 
 pub(super) const TIMER_AGENTS: usize = 22;
 /// Time to travel from the well into the preview.
-const GRACE_MS: u32 = 250;
+const GRACE_MS: u32 = super::tokens::LEAVE_GRACE_MS;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -34,11 +32,9 @@ pub(super) fn owns(control: Control) -> bool {
     matches!(control, Control::Agents | Control::AgentsAllow | Control::AgentsDeny)
 }
 
-/// The well's width in unscaled px, for the row layout.
-pub(super) fn width(window: &Window, cx: &App) -> Option<f32> {
-    let session = look::followed(cx)?;
-    let measure = |text: &str, size: f32, semibold: bool| text_width(text, size, semibold, window, cx);
-    Some(look::width(&session, &measure, cx))
+/// The well's width in unscaled px, for the row layout: fixed, whatever the session says.
+pub(super) fn width(cx: &App) -> Option<f32> {
+    look::followed(cx).map(|_| look::WIDTH)
 }
 
 impl Dock {
@@ -108,7 +104,7 @@ impl Dock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Card> {
-        if !self.flyouts.shows(Kind::Agents) || self.mode != Mode::Expanded {
+        if !self.flyouts.shows(Kind::Agents) {
             return None;
         }
         let card = look::preview(theme.clone(), cx)?;
@@ -121,10 +117,9 @@ impl Dock {
         if height.is_none() {
             window.request_animation_frame();
         }
-        let height = height.unwrap_or_else(|| theme.px(220.0));
+        let height = height.unwrap_or_else(|| theme.px(super::tokens::FALLBACK_PREVIEW_H));
         let bounds = Bounds::new(at, size(px(width), height));
         self.agents.area = Some(Bounds::new(point(at.x, px(bottom)), size(px(width), bounds.bottom() - px(bottom))));
-        let fill = hsla(theme.tokens().colors.popup);
-        Some(Card::new(measured(card, &state).into_any_element(), bounds, fill, theme))
+        Some(Card::new(measured(card, &state).into_any_element(), bounds, theme))
     }
 }

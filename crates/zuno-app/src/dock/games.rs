@@ -11,15 +11,14 @@ use zuno_ui::{
 };
 
 use super::{
-    Control, Dock, Mode,
+    Control, Dock,
     flyout::{self, Card, Kind},
-    view::text_width,
 };
 use crate::{hub::ui::NavTargets, widgets::kinds::game_reminders as games};
 
 pub(super) const TIMER_GAMES: usize = 17;
 /// Time to travel from the well into the preview.
-const GRACE_MS: u32 = 250;
+const GRACE_MS: u32 = super::tokens::LEAVE_GRACE_MS;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -32,29 +31,18 @@ pub(super) fn owns(control: Control) -> bool {
     matches!(control, Control::Games | Control::GamesDone)
 }
 
-/// The well's width in unscaled px, for the row layout.
-pub(super) fn width(dock: &zuno_core::dock::view::DockView, window: &Window, cx: &App) -> Option<f32> {
-    let data = dock.games.as_ref()?;
-    let measure = |text: &str, size: f32, semibold: bool| text_width(text, size, semibold, window, cx);
-    Some(games::dock::width(data, &measure, cx))
+/// The well's width in unscaled px, for the row layout: fixed, whatever reminder it shows.
+pub(super) fn width(dock: &zuno_core::dock::view::DockView) -> Option<f32> {
+    dock.games.as_ref().map(|_| games::dock::WIDTH)
 }
 
 impl Dock {
     /// The well's content and its complete button (`x, y, w, h` from the well, unscaled).
-    pub(super) fn games_well(&mut self, theme: &Theme, window: &mut Window, cx: &mut App) -> Option<games::dock::Well> {
+    pub(super) fn games_well(&mut self, theme: &Theme, cx: &mut App) -> Option<games::dock::Well> {
         let data = self.view.games.as_ref()?;
-        let measure = |text: &str, size: f32, semibold: bool| text_width(text, size, semibold, window, cx);
-        // `width` measures through the window and the text system only.
-        let measured: Vec<_> = games::dock::measurements(data, cx)
-            .into_iter()
-            .map(|(text, size, semibold)| (measure(&text, size, semibold), text, size))
-            .collect();
-        let lookup = |text: &str, size: f32, _: bool| {
-            measured.iter().find(|(_, t, s)| t == text && *s == size).map_or(0.0, |(w, ..)| *w)
-        };
         let hovered = self.games.open;
         let check_hot = self.pointer_on == Some(Control::GamesDone);
-        Some(games::dock::well(theme, data, hovered, check_hot, &lookup, cx))
+        Some(games::dock::well(theme, data, hovered, check_hot, cx))
     }
 
     pub(super) fn open_games(&mut self, cx: &mut Context<Self>) {
@@ -113,7 +101,7 @@ impl Dock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Card> {
-        if !self.flyouts.shows(Kind::Games) || self.mode != Mode::Expanded {
+        if !self.flyouts.shows(Kind::Games) {
             return None;
         }
         let nav = cx.default_global::<NavTargets>().0.len();
@@ -130,15 +118,15 @@ impl Dock {
         if height.is_none() {
             window.request_animation_frame();
         }
-        let height = height.unwrap_or_else(|| theme.px(220.0));
+        let height = height.unwrap_or_else(|| theme.px(super::tokens::FALLBACK_PREVIEW_H));
         let card = div()
             .w(px(width))
-            .p(theme.px(12.0))
+            .p(theme.px(zuno_core::tokens::sizes::preview::PAD))
             .font_family(theme.font_family())
             .text_color(hsla(c.text_primary))
             .child(body);
         let bounds = Bounds::new(at, size(px(width), height));
         self.games.area = Some(Bounds::new(point(at.x, px(bottom)), size(px(width), bounds.bottom() - px(bottom))));
-        Some(Card::new(measured(card, &state).into_any_element(), bounds, hsla(c.card_solid), theme))
+        Some(Card::new(measured(card, &state).into_any_element(), bounds, theme))
     }
 }

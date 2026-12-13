@@ -8,6 +8,7 @@
 //! rendered while closed so they can play their exit.
 
 mod app_icon;
+mod badge;
 mod button;
 mod card;
 mod dialog;
@@ -35,6 +36,7 @@ use std::rc::Rc;
 use zuno_shell::gpui::{App, Window};
 
 pub use app_icon::{AppIcon, ItemKind};
+pub use badge::Badge;
 pub use button::{Button, ButtonVariant};
 pub use card::WidgetCard;
 pub use dialog::Dialog;

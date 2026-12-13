@@ -11,7 +11,7 @@ use zuno_ui::{Theme, components::Glyph, i18n::t, theme::hsla};
 use super::{Now, accent, fraction, game_icon, time_text, type_glyph};
 
 /// Diameter of the icon, logical px.
-pub const SIZE: f32 = 48.0;
+pub const SIZE: f32 = zuno_core::tokens::sizes::RAIL_TILE;
 const STROKE: f32 = 3.4;
 
 fn arc(center: Point<Pixels>, radius: f32, to: f32) -> Vec<Point<Pixels>> {

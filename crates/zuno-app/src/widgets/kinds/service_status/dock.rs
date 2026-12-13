@@ -9,7 +9,7 @@ use zuno_shell::gpui::{
 use zuno_ui::{
     Theme,
     i18n::{plural, t, t_with},
-    style::Feedback as _,
+    style::{Feedback as _, Numeric as _},
 };
 
 use super::{
@@ -21,11 +21,15 @@ use crate::{
     widgets::kinds::netui::{self, Look, icon},
 };
 
-pub const PREVIEW_W: f32 = 264.0;
+pub const PREVIEW_W: f32 = zuno_core::tokens::sizes::preview::NARROW;
 const PAD_LEFT: f32 = 6.0;
 const PAD_RIGHT: f32 = 12.0;
 const GAP: f32 = 8.0;
 const MARK: f32 = 22.0;
+/// The service and what is wrong with it, or the summary.
+const TEXT_W: f32 = 104.0;
+/// The well's one width, whatever it says (its lines truncate).
+pub const WIDTH: f32 = PAD_LEFT + 18.0 + GAP + MARK + 4.0 + GAP + TEXT_W + PAD_RIGHT;
 
 /// The picture to draw a well for, when the widget is placed and the settings want it shown now.
 pub fn shows(cx: &App) -> Option<Overview> {
@@ -57,17 +61,6 @@ pub fn lines(overview: &Overview, cx: &App) -> (SharedString, SharedString, Heal
     }
 }
 
-/// Texts the well measures: the widest of the two lines at their sizes.
-pub fn measurements(overview: &Overview, cx: &App) -> [(SharedString, f32, bool); 2] {
-    let (big, small, _) = lines(overview, cx);
-    [(big, 11.0, true), (small, 9.0, false)]
-}
-
-/// The well's width, given the widest text.
-pub fn width(text: f32) -> f32 {
-    PAD_LEFT + 18.0 + GAP + MARK + 4.0 + GAP + text.ceil().min(120.0) + PAD_RIGHT
-}
-
 /// The inside of the well, `height` tall.
 pub fn well(theme: Theme, height: f32, overview: &Overview, cx: &App) -> Div {
     let look = Look::of(theme);
@@ -89,19 +82,23 @@ pub fn well(theme: Theme, height: f32, overview: &Overview, cx: &App) -> Div {
         .absolute()
         .left_0()
         .top_0()
+        .w(look.px(WIDTH))
         .h(look.px(height))
         .flex()
         .items_center()
         .gap(look.px(GAP))
         .pl(look.px(PAD_LEFT))
+        .pr(look.px(PAD_RIGHT))
         .child(icon(&look, "pulse", 18.0, color))
         .children(mark)
         .child(
             div()
+                .flex_1()
+                .min_w_0()
                 .flex()
                 .flex_col()
-                .child(look.text(big, 11.0, look.primary()).font_weight(look.semibold()).line_height(look.px(13.0)))
-                .child(look.text(small, 9.0, color).line_height(look.px(11.0))),
+                .child(look.clipped(big, 11.0, look.primary()).font_weight(look.semibold()).line_height(look.px(13.0)))
+                .child(look.clipped(small, 9.0, color).numeric().line_height(look.px(11.0))),
         )
 }
 

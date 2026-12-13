@@ -32,6 +32,7 @@ mod open_apps;
 mod shape;
 mod subs;
 mod tip;
+mod tokens;
 mod view;
 mod wheel;
 #[cfg_attr(not(feature = "zuno-actions"), path = "zuno_actions_off.rs")]
@@ -487,6 +488,15 @@ impl Dock {
         }
     }
 
+    /// Whether the window has taken the size it was last asked for (GPUI learns a new size from
+    /// `WM_SIZE`, and draws at it from then on).
+    pub(super) fn window_fits(&self, window: &Window) -> bool {
+        let Some(band) = self.band else { return true };
+        let (size, dpr) = (window.viewport_size(), window.scale_factor());
+        let device = |v: Pixels| (f32::from(v) * dpr).round() as i32;
+        (device(size.width) - band.width()).abs() <= 1 && (device(size.height) - band.height()).abs() <= 1
+    }
+
     /// The client area in physical screen px.
     pub(super) fn client_rect(&self) -> Option<Rect> {
         use windows::Win32::{
@@ -504,8 +514,8 @@ impl Dock {
     }
 
     /// The expanded row for the current view.
-    fn row(&self, window: &mut Window, cx: &App) -> Row {
-        layout::row(&view::content(&self.view, window, cx))
+    fn row(&self, cx: &App) -> Row {
+        layout::row(&view::content(&self.view, cx))
     }
 
     /// The expanded outline in logical px, centred on whole device pixels.
@@ -542,7 +552,7 @@ impl Dock {
     // ---- Notch ----------------------------------------------------------------------------------
 
     fn paint_notch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let row = self.row(window, cx);
+        let row = self.row(cx);
         let z = f64::from(self.zoom(cx));
         // The band (hot zone) is as wide as the dock it reveals; page px like the Tauri dock.
         let band = f64::from(self.full_outline(&row, window, cx).width) / z;
@@ -960,7 +970,7 @@ impl Dock {
         self.sync_open_apps(cx);
         // Also re-asserts the z-order over other topmost windows.
         self.surface.show(window);
-        let row = self.row(window, cx);
+        let row = self.row(cx);
         let full = self.full_outline(&row, window, cx);
         let notch = self.notch_outline(window, cx);
         let m = &self.theme(cx).tokens().motion;
@@ -1262,13 +1272,13 @@ impl Dock {
         }
         let id = target.id.clone();
         self.close_card(cx);
-        let old_row = self.row(window, cx);
+        let old_row = self.row(cx);
         let old_full = self.full_outline(&old_row, window, cx);
         cx.update_global(|store: &mut Store, _| store.edit(|c| c.dock.active_section = Some(id)));
         zuno_actions::section_changed(cx);
         self.tracker.rescan();
         self.rebuild_view(true, cx);
-        let row = self.row(window, cx);
+        let row = self.row(cx);
         let full = self.full_outline(&row, window, cx);
         let m = self.theme(cx).tokens().motion.clone();
         let now = Instant::now();

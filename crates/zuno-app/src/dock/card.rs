@@ -9,7 +9,10 @@ use zuno_core::{
     dock::thumbnails::Thumbnails,
     geometry::Rect,
     placement::native,
-    tokens::Shadow,
+    tokens::{
+        Shadow,
+        sizes::{self, Elevation},
+    },
     window::{desktop, identity::AppIdentity},
 };
 use zuno_shell::gpui::{
@@ -28,14 +31,14 @@ use super::{Dock, Mode, view};
 use crate::state::Store;
 
 const PREVIEWS: usize = 3;
-const GAP: f32 = 8.0;
+const GAP: f32 = sizes::POPUP_GAP;
 /// The card's drop shadow: offset and blur, CSS px.
-const CARD_SHADOW_Y: f32 = 12.0;
-const CARD_SHADOW_BLUR: f32 = 28.0;
+const CARD_SHADOW: Elevation = Elevation::APP_CARD;
 const PAD: f32 = 12.0;
 const PREVIEW_W: f32 = 128.0;
 const THUMB_H: f32 = 72.0;
-const MIN_W: f32 = 232.0;
+/// Room for the three window previews.
+const WIDTH: f32 = PREVIEWS as f32 * PREVIEW_W + (PREVIEWS - 1) as f32 * 12.0 + 2.0 * PAD;
 pub(super) const TIMER_PREVIEWS: usize = 13;
 
 pub struct Card {
@@ -175,15 +178,8 @@ impl Dock {
             None => detail,
         };
         let shown = count.min(PREVIEWS);
-        let head_text = view::text_width(&item.name, 13.0, true, window, cx)
-            .max(view::text_width(&detail, 10.0, false, window, cx) + if count > 0 { 10.0 } else { 0.0 })
-            .min(300.0);
-        let previews_w = shown as f32 * PREVIEW_W + shown.saturating_sub(1) as f32 * 12.0;
-        let action = |key: &str| 9.0 + 14.0 + 5.0 + view::text_width(&t(cx, key), 11.0, false, window, cx) + 9.0;
-        let actions_w = action(if count > 0 { "dock.card.newWindow" } else { "dock.card.open" })
-            + if count > 0 { 6.0 + action("dock.card.closeAll") } else { 0.0 };
-        let inner = (24.0 + 8.0 + head_text.ceil()).max(previews_w).max(actions_w);
-        let width = (inner + 2.0 * PAD).max(MIN_W);
+        // One width whatever the app's name or window count: its texts truncate.
+        let width = WIDTH;
         let more = count > PREVIEWS;
         let height = PAD
             + 24.0
@@ -194,7 +190,9 @@ impl Dock {
             + 26.0
             + PAD;
         let window_w = self.screen_width(window) / z;
-        let left = (anchor_x / z - width / 2.0).clamp(12.0, (window_w - width - 12.0).max(12.0)).round();
+        let left = (anchor_x / z - width / 2.0)
+            .clamp(sizes::SCREEN_MARGIN, (window_w - width - sizes::SCREEN_MARGIN).max(sizes::SCREEN_MARGIN))
+            .round();
         let top = body_h / z + GAP;
         let m = &theme.tokens().motion;
         let normal = m.duration(zuno_core::tokens::DurationToken::Normal);
@@ -309,7 +307,7 @@ impl Dock {
             .shadow(vec![
                 theme.ring(c.card_stroke),
                 theme.shadow(&Shadow::inset(0.0, 1.0, 0.0, c.highlight)),
-                theme.shadow(&Shadow::new(0.0, CARD_SHADOW_Y, CARD_SHADOW_BLUR, c.shadow)),
+                theme.elevation(CARD_SHADOW, c.shadow),
             ])
             // Lower-half sheen, as on the slab.
             .child(div().absolute().left_0().top_0().size_full().rounded(u(12.0)).bg(linear_gradient(
@@ -321,7 +319,7 @@ impl Dock {
                 if *hovered {
                     this.notch.kill_timer(super::TIMER_GRACE);
                 } else {
-                    this.notch.set_timer(super::TIMER_GRACE, 250);
+                    this.notch.set_timer(super::TIMER_GRACE, super::tokens::LEAVE_GRACE_MS);
                 }
                 cx.notify();
             }))
@@ -333,9 +331,10 @@ impl Dock {
                     .child(AppIcon::new(view::item_kind(item.kind), item.icon.clone().map(Into::into)).size(24.0))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_col()
-                            .max_w(u(300.0))
                             .child(
                                 div()
                                     .text_size(u(13.0))
@@ -352,7 +351,7 @@ impl Dock {
                                     .line_height(u(13.0))
                                     .text_color(hsla(c.text_secondary))
                                     .children((count > 0).then(|| view::live_dot(theme)))
-                                    .child(detail),
+                                    .child(div().min_w_0().truncate().child(detail)),
                             ),
                     ),
             )
@@ -368,7 +367,7 @@ impl Dock {
                     .child(new_window)
                     .children(close_all),
             );
-        let (side, below) = super::flyout::shadow_reach(CARD_SHADOW_Y, CARD_SHADOW_BLUR);
+        let (side, below) = super::flyout::shadow_reach(CARD_SHADOW.y, CARD_SHADOW.blur);
         let extra = Bounds::new(
             point(u(left - side), px(body_h - 2.0 * z)),
             size(u(width + 2.0 * side), u(2.0 + GAP + height + below)),

@@ -283,6 +283,24 @@ pub fn press(clock: &Entity<Option<Instant>>, cx: &mut App) {
     });
 }
 
+/// OpenType features of changing numbers (countdowns, costs, token counts, percentages, sizes):
+/// tabular digits, so a value keeps its width while it ticks. Measure such text with the same
+/// features ([`crate::theme::Theme::numeric_font`]).
+pub fn tabular() -> zuno_shell::gpui::FontFeatures {
+    static TNUM: std::sync::LazyLock<zuno_shell::gpui::FontFeatures> =
+        std::sync::LazyLock::new(|| zuno_shell::gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])));
+    TNUM.clone()
+}
+
+/// The shared numeric text style on any element: tabular digits.
+pub trait Numeric: Styled + Sized {
+    fn numeric(self) -> Self {
+        self.font_features(tabular())
+    }
+}
+
+impl<E: Styled> Numeric for E {}
+
 #[cfg(test)]
 mod tests {
     use zuno_core::{config::Appearance, theme::Theme as Palette, tokens::ResolvedTheme};

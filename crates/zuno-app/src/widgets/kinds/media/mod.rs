@@ -8,6 +8,7 @@ mod desktop;
 pub mod parts;
 
 use std::time::Duration;
+use zuno_core::tokens::sizes::RAIL_TILE;
 use zuno_ui::style::Feedback as _;
 
 use zuno_core::{
@@ -356,7 +357,7 @@ pub fn rail(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let Some(info) = media else { return idle_ring(48.0, 3.0, 18.0, cx).into_any_element() };
+    let Some(info) = media else { return idle_ring(RAIL_TILE, 3.0, 18.0, cx).into_any_element() };
     let theme = Theme::of(cx).clone();
     let now = Now::of(info, &theme, cx);
     if now.info.playing && now.progress().is_some() {
@@ -378,8 +379,8 @@ pub fn rail(
             })),
         (_, progress) => div()
             .relative()
-            .size(kit.px(48.0))
-            .children(progress.map(|p| parts::ring(kit.px(48.0), kit.px(3.0), p, hsla(now.accent))))
+            .size(kit.px(RAIL_TILE))
+            .children(progress.map(|p| parts::ring(kit.px(RAIL_TILE), kit.px(3.0), p, hsla(now.accent))))
             .child(
                 parts::cover(&kit, &now, art, ("rail-record", "rail-art"), 36.0, 18.0, false, 0, window)
                     .absolute()
