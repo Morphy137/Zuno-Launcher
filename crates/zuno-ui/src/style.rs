@@ -8,7 +8,7 @@ use std::{
 
 use zuno_shell::gpui::{
     App, Bounds, Div, ElementId, Entity, FocusHandle, Global, Hsla, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, Stateful, StatefulInteractiveElement as _, Styled as _, Window, WindowId, div,
+    ParentElement, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, WindowId, div,
 };
 
 use crate::{
@@ -51,6 +51,57 @@ pub fn track_pointer(el: Stateful<Div>, state: &Entity<Pointer>) -> Stateful<Div
     .on_mouse_up(MouseButton::Left, move |_, _, cx| set(&up, cx, &|p| p.pressed = false))
     .on_mouse_up_out(MouseButton::Left, move |_, _, cx| set(&up_out, cx, &|p| p.pressed = false))
 }
+
+/// Opacity of a control while it is pressed.
+pub const PRESSED_OPACITY: f32 = 0.65;
+/// Opacity of hovered artwork and links, which take no wash.
+pub const HOVERED_OPACITY: f32 = 0.85;
+
+/// The one hover and press look of everything that answers the pointer. It follows GPUI's own
+/// hover and active state, so it costs nothing while the pointer is elsewhere.
+pub trait Feedback: StatefulInteractiveElement + Styled + Sized {
+    /// Wash on hover, dimmed wash while pressed, for elements without a fill of their own. The
+    /// hand cursor is [`Self::pressable`]'s: use this one where a left click does nothing.
+    fn reactive(self, theme: &Theme) -> Self {
+        let c = &theme.tokens().colors;
+        let (hover, pressed) = (hsla(c.subtle_hover), hsla(c.subtle_pressed));
+        self.hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed).opacity(PRESSED_OPACITY))
+    }
+
+    /// [`Self::reactive`] with the hand cursor.
+    fn pressable(self, theme: &Theme) -> Self {
+        self.reactive(theme).cursor_pointer()
+    }
+
+    /// Hover and press of artwork and links: they dim instead of taking a wash.
+    fn dimming(self) -> Self {
+        self.cursor_pointer().hover(|s| s.opacity(HOVERED_OPACITY)).active(|s| s.opacity(PRESSED_OPACITY))
+    }
+
+    /// The look for elements with a fill of their own (cards, tiles, pictures): a wash and a
+    /// hairline lie over the content. `group` must be unique among siblings and ancestors; call it
+    /// after the children so the veil is on top.
+    fn veiled(self, group: impl Into<SharedString>, radius: Pixels, theme: &Theme) -> Self
+    where
+        Self: ParentElement,
+    {
+        let group: SharedString = group.into();
+        let c = &theme.tokens().colors;
+        let (wash, line) = (hsla(c.subtle_hover), hsla(c.stroke_strong));
+        let veil = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .rounded(radius)
+            .border_1()
+            .border_color(line.opacity(0.0))
+            .group_hover(group.clone(), move |s| s.bg(wash).border_color(line));
+        self.group(group).active(|s| s.opacity(PRESSED_OPACITY)).child(veil)
+    }
+}
+
+impl<T: StatefulInteractiveElement + Styled + Sized> Feedback for T {}
 
 #[derive(Clone, Default)]
 struct AnchorEntry {

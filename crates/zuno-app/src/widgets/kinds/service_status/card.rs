@@ -13,6 +13,7 @@ use zuno_shell::gpui::{
 use zuno_ui::{
     actions::{CONTEXT, ShowContextMenu},
     i18n::{plural, t, t_with},
+    style::Feedback as _,
     theme::hsla,
 };
 
@@ -157,7 +158,10 @@ fn incident(look: &Look, row: &Row, cx: &App) -> Div {
         .child(
             div()
                 .id("status-incident-open")
-                .cursor_pointer()
+                .m(look.px(-3.0))
+                .p(look.px(3.0))
+                .rounded(look.theme.radius_control())
+                .pressable(&look.theme)
                 .child(
                     zuno_ui::components::Glyph::new("arrowUpRight").size(14.0 * look.scale()).color(look.secondary()),
                 )
@@ -180,10 +184,13 @@ fn service_row(look: &Look, row: &Row, id: (&'static str, usize), official: bool
     let link = row.link.clone();
     div()
         .id(ElementId::from(id))
-        .cursor_pointer()
         .flex()
         .items_center()
         .gap(look.px(10.0))
+        .mx(look.px(-4.0))
+        .px(look.px(4.0))
+        .rounded(look.theme.radius_control())
+        .pressable(&look.theme)
         .child(div().flex_none().w(look.px(16.0)).flex().justify_center().child(logo(look, row, 15.0)))
         .child(look.clipped(row.name.clone(), 11.0, look.primary()).w(look.px(74.0)).flex_none())
         .child(div().flex_1().min_w_0().child(parts::day_bars(look, &row.series, 60, 11.0, 1.0)))

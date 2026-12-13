@@ -13,6 +13,7 @@ use zuno_ui::{
     Theme,
     components::Glyph,
     i18n::{plural, t, t_with},
+    style::Feedback as _,
     theme::hsla,
 };
 
@@ -98,7 +99,7 @@ fn next_block(look: &Look, data: &Data, row: &Row, window: &mut Window, cx: &mut
     let accent = if soon { amber(theme) } else { hsla(c.accent) };
     let id: ElementId = SharedString::from(format!("subs-next:{}", row.id)).into();
     let target = row.id.clone();
-    let (el, i) = interactive(
+    let (el, _) = interactive(
         id.clone(),
         t_with(cx, "widgets.subscriptions.edit", &[("name", &row.name)]),
         Some(handler(move |_, cx| open_editor(cx, Some(target.clone())))),
@@ -144,7 +145,7 @@ fn next_block(look: &Look, data: &Data, row: &Row, window: &mut Window, cx: &mut
         .gap(look.s(12.0))
         .py(look.s(4.0))
         .rounded(theme.radius_control())
-        .bg(hsla(c.subtle_hover).opacity(i.hover))
+        .pressable(theme)
         .child(logo(theme, row, 44.0 * look.scale, 10.0 * look.scale))
         .child(text)
         .child(when)
@@ -235,7 +236,7 @@ fn upcoming(look: &Look, data: &Data, window: &mut Window, cx: &mut App) -> Div 
     for row in data.rows.iter().skip(1).take(UPCOMING) {
         let id: ElementId = SharedString::from(format!("subs-up:{}", row.id)).into();
         let target = row.id.clone();
-        let (el, i) = interactive(
+        let (el, _) = interactive(
             id.clone(),
             t_with(cx, "widgets.subscriptions.edit", &[("name", &row.name)]),
             Some(handler(move |_, cx| open_editor(cx, Some(target.clone())))),
@@ -270,11 +271,8 @@ fn upcoming(look: &Look, data: &Data, window: &mut Window, cx: &mut App) -> Div 
             .when(soon, |el| el.font_weight(theme.semibold()))
             .into_any_element();
         let amount = look.text(price(row), 12.0, hsla(c.text_primary)).font_weight(FontWeight::BOLD).into_any_element();
-        let line = el
-            .rounded(theme.radius_control())
-            .bg(hsla(c.subtle_hover).opacity(i.hover))
-            .py(look.s(5.0))
-            .child(columns(look, name, due, amount));
+        let line =
+            el.rounded(theme.radius_control()).pressable(theme).py(look.s(5.0)).child(columns(look, name, due, amount));
         list = list.child(ui::measure(&id, line, window, cx));
     }
     list

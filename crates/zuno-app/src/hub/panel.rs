@@ -645,6 +645,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             .items_center()
             .justify_center()
             .rounded_full()
+            .cursor_pointer()
             .when(!live_icon, |el| el.bg(theme.gradient(&theme.tokens().gradients.card)))
             .when(is_lifted && !live_icon, |el| el.bg(hsla(c.card_solid)))
             .shadow(shadows)

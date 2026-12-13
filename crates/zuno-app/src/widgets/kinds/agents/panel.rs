@@ -8,7 +8,7 @@ use zuno_shell::gpui::{
 use zuno_ui::{
     actions::{CONTEXT, ShowContextMenu},
     i18n::{plural, t},
-    style::{focus_handle, focus_ring, focus_visible},
+    style::{Feedback as _, focus_handle, focus_ring, focus_visible},
     theme::hsla,
 };
 
@@ -48,7 +48,10 @@ pub fn panel_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElem
                 .flex_col()
                 .items_center()
                 .gap(look.px(6.0))
-                .when(open_on_click, |el| el.cursor_pointer().on_click(move |_, _, cx| feed::open(&session, cx)))
+                .my(look.px(-3.0))
+                .py(look.px(3.0))
+                .rounded(look.px(6.0))
+                .when(open_on_click, |el| el.pressable(&look.theme).on_click(move |_, _, cx| feed::open(&session, cx)))
                 .child(ui::ring(&look, agent, state, 40.0))
                 .child(look.line(label, 10.0, look.secondary()))
         }))

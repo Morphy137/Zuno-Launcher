@@ -366,6 +366,12 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
       desktop: Settings, Return to panel, Lock / Unlock, the two other sizes, Remove widget. Kinds that draw their
       own card (Agent usage, Focus, Zuno actions) do the same. A desktop widget window is never activated by a
       click, so its menu is reached by right-click only.
+    - **Widget hover and press (owner feedback, 2026-12-12).** Everything in a widget that answers the pointer
+      shows it with the shared look (`zuno_ui::style::Feedback`): theme wash on hover, dimmed while pressed, the
+      hand cursor only where a left click does something (elements with their own fill get a veil with a hairline;
+      rows that only right-click edits, and Subscriptions calendar days, react without the cursor). Bare action
+      icons that already grow on hover keep that. Dock wells are hit-tested by the dock, which paints the same wash
+      over them. Purely informational tiles and rows stay quiet.
     - One **Settings › Widgets** page: a row per kind with settings (Add when it is not placed) that drills into
       that kind's page; Esc or the breadcrumb goes back. Every page opens with the shared `PageHeader` (small breadcrumb,
       title, one-line description and the widget-wide options card on the right), then its panes.

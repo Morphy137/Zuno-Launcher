@@ -197,7 +197,9 @@ fn control(
     cx: &mut App,
 ) -> (zuno_shell::gpui::Stateful<Div>, ui::Interact) {
     let run = command.map(|command| handler(move |_, cx| runtime::command(command, cx)));
-    interactive(id, label, run, window, cx)
+    let enabled = run.is_some();
+    let (el, i) = interactive(id, label, run, window, cx);
+    (el.when(enabled, |el| el.cursor_pointer()), i)
 }
 
 /// The card in `place`. `key` keeps element ids apart between places in one window. The caller

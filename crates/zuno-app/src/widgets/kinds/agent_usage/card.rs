@@ -14,6 +14,7 @@ use zuno_shell::gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, point,
     prelude::FluentBuilder as _, px, relative, rgb,
 };
+use zuno_ui::style::Feedback as _;
 use zuno_ui::{
     actions::ShowContextMenu,
     i18n::{plural, t, t_with},
@@ -147,7 +148,13 @@ fn header(look: &Look, data: Option<&Snapshot>, range: Range, choice: Entity<(Ra
             .flex()
             .items_center()
             .rounded(look.px(4.0))
-            .when(selected, |el| el.bg(ui::text_on(look)).shadow(vec![look.theme.shadow(&lift)]))
+            .map(|el| {
+                if selected {
+                    el.bg(ui::text_on(look)).shadow(vec![look.theme.shadow(&lift)])
+                } else {
+                    el.pressable(&look.theme)
+                }
+            })
             .child(label)
             // The press must not start a card drag.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

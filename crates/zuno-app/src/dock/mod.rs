@@ -15,6 +15,7 @@ mod bake;
 mod card;
 #[cfg_attr(not(feature = "discord"), path = "discord_off.rs")]
 mod discord;
+mod feedback;
 mod flyout;
 #[cfg(feature = "focus")]
 mod focus;
