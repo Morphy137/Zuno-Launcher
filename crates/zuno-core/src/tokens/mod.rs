@@ -396,10 +396,9 @@ pub struct DockLook {
     pub artwork_shadows: Shadows,
     /// The engraved separator: a 1 px `strokeStrong` rim and a 1 px `highlight` beside it.
     pub divider: [Rgba; 2],
-    /// Colour of the drip label where it leaves the body (`color-mix` of `surfaceTop` 70 % over
-    /// `surfaceSolid`), blending into `surfaceTop` over `drip_blend` px.
-    pub drip_joint: Rgba,
-    pub drip_blend: f32,
+    /// The slab's colour along its lower edge: `surfaceTop` under the full sheen. The drip label,
+    /// which grows out of that edge, is painted in it so the two read as one surface.
+    pub edge: Rgba,
     pub drip_shadow: Shadow,
 }
 
@@ -435,8 +434,7 @@ impl DockLook {
                 Shadow::inset(0.0, 1.0, 0.0, c.highlight),
             ]),
             divider: [c.stroke_strong, c.highlight],
-            drip_joint: c.surface_top.mix(0.7, c.surface_solid),
-            drip_blend: 10.0,
+            edge: Rgba { a: 255, ..c.sheen }.mix(f32::from(c.sheen.a) / 255.0, c.surface_top),
             drip_shadow: Shadow::new(0.0, 12.0, 9.0, c.shadow),
         }
     }
