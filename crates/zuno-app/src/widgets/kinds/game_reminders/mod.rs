@@ -25,7 +25,7 @@ use zuno_ui::{
     Theme,
     components::{AppIcon, Glyph, ItemKind},
     i18n::{t, t_with},
-    style::{Feedback as _, PRESSED_OPACITY, focus_ring, pointer, track_pointer},
+    style::{Feedback as _, Numeric as _, PRESSED_OPACITY, focus_ring, pointer, track_pointer},
     theme::hsla,
 };
 
@@ -39,6 +39,8 @@ pub use time::system_clock as clock;
 
 /// Most rotation marks drawn.
 const MARKS: usize = 9;
+/// Width of a row's time column in em of its text: `88 h 88 m` in bold tabular digits.
+const TIME_EM: f32 = 5.6;
 
 /// Edits the widget's data and tells every surface.
 pub fn edit(cx: &mut App, f: impl FnOnce(&mut GameReminders) -> bool) {
@@ -235,9 +237,21 @@ pub fn marks(theme: &Theme, count: usize, active: usize, wide: f32, narrow: f32)
 
 /// [`marks`] in the given colours, for marks drawn over a picture.
 pub fn marks_in(theme: &Theme, count: usize, active: usize, wide: f32, narrow: f32, on: Hsla, off: Hsla) -> AnyElement {
-    let shown = count.min(MARKS);
+    marks_up_to(theme, count, active, MARKS, (wide, narrow), (on, off))
+}
+
+/// [`marks`] showing at most `max` dashes.
+pub fn marks_up_to(
+    theme: &Theme,
+    count: usize,
+    active: usize,
+    max: usize,
+    (wide, narrow): (f32, f32),
+    (on, off): (Hsla, Hsla),
+) -> AnyElement {
+    let shown = count.min(max);
     // A long rotation scrolls the marks so the active one stays in view.
-    let first = if count > MARKS { active.saturating_sub(MARKS - 1).min(count - MARKS) } else { 0 };
+    let first = if count > max { active.saturating_sub(max - 1).min(count - max) } else { 0 };
     div()
         .flex()
         .flex_none()
@@ -411,12 +425,16 @@ pub fn row(
                 })),
         )
         .child(
+            // A fixed column, the time right-aligned: rows line up and nothing moves as it ticks.
             div()
                 .flex_none()
+                .w(s(style.text * TIME_EM))
+                .flex()
+                .justify_end()
                 .text_size(s(style.text))
                 .font_weight(zuno_shell::gpui::FontWeight::BOLD)
                 .when(entry.done, |el| el.text_color(hsla(c.success)))
-                .child(time),
+                .child(div().min_w_0().truncate().numeric().child(time)),
         )
         .child(check);
     edits_on_right_click(row, entry).into_any_element()

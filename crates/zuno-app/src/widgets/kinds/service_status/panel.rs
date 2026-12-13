@@ -140,11 +140,11 @@ pub fn rail(cx: &mut App) -> Vec<AnyElement> {
         div()
             .relative()
             .flex_none()
-            .size(look.px(48.0))
+            .size(look.px(zuno_core::tokens::sizes::RAIL_TILE))
             .flex()
             .items_center()
             .justify_center()
-            .child(netui::ring(&look, 48.0, 3.4, parts, track))
+            .child(netui::ring(&look, zuno_core::tokens::sizes::RAIL_TILE, 3.4, parts, track))
             .child(icon(&look, "pulse", 20.0, glyph))
             .into_any_element(),
     ]

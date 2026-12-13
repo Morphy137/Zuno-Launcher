@@ -10,7 +10,7 @@ use zuno_core::{
     hub::WidgetView,
     placement::{layout::Frame, native},
     platform,
-    tokens::Shadow,
+    tokens::sizes::Elevation,
     widgets::{WidgetKind, WidgetSize, desktop},
 };
 use zuno_shell::{
@@ -26,7 +26,7 @@ use zuno_ui::{
     Theme,
     components::{ContextMenu, MenuEntry, WidgetCard},
     i18n::t,
-    style::{bounds_state, measured},
+    style::{Numeric as _, bounds_state, measured},
     theme::{TextSize, hsla},
 };
 
@@ -484,18 +484,21 @@ impl Render for WidgetWindow {
             .size(widget_size)
             .on_menu(move |at, window, cx| on_menu(at, window, cx));
         let radius = match self.kind {
+            // A kind that draws its own card rounds it itself.
             _ if own.is_some() => super::own_radius(self.kind, widget_size),
-            WidgetKind::Media => media::card_radius(Host::Desktop(self.surface.raw_handle()), self.media.as_ref(), cx),
+            WidgetKind::Media => {
+                theme.corners(media::card_radius(Host::Desktop(self.surface.raw_handle()), self.media.as_ref(), cx))
+            }
             // The designed board has its own radius.
-            WidgetKind::GameReminders if widget_size == WidgetSize::Large => 14.0,
-            _ => 8.0,
+            WidgetKind::GameReminders if widget_size == WidgetSize::Large => theme.corners(14.0),
+            _ => theme.card_radius(),
         };
         let mut card = super::dress(card, self.kind, radius);
         for child in body {
             card = card.child(child);
         }
         let card = own.unwrap_or_else(|| card.into_any_element());
-        let shadow = theme.shadow(&Shadow::new(0.0, 4.0, 12.0, c.shadow_popup));
+        let shadow = theme.elevation(Elevation::DESKTOP, c.shadow_popup);
         let card = div()
             .absolute()
             .left(px(self.inset.0))
@@ -526,6 +529,8 @@ impl Render for WidgetWindow {
             .size_full()
             .relative()
             .font_family(theme.font_family())
+            // Live numbers keep their width while they tick.
+            .numeric()
             .text_size(theme.text_size(TextSize::Body))
             .text_color(hsla(c.text_primary))
             .child(card)

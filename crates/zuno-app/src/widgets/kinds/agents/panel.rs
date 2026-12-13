@@ -92,7 +92,7 @@ pub fn rail(cx: &App) -> AnyElement {
     let Some(sessions) = feed::sessions(cx) else { return div().into_any_element() };
     let Some(first) = sessions.most_urgent() else {
         return div()
-            .size(look.px(48.0))
+            .size(look.px(zuno_core::tokens::sizes::RAIL_TILE))
             .flex()
             .items_center()
             .justify_center()
@@ -103,8 +103,8 @@ pub fn rail(cx: &App) -> AnyElement {
     let edge = hsla(look.theme.tokens().colors.panel);
     div()
         .relative()
-        .size(look.px(48.0))
-        .child(ui::ring(&look, first.agent, first.state, 48.0))
+        .size(look.px(zuno_core::tokens::sizes::RAIL_TILE))
+        .child(ui::ring(&look, first.agent, first.state, zuno_core::tokens::sizes::RAIL_TILE))
         .when(total > 1, |el| {
             el.child(div().absolute().left(look.px(-5.0)).top(look.px(-3.0)).child(ui::count(&look, total, edge, 16.0)))
         })

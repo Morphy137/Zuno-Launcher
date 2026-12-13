@@ -10,7 +10,7 @@ use zuno_ui::{
     Theme,
     actions::{CONTEXT, ShowContextMenu},
     i18n::{plural, t, t_with},
-    style::{Feedback as _, focus_handle, focus_ring, focus_visible},
+    style::{Feedback as _, Numeric as _, focus_handle, focus_ring, focus_visible},
     theme::hsla,
 };
 
@@ -122,11 +122,21 @@ fn line(theme: &Theme, row: &Row, data: &Data, window: &mut Window, cx: &mut App
             div()
                 .flex_none()
                 .w(s(30.0))
+                .truncate()
+                .numeric()
                 .text_color(if soon { amber(theme) } else { hsla(c.text_tertiary) })
                 .when(soon, |el| el.font_weight(theme.semibold()))
                 .child(short_days(row.days, cx)),
         )
-        .child(div().flex_none().w(s(46.0)).font_weight(FontWeight::BOLD).child(SharedString::from(price(row))));
+        .child(
+            div()
+                .flex_none()
+                .w(s(46.0))
+                .flex()
+                .justify_end()
+                .font_weight(FontWeight::BOLD)
+                .child(div().min_w_0().truncate().numeric().child(SharedString::from(price(row)))),
+        );
     ui::measure(&id, el, window, cx).into_any_element()
 }
 

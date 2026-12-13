@@ -17,10 +17,10 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     Theme,
-    components::{Glyph, ScrollArea, Tooltip, WidgetCard},
+    components::{Badge, Glyph, ScrollArea, Tooltip, WidgetCard},
     i18n::{t, t_with},
     motion::{Transition, animate, child_id},
-    style::{bounds_state, focus_ring, measured, mix, presence},
+    style::{Numeric as _, bounds_state, focus_ring, measured, mix, presence},
     theme::{TextSize, hsla},
 };
 
@@ -39,7 +39,7 @@ use super::{
 
 /// Side of every rail tile, logical px: 48 × 48 as designed, whether the widget draws its own live
 /// icon or sits on the round card.
-const RAIL_TILE: f32 = 48.0;
+const RAIL_TILE: f32 = zuno_core::tokens::sizes::RAIL_TILE;
 
 /// Height of the title bar above the panel, and the picker's top inside the panel, logical px.
 const TITLE_BAR: f32 = 34.0;
@@ -155,6 +155,8 @@ pub fn render(hub: &mut Hub, collapsed: bool, window: &mut Window, cx: &mut Cont
         .pr(s(if collapsed { 23.0 } else { 23.0 - CARD_GUTTER }))
         .role(Role::Complementary)
         .aria_label(t(cx, "widgets.title"))
+        // Live numbers in every card and tile keep their width while they tick.
+        .numeric()
         .child(header)
         .child(list)
         .children(picker)
@@ -238,7 +240,7 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
             .gap(s(8.0))
             .py(s(20.0))
             .px(s(12.0))
-            .rounded(s(8.0))
+            .rounded(s(theme.card_radius()))
             .shadow(vec![theme.ring(c.stroke_strong)])
             .bg(hsla(c.subtle_hover).opacity(i.hover))
             .text_size(theme.text_size(TextSize::Caption))
@@ -265,7 +267,7 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
                         .w_full()
                         .min_w_0()
                         .h(height.unwrap_or(s(80.0)))
-                        .rounded(s(8.0))
+                        .rounded(s(theme.card_radius()))
                         .bg(hsla(c.accent_glow))
                         .shadow(vec![theme.ring(c.accent)])
                         .opacity(0.7),
@@ -276,7 +278,8 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
                 .into_any_element(),
             );
             let top = lifted.as_ref().map(|(_, y)| *y).unwrap_or_default();
-            let mut shadows = theme.popup_shadows(10.0, 16.0, c.shadow_popup);
+            let elevation = zuno_core::tokens::sizes::Elevation::LIFTED;
+            let mut shadows = theme.popup_shadows(elevation.y, elevation.blur, c.shadow_popup);
             shadows.truncate(1);
             top_layer = Some(
                 div()
@@ -286,7 +289,7 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
                     .top(top)
                     .w_full()
                     .min_w_0()
-                    .rounded(s(8.0))
+                    .rounded(s(theme.card_radius()))
                     // Card tints are see-through: the lifted card covers what it passes over.
                     .bg(hsla(c.card_solid))
                     .shadow(shadows)
@@ -388,7 +391,7 @@ fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Contex
     let mut card = WidgetCard::new(SharedString::from(format!("wcard:{}", kind_key(kind))), label)
         .size(size)
         .on_menu(move |at, window, cx| on_menu(at, window, cx));
-    card = widgets::dress(card, kind, 8.0);
+    card = widgets::dress(card, kind, Theme::of(cx).card_radius());
     for child in body {
         card = card.child(child);
     }
@@ -463,30 +466,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
     let items = shown(hub);
     let offsets = layout_slots(hub, &items, window, cx);
     let lifted = lifted_top(hub, window, cx);
-    let badge = |text: SharedString, cx: &App| {
-        let theme = Theme::of(cx);
-        let c = &theme.tokens().colors;
-        div()
-            .absolute()
-            .right(theme.px(-6.0))
-            .bottom(theme.px(-4.0))
-            .min_w(theme.px(16.0))
-            .h(theme.px(16.0))
-            .px(theme.px(4.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(theme.px(8.0))
-            .bg(hsla(c.accent))
-            .shadow(vec![theme.shadow(&zuno_core::tokens::Shadow {
-                spread: 2.0,
-                ..zuno_core::tokens::Shadow::new(0.0, 0.0, 0.0, c.panel)
-            })])
-            .text_size(theme.px(10.0))
-            .font_weight(theme.semibold())
-            .text_color(hsla(c.text_on_accent))
-            .child(text)
-    };
+    let badge = |count: usize| div().absolute().right(theme.px(-6.0)).bottom(theme.px(-4.0)).child(Badge::count(count));
     let mut slots: Vec<AnyElement> = Vec::new();
     let mut top_layer: Option<AnyElement> = None;
     for (index, widget) in items.iter().enumerate() {
@@ -526,7 +506,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             WidgetView::RunningSets { sets } => {
                 let mut parts = vec![running_sets::dot(!sets.is_empty(), 10.0, cx)];
                 if sets.len() > 1 {
-                    parts.push(badge(sets.len().to_string().into(), cx).into_any_element());
+                    parts.push(badge(sets.len()).into_any_element());
                 }
                 parts
             }

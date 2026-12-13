@@ -56,7 +56,7 @@ pub fn own_card(place: CardPlace, on_menu: MenuAction, window: &mut Window, cx: 
 }
 
 /// Size of the rail icon, logical px.
-pub const RAIL: f32 = 48.0;
+pub const RAIL: f32 = zuno_core::tokens::sizes::RAIL_TILE;
 
 /// One line for the rail tooltip.
 pub fn hint(snapshot: &Snapshot, cx: &App) -> SharedString {
