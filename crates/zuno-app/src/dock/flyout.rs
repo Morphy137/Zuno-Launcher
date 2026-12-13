@@ -206,10 +206,9 @@ impl Flyouts {
         };
         let shown = self.open.is_some_and(|o| o.at(now) > 0.01) && !self.layers.is_empty();
         if !shown {
-            // With motion off there is no fade to wait for.
-            let instant = open.duration.is_zero();
-            self.open = Some(Value::new(if instant { 1.0 } else { 0.0 }));
-            self.waiting = (!instant).then_some((now, open));
+            // Also with motion off: a card drawn before the window grows shows cut for a frame.
+            self.open = Some(Value::new(0.0));
+            self.waiting = Some((now, open));
             self.layers = vec![Layer { kind, presence: Value::new(1.0) }];
             self.snap = true;
             return;
@@ -303,7 +302,7 @@ impl Flyouts {
 
     /// Forgets contents that finished fading out, and the card once it has closed.
     pub(super) fn prune(&mut self, now: Instant) {
-        if self.open.is_some_and(|o| o.target() < 0.5 && !o.running(now)) {
+        if self.waiting.is_none() && self.open.is_some_and(|o| o.target() < 0.5 && !o.running(now)) {
             self.clear();
             return;
         }
@@ -532,6 +531,8 @@ mod tests {
         // Held clear while the window grows to hold it: the fade starts on a frame that is seen.
         let later = now + MS(30);
         f.room(false, later);
+        f.prune(later);
+        assert_eq!(f.kinds(), vec![Kind::Games], "a waiting card is kept");
         assert_eq!(f.frame(later).unwrap().alpha, 0.0);
         assert!(f.running(later));
         f.room(true, later);
@@ -638,6 +639,8 @@ mod tests {
         let mut f = Flyouts::default();
         f.want(Some(Kind::Games), &m, now);
         f.aim(card(10.0, 300.0, 200.0), 1.0, &m, now);
+        assert_eq!(f.frame(now).unwrap().alpha, 0.0, "not before the window holds it");
+        f.room(true, now);
         assert_eq!(f.frame(now).unwrap(), Frame { bounds: card(10.0, 300.0, 200.0), alpha: 1.0 });
         f.want(Some(Kind::Agents), &m, now);
         f.aim(card(90.0, 300.0, 150.0), 1.0, &m, now);
