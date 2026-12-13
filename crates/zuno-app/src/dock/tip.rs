@@ -553,7 +553,7 @@ impl Dock {
         let floating = self.floating();
         let active_tip = if floating { self.tip.tip } else { self.tip.shown };
         let z = theme.tokens().ui_scale;
-        let window_w = self.window_width(window);
+        let window_w = self.screen_width(window);
 
         let (label, sub, layout) = if let Some(target_tip) = active_tip {
             let (label, sub) = text(self, target_tip.control, cx);
@@ -719,7 +719,7 @@ impl Dock {
         let extra_right = (left + width + 24.0 * z).min(window_w);
         let extra = Bounds::new(
             point(px(extra_left), px(top - 6.0 * z)),
-            size(px((extra_right - extra_left).max(0.0)), px(top - body_bottom + h + 22.0 * z)),
+            size(px((extra_right - extra_left).max(0.0)), px(top - body_bottom + h + 28.0 * z)),
         );
         Some((element, extra, animating))
     }

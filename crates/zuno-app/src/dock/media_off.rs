@@ -2,12 +2,11 @@
 //! starts, so none of this is reached.
 
 use zuno_core::dock::view::MediaView;
-use zuno_shell::gpui::{AnyElement, App, Bounds, Context, Div, Pixels, ScrollEvent, Stateful, Window};
+use zuno_shell::gpui::{App, Bounds, Context, Div, Pixels, ScrollEvent, Stateful, Window};
 use zuno_ui::Theme;
 
-use super::{Control, Dock, layout};
+use super::{Control, Dock, flyout::Card, layout};
 
-pub(super) const WINDOW_HEIGHT: f32 = 124.0;
 pub(super) const TIMER_PREVIEW: usize = 14;
 
 #[derive(Default)]
@@ -57,13 +56,7 @@ impl Dock {
 
     pub(super) fn media_click(&mut self, _: Control, _: &mut Context<Self>) {}
 
-    pub(super) fn render_preview(
-        &mut self,
-        _: f32,
-        _: &Theme,
-        _: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<(AnyElement, Bounds<Pixels>)> {
+    pub(super) fn render_preview(&mut self, _: f32, _: &Theme, _: &mut Window, _: &mut Context<Self>) -> Option<Card> {
         None
     }
 }

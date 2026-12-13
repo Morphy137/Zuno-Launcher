@@ -1,17 +1,24 @@
-//! One lifecycle for every preview under a dock well. A preview fades in and rises a few px
-//! when it opens, fades out and sinks when it closes, and moving to another well never closes
-//! and reopens: the open card glides to the new well while the old content fades out and the
-//! new one fades in on top of it. Each kind still decides when it is open (its hover intent and
-//! leave grace); this only draws the change. Values move while a transition runs and the view
-//! requests frames for exactly that long; with motion off (or Windows animations off) every
-//! duration is zero and the preview simply appears and disappears.
+//! One card for every preview under a dock well. Opening fades it in and lets it rise a few px,
+//! closing fades it out and lets it sink; moving to another well never closes and reopens: the
+//! same card glides to the new well and takes the new preview's size while the old content
+//! fades out inside it and the new content fades in, so only one card is ever on screen. Each
+//! kind still decides when it is open (its hover intent and leave grace) and lays out its content;
+//! this draws the card around it: background, corners, stroke and the drop shadow. Values move
+//! while a transition runs and the view requests frames for exactly that long; with motion off
+//! (or Windows animations off) every duration is zero and the card simply appears, switches and
+//! disappears.
 
 use std::time::{Duration, Instant};
 
-use zuno_core::{dock::notch::Notch, tokens::Motion};
-use zuno_shell::gpui::{
-    AnyElement, Bounds, Context, IntoElement as _, ParentElement as _, Pixels, Point, Styled as _, Window, div, px,
+use zuno_core::{
+    dock::notch::Notch,
+    tokens::{Motion, Shadow},
 };
+use zuno_shell::gpui::{
+    AnyElement, Background, Bounds, Context, IntoElement as _, ParentElement as _, Pixels, Point, Styled as _, Window,
+    div, point, px, size,
+};
+use zuno_ui::{Theme, theme::hsla};
 
 use super::{
     Control, Dock, TIMER_DISCORD, TIMER_USAGE,
@@ -19,11 +26,20 @@ use super::{
     netflyout::{self, Which},
 };
 
+/// Gap between the dock and every preview, page px.
+pub(super) const GAP: f32 = 8.0;
+/// Previews keep this far from the screen edges, page px.
+const MARGIN: f32 = 8.0;
+/// Corner radius of a preview card, page px.
+pub(super) const RADIUS: f32 = 10.0;
 /// How far a preview rises into place on open and sinks on close, page px.
 const RISE: f32 = 6.0;
+/// The card's drop shadow: offset and blur, CSS px.
+const SHADOW_Y: f32 = 10.0;
+const SHADOW_BLUR: f32 = 28.0;
 /// The pointer's time to travel from a Discord or Agent usage well into its preview.
 const HOLD_GRACE_MS: u32 = 250;
-/// Layers kept at once: the shown preview and the ones still fading out under it.
+/// Contents kept at once: the shown one and the ones still fading out under it.
 const MAX_LAYERS: usize = 3;
 
 /// A preview under a well.
@@ -62,33 +78,73 @@ impl Kind {
     }
 }
 
-struct Layer {
-    kind: Kind,
-    /// 0 hidden → 1 shown.
-    presence: Value,
-    /// Rises in on open and sinks on close; a preview that took over from another slides
-    /// sideways instead.
-    rises: bool,
-    /// The shared position jumps to this layer's own the first time it is placed.
-    snap: bool,
+/// What a preview kind shows and where its card sits (window px). The content brings no card
+/// chrome of its own: the shared card draws `fill`, the corners, the stroke and the shadow.
+pub(super) struct Card {
+    pub content: AnyElement,
+    pub bounds: Bounds<Pixels>,
+    pub fill: Option<Background>,
+    pub radius: Pixels,
 }
 
-/// What a layer draws this frame: horizontal and vertical offset from where its kind placed it,
-/// and its opacity.
+impl Card {
+    pub(super) fn new(content: AnyElement, bounds: Bounds<Pixels>, fill: impl Into<Background>, theme: &Theme) -> Self {
+        Self { content, bounds, fill: Some(fill.into()), radius: theme.px(RADIUS) }
+    }
+}
+
+/// Where a card `width` wide (window px) sits under the well centred on `anchor`: one gap below
+/// the dock's `bottom`, centred on the well and kept on the `screen` (its width).
+pub(super) fn slot(anchor: f32, width: f32, bottom: f32, screen: f32, z: f32) -> Point<Pixels> {
+    let margin = MARGIN * z;
+    let left = (anchor - width / 2.0).clamp(margin, (screen - width - margin).max(margin));
+    point(px(left.round()), px(bottom + GAP * z))
+}
+
+/// How far a drop shadow `y` down with `blur` (CSS px) reaches past its box: (sides, below).
+/// GPUI's blur is the gaussian's sigma and CSS blur is twice it; 2.5 sigma out less than 1 % of
+/// the shadow is left, below a step the eye sees, so a window region this far out never cuts it.
+pub(super) fn shadow_reach(y: f32, blur: f32) -> (f32, f32) {
+    let r = 1.25 * blur;
+    (r, r + y)
+}
+
+/// The window region a card at `card` needs: its shadow, and the way up to the dock's `bottom` so
+/// the pointer can travel from the well into it.
+pub(super) fn card_region(card: Bounds<Pixels>, bottom: f32, z: f32) -> Bounds<Pixels> {
+    let (side, below) = shadow_reach(SHADOW_Y, SHADOW_BLUR);
+    let (side, below) = (px(side * z), px(below * z));
+    let top = px(bottom).min(card.origin.y);
+    Bounds::new(point(card.origin.x - side, top), size(card.size.width + side * 2.0, card.bottom() + below - top))
+}
+
+struct Layer {
+    kind: Kind,
+    /// Opacity of its content in the card: 0 hidden → 1 shown.
+    presence: Value,
+}
+
+/// The card this frame: where it is and its opacity.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Placement {
-    pub dx: f32,
-    pub dy: f32,
+pub(super) struct Frame {
+    pub bounds: Bounds<Pixels>,
     pub alpha: f32,
 }
 
-/// The previews on screen, oldest first; the last one is the wanted one while any is wanted.
+/// The preview card on screen and the contents in it, oldest first.
 #[derive(Default)]
 pub(super) struct Flyouts {
     layers: Vec<Layer>,
-    /// Horizontal centre every layer is drawn at, window px: the wanted preview's own centre,
-    /// eased there when the wanted preview changes.
-    x: Option<Value>,
+    wanted: Option<Kind>,
+    /// 0 closed → 1 open: the card's opacity, and how far it has risen into place.
+    open: Option<Value>,
+    /// Left, width and height of the card, window px, gliding to the wanted preview's own.
+    rect: Option<[Value; 3]>,
+    /// Top of the card (the dock's bottom plus the gap) and the zoom it was placed at.
+    top: f32,
+    zoom: f32,
+    /// The next card given is taken as is instead of glided to (a preview that just opened).
+    snap: bool,
 }
 
 impl Flyouts {
@@ -105,38 +161,52 @@ impl Flyouts {
 
     /// The wanted preview, if any.
     pub(super) fn wanted(&self) -> Option<Kind> {
-        self.layers.last().filter(|l| l.presence.target() > 0.5).map(|l| l.kind)
+        self.wanted
     }
 
-    /// Layers to draw, newest first (the newest places the shared position for the others).
+    /// Contents to lay out, newest first.
     pub(super) fn kinds(&self) -> Vec<Kind> {
         self.layers.iter().rev().map(|l| l.kind).collect()
     }
 
-    /// Drops every layer at once (the dock collapses with its own motion).
+    /// Drops everything at once (the dock collapses with its own motion).
     pub(super) fn clear(&mut self) {
-        self.layers.clear();
-        self.x = None;
+        *self = Self::default();
     }
 
     /// Follows the preview that should show now.
     pub(super) fn want(&mut self, wanted: Option<Kind>, motion: &Motion, now: Instant) {
-        if self.wanted() == wanted {
+        if self.wanted == wanted {
             return;
         }
-        let visible = self.layers.iter().any(|l| l.presence.at(now) > 0.01);
+        self.wanted = wanted;
         let exit = Curve::new(Duration::ZERO, motion.duration_faster(), motion.exit);
+        let enter = Curve::new(Duration::ZERO, motion.duration_fast(), motion.enter);
+        let Some(kind) = wanted else {
+            // The card fades out with its content as it is.
+            if let Some(open) = &mut self.open {
+                open.go(0.0, exit, now);
+            }
+            return;
+        };
+        let shown = self.open.is_some_and(|o| o.at(now) > 0.01) && !self.layers.is_empty();
+        self.open.get_or_insert_with(|| Value::new(0.0)).go(1.0, enter, now);
+        if !shown {
+            self.layers = vec![Layer { kind, presence: Value::new(1.0) }];
+            self.snap = true;
+            return;
+        }
+        // The old content leaves quickly and the new one comes in a beat later, so the two are
+        // never both legible.
+        let out = Curve::new(Duration::ZERO, motion.duration_faster(), motion.enter);
+        let fade_in = Curve::new(motion.duration_faster() / 2, motion.duration_fast(), motion.enter);
         for layer in &mut self.layers {
-            if layer.presence.target() > 0.5 {
-                // Closing with nothing after it sinks; giving way to another glides with it.
-                layer.rises = layer.rises || wanted.is_none();
-                layer.presence.go(0.0, exit, now);
+            if layer.kind != kind {
+                layer.presence.go(0.0, out, now);
             }
         }
-        let Some(kind) = wanted else { return };
-        let enter = Curve::new(Duration::ZERO, motion.duration_fast(), motion.enter);
         let layer = match self.layers.iter().position(|l| l.kind == kind) {
-            // Back to a preview still fading out: it heads back from where it is.
+            // Back to a content still fading out: it heads back from where it is.
             Some(i) => {
                 let mut layer = self.layers.remove(i);
                 layer.presence.go(1.0, enter, now);
@@ -144,8 +214,8 @@ impl Flyouts {
             }
             None => {
                 let mut presence = Value::new(0.0);
-                presence.go(1.0, enter, now);
-                Layer { kind, presence, rises: !visible, snap: !visible }
+                presence.go(1.0, fade_in, now);
+                Layer { kind, presence }
             }
         };
         self.layers.push(layer);
@@ -154,50 +224,97 @@ impl Flyouts {
         }
     }
 
-    /// Where `kind`, which its owner placed centred on `center` (window px), draws now.
-    /// Call it newest layer first.
-    pub(super) fn place(&mut self, kind: Kind, center: f32, zoom: f32, motion: &Motion, now: Instant) -> Placement {
-        let wanted = self.wanted() == Some(kind);
-        let Some(layer) = self.layers.iter_mut().find(|l| l.kind == kind) else {
-            return Placement { dx: 0.0, dy: 0.0, alpha: 1.0 };
-        };
-        if wanted {
-            let glide = Curve::new(Duration::ZERO, motion.duration_fast(), motion.enter);
-            match &mut self.x {
-                Some(x) if !layer.snap => x.go(center, glide, now),
-                x => *x = Some(Value::new(center)),
+    /// The wanted preview's card is at `bounds` (window px): the card heads there.
+    pub(super) fn aim(&mut self, bounds: Bounds<Pixels>, zoom: f32, motion: &Motion, now: Instant) {
+        let target = [f32::from(bounds.origin.x), f32::from(bounds.size.width), f32::from(bounds.size.height)];
+        self.top = f32::from(bounds.origin.y);
+        self.zoom = zoom;
+        let glide = Curve::new(Duration::ZERO, motion.duration_fast(), motion.enter);
+        match &mut self.rect {
+            Some(rect) if !self.snap => {
+                for (value, to) in rect.iter_mut().zip(target) {
+                    if (value.target() - to).abs() > 0.01 {
+                        value.go(to, glide, now);
+                    }
+                }
             }
-            layer.snap = false;
+            rect => *rect = Some(target.map(Value::new)),
         }
-        let alpha = layer.presence.at(now).clamp(0.0, 1.0);
-        let dx = self.x.map_or(0.0, |x| x.at(now) - center);
-        let dy = if layer.rises { (1.0 - alpha) * RISE * zoom } else { 0.0 };
-        Placement { dx, dy, alpha }
+        self.snap = false;
     }
 
-    /// Forgets layers that finished fading out.
+    /// Opacity of `kind`'s content in the card.
+    pub(super) fn alpha(&self, kind: Kind, now: Instant) -> f32 {
+        self.layers.iter().find(|l| l.kind == kind).map_or(0.0, |l| l.presence.at(now).clamp(0.0, 1.0))
+    }
+
+    /// The card now, once it has been aimed.
+    pub(super) fn frame(&self, now: Instant) -> Option<Frame> {
+        let ([x, w, h], open) = (self.rect?, self.open?);
+        let alpha = open.at(now).clamp(0.0, 1.0);
+        let y = self.top + (1.0 - alpha) * RISE * self.zoom;
+        Some(Frame { bounds: Bounds::new(point(px(x.at(now)), px(y)), size(px(w.at(now)), px(h.at(now)))), alpha })
+    }
+
+    /// Where the card is heading (window px).
+    pub(super) fn target(&self) -> Option<Bounds<Pixels>> {
+        let [x, w, h] = self.rect?;
+        Some(Bounds::new(point(px(x.target()), px(self.top)), size(px(w.target()), px(h.target()))))
+    }
+
+    /// Forgets contents that finished fading out, and the card once it has closed.
     pub(super) fn prune(&mut self, now: Instant) {
-        self.layers.retain(|l| l.presence.target() > 0.5 || l.presence.running(now));
-        if self.layers.is_empty() {
-            self.x = None;
+        if self.open.is_some_and(|o| o.target() < 0.5 && !o.running(now)) {
+            self.clear();
+            return;
         }
+        self.layers.retain(|l| l.presence.target() > 0.5 || l.presence.running(now));
     }
 
     pub(super) fn running(&self, now: Instant) -> bool {
-        self.layers.iter().any(|l| l.presence.running(now)) || self.x.is_some_and(|x| x.running(now))
+        self.open.is_some_and(|o| o.running(now))
+            || self.rect.is_some_and(|r| r.iter().any(|v| v.running(now)))
+            || self.layers.iter().any(|l| l.presence.running(now))
     }
 }
 
-/// `element` drawn at `placement`, and the window region it needs there.
-pub(super) fn wrap(element: AnyElement, region: Bounds<Pixels>, placement: Placement) -> (AnyElement, Bounds<Pixels>) {
-    let Placement { dx, dy, alpha } = placement;
-    let element =
-        div().absolute().left(px(dx)).top(px(dy)).size_full().opacity(alpha).child(element).into_any_element();
-    let mut region = region;
-    region.origin.x += px(dx);
-    region.origin.y += px(dy.min(0.0));
-    region.size.height += px(dy.abs());
-    (element, region)
+/// The card at `frame` with the contents in it (newest last, each with its opacity); every
+/// content is centred horizontally and clipped to the card while the card takes its size.
+pub(super) fn draw(frame: Frame, contents: Vec<(Card, f32)>, theme: &Theme) -> AnyElement {
+    let c = &theme.tokens().colors;
+    let radius = contents.last().map_or(theme.px(RADIUS), |(card, _)| card.radius);
+    let width = frame.bounds.size.width;
+    let layers = contents.into_iter().map(|(card, alpha)| {
+        let left = (width - card.bounds.size.width) / 2.0;
+        let mut layer = div().absolute().size_full().rounded(radius).opacity(alpha);
+        if let Some(fill) = card.fill {
+            layer = layer.bg(fill);
+        }
+        layer
+            .child(div().absolute().left(left).top_0().w(card.bounds.size.width).child(card.content))
+            .into_any_element()
+    });
+    div()
+        .absolute()
+        .left(frame.bounds.origin.x)
+        .top(frame.bounds.origin.y)
+        .w(width)
+        .h(frame.bounds.size.height)
+        .opacity(frame.alpha)
+        .rounded(radius)
+        // Under the crossfade, so two half-faded contents never show the shadow through.
+        .bg(hsla(c.card_solid))
+        .shadow(vec![theme.shadow(&Shadow::new(0.0, SHADOW_Y, SHADOW_BLUR, c.shadow_popup))])
+        .overflow_hidden()
+        .children(layers)
+        .child(
+            div()
+                .absolute()
+                .size_full()
+                .rounded(radius)
+                .shadow(vec![theme.ring(c.card_stroke), theme.shadow(&Shadow::inset(0.0, 1.0, 0.0, c.highlight))]),
+        )
+        .into_any_element()
 }
 
 /// Smallest bounds holding both.
@@ -317,7 +434,7 @@ impl Dock {
     }
 
     pub(super) fn hold_timer(&mut self, timer: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let (at, hovered) = (window.mouse_position(), window.is_window_hovered());
+        let (at, hovered) = (self.on_screen(window.mouse_position()), window.is_window_hovered());
         let (hold, notch) = self.hold(timer);
         if hold.expired(at, hovered, notch, timer) {
             cx.notify();
@@ -342,62 +459,87 @@ mod tests {
         ResolvedTheme::resolve(&Palette::resolve("frost"), &prefs, true).motion
     }
 
+    fn card(x: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(56.0)), size(px(w), px(h)))
+    }
+
+    #[test]
+    fn every_preview_sits_one_gap_below_the_dock_and_on_screen() {
+        for z in [1.0_f32, 1.25] {
+            let left = (500.0 - 150.0 * z).round();
+            assert_eq!(slot(500.0, 300.0 * z, 48.0 * z, 1920.0, z), point(px(left), px((48.0 + GAP) * z)));
+        }
+        assert_eq!(slot(20.0, 300.0, 48.0, 1920.0, 1.0).x, px(MARGIN));
+        assert_eq!(slot(1910.0, 300.0, 48.0, 1920.0, 1.0).x, px(1920.0 - 300.0 - MARGIN));
+    }
+
+    #[test]
+    fn the_region_holds_the_whole_shadow_and_the_way_up() {
+        let region = card_region(card(100.0, 300.0, 200.0), 48.0, 1.0);
+        let (side, below) = shadow_reach(SHADOW_Y, SHADOW_BLUR);
+        assert_eq!(region.origin, point(px(100.0 - side), px(48.0)));
+        assert_eq!(region.right(), px(400.0 + side));
+        assert_eq!(region.bottom(), px(256.0 + below));
+    }
+
     #[test]
     fn opens_with_a_fade_and_a_rise_then_rests() {
         let m = motion(MotionPref::Full);
         let now = Instant::now();
         let mut f = Flyouts::default();
         f.want(Some(Kind::Games), &m, now);
-        let start = f.place(Kind::Games, 100.0, 1.0, &m, now);
-        assert_eq!((start.alpha, start.dx), (0.0, 0.0));
-        assert!((start.dy - RISE).abs() < 1e-3);
+        f.aim(card(100.0, 300.0, 200.0), 1.0, &m, now);
+        let start = f.frame(now).unwrap();
+        assert_eq!(start.alpha, 0.0);
+        assert_eq!(start.bounds.origin, point(px(100.0), px(56.0 + RISE)));
+        assert_eq!(f.alpha(Kind::Games, now), 1.0);
         assert!(f.running(now));
         let end = now + m.duration_fast();
-        let rest = f.place(Kind::Games, 100.0, 1.0, &m, end);
-        assert_eq!(rest, Placement { dx: 0.0, dy: 0.0, alpha: 1.0 });
+        assert_eq!(f.frame(end).unwrap(), Frame { bounds: card(100.0, 300.0, 200.0), alpha: 1.0 });
         assert!(!f.running(end));
     }
 
     #[test]
-    fn another_well_glides_and_crossfades_instead_of_reopening() {
+    fn another_well_moves_and_resizes_the_one_card_while_contents_crossfade() {
         let m = motion(MotionPref::Full);
         let t0 = Instant::now();
         let mut f = Flyouts::default();
         f.want(Some(Kind::Games), &m, t0);
+        f.aim(card(100.0, 300.0, 200.0), 1.0, &m, t0);
         let t1 = t0 + MS(400);
-        f.place(Kind::Games, 100.0, 1.0, &m, t1);
         f.want(Some(Kind::Subs), &m, t1);
         assert_eq!(f.kinds(), vec![Kind::Subs, Kind::Games]);
-        let new = f.place(Kind::Subs, 300.0, 1.0, &m, t1);
-        let old = f.place(Kind::Games, 100.0, 1.0, &m, t1);
-        // Both start where the old preview was, with no rise.
-        assert_eq!((new.dx, new.dy, new.alpha), (-200.0, 0.0, 0.0));
-        assert_eq!((old.dx, old.dy, old.alpha), (0.0, 0.0, 1.0));
-        let mid = t1 + MS(60);
-        let (new, old) = (f.place(Kind::Subs, 300.0, 1.0, &m, mid), f.place(Kind::Games, 100.0, 1.0, &m, mid));
-        assert!(new.dx > -200.0 && new.dx < 0.0 && (old.dx - new.dx - 200.0).abs() < 1e-3);
-        assert!(new.alpha > 0.0 && old.alpha < 1.0);
-        let end = t1 + m.duration_fast();
+        f.aim(card(500.0, 260.0, 320.0), 1.0, &m, t1);
+        // Still where the old card was, fully shown, with the new content still clear.
+        let start = f.frame(t1).unwrap();
+        assert_eq!((start.bounds, start.alpha), (card(100.0, 300.0, 200.0), 1.0));
+        assert_eq!((f.alpha(Kind::Subs, t1), f.alpha(Kind::Games, t1)), (0.0, 1.0));
+        let mid = f.frame(t1 + MS(60)).unwrap();
+        assert!(mid.bounds.origin.x > px(100.0) && mid.bounds.origin.x < px(500.0));
+        assert!(mid.bounds.size.height > px(200.0) && mid.bounds.size.height < px(320.0));
+        assert_eq!(mid.bounds.origin.y, px(56.0), "no rise while switching");
+        let end = t1 + m.duration_faster() / 2 + m.duration_fast();
         f.prune(end);
         assert_eq!(f.kinds(), vec![Kind::Subs]);
-        assert_eq!(f.place(Kind::Subs, 300.0, 1.0, &m, end), Placement { dx: 0.0, dy: 0.0, alpha: 1.0 });
+        assert_eq!(f.frame(end).unwrap(), Frame { bounds: card(500.0, 260.0, 320.0), alpha: 1.0 });
+        assert_eq!(f.alpha(Kind::Subs, end), 1.0);
     }
 
     #[test]
-    fn closing_fades_out_and_sinks_then_is_gone() {
+    fn closing_fades_the_card_out_and_sinks_then_is_gone() {
         let m = motion(MotionPref::Full);
         let t0 = Instant::now();
         let mut f = Flyouts::default();
         f.want(Some(Kind::Media), &m, t0);
+        f.aim(card(10.0, 250.0, 120.0), 1.0, &m, t0);
         let t1 = t0 + MS(400);
-        f.place(Kind::Media, 50.0, 1.0, &m, t1);
         f.want(None, &m, t1);
         assert!(f.shows(Kind::Media) && f.wanted().is_none());
-        let mid = f.place(Kind::Media, 50.0, 1.0, &m, t1 + MS(40));
-        assert!(mid.alpha < 1.0 && mid.dy > 0.0);
-        let end = t1 + m.duration_faster();
-        f.prune(end);
-        assert!(!f.visible());
+        let mid = f.frame(t1 + MS(40)).unwrap();
+        assert!(mid.alpha < 1.0 && mid.bounds.origin.y > px(56.0));
+        assert_eq!(f.alpha(Kind::Media, t1 + MS(40)), 1.0, "the content goes with the card");
+        f.prune(t1 + m.duration_faster());
+        assert!(!f.visible() && f.frame(t1 + m.duration_faster()).is_none());
     }
 
     #[test]
@@ -406,13 +548,14 @@ mod tests {
         let t0 = Instant::now();
         let mut f = Flyouts::default();
         f.want(Some(Kind::Discord), &m, t0);
+        f.aim(card(0.0, 260.0, 100.0), 1.0, &m, t0);
         let t1 = t0 + MS(400);
         f.want(None, &m, t1);
         let t2 = t1 + MS(40);
-        let before = f.place(Kind::Discord, 0.0, 1.0, &m, t2).alpha;
+        let before = f.frame(t2).unwrap().alpha;
         f.want(Some(Kind::Discord), &m, t2);
         assert_eq!(f.kinds(), vec![Kind::Discord]);
-        assert!((f.place(Kind::Discord, 0.0, 1.0, &m, t2).alpha - before).abs() < 1e-3);
+        assert!((f.frame(t2).unwrap().alpha - before).abs() < 1e-3);
     }
 
     #[test]
@@ -421,9 +564,11 @@ mod tests {
         let now = Instant::now();
         let mut f = Flyouts::default();
         f.want(Some(Kind::Games), &m, now);
-        assert_eq!(f.place(Kind::Games, 10.0, 1.0, &m, now), Placement { dx: 0.0, dy: 0.0, alpha: 1.0 });
+        f.aim(card(10.0, 300.0, 200.0), 1.0, &m, now);
+        assert_eq!(f.frame(now).unwrap(), Frame { bounds: card(10.0, 300.0, 200.0), alpha: 1.0 });
         f.want(Some(Kind::Agents), &m, now);
-        assert_eq!(f.place(Kind::Agents, 90.0, 1.0, &m, now), Placement { dx: 0.0, dy: 0.0, alpha: 1.0 });
+        f.aim(card(90.0, 300.0, 150.0), 1.0, &m, now);
+        assert_eq!(f.frame(now).unwrap().bounds, card(90.0, 300.0, 150.0));
         f.prune(now);
         assert_eq!(f.kinds(), vec![Kind::Agents]);
         f.want(None, &m, now);

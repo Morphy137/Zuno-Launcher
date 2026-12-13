@@ -6,7 +6,7 @@ use zuno_shell::gpui::{App, Div, Hsla, ParentElement as _, SharedString, Styled 
 use zuno_ui::{
     Theme,
     i18n::{plural, t, t_with},
-    theme::{box_shadow, hsla},
+    theme::hsla,
 };
 
 use super::{
@@ -129,11 +129,10 @@ pub fn preview_height(cx: &App) -> f32 {
     }
 }
 
-/// Today at a glance.
+/// Today at a glance. The dock's preview card draws its background (`popup`), corners, stroke
+/// and shadow.
 pub fn preview(theme: Theme, cx: &App) -> Div {
     let look = Look::of(theme);
-    let c = &look.theme.tokens().colors;
-    let shadow = zuno_core::tokens::Shadow::new(0.0, 10.0, 28.0, c.shadow_popup);
     let card = div()
         .w(look.px(PREVIEW_WIDTH))
         .h(look.px(preview_height(cx)))
@@ -142,10 +141,6 @@ pub fn preview(theme: Theme, cx: &App) -> Div {
         .flex_col()
         .gap(look.px(10.0))
         .p(look.px(12.0))
-        .rounded(look.px(10.0))
-        .bg(look.theme.gradient(&look.theme.tokens().gradients.card))
-        .bg(hsla(c.popup))
-        .shadow(vec![look.theme.ring(c.card_stroke), box_shadow(&shadow, look.theme.tokens().ui_scale)])
         .text_color(look.primary());
     let Some(data) = feed::data(cx) else {
         return card.child(look.text(t(cx, "widgets.agentUsage.loading"), 11.0, look.tertiary()));

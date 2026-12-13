@@ -49,7 +49,7 @@ use zuno_core::{
         view::{self as model, DockView, Inputs as ViewInputs},
         winevents::{self, Watcher, WinEvent},
     },
-    geometry::{self, Bitmap, DOCK_HEIGHT, DOCK_WINDOW_HEIGHT, DOCK_WINDOW_HEIGHT_RICH, MICRO, NotchSpec, Rect, phys},
+    geometry::{self, Bitmap, DOCK_HEIGHT, DOCK_WINDOW_HEIGHT, MICRO, NotchSpec, Rect, phys},
     placement,
     platform::{self, Monitor},
     tokens::{ResolvedTheme, Rgba},
@@ -108,6 +108,10 @@ const SHADOW_FADE_STEP_MS: u32 = 16;
 const SHADOW_FADE_STEPS: u8 = 8;
 /// Coalesces bursts of window events into one rescan.
 const RESCAN_DELAY_MS: u32 = 60;
+/// Room the window keeps on both sides of the dock and below it for the tooltips and previews
+/// under its wells, page px (an overlay that needs more grows the window).
+const SIDE_ROOM: f32 = 190.0;
+const TIP_ROOM: f32 = 48.0;
 /// The region (hit-testing only) is grown by this much so it never cuts the anti-aliased edge.
 const REGION_MARGIN: f32 = 2.0;
 /// Pointer slack around the drawn shape before it counts as having left.
@@ -281,6 +285,12 @@ pub struct Dock {
     /// The dock body, where the wheel switches sections.
     body: Option<Bounds<Pixels>>,
     region: Option<Region>,
+    /// The window's client area, physical screen px, as last placed: the dock with room for the
+    /// overlays under it, not the whole top of the monitor.
+    band: Option<Rect>,
+    /// Left edge of the client area on the canvas the dock lays out on (the primary monitor),
+    /// window px. Everything is laid out on the canvas and drawn shifted by it.
+    offset: f32,
     /// Page-px shape the region was built from: `(left, spec, extra)`.
     applied: Option<(f64, NotchSpec, Option<Rect>)>,
     shadow_shown: Option<(f64, NotchSpec)>,
@@ -308,44 +318,10 @@ pub fn open(cx: &mut App) -> Task<anyhow::Result<WindowHandle<Dock>>> {
     };
     let db = display.bounds();
     let zoom = DockTheme::of(cx).tokens().ui_scale;
-    let height = window_height(cx) * zoom;
-    let bounds = Bounds::new(db.origin, size(db.size.width, px(height)));
+    // The first render fits the window to the dock (`Dock::fit_window`).
+    let bounds = Bounds::new(db.origin, size(db.size.width, px(DOCK_WINDOW_HEIGHT as f32 * zoom)));
     let options = SurfaceOptions::new(SurfaceKind::Dock, bounds).on_display(display.id());
     Surface::open(cx, options, Dock::new)
-}
-
-/// Window height in page px: the tallest card that can open under the dock (the rich app card or a
-/// widget preview), so the plain dock keeps its small transparent surface.
-fn window_height(cx: &App) -> f32 {
-    let config = &Store::of(cx).config;
-    let mut height = DOCK_WINDOW_HEIGHT as f32;
-    let rich = config.dock.rich_card
-        || (cfg!(feature = "game-reminders") && config.game_reminders().is_some())
-        || config.subscriptions().is_some()
-        || zuno_actions::needs_room(config);
-    #[cfg(feature = "github")]
-    let rich = rich || config.github().is_some();
-    #[cfg(feature = "service-status")]
-    let rich = rich || config.service_status().is_some();
-    if rich {
-        height = height.max(DOCK_WINDOW_HEIGHT_RICH as f32);
-    }
-    if crate::widgets::kinds::media::added(config).is_some() {
-        height = height.max(media::WINDOW_HEIGHT);
-    }
-    height = height.max(subs::window_height(DOCK_HEIGHT as f32, cx));
-    #[cfg(feature = "agent-usage")]
-    if crate::widgets::kinds::agent_usage::dock::shows(cx).is_some() {
-        height = height.max(DOCK_WINDOW_HEIGHT_RICH as f32);
-    }
-    #[cfg(feature = "agents")]
-    if crate::widgets::kinds::agents::dock::enabled(cx) {
-        height = height.max(DOCK_WINDOW_HEIGHT_RICH as f32);
-    }
-    if cfg!(feature = "discord") && config.discord().is_some() {
-        height = height.max(DOCK_WINDOW_HEIGHT_RICH as f32);
-    }
-    height
 }
 
 fn bytes(c: Rgba) -> [u8; 4] {
@@ -408,6 +384,8 @@ impl Dock {
             hits: Vec::new(),
             body: None,
             region: None,
+            band: None,
+            offset: 0.0,
             applied: None,
             shadow_shown: None,
             shadow_cache: None,
@@ -469,26 +447,10 @@ impl Dock {
         let zoom = f64::from(self.zoom(cx));
         self.monitor = Monitor { scale: screen.scale * zoom, ..screen };
         self.body_height = geometry::dock_height(platform::taskbar_thickness(), screen.scale) as f32;
-        let m = screen.rect;
-        #[cfg_attr(not(feature = "focus"), allow(unused_mut))]
-        let mut page = window_height(cx).max(open_apps::window_height(self.body_height, cx));
-        #[cfg(feature = "focus")]
-        if self.view.focus.is_some() {
-            page = page.max(focus::WINDOW_HEIGHT);
-        }
-        let height = phys(f64::from(page) * zoom, screen.scale);
-        let want = Rect { left: m.left, top: m.top, right: m.right, bottom: m.top + height };
-        let current = self.client_rect();
-        if current.is_some_and(|r| r.height() != want.height()) {
-            // Outside this update, or GPUI misses the new height and keeps clipping at the old one
-            // (see `Surface::place_exact`).
-            let surface = self.surface.clone();
-            cx.spawn(async move |_, _| surface.place(want.left, want.top, want.width(), want.height())).detach();
-        } else if current != Some(want) {
-            self.surface.place(want.left, want.top, want.width(), want.height());
-        }
+        // The next render fits the window to the dock on this monitor, at this size.
+        self.band = None;
         // Config edits come through here too: the caches only follow what shapes them.
-        let key = (want, self.monitor.scale.to_bits(), self.body_height.to_bits());
+        let key = (screen.rect, self.monitor.scale.to_bits(), self.body_height.to_bits());
         if self.layout_key.replace(key) == Some(key) {
             cx.notify();
             return;
@@ -502,9 +464,27 @@ impl Dock {
         cx.notify();
     }
 
-    /// Window width in logical px.
-    pub(super) fn window_width(&self, window: &Window) -> f32 {
-        f32::from(window.viewport_size().width)
+    /// Width of the canvas the dock lays out on (the primary monitor), window px.
+    pub(super) fn screen_width(&self, window: &Window) -> f32 {
+        self.monitor.rect.width() as f32 / window.scale_factor()
+    }
+
+    /// `at` (window px, as GPUI reports the pointer) on the canvas.
+    pub(super) fn on_screen(&self, at: Point<Pixels>) -> Point<Pixels> {
+        Point { x: at.x + px(self.offset), y: at.y }
+    }
+
+    /// The layer the dock draws on: the canvas, placed so that its part under the window shows.
+    pub(super) fn on_window(&self, window: &Window) -> zuno_shell::gpui::Div {
+        use zuno_shell::gpui::{Styled as _, div};
+        div().absolute().left(px(-self.offset)).top_0().w(px(self.screen_width(window))).h_full()
+    }
+
+    /// Reads where the window is on the canvas; called before laying anything out.
+    pub(super) fn sync_offset(&mut self, window: &Window) {
+        if let Some(client) = self.client_rect() {
+            self.offset = (client.left - self.monitor.rect.left) as f32 / window.scale_factor();
+        }
     }
 
     /// The client area in physical screen px.
@@ -538,14 +518,14 @@ impl Dock {
         let top = layout::snap(look.top_gap * z, dpr);
         let top_corner = layout::snap(look.top_corner * z, dpr);
         let width = layout::even_width(row.width * z, dpr) + 2.0 * shoulder;
-        let left = layout::centred_left(self.window_width(window), width, dpr);
+        let left = layout::centred_left(self.screen_width(window), width, dpr);
         Outline { left, width, height: self.body_height * z, shoulder, corner, top, top_corner }
     }
 
     fn notch_outline(&self, window: &Window, cx: &App) -> Outline {
         let z = self.zoom(cx);
         let width = MICRO.width as f32 * z;
-        let left = layout::centred_left(self.window_width(window), width, window.scale_factor());
+        let left = layout::centred_left(self.screen_width(window), width, window.scale_factor());
         let detached = self.theme(cx).tokens().dock.top_corner > 0.0;
         let corner = MICRO.corner as f32 * z;
         Outline {
@@ -632,12 +612,25 @@ impl Dock {
 
     // ---- Region and shadow ----------------------------------------------------------------------
 
-    /// Hit-test region and shadow for what is drawn now; called after every render.
-    fn sync_natives(&mut self, full: &Outline, extra: Option<Bounds<Pixels>>, window: &Window, cx: &App) {
+    /// Window size, hit-test region and shadow for what is drawn now; called after every render.
+    /// `extra` is what is drawn outside the dock now and `reach` where it is heading (canvas px);
+    /// `settled` says nothing moves.
+    fn sync_natives(
+        &mut self,
+        full: &Outline,
+        extra: Option<Bounds<Pixels>>,
+        reach: Option<Bounds<Pixels>>,
+        settled: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let visible = self.mode == Mode::Expanded || self.leaving;
         let z = f64::from(self.zoom(cx));
         let width = self.union_width.map_or(full.width, |w| w.max(full.width));
-        let left = layout::centred_left(self.window_width(window), width, window.scale_factor());
+        let left = layout::centred_left(self.screen_width(window), width, window.scale_factor());
+        self.fit_window(left, width, full.bottom(), reach, visible, settled, window, cx);
+        // Regions are in window px.
+        let offset = self.offset;
         let region = if visible {
             let spec = NotchSpec {
                 width: f64::from(width),
@@ -647,10 +640,10 @@ impl Dock {
                 top_gap: f64::from(full.top),
                 top_corner: f64::from(full.top_corner),
             };
-            let mut shapes = vec![Shape::Notch { spec, x: left, margin: REGION_MARGIN }];
+            let mut shapes = vec![Shape::Notch { spec, x: left - offset, margin: REGION_MARGIN }];
             if let Some(b) = extra {
                 shapes.push(Shape::Rect {
-                    x: f32::from(b.origin.x),
+                    x: f32::from(b.origin.x) - offset,
                     y: f32::from(b.origin.y),
                     width: f32::from(b.size.width),
                     height: f32::from(b.size.height),
@@ -693,6 +686,60 @@ impl Dock {
             }
             _ => {}
         }
+    }
+
+    /// Sizes the window to what the dock draws: the dock with room on both sides for the tooltips
+    /// and previews under its wells, from the top of the monitor down to the dock's tooltips or the
+    /// lowest overlay. Nothing else of the monitor is covered, so window captures hold just the
+    /// dock and DWM composes no more than that. Growing happens at once, so an overlay heading
+    /// somewhere is never cut; getting shorter waits until nothing moves, and narrowing (which
+    /// moves the window's left edge, and so everything drawn in it) until the dock is hidden: a
+    /// moved window shows its last frame at the new place until the next one is presented.
+    #[allow(clippy::too_many_arguments)]
+    fn fit_window(
+        &mut self,
+        left: f32,
+        width: f32,
+        bottom: f32,
+        reach: Option<Bounds<Pixels>>,
+        visible: bool,
+        settled: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (z, dpr) = (self.zoom(cx), window.scale_factor());
+        let (mut x0, mut x1) = (left - SIDE_ROOM * z, left + width + SIDE_ROOM * z);
+        let mut y1 = bottom + TIP_ROOM * z;
+        if let Some(r) = reach {
+            x0 = x0.min(f32::from(r.left()));
+            x1 = x1.max(f32::from(r.right()));
+            y1 = y1.max(f32::from(r.bottom()));
+        }
+        let m = self.monitor.rect;
+        let device = |v: f32| (v * dpr).round() as i32;
+        let mut want = Rect {
+            left: m.left + device(x0).clamp(0, m.width()),
+            top: m.top,
+            right: m.left + device(x1).clamp(0, m.width()),
+            bottom: m.top + device(y1).clamp(1, m.height()),
+        };
+        if let Some(band) = self.band {
+            if visible {
+                want.left = want.left.min(band.left);
+                want.right = want.right.max(band.right);
+            }
+            if !settled {
+                want.bottom = want.bottom.max(band.bottom);
+            }
+        }
+        if want.width() <= 0 || self.band == Some(want) {
+            return;
+        }
+        self.band = Some(want);
+        // Outside this update, or GPUI misses the new size and keeps clipping at the old one
+        // (see `Surface::place_exact`).
+        let surface = self.surface.clone();
+        cx.spawn(async move |_, _| surface.place_exact(want.left, want.top, want.width(), want.height())).detach();
     }
 
     fn show_shadow(&mut self, left: f64, spec: &NotchSpec, cx: &App) {

@@ -3,10 +3,10 @@
 
 use std::time::Instant;
 
-use zuno_core::{dock::view::FocusWell, tokens::Shadow};
+use zuno_core::dock::view::FocusWell;
 use zuno_shell::gpui::{
-    AnyElement, Bounds, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Role,
-    Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, point, px, size,
+    Bounds, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _, Role, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px, size,
 };
 use zuno_ui::{
     Theme,
@@ -16,18 +16,19 @@ use zuno_ui::{
     theme::hsla,
 };
 
-use super::{Control, Dock, TIMER_GRACE, flyout::Kind, layout, view};
+use super::{
+    Control, Dock, TIMER_GRACE,
+    flyout::{self, Card, Kind},
+    layout, view,
+};
 use crate::{
     hub::ui::NavTargets,
     widgets::kinds::focus::{self, Place, card, scene},
 };
 
 /// Gap between the dock body and the preview card.
-const PREVIEW_GAP: f32 = 24.0;
 /// Resting this long on the well opens the preview.
 pub(super) const PREVIEW_DELAY_MS: u32 = 150;
-/// The dock window must be this tall (page px) for the preview and its shadow.
-pub(super) const WINDOW_HEIGHT: f32 = 420.0;
 
 /// The width of the countdown, measured with every digit as `0` so it never jitters.
 pub(super) fn text_width(well: &FocusWell, window: &Window, cx: &zuno_shell::gpui::App) -> f32 {
@@ -126,16 +127,14 @@ impl Dock {
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<(AnyElement, Bounds<Pixels>)> {
+    ) -> Option<Card> {
         if !self.flyouts.shows(Kind::Focus) {
             return None;
         }
         self.view.focus.as_ref()?;
         let z = theme.tokens().ui_scale;
         let (width, height) = card::size(Place::DockPreview);
-        let window_w = self.window_width(window) / z;
-        let left = (anchor_x / z - width / 2.0).clamp(12.0, (window_w - width - 12.0).max(12.0)).round();
-        let top = body_h / z + PREVIEW_GAP;
+        let at = flyout::slot(anchor_x, width * z, body_h, self.screen_width(window), z);
         let snapshot = focus::snapshot(cx);
         // The card's buttons register as arrow-key targets of the hub; the dock takes no keys.
         let nav = cx.default_global::<NavTargets>().0.len();
@@ -146,12 +145,7 @@ impl Dock {
             .id("focus-preview")
             .role(Role::Dialog)
             .aria_label(card::title(&snapshot, cx))
-            .absolute()
-            .left(u(left))
-            .top(u(top))
             .w(u(width))
-            .rounded(u(card::radius(Place::DockPreview)))
-            .shadow(vec![theme.shadow(&Shadow::new(0.0, 10.0, 28.0, zuno_core::tokens::Rgba::new(27, 38, 59, 0x33)))])
             .font_family(theme.font_family())
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if *hovered {
@@ -162,11 +156,10 @@ impl Dock {
                 cx.notify();
             }))
             .child(body);
-        let extra = Bounds::new(
-            point(u(left - 24.0), px(body_h - 2.0 * z)),
-            size(u(width + 48.0), u(PREVIEW_GAP + height + 36.0)),
-        );
-        Some((element.into_any_element(), extra))
+        // The card paints its own scene background.
+        let bounds = Bounds::new(at, size(u(width), u(height)));
+        let radius = u(card::radius(Place::DockPreview));
+        Some(Card { content: element.into_any_element(), bounds, fill: None, radius })
     }
 }
 

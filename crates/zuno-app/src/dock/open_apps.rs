@@ -10,11 +10,15 @@ use zuno_core::{
 };
 use zuno_shell::gpui::{
     AnyElement, App, Bounds, Context, Div, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, point, px, size,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px, size,
 };
 use zuno_ui::{Theme, i18n::t, theme::hsla};
 
-use super::{Control, Dock, Mode, flyout::Kind, view};
+use super::{
+    Control, Dock, Mode,
+    flyout::{self, Card, Kind},
+    view,
+};
 use crate::{
     hub::ui::NavTargets,
     state::Store,
@@ -25,7 +29,6 @@ pub(super) const TIMER_PREVIEW: usize = 15;
 /// Pointer travel time from the well into the preview.
 const GRACE_MS: u32 = 300;
 const WIDTH: f32 = 300.0;
-const GAP: f32 = 4.0;
 const PAD: f32 = 12.0;
 /// A preview row and the gap above it.
 const ROW: f32 = 37.0;
@@ -72,11 +75,6 @@ fn preview_height(options: &Options) -> f32 {
     let head = 2.0 * PAD + 21.0 + 11.0;
     let apps = options.shown.max(1) as f32 * ROW;
     head + apps + if background > 0 { 24.0 + background as f32 * ROW } else { 0.0 }
-}
-
-/// Page px the dock window needs for the preview under a body of `body` px.
-pub(super) fn window_height(body: f32, cx: &App) -> f32 {
-    if placed(cx) { body + GAP + preview_height(&options(cx)) + 44.0 } else { 0.0 }
 }
 
 impl Dock {
@@ -215,7 +213,7 @@ impl Dock {
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<(AnyElement, Bounds<Pixels>)> {
+    ) -> Option<Card> {
         if !self.flyouts.shows(Kind::OpenApps) {
             return None;
         }
@@ -229,27 +227,15 @@ impl Dock {
         let content = snapshot.map(|snapshot| preview(&snapshot, &options, theme, window, cx));
         cx.default_global::<NavTargets>().0.truncate(nav);
 
-        let window_w = self.window_width(window) / z;
-        let left = (anchor_x / z - WIDTH / 2.0).clamp(12.0, (window_w - WIDTH - 12.0).max(12.0)).round();
-        let top = body_h / z + GAP;
+        let at = flyout::slot(anchor_x, WIDTH * z, body_h, self.screen_width(window), z);
         let height = preview_height(&options);
         let element = div()
             .id("open-apps-preview")
             .role(Role::Dialog)
             .aria_label(t(cx, "widgets.kind.openApps"))
-            .absolute()
-            .left(u(left))
-            .top(u(top))
             .w(u(WIDTH))
             .p(u(PAD))
-            .rounded(u(10.0))
             .text_color(hsla(c.text_primary))
-            .bg(theme.gradient(&theme.tokens().gradients.card))
-            .shadow(vec![
-                theme.ring(c.stroke_strong),
-                theme.shadow(&Shadow::inset(0.0, 1.0, 0.0, c.highlight)),
-                theme.shadow(&Shadow::new(0.0, 10.0, 28.0, c.shadow_popup)),
-            ])
             .on_hover(cx.listener(|this, hovered: &bool, _, _| {
                 this.apps_preview.over = *hovered;
                 if *hovered {
@@ -265,9 +251,9 @@ impl Dock {
                         .into_any_element()
                 }
             });
-        let extra =
-            Bounds::new(point(u(left - 24.0), px(body_h - 2.0 * z)), size(u(WIDTH + 48.0), u(GAP + height + 8.0)));
-        Some((element.into_any_element(), extra))
+        let bounds = Bounds::new(at, size(u(WIDTH), u(height)));
+        let fill = theme.gradient(&theme.tokens().gradients.card);
+        Some(Card::new(element.into_any_element(), bounds, fill, theme))
     }
 }
 

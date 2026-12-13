@@ -8,11 +8,7 @@ use zuno_core::{
 use zuno_shell::gpui::{
     App, Div, Hsla, ParentElement as _, SharedString, Styled as _, div, prelude::FluentBuilder as _, rgb,
 };
-use zuno_ui::{
-    Theme,
-    i18n::t,
-    theme::{box_shadow, hsla},
-};
+use zuno_ui::{Theme, i18n::t, theme::hsla};
 
 use super::{
     card, feed,
@@ -170,25 +166,13 @@ pub fn well(theme: Theme, session: &Session, total: usize, height: f32, hot: Opt
     })
 }
 
-/// The preview under the well: the request with its command and buttons, else the sessions.
+/// The preview under the well: the request with its command and buttons, else the sessions. The
+/// dock's preview card draws its background (`popup`), corners, stroke and shadow.
 pub fn preview(theme: Theme, cx: &App) -> Option<Div> {
     let look = Look::of(theme);
-    let c = &look.theme.tokens().colors;
     let sessions = feed::sessions(cx)?;
     let settings = Store::of(cx).config.agents()?.clone();
-    let shadow = zuno_core::tokens::Shadow::new(0.0, 10.0, 28.0, c.shadow_popup);
-    let base = |width: f32| {
-        div()
-            .w(look.px(width))
-            .flex()
-            .flex_col()
-            .p(look.px(12.0))
-            .rounded(look.px(10.0))
-            .bg(look.theme.gradient(&look.theme.tokens().gradients.card))
-            .bg(hsla(c.popup))
-            .shadow(vec![look.theme.ring(c.card_stroke), box_shadow(&shadow, look.theme.tokens().ui_scale)])
-            .text_color(look.primary())
-    };
+    let base = |width: f32| div().w(look.px(width)).flex().flex_col().p(look.px(12.0)).text_color(look.primary());
     if let Some((session, request)) = sessions.first_request() {
         let tool = div()
             .flex()

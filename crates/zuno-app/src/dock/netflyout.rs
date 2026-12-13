@@ -13,7 +13,12 @@ use zuno_ui::{
 };
 
 #[cfg_attr(not(any(feature = "github", feature = "service-status")), allow(unused_imports))]
-use super::{Control, Dock, Mode, flyout::Kind, layout, view::text_width};
+use super::{
+    Control, Dock, Mode,
+    flyout::{self, Card, Kind},
+    layout,
+    view::text_width,
+};
 use crate::hub::ui::NavTargets;
 #[cfg(feature = "github")]
 use crate::widgets::kinds::github::{self, dock as github_dock};
@@ -23,10 +28,6 @@ use crate::widgets::kinds::service_status::dock as status_dock;
 pub(super) const TIMER_NET: usize = 31;
 /// Time to travel from the well into the preview.
 const GRACE_MS: u32 = 250;
-/// Below the dock body.
-const GAP: f32 = 12.0;
-/// Room the window region keeps around the preview for its shadow.
-const SHADOW: f32 = 28.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Which {
@@ -173,7 +174,7 @@ impl Dock {
     }
 
     pub(super) fn net_timer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let at = window.mouse_position();
+        let at = self.on_screen(window.mouse_position());
         if window.is_window_hovered() && self.net.area.is_some_and(|area| area.contains(&at)) {
             self.notch.set_timer(TIMER_NET, GRACE_MS);
         } else {
@@ -191,7 +192,7 @@ impl Dock {
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<(AnyElement, Bounds<Pixels>)> {
+    ) -> Option<Card> {
         if self.mode != Mode::Expanded || !self.flyouts.shows(Kind::Net(which)) {
             return None;
         }
@@ -208,9 +209,9 @@ impl Dock {
         cx.default_global::<NavTargets>().0.truncate(nav);
         let (body, width) = content?;
         let c = &theme.tokens().colors;
-        let (width, top) = (theme.px(width), px(bottom) + theme.px(GAP));
-        let margin = theme.px(8.0);
-        let left = (px(anchor_x) - width / 2.0).min(window.viewport_size().width - width - margin).max(margin);
+        let z = theme.tokens().ui_scale;
+        let width = width * z;
+        let at = flyout::slot(anchor_x, width, bottom, self.screen_width(window), z);
         let key = match which {
             Which::Github => "github-preview",
             Which::Status => "status-preview",
@@ -221,22 +222,14 @@ impl Dock {
             window.request_animation_frame();
         }
         let height = height.unwrap_or_else(|| theme.px(220.0));
-        let mut shadows = vec![theme.ring(c.card_stroke)];
-        shadows.extend(theme.popup_shadows(10.0, 28.0, c.shadow_popup));
         let card = div()
-            .w(width)
+            .w(px(width))
             .p(theme.px(12.0))
-            .rounded(theme.px(10.0))
-            .bg(hsla(c.card_solid))
-            .shadow(shadows)
             .font_family(theme.font_family())
             .text_color(hsla(c.text_primary))
             .child(body);
-        let element = div().absolute().left(left).top(top).child(measured(card, &state)).into_any_element();
-        let pad = theme.px(SHADOW);
-        let area = Bounds::new(point(left, px(bottom)), size(width, top - px(bottom) + height));
-        self.net.area = Some(area);
-        let region = Bounds::new(point(left - pad, px(bottom)), size(width + pad * 2.0, area.size.height + pad));
-        Some((element, region))
+        let bounds = Bounds::new(at, size(px(width), height));
+        self.net.area = Some(Bounds::new(point(at.x, px(bottom)), size(px(width), bounds.bottom() - px(bottom))));
+        Some(Card::new(measured(card, &state).into_any_element(), bounds, hsla(c.card_solid), theme))
     }
 }
