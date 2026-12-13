@@ -51,7 +51,7 @@ pub(crate) struct Behavior {
     /// Smallest client size the user can resize to, logical px; changeable at run time (GPUI's
     /// own minimum is fixed when the window opens).
     pub min_size: Option<(f32, f32)>,
-    /// The client area is the whole window, with no non-client frame (see [`remove_side_frame`]).
+    /// The client area is the whole window, with no non-client frame (see [`make_app_frame`]).
     pub frameless: bool,
 }
 
@@ -166,12 +166,21 @@ unsafe fn subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, id: usi
 /// resizes, so controls along the left, right and bottom edges keep clear of it.
 pub const RESIZE_BORDER: f32 = 6.0;
 
+/// The hub: an ordinary app window drawn edge to edge.
+///
+/// `WS_CAPTION` is what Windows checks for its own window motions: without it the window has no
+/// open, minimize or restore animation, and a click on its taskbar button cannot minimize it. The
+/// caption itself never shows, since `WM_NCCALCSIZE` makes the client area the whole window.
+///
 /// Windows 11 paints the backdrop on a 1 px strip outside the left, right and bottom of the client
 /// area, which reads as an outline once the border color is off. Making the client area the whole
 /// window (as GPUI already does for the top) removes it; DWM still rounds the corners.
-pub(crate) fn remove_side_frame(hwnd: HWND) {
+pub(crate) fn make_app_frame(hwnd: HWND) {
     with_behavior(hwnd, |b| b.frameless = true);
     unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+        let app = WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0;
+        SetWindowLongPtrW(hwnd, GWL_STYLE, (style | app) as isize);
         // Without a frame margin DWM drops the shadow of a square-cornered window.
         let margins = MARGINS { cyBottomHeight: 1, ..Default::default() };
         let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
@@ -369,11 +378,35 @@ pub(crate) fn show_no_activate(hwnd: HWND, after: HWND) {
     }
 }
 
-pub(crate) fn show_activate(hwnd: HWND) {
+/// Shows and activates a hidden app window with Windows' own restore motion (`maximized` opens
+/// it maximized).
+///
+/// Windows plays its open motion only on a window's first show; a window shown again after
+/// `SW_HIDE` just appears. Shown minimized first (no motion, its taskbar button appears), the
+/// window comes up from its taskbar button like any restored app, on every open.
+pub(crate) fn show_activate(hwnd: HWND, maximized: bool) {
     unsafe {
-        let _ = ShowWindow(hwnd, SW_SHOW);
+        if !IsWindowVisible(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+        }
+        let _ = ShowWindow(hwnd, if maximized { SW_SHOWMAXIMIZED } else { SW_RESTORE });
         let _ = SetForegroundWindow(hwnd);
     }
+}
+
+/// Minimizes to the taskbar with Windows' own motion (as a click on the taskbar button does).
+pub(crate) fn minimize(hwnd: HWND) {
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_MINIMIZE);
+    }
+}
+
+pub(crate) fn is_minimized(hwnd: HWND) -> bool {
+    unsafe { IsIconic(hwnd).as_bool() }
+}
+
+pub(crate) fn is_foreground(hwnd: HWND) -> bool {
+    unsafe { GetForegroundWindow() == hwnd }
 }
 
 pub(crate) fn hide(hwnd: HWND) {

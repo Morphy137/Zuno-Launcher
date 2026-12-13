@@ -1,7 +1,7 @@
 //! The hub window's native side (`app/src-tauri/src/surfaces.rs`): default size, where it opens
 //! (under the dock until the user moved it, then where they left it, kept on screen), and the
-//! rectangles of the open curtain, the close fold and the widgets-width change. The motions
-//! themselves are run by the hub; this module only computes rectangles.
+//! rectangles of the widgets-width and interface-size changes. Opening, minimizing and restoring
+//! are Windows' own motions; this module only computes rectangles.
 
 use zuno_core::{
     config::MainWindow,
@@ -13,11 +13,6 @@ use zuno_core::{
 pub const HEIGHT: f32 = 474.0;
 pub const MIN_WIDTH: f32 = 580.0;
 pub const MIN_HEIGHT: f32 = 400.0;
-/// The window unfolds vertically like a curtain from this height and folds back up on close.
-pub const FOLDED_HEIGHT: f64 = 40.0;
-/// The open curtain also slides down this far; the close fold tucks up this far.
-pub const OPEN_DROP: f64 = 10.0;
-pub const CLOSE_TUCK: f64 = 8.0;
 /// Gap between the dock and a hub anchored under it.
 const DOCK_GAP: f64 = 8.0;
 
@@ -53,22 +48,6 @@ pub fn restored(saved: MainWindow, scale: f64, min: (i32, i32), work: Rect) -> R
     let size = |v: i32| (f64::from(v) * ratio).round() as i32;
     let (width, height) = (size(saved.width).max(min.0), size(saved.height).max(min.1));
     inside(Rect { left: saved.x, top: saved.y, right: saved.x + width, bottom: saved.y + height }, work)
-}
-
-/// One frame of the open curtain at eased progress `p`: from a `folded`-px strip `drop` px above
-/// `at`, growing down to `at`.
-pub fn unfold(at: Rect, folded: i32, drop: i32, p: f64) -> Rect {
-    let dy = lerp(-drop, 0, p);
-    let height = lerp(folded.min(at.height()), at.height(), p);
-    Rect { left: at.left, top: at.top + dy, right: at.right, bottom: at.top + dy + height }
-}
-
-/// One frame of the close fold at eased progress `p`: from `from` up to a `folded`-px strip
-/// tucked `tuck` px above `at`.
-pub fn fold(from: Rect, at: Rect, folded: i32, tuck: i32, p: f64) -> Rect {
-    let top = lerp(from.top, at.top - tuck, p);
-    let height = lerp(from.height(), folded.min(at.height()), p);
-    Rect { left: at.left, top, right: at.right, bottom: top + height }
 }
 
 /// The window `base` grown (or shrunk) by `delta` physical px on the right, the left edge kept
@@ -155,15 +134,6 @@ mod tests {
         assert_eq!((r.width(), r.height()), (1290, 711));
         let r = default_rect(860.0, 1.25, 1.0, (14, 7));
         assert_eq!((r.width(), r.height()), (1089, 600));
-    }
-
-    #[test]
-    fn curtain_frames_start_folded_and_end_at_rest() {
-        let at = Rect { left: 10, top: 100, right: 870, bottom: 574 };
-        assert_eq!(unfold(at, 40, 10, 0.0), Rect { left: 10, top: 90, right: 870, bottom: 130 });
-        assert_eq!(unfold(at, 40, 10, 1.0), at);
-        assert_eq!(fold(at, at, 40, 8, 0.0), at);
-        assert_eq!(fold(at, at, 40, 8, 1.0), Rect { left: 10, top: 92, right: 870, bottom: 132 });
     }
 
     #[test]
