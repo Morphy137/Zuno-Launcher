@@ -1126,7 +1126,7 @@ impl Render for Dock {
         } else {
             self.hits = Vec::new();
         }
-        self.left_part = row.part(PartKind::Left).map(|p| rect(content_left + u(p.x), full.top, u(p.width), body_h));
+        self.body = Some(rect(full.left, full.top, full.width, body_h));
         self.sync_natives(&full, extra, window, cx);
         if finite || overlay_animating {
             window.request_animation_frame();
@@ -1168,14 +1168,11 @@ impl Render for Dock {
                 }),
             )
             .on_scroll(cx.listener(|this, e: &ScrollEvent, window, cx| {
-                let delta = f32::from(e.delta.pixel_delta(px(20.0)).y);
-                if this.gate == Gate::Open && this.media_wheel(e.position, delta, cx) {
+                if this.gate != Gate::Open || this.media_wheel(e, cx) {
                     return;
                 }
-                if this.gate == Gate::Open && this.left_part.is_some_and(|b| contains(&b, e.position)) {
-                    // Wheel down (towards the user) goes to the next section, as in the browser.
-                    let dy = -f32::from(e.delta.pixel_delta(px(20.0)).y);
-                    this.wheel(dy, window, cx);
+                if this.body.is_some_and(|b| contains(&b, e.position)) {
+                    this.wheel(e, window, cx);
                 }
             }))
             .children(children)

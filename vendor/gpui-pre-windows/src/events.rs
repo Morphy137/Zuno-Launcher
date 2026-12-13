@@ -158,6 +158,7 @@ impl WindowsWindowInner {
             WM_INPUTLANGCHANGE => self.handle_input_language_changed(),
             WM_SHOWWINDOW => self.handle_window_visibility_changed(handle, wparam),
             DM_POINTERHITTEST => self.handle_dm_pointer_hit_test(wparam),
+            WM_POINTERDOWN => self.handle_pointer_down_msg(wparam, lparam),
             WM_GETOBJECT => self.handle_wm_getobject(wparam, lparam),
             WM_GPUI_PRESENTABILITY_CHANGED => self.handle_presentability_changed(wparam),
             WM_GPUI_CURSOR_STYLE_CHANGED | WM_GPUI_FORCE_UPDATE_WINDOW => {
@@ -1405,6 +1406,14 @@ impl WindowsWindowInner {
         None
     }
 
+    // Default handling still turns the touch into mouse input (taps, presses).
+    fn handle_pointer_down_msg(&self, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
+        self.state
+            .direct_manipulation
+            .on_pointer_down(wparam, lparam);
+        None
+    }
+
     #[inline]
     fn draw_window(&self, handle: HWND, force_render: bool) -> Option<isize> {
         let Some(_guard) = self.state.draw_coordinator.try_begin_draw() else {
@@ -1424,6 +1433,11 @@ impl WindowsWindowInner {
         let mut request_frame = self.state.callbacks.request_frame.take()?;
 
         self.state.direct_manipulation.update();
+        // Zuno idle patch: the viewport only advances when a frame is drawn, so keep frames
+        // coming while a gesture runs (the idle vsync loop would otherwise stop them).
+        if self.state.direct_manipulation.needs_frames() {
+            crate::vsync::wake_frames();
+        }
 
         let events = self.state.direct_manipulation.drain_events();
         if !events.is_empty() {

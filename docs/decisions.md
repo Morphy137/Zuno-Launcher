@@ -117,8 +117,11 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Dock content structure: **P10 modular slots** (section, apps, media). Left cluster: **L2** (`LEFT = 50 px`) — the Open Zuno
   button (borderless `apps` glyph, 20 px in a 32 px slot, same glow as the app slots) + a 10 px vertical
   column of uniform circular pagination dots (6 px active with glow, 4.5 px inactive, scaled proportionally if
-  needed to stay within 32 px, avoiding pill+dot shapes); the section name shows in a tooltip, scroll or
-  click a dot to switch. There are no right-hand actions: the Open Zuno and Launch set buttons were removed
+  needed to stay within 32 px, avoiding pill+dot shapes); the section name shows in a tooltip; click a dot
+  to switch. The wheel, a two-finger touchpad scroll or a finger swipe anywhere on the dock body also switches
+  (owner, 2026-12-12; it used to work only over the left cluster): one section per wheel notch, one per pan
+  however long or fast (inertia included), so a touchpad never runs through every set; over the Music well
+  the wheel keeps changing the volume (one step per notch or per 40 px of pan). There are no right-hand actions: the Open Zuno and Launch set buttons were removed
   (owner feedback round 3), so the row ends with the apps or the media card and both ends keep the same inset.
 - Brand mark: `resources/windows/zuno.ico` uses the Frost rounded-square `Z` mark (replacing the placeholder
   blue circle); the dock left cluster still uses the `apps` glyph.
@@ -246,6 +249,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - The search field lights up while focused: a brighter field (`fieldFocus` token), an accent edge with a
   heavier bottom line, a soft accent glow and the magnifier in the accent (it has no Fluent Color version), all
   eased; no browser outline.
+- Every scroll area (Settings pages, hub lists, the dock) takes the mouse wheel, a precision touchpad and a
+  finger drag. Touchpad and touch go through Direct Manipulation in the vendored GPUI backend
+  (`patches/gpui-pre-windows-wheel-touch.patch`): frames are pumped only while a gesture runs or glides, so idle
+  CPU stays at zero. A finger on a caption or resize edge keeps the native drag; a tap is still a click.
 - Zuno pages behave like app surfaces, not a browser: no default context menu, zoom, pinch or swipe
   navigation, and in release builds no browser shortcuts (refresh, print, find, back) or DevTools. App
   menus still open on right-click.

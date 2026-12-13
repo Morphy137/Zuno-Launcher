@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use gpui::*;
@@ -18,6 +19,10 @@ use crate::*;
 /// visual output.
 const DEFAULT_VIEWPORT_SIZE: i32 = 1000;
 
+/// How long a fresh contact keeps frames coming before Direct Manipulation reports a gesture
+/// (a tap never does). Zuno idle patch.
+const CONTACT_PUMP: Duration = Duration::from_millis(500);
+
 pub(crate) struct DirectManipulationHandler {
     manager: IDirectManipulationManager,
     update_manager: IDirectManipulationUpdateManager,
@@ -26,6 +31,13 @@ pub(crate) struct DirectManipulationHandler {
     window: HWND,
     scale_factor: Rc<Cell<f32>>,
     pending_events: Rc<RefCell<Vec<PlatformInput>>>,
+    /// A gesture is running or gliding on inertia (Zuno idle patch).
+    busy: Rc<Cell<bool>>,
+    /// When the last contact was handed to the viewport (Zuno idle patch).
+    contact_at: Cell<Option<Instant>>,
+    /// Screen point where the finger of a touch pan came down; `None` for a touchpad, which
+    /// follows the cursor (Zuno patch).
+    touch_at: Rc<Cell<Option<POINT>>>,
 }
 
 impl DirectManipulationHandler {
@@ -65,12 +77,16 @@ impl DirectManipulationHandler {
 
             let scale_factor = Rc::new(Cell::new(scale_factor));
             let pending_events = Rc::new(RefCell::new(Vec::new()));
+            let busy = Rc::new(Cell::new(false));
+            let touch_at = Rc::new(Cell::new(None));
 
             let event_handler: IDirectManipulationViewportEventHandler =
                 DirectManipulationEventHandler::new(
                     window,
                     Rc::clone(&scale_factor),
                     Rc::clone(&pending_events),
+                    Rc::clone(&busy),
+                    Rc::clone(&touch_at),
                 )
                 .into();
 
@@ -86,6 +102,9 @@ impl DirectManipulationHandler {
                 window,
                 scale_factor,
                 pending_events,
+                busy,
+                contact_at: Cell::new(None),
+                touch_at,
             })
         }
     }
@@ -94,15 +113,52 @@ impl DirectManipulationHandler {
         self.scale_factor.set(scale_factor);
     }
 
+    /// Touchpad contacts go to the viewport, so they become scroll events.
     pub fn on_pointer_hit_test(&self, wparam: WPARAM) {
-        unsafe {
-            let pointer_id = wparam.loword() as u32;
-            let mut pointer_type = POINTER_INPUT_TYPE::default();
-            if GetPointerType(pointer_id, &mut pointer_type).is_ok() && pointer_type == PT_TOUCHPAD
-            {
-                self.viewport.SetContact(pointer_id).log_err();
-            }
+        let pointer_id = wparam.loword() as u32;
+        if pointer_type(pointer_id) == Some(PT_TOUCHPAD) && self.take_contact(pointer_id) {
+            self.touch_at.set(None);
         }
+    }
+
+    /// A finger on the client area pans like a touchpad (Zuno patch); a caption or resize edge
+    /// keeps its native drag. Taps still reach the window as clicks.
+    pub fn on_pointer_down(&self, wparam: WPARAM, lparam: LPARAM) {
+        let pointer_id = wparam.loword() as u32;
+        if pointer_type(pointer_id) == Some(PT_TOUCH)
+            && unsafe { SendMessageW(self.window, WM_NCHITTEST, None, Some(lparam)) }.0
+                == HTCLIENT as isize
+            && self.take_contact(pointer_id)
+        {
+            // The cursor does not follow a finger the viewport holds: scroll what is under it.
+            self.touch_at.set(Some(POINT {
+                x: lparam.signed_loword().into(),
+                y: lparam.signed_hiword().into(),
+            }));
+        }
+    }
+
+    fn take_contact(&self, pointer_id: u32) -> bool {
+        let taken = unsafe { self.viewport.SetContact(pointer_id) }
+            .log_err()
+            .is_some();
+        if taken {
+            self.contact_at.set(Some(Instant::now()));
+            // The idle vsync loop sleeps without frame demand, and only a drawn frame updates
+            // the viewport: wake it so the gesture is processed.
+            crate::vsync::wake_frames();
+        }
+        taken
+    }
+
+    /// Whether the viewport still needs per-frame updates: a gesture is running or gliding, or a
+    /// contact was just handed over.
+    pub fn needs_frames(&self) -> bool {
+        self.busy.get()
+            || self
+                .contact_at
+                .get()
+                .is_some_and(|at| at.elapsed() < CONTACT_PUMP)
     }
 
     pub fn update(&self) {
@@ -114,6 +170,13 @@ impl DirectManipulationHandler {
     pub fn drain_events(&self) -> Vec<PlatformInput> {
         std::mem::take(&mut *self.pending_events.borrow_mut())
     }
+}
+
+fn pointer_type(pointer_id: u32) -> Option<POINTER_INPUT_TYPE> {
+    let mut pointer_type = POINTER_INPUT_TYPE::default();
+    unsafe { GetPointerType(pointer_id, &mut pointer_type) }
+        .ok()
+        .map(|_| pointer_type)
 }
 
 impl Drop for DirectManipulationHandler {
@@ -143,6 +206,8 @@ struct DirectManipulationEventHandler {
     last_y_offset: Cell<f32>,
     scroll_phase: Cell<TouchPhase>,
     pending_events: Rc<RefCell<Vec<PlatformInput>>>,
+    busy: Rc<Cell<bool>>,
+    touch_at: Rc<Cell<Option<POINT>>>,
 }
 
 impl DirectManipulationEventHandler {
@@ -150,6 +215,8 @@ impl DirectManipulationEventHandler {
         window: HWND,
         scale_factor: Rc<Cell<f32>>,
         pending_events: Rc<RefCell<Vec<PlatformInput>>>,
+        busy: Rc<Cell<bool>>,
+        touch_at: Rc<Cell<Option<POINT>>>,
     ) -> Self {
         Self {
             window,
@@ -160,6 +227,8 @@ impl DirectManipulationEventHandler {
             last_y_offset: Cell::new(0.0),
             scroll_phase: Cell::new(TouchPhase::Started),
             pending_events,
+            busy,
+            touch_at,
         }
     }
 
@@ -196,8 +265,14 @@ impl DirectManipulationEventHandler {
     fn mouse_position(&self) -> Point<Pixels> {
         let scale_factor = self.scale_factor.get();
         unsafe {
-            let mut point: POINT = std::mem::zeroed();
-            let _ = GetCursorPos(&mut point);
+            let mut point = match self.touch_at.get() {
+                Some(point) => point,
+                None => {
+                    let mut point: POINT = std::mem::zeroed();
+                    let _ = GetCursorPos(&mut point);
+                    point
+                }
+            };
             let _ = ScreenToClient(self.window, &mut point);
             logical_point(point.x as f32, point.y as f32, scale_factor)
         }
@@ -214,6 +289,8 @@ impl IDirectManipulationViewportEventHandler_Impl for DirectManipulationEventHan
         if current == previous {
             return Ok(());
         }
+        self.busy
+            .set(current == DIRECTMANIPULATION_RUNNING || current == DIRECTMANIPULATION_INERTIA);
 
         // A new gesture interrupted inertia, so end the old sequence.
         if current == DIRECTMANIPULATION_RUNNING && previous == DIRECTMANIPULATION_INERTIA {
