@@ -34,6 +34,11 @@ const MARGIN: f32 = 8.0;
 pub(super) const RADIUS: f32 = 10.0;
 /// How far a preview rises into place on open and sinks on close, page px.
 const RISE: f32 = 6.0;
+/// The card's open takes this many `fast` beats: a little longer than its close, so the fade is
+/// seen from its first frames instead of landing almost opaque.
+const OPEN_BEATS: f32 = 1.2;
+/// A card waits at most this long for the window to grow before it opens anyway.
+const ROOM_WAIT: Duration = Duration::from_millis(100);
 /// The card's drop shadow: offset and blur, CSS px.
 const SHADOW_Y: f32 = 10.0;
 const SHADOW_BLUR: f32 = 28.0;
@@ -138,6 +143,12 @@ pub(super) struct Flyouts {
     wanted: Option<Kind>,
     /// 0 closed → 1 open: the card's opacity, and how far it has risen into place.
     open: Option<Value>,
+    /// A card just wanted waits (shown at 0) until the window has room for it, so its fade starts
+    /// on the first frame it can be seen: when it began waiting and the open it will run.
+    waiting: Option<(Instant, Curve)>,
+    /// The card's region on the last frame: the region holds it and the new one while the card
+    /// moves, since the old frame stays on screen until the new one is presented.
+    drawn: Option<Bounds<Pixels>>,
     /// Left, width and height of the card, window px, gliding to the wanted preview's own.
     rect: Option<[Value; 3]>,
     /// Top of the card (the dock's bottom plus the gap) and the zoom it was placed at.
@@ -180,21 +191,31 @@ impl Flyouts {
             return;
         }
         self.wanted = wanted;
-        let exit = Curve::new(Duration::ZERO, motion.duration_faster(), motion.exit);
+        // Opacity follows the standard ease-in-out both ways: the first frames are nearly clear
+        // and the last ones nearly gone, so neither end reads as a cut.
+        let close = Curve::new(Duration::ZERO, motion.duration_fast(), motion.standard);
+        let open = Curve::new(Duration::ZERO, motion.duration_fast().mul_f32(OPEN_BEATS), motion.standard);
         let enter = Curve::new(Duration::ZERO, motion.duration_fast(), motion.enter);
         let Some(kind) = wanted else {
             // The card fades out with its content as it is.
-            if let Some(open) = &mut self.open {
-                open.go(0.0, exit, now);
+            self.waiting = None;
+            if let Some(value) = &mut self.open {
+                value.go(0.0, close, now);
             }
             return;
         };
         let shown = self.open.is_some_and(|o| o.at(now) > 0.01) && !self.layers.is_empty();
-        self.open.get_or_insert_with(|| Value::new(0.0)).go(1.0, enter, now);
         if !shown {
+            // With motion off there is no fade to wait for.
+            let instant = open.duration.is_zero();
+            self.open = Some(Value::new(if instant { 1.0 } else { 0.0 }));
+            self.waiting = (!instant).then_some((now, open));
             self.layers = vec![Layer { kind, presence: Value::new(1.0) }];
             self.snap = true;
             return;
+        }
+        if let Some(value) = &mut self.open {
+            value.go(1.0, open, now);
         }
         // The old content leaves quickly and the new one comes in a beat later, so the two are
         // never both legible.
@@ -243,6 +264,24 @@ impl Flyouts {
         self.snap = false;
     }
 
+    /// Whether the window now holds where the card is heading: a waiting card starts opening
+    /// (or after `ROOM_WAIT`, whatever the window does).
+    pub(super) fn room(&mut self, fits: bool, now: Instant) {
+        let Some((since, curve)) = self.waiting else { return };
+        if fits || now.saturating_duration_since(since) >= ROOM_WAIT {
+            self.waiting = None;
+            if let Some(value) = &mut self.open {
+                value.go(1.0, curve, now);
+            }
+        }
+    }
+
+    /// The region the card needs this frame, given where it is drawn now (window px): this and
+    /// the last frame's, so the region never cuts the frame still on screen while it moves.
+    pub(super) fn region(&mut self, now: Bounds<Pixels>) -> Bounds<Pixels> {
+        union(self.drawn.replace(now), now)
+    }
+
     /// Opacity of `kind`'s content in the card.
     pub(super) fn alpha(&self, kind: Kind, now: Instant) -> f32 {
         self.layers.iter().find(|l| l.kind == kind).map_or(0.0, |l| l.presence.at(now).clamp(0.0, 1.0))
@@ -272,7 +311,8 @@ impl Flyouts {
     }
 
     pub(super) fn running(&self, now: Instant) -> bool {
-        self.open.is_some_and(|o| o.running(now))
+        self.waiting.is_some()
+            || self.open.is_some_and(|o| o.running(now))
             || self.rect.is_some_and(|r| r.iter().any(|v| v.running(now)))
             || self.layers.iter().any(|l| l.presence.running(now))
     }
@@ -489,12 +529,20 @@ mod tests {
         let mut f = Flyouts::default();
         f.want(Some(Kind::Games), &m, now);
         f.aim(card(100.0, 300.0, 200.0), 1.0, &m, now);
-        let start = f.frame(now).unwrap();
+        // Held clear while the window grows to hold it: the fade starts on a frame that is seen.
+        let later = now + MS(30);
+        f.room(false, later);
+        assert_eq!(f.frame(later).unwrap().alpha, 0.0);
+        assert!(f.running(later));
+        f.room(true, later);
+        let start = f.frame(later).unwrap();
         assert_eq!(start.alpha, 0.0);
         assert_eq!(start.bounds.origin, point(px(100.0), px(56.0 + RISE)));
-        assert_eq!(f.alpha(Kind::Games, now), 1.0);
-        assert!(f.running(now));
-        let end = now + m.duration_fast();
+        assert_eq!(f.alpha(Kind::Games, later), 1.0);
+        // One frame in, the card is still mostly clear and has barely risen.
+        let first = f.frame(later + MS(16)).unwrap();
+        assert!(first.alpha > 0.0 && first.alpha < 0.1, "{}", first.alpha);
+        let end = later + m.duration_fast().mul_f32(OPEN_BEATS);
         assert_eq!(f.frame(end).unwrap(), Frame { bounds: card(100.0, 300.0, 200.0), alpha: 1.0 });
         assert!(!f.running(end));
     }
@@ -506,6 +554,7 @@ mod tests {
         let mut f = Flyouts::default();
         f.want(Some(Kind::Games), &m, t0);
         f.aim(card(100.0, 300.0, 200.0), 1.0, &m, t0);
+        f.room(true, t0);
         let t1 = t0 + MS(400);
         f.want(Some(Kind::Subs), &m, t1);
         assert_eq!(f.kinds(), vec![Kind::Subs, Kind::Games]);
@@ -532,14 +581,18 @@ mod tests {
         let mut f = Flyouts::default();
         f.want(Some(Kind::Media), &m, t0);
         f.aim(card(10.0, 250.0, 120.0), 1.0, &m, t0);
+        f.room(true, t0);
         let t1 = t0 + MS(400);
         f.want(None, &m, t1);
         assert!(f.shows(Kind::Media) && f.wanted().is_none());
         let mid = f.frame(t1 + MS(40)).unwrap();
         assert!(mid.alpha < 1.0 && mid.bounds.origin.y > px(56.0));
         assert_eq!(f.alpha(Kind::Media, t1 + MS(40)), 1.0, "the content goes with the card");
-        f.prune(t1 + m.duration_faster());
-        assert!(!f.visible() && f.frame(t1 + m.duration_faster()).is_none());
+        // No cliff: the last frames before it is gone are already faint.
+        let late = f.frame(t1 + m.duration_fast() - MS(16)).unwrap();
+        assert!(late.alpha < 0.05, "{}", late.alpha);
+        f.prune(t1 + m.duration_fast());
+        assert!(!f.visible() && f.frame(t1 + m.duration_fast()).is_none());
     }
 
     #[test]
@@ -549,6 +602,7 @@ mod tests {
         let mut f = Flyouts::default();
         f.want(Some(Kind::Discord), &m, t0);
         f.aim(card(0.0, 260.0, 100.0), 1.0, &m, t0);
+        f.room(true, t0);
         let t1 = t0 + MS(400);
         f.want(None, &m, t1);
         let t2 = t1 + MS(40);
@@ -556,6 +610,25 @@ mod tests {
         f.want(Some(Kind::Discord), &m, t2);
         assert_eq!(f.kinds(), vec![Kind::Discord]);
         assert!((f.frame(t2).unwrap().alpha - before).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_card_opens_anyway_if_the_window_never_grows() {
+        let m = motion(MotionPref::Full);
+        let now = Instant::now();
+        let mut f = Flyouts::default();
+        f.want(Some(Kind::Games), &m, now);
+        f.aim(card(100.0, 300.0, 200.0), 1.0, &m, now);
+        f.room(false, now + ROOM_WAIT);
+        assert!(f.frame(now + ROOM_WAIT + MS(100)).unwrap().alpha > 0.0);
+    }
+
+    #[test]
+    fn the_region_holds_the_last_frame_and_this_one() {
+        let mut f = Flyouts::default();
+        assert_eq!(f.region(card(100.0, 300.0, 200.0)), card(100.0, 300.0, 200.0));
+        assert_eq!(f.region(card(140.0, 300.0, 240.0)), card(100.0, 340.0, 240.0));
+        assert_eq!(f.region(card(140.0, 300.0, 240.0)), card(140.0, 300.0, 240.0));
     }
 
     #[test]

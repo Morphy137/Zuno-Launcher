@@ -11,7 +11,7 @@ use zuno_ui::{
 };
 
 use super::{
-    Control, Dock, Mode,
+    Control, Dock,
     flyout::{self, Card, Kind},
     view::text_width,
 };
@@ -113,7 +113,7 @@ impl Dock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Card> {
-        if !self.flyouts.shows(Kind::Games) || self.mode != Mode::Expanded {
+        if !self.flyouts.shows(Kind::Games) {
             return None;
         }
         let nav = cx.default_global::<NavTargets>().0.len();

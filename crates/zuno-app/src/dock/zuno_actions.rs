@@ -199,7 +199,7 @@ impl Dock {
     ) -> Option<Card> {
         let view: View = self.view.actions.clone()?;
         let id: zuno_shell::gpui::ElementId = "actions-preview".into();
-        if !self.flyouts.shows(Kind::Actions) || self.mode != Mode::Expanded {
+        if !self.flyouts.shows(Kind::Actions) {
             self.actions.bounds = None;
             return None;
         }

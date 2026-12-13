@@ -10,7 +10,7 @@ use zuno_ui::{
 };
 
 use super::{
-    Control, Dock, Mode,
+    Control, Dock,
     flyout::{self, Card, Kind},
     view::text_width,
 };
@@ -108,7 +108,7 @@ impl Dock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Card> {
-        if !self.flyouts.shows(Kind::Agents) || self.mode != Mode::Expanded {
+        if !self.flyouts.shows(Kind::Agents) {
             return None;
         }
         let card = look::preview(theme.clone(), cx)?;

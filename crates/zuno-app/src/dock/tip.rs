@@ -539,18 +539,20 @@ impl Dock {
         self.hide_tooltip(cx);
     }
 
-    /// The floating label (drip or capsule) and the window region it needs, or nothing.
+    /// The floating label (drip or capsule) and the window region it needs, or nothing. Without
+    /// `allowed` (a preview took over) a shown label plays its exit.
     pub(super) fn render_tip(
         &mut self,
         full: &Outline,
         theme: &Theme,
+        allowed: bool,
         now: Instant,
         window: &mut Window,
         cx: &App,
     ) -> Option<(AnyElement, Bounds<zuno_shell::gpui::Pixels>, bool)> {
         let configured = self.tip_kind();
         let m = &theme.tokens().motion;
-        let floating = self.floating();
+        let floating = allowed && self.floating();
         let active_tip = if floating { self.tip.tip } else { self.tip.shown };
         let z = theme.tokens().ui_scale;
         let window_w = self.screen_width(window);
