@@ -27,7 +27,9 @@
   widgets, remembers its place per monitor, and has its own menu: return to panel, lock, size, remove.
 - **Search** lights up when focused: accent edge and glow, a brighter field and an accent magnifier.
 - **Dock labels**: hovering an app shows just its name floating under it, readable on any wallpaper.
-- **Motion**: the main window opens and closes like a Windows 11 flyout; menus, dropdowns and flyouts grow
+- **Motion**: the main window opens, minimizes and restores with Windows' own animations, and its taskbar
+  button minimizes and restores it like any app (so do the dock's Open Zuno button and the hotkey); menus,
+  dropdowns and flyouts grow
   from their anchor; dialogs scale in over a dimmed, blurred backdrop; a set folder opens out of its tile
   and folds back into it. All of it follows the Motion setting.
 

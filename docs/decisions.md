@@ -48,7 +48,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 
 ## App structure
 - Zuno starts by showing the **dock**. On first run it also opens the **main window**.
-- Afterwards the main window opens from the dock's Open Zuno button (or a hotkey), anchored under the dock until the user has a placement, then where they left it; the button hides an open non-minimized main window and opens or restores a hidden or minimized one.
+- Afterwards the main window opens from the dock's Open Zuno button (or a hotkey), anchored under the dock until the user has a placement, then where they left it. The button and the hotkey work like its taskbar button: they minimize the main window when it is the active window, and open, restore or bring to the front a hidden, minimized or covered one. Close (and Esc with nothing left to close) hides it back to the dock, with no taskbar button while hidden.
 - The main window works like the Windows Start menu "Pinned" grid: apps and **sets shown as
   folders** (2×2 mini-icon tiles). Opening a set expands it in place with its actions.
 - Base structure: **W10 (apps + widgets)**, made dynamic: the Pinned grid and the widgets panel always show
@@ -245,14 +245,15 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   refuses is "used by another app"; the old one stays in both cases.
 - Motion uses the `--zuno-motion-*` tokens (including `easingSpring` and `easingBounce` overshoot curves) and only runs during interaction. Tokens: faster 120, fast 190,
   normal 280, slow 380 ms; enter `cubic-bezier(0.22, 0.9, 0.32, 1)`, exit `cubic-bezier(0.55, 0, 0.8, 0.4)`, spring `cubic-bezier(0.34, 1.56, 0.64, 1)`, bounce `cubic-bezier(0.22, 1.22, 0.36, 1)`.
-  The main window opens like a vertical curtain unfold from under the dock: it is shown **cloaked** (DWM
-  composes nothing of it; tao's show resets the layered style, which used to present one opaque and often stale
-  frame), the page paints a fresh frame (`main_painted`, 150 ms at the latest) while `.stage` holds the full resting
-  height (`zuno://main-opening` / `zuno://main-settled`) so nothing reflows, then Rust
-  uncloaks it, emits `zuno://main-reveal`, and grows the window vertically from `40 px` to its resting height with a 10 px slide down over `normal` (enter easing, no overshoot) without `WS_EX_LAYERED` so DWM drop shadow and Mica stay live on every frame; on reveal, `.titlebar` and `.workspace`
-  glide down into place without any static `opacity: 0` state that could leave the window blank if Chromium throttles `rAF` while cloaked, and tiles/rows rise in with stagger completing inside `normal` (`.entering` stays until all finite animations finish, preventing any post-open snap). It closes by folding vertically back up to `40 px` with an 8 px
-  upward tuck toward the dock over `fast` (`exit` easing), again without `WS_EX_LAYERED` so the DWM shadow stays intact until hidden. A motion that interrupts another starts from the resting rect, so quick
-  toggles never creep the window. Tiles raise onto a card and expand the icon to 1.1 on hover (no lift, no overshoot) and play the same single press as the dock on click; the window ignores the pointer while it opens or closes, until the pointer moves; sections, set overlay, All apps, settings,
+  The main window has no motion of its own (owner feedback: the custom curtain felt foreign): it opens, closes,
+  minimizes and restores with Windows' own window motions, Mica, the DWM shadow and the Windows corners intact, and
+  its content does not animate in. It keeps `WS_CAPTION`, `WS_SYSMENU` and `WS_MINIMIZEBOX` (with `WM_NCCALCSIZE`
+  making the client area the whole window, so no caption shows): Windows animates only windows with a caption, and
+  only then does a click on the taskbar button minimize the active window. DWM transitions stay enabled for it (only
+  the dock, its shadow and the desktop widgets disable them). Windows plays its open motion only on a window's first
+  show, so every open (hidden → shown) goes through the restore motion instead: the window is shown minimized (no
+  motion, its taskbar button appears) and restored, coming up from its taskbar button. Close plays the native fade-out.
+  Tiles raise onto a card and expand the icon to 1.1 on hover (no lift, no overshoot) and play the same single press as the dock on click; sections, set overlay, All apps, settings,
   dialogs, menus, and the quick flyout scale their motion by action impact using the same tokens. Menus, dropdowns,
   the ⋯ and widget pickers and the quick flyout fade in quickly while they slide 8 px out of their anchor and
   scale up from it (a dropdown grows from its button), and reverse faster on close; dialogs scale in from 94 %
