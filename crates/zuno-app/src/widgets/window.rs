@@ -98,6 +98,11 @@ struct Menu {
 struct Move {
     cursor: (i32, i32),
     card: (i32, i32),
+    /// The card's size on screen when pressed, physical px: it moves frozen, so it keeps it.
+    size: (i32, i32),
+    /// The window's client origin from the card's top-left, physical px.
+    offset: (i32, i32),
+    scale: f32,
     active: bool,
     displays: Vec<zuno_core::placement::layout::Display>,
     others: Vec<Frame>,
@@ -220,21 +225,27 @@ impl WidgetWindow {
         self.size(cx).width_for(self.kind) * Theme::of(cx).tokens().ui_scale
     }
 
-    /// Places the window around the card (size, scale, menu and place changes).
+    fn moving(&self) -> bool {
+        self.drag.as_ref().is_some_and(|d| d.active)
+    }
+
+    /// Places the window around the card (size, scale, menu and place changes). Waits while the
+    /// card is moved: the drop lays it out once.
     fn relayout(&mut self, cx: &mut Context<Self>) {
+        if self.moving() {
+            return;
+        }
         let zoom = Theme::of(cx).tokens().ui_scale;
         let card = (self.card_width(cx), self.card_height);
         let menu = self.menu.as_ref().map(|m| (m.at.0, m.at.1, m.size.0, m.size.1));
         let pad = pad(card, menu, zoom);
         let scale = self.surface.scale();
-        if self.drag.is_none() {
-            // A bigger size or interface size never pushes the card off its display.
-            let work = platform::work_area(self.surface.raw_handle());
-            let rect =
-                Frame::new(self.card_at.0, self.card_at.1, to_physical(card.0, scale), to_physical(card.1, scale));
-            let area = Frame::new(work.left, work.top, work.width(), work.height());
-            self.card_at = desktop::clamp_into(rect, area);
-        }
+        // A bigger size or interface size, or a drop past a screen edge, never leaves the card
+        // off its display.
+        let work = platform::work_area(self.surface.raw_handle());
+        let rect = Frame::new(self.card_at.0, self.card_at.1, to_physical(card.0, scale), to_physical(card.1, scale));
+        let area = Frame::new(work.left, work.top, work.width(), work.height());
+        self.card_at = desktop::clamp_into(rect, area);
         let (left, top) = (to_physical(pad.left, scale), to_physical(pad.top, scale));
         let rect = (
             self.card_at.0 - left,
@@ -276,6 +287,9 @@ impl WidgetWindow {
 
     /// Fits the window to the card as it was just measured.
     fn follow_card(&mut self, cx: &mut Context<Self>) {
+        if self.moving() {
+            return;
+        }
         let measured = self.card_bounds.as_ref().and_then(|b| *b.read(cx)).map(|b| f32::from(b.size.height));
         if let Some(height) = measured.filter(|h| (h - self.card_height).abs() > 0.5) {
             self.card_height = height;
@@ -392,52 +406,94 @@ impl WidgetWindow {
         if self.ghost || self.locked(cx) || self.menu.as_ref().is_some_and(|m| m.open) {
             return;
         }
+        // A move whose release never arrived ends here.
+        self.drop_card(cx);
         let Some(cursor) = platform::cursor_pos() else { return };
+        let Some(((x, y, _, _), _)) = self.placed else { return };
         let others = Desktop::get(cx).map(|d| d.read(cx).card_rects(self.kind, cx)).unwrap_or_default();
-        self.drag = Some(Move { cursor, card: self.card_at, active: false, displays: native::displays(), others });
+        let rect = self.card_rect(cx);
+        self.drag = Some(Move {
+            cursor,
+            card: self.card_at,
+            size: (rect.width, rect.height),
+            offset: (x - self.card_at.0, y - self.card_at.1),
+            scale: self.surface.scale(),
+            active: false,
+            displays: native::displays(),
+            others,
+        });
         cx.notify();
     }
 
+    /// While the card moves only the window does: it is frozen on its last frame (no relayout,
+    /// no redraw, live content waits) and floats over every window until it is dropped.
     fn pointer_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         if event.pressed_button != Some(MouseButton::Left) {
+            // The release went elsewhere (focus or capture changed mid-move).
+            self.drop_card(cx);
             return;
         }
         let Some(cursor) = platform::cursor_pos() else { return };
-        let scale = self.surface.scale();
-        let rect = self.card_rect(cx);
+        let zoom = Theme::of(cx).tokens().ui_scale;
         let Some(drag) = self.drag.as_mut() else { return };
         let (dx, dy) = (cursor.0 - drag.cursor.0, cursor.1 - drag.cursor.1);
         if !drag.active {
-            let reach = DRAG_THRESHOLD * scale;
+            let reach = DRAG_THRESHOLD * drag.scale;
             if ((dx * dx + dy * dy) as f32) < reach * reach {
                 return;
             }
             drag.active = true;
+            self.surface.freeze();
+            self.surface.set_floating(true);
         }
-        let moved = Frame::new(drag.card.0 + dx, drag.card.1 + dy, rect.width, rect.height);
+        let moved = Frame::new(drag.card.0 + dx, drag.card.1 + dy, drag.size.0, drag.size.1);
         let work = drag
             .displays
             .iter()
             .find(|d| d.bounds.contains_point(cursor.0, cursor.1))
             .or(drag.displays.first())
             .map_or(moved, |d| d.work);
-        let zoom = Theme::of(cx).tokens().ui_scale;
-        let at =
-            desktop::snap(moved, work, &drag.others, to_physical(SNAP * zoom, scale), to_physical(GAP * zoom, scale));
-        self.move_to(at, cx);
+        let (reach, gap) = (to_physical(SNAP * zoom, drag.scale), to_physical(GAP * zoom, drag.scale));
+        let at = desktop::snap(moved, work, &drag.others, reach, gap);
+        if at != self.card_at {
+            self.card_at = at;
+            self.surface.move_to(at.0 + drag.offset.0, at.1 + drag.offset.1);
+        }
     }
 
     /// Capture phase, so the click that ends a move never reaches a control of the card.
     fn release(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.moving() {
+            cx.stop_propagation();
+        }
+        self.drop_card(cx);
+    }
+
+    /// Ends a press or a move. A moved card goes back to the bottom of the z-order, then (outside
+    /// this update, as the thaw may resize the window for a new DPI) is laid out once, clamped
+    /// into its display's work area and saved there, and draws its content again.
+    fn drop_card(&mut self, cx: &mut Context<Self>) {
         let Some(drag) = self.drag.take() else { return };
         cx.notify();
-        if drag.active {
-            cx.stop_propagation();
-            let (kind, rect) = (self.kind, self.card_rect(cx));
-            if let Some(desktop) = Desktop::get(cx) {
-                desktop.update(cx, |d, cx| d.save_place(kind, rect, cx));
-            }
+        if !drag.active {
+            return;
         }
+        self.surface.set_floating(false);
+        // The window is wherever the move left it: place it again even if the card ends where
+        // it started.
+        self.placed = None;
+        let surface = self.surface.clone();
+        cx.spawn(async move |this, cx| {
+            surface.thaw();
+            let _ = this.update(cx, |this, cx| {
+                this.relayout(cx);
+                let (kind, rect) = (this.kind, this.card_rect(cx));
+                if let Some(desktop) = Desktop::get(cx) {
+                    desktop.update(cx, |d, cx| d.save_place(kind, rect, cx));
+                }
+            });
+        })
+        .detach();
     }
 }
 
