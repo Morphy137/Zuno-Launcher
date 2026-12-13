@@ -13,6 +13,7 @@ pub mod color;
 mod colors;
 pub mod motion;
 pub mod shadow;
+pub mod sizes;
 
 use std::{collections::BTreeMap, time::Duration};
 
@@ -358,6 +359,9 @@ pub struct Gradients {
     pub window_solid: Gradient,
     /// Menus, dropdowns, dialogs and the quick flyout: `surfaceTop` → `popup`.
     pub popup: Gradient,
+    /// The card of every dock preview (the popup surface), so the glide between two kinds never
+    /// changes its fill.
+    pub preview: Gradient,
     /// Tiles, set folders and setting cards: `cardTop` → `cardBottom`.
     pub card: Gradient,
     /// Toggles, primary buttons and the media play button: `accentTop` → `accentBottom`.
@@ -426,7 +430,7 @@ impl DockLook {
             icon_shadow_hover: [Shadow::new(0.0, 1.0, 1.0, c.shadow_menu), Shadow::new(0.0, 6.0, 8.0, c.shadow)],
             well: c.well,
             well_radius: 8.0,
-            well_height: 34.0,
+            well_height: sizes::WELL_HEIGHT,
             well_shadows,
             well_glow: c.well_glow,
             artwork_shadows: Shadows(vec![
@@ -475,6 +479,7 @@ impl ResolvedTheme {
             window_backdrop: gradient(colors.backdrop_top, colors.backdrop),
             window_solid: gradient(colors.surface_top, colors.surface_solid),
             popup: gradient(colors.surface_top, colors.popup),
+            preview: gradient(colors.surface_top, colors.popup),
             card: gradient(colors.card_top, colors.card_bottom),
             accent: gradient(colors.accent_top, colors.accent_bottom),
             mark: gradient(colors.mark_start, colors.mark_end),
