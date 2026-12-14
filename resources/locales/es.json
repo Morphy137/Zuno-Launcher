@@ -496,6 +496,7 @@
   "widgets.agentUsage.settings.railShows": "El panel plegado muestra",
   "widgets.agentUsage.settings.sources": "Fuentes",
   "widgets.agentUsage.settings.localLogs": "{path} · registros locales",
+  "widgets.agentUsage.settings.localDatabase": "{path} · base de datos local",
   "widgets.agentUsage.settings.priceWith": "Calcular precios con",
   "widgets.agentUsage.settings.officialPrices": "Precios oficiales de API",
   "widgets.agentUsage.settings.priceHint": "Los precios se actualizan con Zuno. Con un plan fijo, el costo muestra lo que esos tokens costarían por la API.",

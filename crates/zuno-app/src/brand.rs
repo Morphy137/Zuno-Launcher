@@ -28,6 +28,7 @@ pub enum Brand {
     /// ChatGPT or Codex.
     OpenAi,
     Gemini,
+    OpenCode,
     Discord,
     /// The service's mark: GitHub Desktop is not the service.
     GitHub,
@@ -42,6 +43,10 @@ impl Brand {
             (Self::OpenAi, false) => ("openai", include_bytes!("../../../resources/icons/brands/openai.svg")),
             (Self::OpenAi, true) => ("openai-dark", include_bytes!("../../../resources/icons/brands/openai-dark.svg")),
             (Self::Gemini, _) => ("gemini", include_bytes!("../../../resources/icons/brands/gemini.svg")),
+            (Self::OpenCode, false) => ("opencode", include_bytes!("../../../resources/icons/brands/opencode.svg")),
+            (Self::OpenCode, true) => {
+                ("opencode-dark", include_bytes!("../../../resources/icons/brands/opencode-dark.svg"))
+            }
             (Self::Discord, _) => ("discord", include_bytes!("../../../resources/icons/brands/discord.svg")),
             (Self::GitHub, false) => ("github", include_bytes!("../../../resources/icons/brands/github.svg")),
             (Self::GitHub, true) => ("github-dark", include_bytes!("../../../resources/icons/brands/github-dark.svg")),
@@ -65,6 +70,7 @@ impl Brand {
             Self::Gemini => {
                 &[|a| a.name.eq_ignore_ascii_case("Gemini"), |a| a.name.eq_ignore_ascii_case("Google Gemini")]
             }
+            Self::OpenCode => &[|a| a.name.eq_ignore_ascii_case("OpenCode")],
             Self::Discord => &[|a| a.id.ends_with("\\discord.exe"), |a| a.name.eq_ignore_ascii_case("Discord")],
             Self::GitHub | Self::Cloudflare => &[],
         }
@@ -153,7 +159,16 @@ mod tests {
 
     #[test]
     fn bundled_icons_parse_in_both_schemes() {
-        for brand in [Brand::Claude, Brand::OpenAi, Brand::Gemini, Brand::Discord, Brand::GitHub, Brand::Cloudflare] {
+        let all = [
+            Brand::Claude,
+            Brand::OpenAi,
+            Brand::Gemini,
+            Brand::OpenCode,
+            Brand::Discord,
+            Brand::GitHub,
+            Brand::Cloudflare,
+        ];
+        for brand in all {
             for dark in [false, true] {
                 let (name, bytes) = brand.bundled(dark);
                 let svg = std::str::from_utf8(bytes).unwrap();
@@ -161,7 +176,7 @@ mod tests {
             }
         }
         // No white tile behind the glyphs: only Claude and Discord draw their own background.
-        for brand in [Brand::OpenAi, Brand::Gemini, Brand::GitHub, Brand::Cloudflare] {
+        for brand in [Brand::OpenAi, Brand::Gemini, Brand::OpenCode, Brand::GitHub, Brand::Cloudflare] {
             assert!(!std::str::from_utf8(brand.bundled(true).1).unwrap().contains("<rect"), "{brand:?}");
         }
     }

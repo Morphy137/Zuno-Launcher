@@ -181,8 +181,10 @@ fn appearance(look: &Look, settings: &AgentUsageSettings, cx: &App) -> Div {
 }
 
 fn sources(look: &Look, settings: &AgentUsageSettings, cx: &App) -> Div {
+    const LOGS: &str = "widgets.agentUsage.settings.localLogs";
+    const DATABASE: &str = "widgets.agentUsage.settings.localDatabase";
     use zuno_core::agent_usage::Agent;
-    let source = |agent: Agent, path: &str, on: bool, apply: fn(&mut AgentUsageSettings, bool)| {
+    let source = |agent: Agent, path: &str, detail: &str, on: bool, apply: fn(&mut AgentUsageSettings, bool)| {
         let name = ui::agent_name(agent);
         let corner = look.px(look.theme.corners(6.0));
         let tile = div()
@@ -196,18 +198,16 @@ fn sources(look: &Look, settings: &AgentUsageSettings, cx: &App) -> Div {
             .rounded(look.px(8.0))
             .bg(look.ink(0.03))
             .child(tile)
-            .child(label(
-                look,
-                name.into(),
-                Some(t_with(cx, "widgets.agentUsage.settings.localLogs", &[("path", &path)])),
-            ))
+            .child(label(look, name.into(), Some(t_with(cx, detail, &[("path", &path)]))))
             .child(toggle(SharedString::from(format!("usage-source:{name}")), name.into(), on, apply))
     };
     let price = t(cx, "widgets.agentUsage.settings.priceWith");
     let count = t(cx, "widgets.agentUsage.settings.countCache");
     column(look, t(cx, "widgets.agentUsage.settings.sources"), None)
-        .child(source(Agent::ClaudeCode, "~/.claude/projects", settings.claude, |s, v| s.claude = v))
-        .child(source(Agent::Codex, "~/.codex/sessions", settings.codex, |s, v| s.codex = v))
+        .child(source(Agent::ClaudeCode, "~/.claude/projects", LOGS, settings.claude, |s, v| s.claude = v))
+        .child(source(Agent::Codex, "~/.codex/sessions", LOGS, settings.codex, |s, v| s.codex = v))
+        .child(source(Agent::OpenCode, "~/.local/share/opencode", DATABASE, settings.opencode, |s, v| s.opencode = v))
+        .child(source(Agent::GeminiCli, "~/.gemini/tmp", LOGS, settings.gemini, |s, v| s.gemini = v))
         .child(rule(look))
         .child(look.text(price.clone(), 12.0, look.primary()))
         .child(Dropdown::new("usage-prices", vec![t(cx, "widgets.agentUsage.settings.officialPrices")], 0, price))

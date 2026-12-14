@@ -59,7 +59,7 @@ fn loading(look: &Look, cx: &App) -> Div {
         .flex()
         .flex_col()
         .gap(look.px(8.0))
-        .child(ui::agents(look, &ui::shown_agents(None), 22.0, 14.0, look.ink(0.08)))
+        .child(ui::agents(look, &ui::shown_agents(None, cx), 22.0, 14.0, look.ink(0.08)))
         .child(look.text(t(cx, "widgets.agentUsage.loading"), 11.0, look.tertiary()))
 }
 
@@ -138,7 +138,7 @@ fn rail_value(shows: RailShows, data: Option<&Snapshot>) -> String {
 pub fn rail(shows: RailShows, cx: &App) -> AnyElement {
     let look = Look::new(cx);
     let data = feed::data(cx);
-    let agents = ui::shown_agents(data.as_deref());
+    let agents = ui::shown_agents(data.as_deref(), cx);
     // The ring blends the circles into the panel behind them.
     let ring = if look.theme.is_dark() { hsla(look.theme.tokens().colors.panel) } else { rgb(0xE9EDF2).into() };
     div()

@@ -22,6 +22,9 @@ pub mod preview {
     pub const PAD: f32 = 12.0;
     /// Corner radius of the card.
     pub const RADIUS: f32 = 10.0;
+    /// Height of the Agent usage preview, whatever the data: padding, header, hours, two rows of
+    /// models, the token mix and the gaps between them.
+    pub const USAGE_HEIGHT: f32 = 205.0;
 }
 
 /// Gap between the dock and what opens under it (previews, the app card, the capsule label).
