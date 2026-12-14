@@ -1,9 +1,7 @@
 //! Glyphs only the Agent usage widget draws, under `icons/usage/`: Solar Linear by 480 Design
-//! (CC BY 4.0) and the agent marks from Simple Icons (CC0). Drawn with a flat tint.
+//! (CC BY 4.0). Drawn with a flat tint. The agents' app icons come from `zuno-app`'s brand icons.
 
 const GLYPHS: &[(&str, &[u8])] = &[
-    ("claude", include_bytes!("../../../../resources/icons/usage/claude.svg")),
-    ("openai", include_bytes!("../../../../resources/icons/usage/openai.svg")),
     ("layers", include_bytes!("../../../../resources/icons/usage/layers.svg")),
     ("chat", include_bytes!("../../../../resources/icons/usage/chat.svg")),
     ("fire", include_bytes!("../../../../resources/icons/usage/fire.svg")),

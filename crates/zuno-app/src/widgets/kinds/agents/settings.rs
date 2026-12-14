@@ -21,7 +21,7 @@ use super::{
     feed,
     ui::{self, Look},
 };
-use crate::{hub, state::Store};
+use crate::{hub, picture::Shape, state::Store};
 
 fn set(cx: &mut App, f: impl FnOnce(&mut AgentsSettings)) {
     hub::edit(cx, |c| c.edit_agents(f));
@@ -236,10 +236,7 @@ fn agent_row(
     enabled: bool,
     apply: fn(&mut AgentsSettings, bool),
 ) -> Div {
-    let (tile, mark): (Hsla, AnyElement) = match agent {
-        Agent::Claude => (rgb(0xD97757).into(), ui::icon(look, "claude", 18.0, rgb(0xFFFFFF).into())),
-        other => (rgb(0xFFFFFF).into(), ui::agent_mark(look, other, 18.0)),
-    };
+    let corner = look.px(look.theme.corners(7.0));
     let name: SharedString = agent.name().into();
     div()
         .flex()
@@ -253,13 +250,9 @@ fn agent_row(
             div()
                 .flex_none()
                 .size(look.px(30.0))
-                .rounded(look.px(7.0))
-                .bg(tile)
+                .rounded(corner)
                 .shadow(vec![look.theme.ring(look.theme.tokens().colors.card_stroke)])
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(mark),
+                .child(ui::agent_icon(look, agent, 30.0, Shape::Rounded(corner))),
         )
         .child(label(look, name.clone(), Some(detail)))
         .child(

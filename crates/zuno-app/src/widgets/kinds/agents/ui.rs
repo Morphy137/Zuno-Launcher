@@ -19,6 +19,10 @@ use zuno_ui::{
 };
 
 pub use crate::widgets::MenuAction as OnMenu;
+use crate::{
+    brand::{self, Brand},
+    picture::Shape,
+};
 
 pub const WAITING: u32 = 0xD97706;
 pub const DONE: u32 = 0x16A34A;
@@ -116,15 +120,19 @@ pub fn icon(look: &Look, name: &str, size: f32, color: Hsla) -> AnyElement {
     svg().flex_none().path(format!("icons/agents/{name}.svg")).size(look.px(size)).text_color(color).into_any_element()
 }
 
-pub fn agent_mark(look: &Look, agent: Agent, size: f32) -> AnyElement {
-    let name = match agent {
-        Agent::Claude => "claude",
-        Agent::Codex => "openai",
-        Agent::Gemini => "gemini",
+/// The agent's app icon (Claude, ChatGPT / Codex, Gemini) cut to `shape`.
+pub fn agent_icon(look: &Look, agent: Agent, size: f32, shape: Shape) -> AnyElement {
+    let brand = match agent {
+        Agent::Claude => Brand::Claude,
+        Agent::Codex => Brand::OpenAi,
+        Agent::Gemini => Brand::Gemini,
     };
-    // On the white inside a ring Codex stays dark in every theme.
-    let tint = if agent == Agent::Codex { color(0x141922) } else { agent_color(look, agent) };
-    icon(look, name, size, tint)
+    brand::icon(brand, look.px(size), shape)
+}
+
+/// The agent's app icon in a circle.
+pub fn agent_mark(look: &Look, agent: Agent, size: f32) -> AnyElement {
+    agent_icon(look, agent, size, Shape::Circle)
 }
 
 /// A circle of `fraction` turns from the top, `width` thick, centred in `side`.
@@ -183,7 +191,6 @@ pub fn ring(look: &Look, agent: Agent, state: State, size: f32) -> Div {
     let side = look.px(size);
     let width = look.px(size * 0.07);
     let inner = size * 0.72;
-    let mark = (size * 0.42).round();
     let mut out = div().flex_none().relative().size(side);
     out = match state {
         State::Working => out.child(arc(side, width, -90.0, 1.0, look.ink(0.08))).child(arc(
@@ -201,13 +208,7 @@ pub fn ring(look: &Look, agent: Agent, state: State, size: f32) -> Div {
             .absolute()
             .left(look.px((size - inner) / 2.0))
             .top(look.px((size - inner) / 2.0))
-            .size(look.px(inner))
-            .rounded_full()
-            .bg(color(0xFFFFFF))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(agent_mark(look, agent, mark)),
+            .child(agent_mark(look, agent, inner)),
     );
     let at = size - 14.0;
     match state {
@@ -399,18 +400,13 @@ pub fn elapsed(session: &Session, cx: &App) -> SharedString {
     }
 }
 
-/// The agent marks in overlapping tinted circles, as the desktop card's header shows them.
+/// The agents' app icons in overlapping circles, as the desktop card's header shows them.
 pub fn agents_stack(look: &Look, agents: &[Agent], size: f32) -> Div {
     let offset = size * 0.73;
     let width = size + offset * agents.len().saturating_sub(1) as f32;
     let mut out = div().flex_none().relative().w(look.px(width + 2.0)).h(look.px(size));
     let edge = look.card();
     for (i, &agent) in agents.iter().enumerate().rev() {
-        let tint = color(match agent {
-            Agent::Claude => 0xFBEDE7,
-            Agent::Codex => 0xEEF0F3,
-            Agent::Gemini => 0xE8F0FE,
-        });
         out = out.child(
             div()
                 .absolute()
@@ -422,16 +418,7 @@ pub fn agents_stack(look: &Look, agents: &[Agent], size: f32) -> Div {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(
-                    div()
-                        .size(look.px(size))
-                        .rounded_full()
-                        .bg(tint)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(agent_mark(look, agent, size * 0.53)),
-                ),
+                .child(agent_mark(look, agent, size)),
         );
     }
     out

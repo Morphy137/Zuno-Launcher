@@ -23,7 +23,10 @@ use super::{
     feed::{self, Data, Status},
     ui::{self, Paint, blurple, white},
 };
-use crate::widgets::{CardPlace, MenuAction};
+use crate::{
+    picture::Shape,
+    widgets::{CardPlace, MenuAction},
+};
 
 /// Large draws the designed card this much bigger.
 const LARGE: f32 = 1.2;
@@ -135,16 +138,8 @@ fn status_line(data: &Data, cx: &App) -> SharedString {
     )
 }
 
-fn mark(paint: &Paint) -> Div {
-    div()
-        .flex_none()
-        .size(paint.px(28.0))
-        .rounded(paint.px(8.0))
-        .bg(paint.bubble_fill())
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(paint.icon("discord", 18.0, blurple()))
+fn mark(paint: &Paint) -> AnyElement {
+    paint.app_icon(28.0, Shape::Rounded(paint.corner(8.0)))
 }
 
 fn compact(paint: &Paint, data: &Data, cx: &App) -> Div {
@@ -272,12 +267,8 @@ pub fn rail(cx: &App) -> AnyElement {
         .flex_none()
         .size(paint.px(42.0))
         .rounded_full()
-        .bg(ui::blurple_gradient())
         .shadow(vec![glow])
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(paint.icon("discord", 24.0, white()))
+        .child(paint.app_icon(42.0, Shape::Circle))
         .when(data.settings.badge && count > 0, |el| {
             el.child(
                 paint

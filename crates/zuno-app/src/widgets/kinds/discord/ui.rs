@@ -9,6 +9,10 @@ use zuno_shell::gpui::{
 use zuno_ui::{Theme, i18n::t, style::Numeric as _, theme::hsla};
 
 use super::feed::Data;
+use crate::{
+    brand::{self, Brand},
+    picture::Shape,
+};
 
 pub fn blurple() -> Hsla {
     rgb(0x5865F2).into()
@@ -45,6 +49,16 @@ impl Paint {
 
     pub fn px(&self, value: f32) -> Pixels {
         self.theme.px(value * self.k)
+    }
+
+    /// Discord's app icon (the installed app's, else the bundled one) cut to `shape`.
+    pub fn app_icon(&self, size: f32, shape: Shape) -> AnyElement {
+        brand::icon(Brand::Discord, self.px(size), shape)
+    }
+
+    /// A rounded-square slot's corner: `designed` following Personalization › Corners.
+    pub fn corner(&self, designed: f32) -> Pixels {
+        self.px(self.theme.corners(designed))
     }
 
     pub fn primary(&self) -> Hsla {

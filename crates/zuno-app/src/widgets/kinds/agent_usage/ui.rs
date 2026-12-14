@@ -12,6 +12,10 @@ use zuno_shell::gpui::{
 use zuno_ui::{Theme, i18n::t, theme::hsla};
 
 pub use crate::widgets::MenuAction as OnMenu;
+use crate::{
+    brand::{self, Brand},
+    picture::Shape,
+};
 
 /// The theme at the scale of the surface being drawn.
 #[derive(Clone)]
@@ -125,11 +129,13 @@ pub fn icon(look: &Look, name: &str, size: f32, color: Hsla) -> AnyElement {
     svg().flex_none().path(format!("icons/usage/{name}.svg")).size(look.px(size)).text_color(color).into_any_element()
 }
 
-pub fn agent_icon(look: &Look, agent: Agent, size: f32) -> AnyElement {
-    match agent {
-        Agent::ClaudeCode => icon(look, "claude", size, rgb(0xD97757).into()),
-        Agent::Codex => icon(look, "openai", size, rgb(0x141922).into()),
-    }
+/// The agent's app icon (Claude, ChatGPT / Codex) cut to `shape`.
+pub fn agent_icon(look: &Look, agent: Agent, size: f32, shape: Shape) -> AnyElement {
+    let brand = match agent {
+        Agent::ClaudeCode => Brand::Claude,
+        Agent::Codex => Brand::OpenAi,
+    };
+    brand::icon(brand, look.px(size), shape)
 }
 
 /// The agents shown by the snapshot, most used first; both before any reading.
@@ -140,8 +146,8 @@ pub fn shown_agents(data: Option<&Snapshot>) -> Vec<Agent> {
     }
 }
 
-/// The agents' marks in overlapping white circles, the first on top.
-pub fn agents(look: &Look, agents: &[Agent], circle: f32, offset: f32, ring: Hsla, mark: f32) -> Div {
+/// The agents' app icons in overlapping circles, the first on top.
+pub fn agents(look: &Look, agents: &[Agent], circle: f32, offset: f32, ring: Hsla) -> Div {
     let width = circle + offset * agents.len().saturating_sub(1) as f32;
     let mut out = div().flex_none().relative().w(look.px(width)).h(look.px(circle));
     for (i, &agent) in agents.iter().enumerate().rev() {
@@ -157,16 +163,7 @@ pub fn agents(look: &Look, agents: &[Agent], circle: f32, offset: f32, ring: Hsl
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(
-                    div()
-                        .size(look.px(circle))
-                        .rounded_full()
-                        .bg(rgb(0xFFFFFF))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(agent_icon(look, agent, mark)),
-                ),
+                .child(agent_icon(look, agent, circle, Shape::Circle)),
         );
     }
     out

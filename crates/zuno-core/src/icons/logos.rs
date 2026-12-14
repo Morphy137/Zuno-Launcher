@@ -1,13 +1,9 @@
-//! Brand marks and small glyphs of the GitHub and Service status widgets, under `icons/logos/`.
-//! The marks come from Simple Icons (CC0); their trademarks belong to their owners (see
+//! The GitHub mark and small glyphs of the GitHub and Service status widgets, under `icons/logos/`.
+//! The mark comes from Simple Icons (CC0); the trademark belongs to its owner (see
 //! `resources/icons/logos/NOTICE.md`). Drawn with a flat tint.
 
 const GLYPHS: &[(&str, &[u8])] = &[
-    ("claude", include_bytes!("../../../../resources/icons/logos/claude.svg")),
     ("github", include_bytes!("../../../../resources/icons/logos/github.svg")),
-    ("discord", include_bytes!("../../../../resources/icons/logos/discord.svg")),
-    ("openai", include_bytes!("../../../../resources/icons/logos/openai.svg")),
-    ("cloudflare", include_bytes!("../../../../resources/icons/logos/cloudflare.svg")),
     ("globe", include_bytes!("../../../../resources/icons/logos/globe.svg")),
     ("pulse", include_bytes!("../../../../resources/icons/logos/pulse.svg")),
     ("merge", include_bytes!("../../../../resources/icons/logos/merge.svg")),

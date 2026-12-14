@@ -1,15 +1,14 @@
 # Logos and glyphs of the GitHub and Service status widgets
 
-## Brand marks
+## Brand mark
 
-`claude.svg`, `github.svg`, `discord.svg`, `openai.svg` and `cloudflare.svg` come from
-[Simple Icons](https://simpleicons.org) (served by [Iconify](https://iconify.design), set
-`simple-icons`), which is released under **CC0 1.0** (public domain dedication). They are drawn with a
-flat tint, without the original brand colours, to tell the services apart in the widget.
+`github.svg` comes from [Simple Icons](https://simpleicons.org) (served by
+[Iconify](https://iconify.design), set `simple-icons`), which is released under **CC0 1.0** (public
+domain dedication). The GitHub widget draws it with a flat tint, as GitHub's own black or white mark.
+The services' full-colour icons are in `../brands` (see its `NOTICE.md`).
 
-**The trademarks and logos belong to their respective owners** (Anthropic, GitHub, Discord, OpenAI and
-Cloudflare). Zuno is not affiliated with, endorsed by or sponsored by them; the marks only identify
-the service whose status or account a widget shows. Do not use them to suggest otherwise.
+**The trademark and logo belong to GitHub.** Zuno is not affiliated with, endorsed by or sponsored by
+GitHub; the mark only identifies the account the widget shows. Do not use it to suggest otherwise.
 
 ## Glyphs
 

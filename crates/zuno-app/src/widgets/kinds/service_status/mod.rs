@@ -26,35 +26,24 @@ pub const SPEC: Spec = Spec { key: "serviceStatus", label: "widgets.kind.service
 mod parts {
     use zuno_core::service_status::Series;
     use zuno_shell::gpui::{
-        AnyElement, App, Div, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, rgb,
+        AnyElement, App, Div, IntoElement as _, ParentElement as _, SharedString, Styled as _, div,
     };
     use zuno_ui::i18n::plural;
 
     use super::feed::{Logo, Row};
-    use crate::widgets::kinds::netui::{self, Look, ago, bars, icon};
+    use crate::{
+        brand,
+        picture::Shape,
+        widgets::kinds::netui::{Look, ago, bars, icon},
+    };
 
-    /// A service's mark: brand tiles are filled with the brand colour, the others are a plain
-    /// glyph in the text colour.
+    /// A service's mark: its app icon (or bundled brand icon) in a rounded square; the others are
+    /// a plain glyph in the text colour.
     pub fn logo(look: &Look, row: &Row, size: f32) -> AnyElement {
         match row.logo {
-            Logo::Brand(name) if matches!(name, "claude" | "discord" | "cloudflare") => div()
-                .flex_none()
-                .size(look.px(size))
-                .rounded(look.px(size * 0.28))
-                .bg(netui::brand_color(name))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon(look, name, size * 0.62, rgb(0xFFFFFF).into()))
-                .into_any_element(),
-            Logo::Brand(name) => div()
-                .flex_none()
-                .size(look.px(size))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon(look, name, size * 0.78, look.primary()))
-                .into_any_element(),
+            Logo::Brand(brand) => {
+                brand::icon(brand, look.px(size), Shape::Rounded(look.px(look.theme.corners(size * 0.28))))
+            }
             Logo::Server => div()
                 .flex_none()
                 .size(look.px(size))

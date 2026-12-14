@@ -15,10 +15,11 @@ use super::{
     layout,
 };
 use crate::{
+    picture::Shape,
     state::Store,
     widgets::kinds::discord::{
         feed::{self, Data},
-        ui::{self, Paint, blurple, white},
+        ui::{self, Paint},
     },
 };
 
@@ -67,12 +68,7 @@ impl Dock {
             .relative()
             .flex_none()
             .size(paint.px(TILE))
-            .rounded(paint.px(7.0))
-            .bg(blurple())
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(paint.icon("discord", 16.0, white()))
+            .child(paint.app_icon(TILE, Shape::Rounded(paint.corner(7.0))))
             .when(data.settings.badge && count > 0, |el| {
                 el.child(
                     paint

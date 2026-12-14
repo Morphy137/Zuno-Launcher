@@ -32,7 +32,7 @@ use zuno_core::{
 use zuno_shell::gpui::{App, AppContext as _, Global, Task};
 use zuno_ui::i18n::{t, t_with};
 
-use crate::state::Store;
+use crate::{brand::Brand, state::Store};
 
 /// Longest wait after repeated failures to reach a page.
 const BACKOFF_CAP: Duration = Duration::from_secs(900);
@@ -43,8 +43,8 @@ const SAVE_EVERY: Duration = Duration::from_secs(300);
 /// Where a row's mark comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Logo {
-    /// A bundled brand mark (`icons/logos/<name>.svg`).
-    Brand(&'static str),
+    /// The service's app icon or bundled brand icon.
+    Brand(Brand),
     /// A statuspage without a bundled mark.
     Server,
     /// A URL of the user's: a site...
@@ -131,13 +131,13 @@ struct Feed {
 
 impl Global for Feed {}
 
-fn logo_of(official: &Official) -> Logo {
+pub fn logo_of(official: &Official) -> Logo {
     match official.id.as_str() {
-        "claude" => Logo::Brand("claude"),
-        "github" => Logo::Brand("github"),
-        "discord" => Logo::Brand("discord"),
-        "openai" => Logo::Brand("openai"),
-        "cloudflare" => Logo::Brand("cloudflare"),
+        "claude" => Logo::Brand(Brand::Claude),
+        "github" => Logo::Brand(Brand::GitHub),
+        "discord" => Logo::Brand(Brand::Discord),
+        "openai" => Logo::Brand(Brand::OpenAi),
+        "cloudflare" => Logo::Brand(Brand::Cloudflare),
         _ => Logo::Server,
     }
 }
