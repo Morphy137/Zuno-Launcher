@@ -13,8 +13,8 @@ use zuno_ui::{
 };
 
 use super::{
-    feed::{self, Overview, Row},
-    parts::{day_bars, logo, short_incident},
+    feed::{self, Logo, Overview, Row},
+    parts::{day_bars, logo, round_logo, short_incident},
 };
 use crate::{
     state::Store,
@@ -76,7 +76,7 @@ pub fn well(theme: Theme, height: f32, overview: &Overview, cx: &App) -> Div {
             .items_center()
             .justify_center()
             .child(netui::ring(&look, MARK + 4.0, 2.0, vec![(1.0, look.health(health))], look.ink(0.1)))
-            .child(logo(&look, row, MARK - 4.0))
+            .child(round_logo(&look, row, MARK - 4.0))
     });
     div()
         .absolute()
@@ -134,7 +134,10 @@ fn incident_preview(look: &Look, overview: &Overview, row: &Row, cx: &App) -> An
             .flex()
             .items_center()
             .justify_center()
-            .child(logo(look, r, 11.0))
+            .child(match r.logo {
+                Logo::Brand(_) => round_logo(look, r, 16.0),
+                _ => logo(look, r, 11.0),
+            })
     }));
     div()
         .flex()

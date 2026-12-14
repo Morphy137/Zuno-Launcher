@@ -40,10 +40,17 @@ mod parts {
     /// A service's mark: its app icon (or bundled brand icon) in a rounded square; the others are
     /// a plain glyph in the text colour.
     pub fn logo(look: &Look, row: &Row, size: f32) -> AnyElement {
+        logo_in(look, row, size, Shape::Rounded(look.px(look.theme.corners(size * 0.28))))
+    }
+
+    /// [`logo`] where the design draws a disc (inside a ring, in a stack of discs).
+    pub fn round_logo(look: &Look, row: &Row, size: f32) -> AnyElement {
+        logo_in(look, row, size, Shape::Circle)
+    }
+
+    fn logo_in(look: &Look, row: &Row, size: f32, shape: Shape) -> AnyElement {
         match row.logo {
-            Logo::Brand(brand) => {
-                brand::icon(brand, look.px(size), Shape::Rounded(look.px(look.theme.corners(size * 0.28))))
-            }
+            Logo::Brand(brand) => brand::icon(brand, look.px(size), shape),
             Logo::Server => div()
                 .flex_none()
                 .size(look.px(size))
