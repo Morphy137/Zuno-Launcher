@@ -1,8 +1,12 @@
 //! The dock's motion: eased values with a start delay (the CSS transitions of the Tauri dock),
-//! and the morph of the outline between the notch and the expanded dock. Values only move while
-//! a transition runs; the view requests frames for exactly that long.
+//! springs that overshoot once and settle, and the morph of the outline between the notch and
+//! the expanded dock. Values only move while a transition runs; the view requests frames for
+//! exactly that long.
 
-use std::time::{Duration, Instant};
+use std::{
+    f32::consts::PI,
+    time::{Duration, Instant},
+};
 
 use zuno_core::tokens::{CubicBezier, DurationToken, Motion};
 
@@ -13,6 +17,10 @@ pub trait MotionExt {
     fn duration_faster(&self) -> Duration;
     fn duration_fast(&self) -> Duration;
     fn duration_normal(&self) -> Duration;
+    /// Whether overshoot curves keep their bounce (reduced motion turns them into the enter curve).
+    fn overshoots(&self) -> bool;
+    /// `spring`, or the enter curve when the motion settings take the bounce away.
+    fn spring(&self, spring: Spring) -> Ease;
 }
 
 impl MotionExt for Motion {
@@ -27,6 +35,74 @@ impl MotionExt for Motion {
     fn duration_normal(&self) -> Duration {
         self.duration(DurationToken::Normal)
     }
+
+    fn overshoots(&self) -> bool {
+        self.bounce.y1 > 1.0 || self.bounce.y2 > 1.0
+    }
+
+    fn spring(&self, spring: Spring) -> Ease {
+        if self.overshoots() { Ease::Spring(spring) } else { Ease::Bezier(self.enter) }
+    }
+}
+
+/// A damped spring's step response fitted into a transition's length: it passes the target by
+/// `overshoot` (a fraction of the distance travelled) at `peak` (a fraction of the length), comes
+/// back and rests exactly on the target at the end. Under-damped while `overshoot` > 0; with none
+/// it is critically damped (no bounce).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spring {
+    pub overshoot: f32,
+    pub peak: f32,
+}
+
+impl Spring {
+    pub const fn new(overshoot: f32, peak: f32) -> Self {
+        Self { overshoot, peak }
+    }
+
+    /// Progress at linear time `s` in 0..=1; past 1 while it overshoots.
+    pub fn ease(&self, s: f32) -> f32 {
+        if s <= 0.0 || s >= 1.0 {
+            return s.clamp(0.0, 1.0);
+        }
+        let peak = self.peak.clamp(0.05, 0.95);
+        let residual = if self.overshoot > 1e-4 {
+            // Damping ratio from the overshoot, frequency from when it peaks (all per length).
+            let ln = self.overshoot.min(0.9).ln();
+            let zeta = -ln / (PI * PI + ln * ln).sqrt();
+            let wd = PI / peak;
+            let decay = zeta * wd / (1.0 - zeta * zeta).sqrt();
+            (-decay * s).exp() * ((wd * s).cos() + decay / wd * (wd * s).sin())
+        } else {
+            // Within 2 % of the target at `peak`.
+            let w = 5.8 / peak;
+            (-w * s).exp() * (1.0 + w * s)
+        };
+        // The tail is let out over the last frames, so the end lands on the target without a step.
+        1.0 - residual * (1.0 - s.powi(8))
+    }
+}
+
+/// How a transition moves from start to end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ease {
+    Bezier(CubicBezier),
+    Spring(Spring),
+}
+
+impl Ease {
+    pub fn ease(&self, s: f32) -> f32 {
+        match self {
+            Self::Bezier(curve) => curve.ease(s),
+            Self::Spring(spring) => spring.ease(s),
+        }
+    }
+}
+
+impl From<CubicBezier> for Ease {
+    fn from(curve: CubicBezier) -> Self {
+        Self::Bezier(curve)
+    }
 }
 
 /// When a transition starts (after `delay`), how long it runs and its curve.
@@ -34,14 +110,15 @@ impl MotionExt for Motion {
 pub struct Curve {
     pub delay: Duration,
     pub duration: Duration,
-    pub easing: CubicBezier,
+    pub easing: Ease,
 }
 
 impl Curve {
-    pub const INSTANT: Self = Self { delay: Duration::ZERO, duration: Duration::ZERO, easing: CubicBezier::LINEAR };
+    pub const INSTANT: Self =
+        Self { delay: Duration::ZERO, duration: Duration::ZERO, easing: Ease::Bezier(CubicBezier::LINEAR) };
 
-    pub fn new(delay: Duration, duration: Duration, easing: CubicBezier) -> Self {
-        Self { delay, duration, easing }
+    pub fn new(delay: Duration, duration: Duration, easing: impl Into<Ease>) -> Self {
+        Self { delay, duration, easing: easing.into() }
     }
 
     /// Eased progress `elapsed` after the transition was started (0 during the delay).
@@ -148,6 +225,17 @@ impl Morph {
     pub fn running(&self, now: Instant) -> bool {
         self.from != self.to && self.curve.running(now.saturating_duration_since(self.start))
     }
+
+    /// The widest the outline gets from `now` on, overshoot included.
+    pub fn widest(&self, now: Instant) -> f32 {
+        if !self.running(now) {
+            return self.to.width;
+        }
+        const SAMPLES: usize = 32;
+        let peak = (0..=SAMPLES).map(|i| self.curve.easing.ease(i as f32 / SAMPLES as f32)).fold(1.0_f32, f32::max);
+        let (a, b) = (self.from.width, self.to.width);
+        a.max(b).max(a + (b - a) * peak).max(self.at(now).width)
+    }
 }
 
 #[cfg(test)]
@@ -174,5 +262,26 @@ mod tests {
         v.go(0.0, Curve::new(Duration::ZERO, MS(100), CubicBezier::LINEAR), mid);
         assert!((v.at(mid) - 0.5).abs() < 0.01);
         assert_eq!(v.at(mid + MS(100)), 0.0);
+    }
+
+    #[test]
+    fn a_spring_overshoots_once_at_its_peak_and_rests_on_the_target() {
+        let spring = Spring::new(0.05, 0.55);
+        let samples: Vec<f32> = (0..=200).map(|i| spring.ease(i as f32 / 200.0)).collect();
+        let (top, at) = samples.iter().enumerate().fold((0.0_f32, 0), |m, (i, &v)| if v > m.0 { (v, i) } else { m });
+        assert!((top - 1.05).abs() < 0.006, "peak {top}");
+        assert!((at as f32 / 200.0 - 0.55).abs() < 0.03, "peaks at {at}");
+        // One rebound: after the peak it only comes back towards the target, never far below it.
+        assert!(samples[at..].iter().all(|&v| v > 0.995), "{:?}", &samples[at..]);
+        assert_eq!(spring.ease(1.0), 1.0);
+        assert!((spring.ease(0.999) - 1.0).abs() < 1e-3, "no step at the end");
+        assert!(samples.windows(2).take(at).all(|w| w[1] >= w[0]), "heads straight for it");
+    }
+
+    #[test]
+    fn a_spring_without_overshoot_never_passes_the_target() {
+        let spring = Spring::new(0.0, 0.55);
+        assert!((0..=100).map(|i| spring.ease(i as f32 / 100.0)).all(|v| v <= 1.0));
+        assert!(spring.ease(0.55) > 0.97);
     }
 }

@@ -133,6 +133,9 @@ const TIMER_FOCUS_PREVIEW: usize = 16;
 /// Leave grace of the Discord and Agent usage previews.
 const TIMER_DISCORD: usize = 23;
 const TIMER_USAGE: usize = 24;
+/// A show that never got its first frames on screen starts anyway after `SHOW_WAIT_MS`.
+const TIMER_SHOW: usize = 25;
+const SHOW_WAIT_MS: u32 = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -229,6 +232,8 @@ pub struct Dock {
     mode: Mode,
     /// Collapse animation running; the shape still shows.
     leaving: bool,
+    /// A show waiting for its first frame (`false`), and for that frame to be on screen (`true`).
+    show: Option<bool>,
     /// Revealed by the hotkey: stays until the pointer enters and leaves, or focus moves.
     sticky: bool,
     /// A fullscreen app covers the monitor.
@@ -347,6 +352,7 @@ impl Dock {
             body_height: DOCK_HEIGHT as f32,
             mode: Mode::Hidden,
             leaving: false,
+            show: None,
             sticky: false,
             suppressed: false,
             view: empty_view(),
@@ -636,7 +642,8 @@ impl Dock {
     ) {
         let visible = self.mode == Mode::Expanded || self.leaving;
         let z = f64::from(self.zoom(cx));
-        let width = self.union_width.map_or(full.width, |w| w.max(full.width));
+        // The show's spring passes the full width: the region holds the widest it gets.
+        let width = self.union_width.map_or(full.width, |w| w.max(full.width)).max(self.morph.widest(Instant::now()));
         let left = layout::centred_left(self.screen_width(window), width, window.scale_factor());
         self.fit_window(left, width, full.bottom(), reach, visible, settled, window, cx);
         // Regions are in window px.
@@ -970,20 +977,25 @@ impl Dock {
         self.sync_open_apps(cx);
         // Also re-asserts the z-order over other topmost windows.
         self.surface.show(window);
-        let row = self.row(cx);
-        let full = self.full_outline(&row, window, cx);
-        let notch = self.notch_outline(window, cx);
-        let m = &self.theme(cx).tokens().motion;
         let now = Instant::now();
-        self.morph.start(notch, full, motion::Curve::new(Duration::ZERO, m.duration_normal(), m.bounce), now);
-        self.content.go(1.0, motion::Curve::new(m.dock_content_delay(), m.duration_fast(), m.enter), now);
-        self.surface_alpha.set(1.0);
-        self.revealed_at = now;
         self.switch = None;
         self.union_width = None;
         self.settled = false;
         self.gate = Gate::Closed;
-        self.notch.set_timer(TIMER_SETTLE, ms(m.duration_normal()) + 20);
+        if was_leaving {
+            // On screen already: it heads back out from where it is.
+            self.start_show(window, cx);
+        } else {
+            // Clear, as the capsule, until a first frame of it is on screen: the first frames after a
+            // start or a reveal can take a while, and the stretch must not run unseen meanwhile.
+            let row = self.row(cx);
+            let full = self.full_outline(&row, window, cx);
+            self.morph.settle_at(capsule(&full));
+            self.surface_alpha.set(0.0);
+            self.content.set(0.0);
+            self.show = Some(false);
+            self.notch.set_timer(TIMER_SHOW, SHOW_WAIT_MS);
+        }
         self.notch.kill_timer(TIMER_DWELL);
         if !sticky {
             // Collapse again if the pointer never enters the dock.
@@ -994,8 +1006,44 @@ impl Dock {
         cx.notify();
     }
 
-    /// Collapses in two beats: the content fades out first, then the body retracts into the
-    /// notch; the native notch comes back once the shape is in it.
+    /// A capsule at the centre stretches out to the dock's width on a spring; the content fades in
+    /// during the stretch, clipped by it.
+    fn start_show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show = None;
+        self.notch.kill_timer(TIMER_SHOW);
+        if self.mode != Mode::Expanded {
+            return;
+        }
+        let row = self.row(cx);
+        let full = self.full_outline(&row, window, cx);
+        let m = &self.theme(cx).tokens().motion;
+        let now = Instant::now();
+        let stretch = show_length(m);
+        let spring = motion::Curve::new(Duration::ZERO, stretch, m.spring(tokens::show::SPRING));
+        self.morph.start(capsule(&full), full, spring, now);
+        self.content.go(1.0, motion::Curve::new(show_content_delay(m), m.duration_fast(), m.enter), now);
+        let fade_in = m.duration_normal().mul_f32(tokens::show::FADE_IN_BEATS);
+        self.surface_alpha.go(1.0, motion::Curve::new(Duration::ZERO, fade_in, m.enter), now);
+        self.revealed_at = now;
+        self.notch.set_timer(TIMER_SETTLE, ms(stretch) + 20);
+        cx.notify();
+    }
+
+    /// A waiting show on a render: the first draws the clear capsule; on the next one that frame is
+    /// on screen and the clock starts (or after `SHOW_WAIT_MS`, whatever the window does).
+    pub(super) fn arm_show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.show {
+            Some(false) => {
+                self.show = Some(true);
+                window.request_animation_frame();
+            }
+            Some(true) => self.start_show(window, cx),
+            None => {}
+        }
+    }
+
+    /// The quick reverse of the show, without bounce: the content fades out first while the body
+    /// shrinks back into the capsule at the centre and fades; the native notch comes back then.
     fn collapse(&mut self, animate: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.mode == Mode::Hidden {
             return;
@@ -1015,20 +1063,18 @@ impl Dock {
         self.pressed = None;
         let m = self.theme(cx).tokens().motion.clone();
         let now = Instant::now();
-        let notch = self.notch_outline(window, cx);
-        let (faster, fast) = (m.duration_faster(), m.duration_fast());
-        self.morph.retarget(notch, motion::Curve::new(faster, fast, m.exit), now);
-        self.content.go(0.0, motion::Curve::new(Duration::ZERO, faster, m.exit), now);
-        // The surface stays opaque until the shape is back in the notch, then fades in half a beat.
-        let half = faster / 2;
-        self.surface_alpha.go(
-            0.0,
-            motion::Curve::new((faster + fast).saturating_sub(half), half, zuno_core::tokens::CubicBezier::LINEAR),
-            now,
-        );
+        let hide = m.duration_fast().mul_f32(tokens::show::HIDE_BEATS);
+        let target = capsule(&self.morph.target());
+        self.morph.retarget(target, motion::Curve::new(Duration::ZERO, hide, m.standard), now);
+        let content = hide.mul_f32(tokens::show::HIDE_CONTENT);
+        self.content.go(0.0, motion::Curve::new(Duration::ZERO, content, m.exit), now);
+        let fade = hide.mul_f32(tokens::show::HIDE_FADE_FROM);
+        self.surface_alpha.go(0.0, motion::Curve::new(fade, hide.saturating_sub(fade), m.standard), now);
         self.leaving = animate;
         if animate {
-            self.notch.set_timer(TIMER_EXIT, ms(faster + fast) + 20);
+            // An open preview closes meanwhile and runs to its end.
+            let preview = m.duration_fast().mul_f32(tokens::preview::CLOSE_BEATS);
+            self.notch.set_timer(TIMER_EXIT, ms(hide.max(preview)) + 20);
             cx.notify();
         } else {
             self.finish_collapse(window, cx);
@@ -1040,6 +1086,8 @@ impl Dock {
             return;
         }
         self.leaving = false;
+        self.show = None;
+        self.notch.kill_timer(TIMER_SHOW);
         self.notch.kill_timer(TIMER_EXIT);
         self.surface_alpha.set(0.0);
         self.content.set(0.0);
@@ -1114,6 +1162,11 @@ impl Dock {
             }
             NotchEvent::Timer(TIMER_SHADOW_FADE) => self.step_shadow_fade(),
             NotchEvent::Timer(TIMER_EXIT) => self.finish_collapse(window, cx),
+            NotchEvent::Timer(TIMER_SHOW) => {
+                if self.show.is_some() {
+                    self.start_show(window, cx);
+                }
+            }
             NotchEvent::Timer(TIMER_RESCAN) => {
                 self.tracker.rescan();
                 self.rebuild_view(false, cx);
@@ -1445,6 +1498,34 @@ impl Dock {
     }
 }
 
+/// The capsule the dock shows from and hides into: at the centre of `full`, a little shorter,
+/// with round ends.
+fn capsule(full: &Outline) -> Outline {
+    use tokens::show::{CAPSULE_HEIGHT, CAPSULE_WIDTH};
+    let height = full.height * CAPSULE_HEIGHT;
+    let body = (full.height * CAPSULE_WIDTH).min(full.width - 2.0 * full.shoulder).max(0.0);
+    let width = body + 2.0 * full.shoulder;
+    let round = (height / 2.0).min(body / 2.0);
+    Outline {
+        left: full.left + (full.width - width) / 2.0,
+        width,
+        height,
+        corner: round,
+        top_corner: if full.rim_closed() { round } else { 0.0 },
+        ..*full
+    }
+}
+
+/// How long the show's stretch takes.
+fn show_length(m: &zuno_core::tokens::Motion) -> Duration {
+    m.duration_normal().mul_f32(tokens::show::BEATS)
+}
+
+/// When the content starts fading in during the show.
+pub(super) fn show_content_delay(m: &zuno_core::tokens::Motion) -> Duration {
+    show_length(m).mul_f32(tokens::show::CONTENT_FROM)
+}
+
 fn ms(d: Duration) -> u32 {
     d.as_millis().min(u128::from(u32::MAX)) as u32
 }
@@ -1462,5 +1543,77 @@ fn empty_view() -> DockView {
         tooltip: Default::default(),
         rich_card: false,
         actions: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use zuno_core::{
+        config::{Appearance, MotionPref},
+        theme::Theme as Palette,
+        tokens::{Motion, ResolvedTheme},
+    };
+
+    use super::*;
+
+    fn motion(pref: MotionPref) -> Motion {
+        let prefs = Appearance { motion: pref, ..Appearance::default() };
+        ResolvedTheme::resolve(&Palette::resolve("frost"), &prefs, true).motion
+    }
+
+    fn full() -> Outline {
+        Outline { left: 500.0, width: 900.0, height: 48.0, shoulder: 8.0, corner: 16.0, top: 0.0, top_corner: 0.0 }
+    }
+
+    #[test]
+    fn the_show_starts_from_a_round_capsule_at_the_centre() {
+        let (full, c) = (full(), capsule(&full()));
+        assert_eq!(c.left + c.width / 2.0, full.left + full.width / 2.0);
+        assert!(c.width < full.width / 10.0 && c.height < full.height && c.height >= full.height * 0.85);
+        assert_eq!(c.corner, c.height / 2.0);
+        let floating = Outline { top: 6.0, top_corner: 16.0, shoulder: 0.0, ..full };
+        assert_eq!(capsule(&floating).top_corner, capsule(&floating).corner);
+    }
+
+    #[test]
+    fn the_show_stretches_past_the_width_once_and_settles_and_the_region_holds_it() {
+        let m = motion(MotionPref::Full);
+        let (full, now) = (full(), Instant::now());
+        let length = show_length(&m);
+        assert!(length >= Duration::from_millis(350) && length <= Duration::from_millis(420), "{length:?}");
+        let mut morph = Morph::default();
+        morph.start(
+            capsule(&full),
+            full,
+            motion::Curve::new(Duration::ZERO, length, m.spring(tokens::show::SPRING)),
+            now,
+        );
+        let widest = morph.widest(now);
+        let widths: Vec<f32> = (0..=100).map(|i| morph.at(now + length * i / 100).width).collect();
+        let top = widths.iter().copied().fold(0.0, f32::max);
+        let over = (top - full.width) / full.width;
+        assert!((0.04..=0.06).contains(&over), "overshoot {over}");
+        assert!(top <= widest + 0.01, "{top} > {widest}");
+        // Centred all the way.
+        let mid = morph.at(now + length / 3);
+        assert!((mid.left + mid.width / 2.0 - (full.left + full.width / 2.0)).abs() < 0.01);
+        assert_eq!(morph.at(now + length), full);
+        assert_eq!(morph.widest(now + length), full.width);
+    }
+
+    #[test]
+    fn reduced_motion_shows_shorter_and_without_overshoot() {
+        let m = motion(MotionPref::Reduced);
+        let (full, now) = (full(), Instant::now());
+        let mut morph = Morph::default();
+        let length = show_length(&m);
+        morph.start(
+            capsule(&full),
+            full,
+            motion::Curve::new(Duration::ZERO, length, m.spring(tokens::show::SPRING)),
+            now,
+        );
+        assert!((0..=50).all(|i| morph.at(now + length * i / 50).width <= full.width + 0.01));
+        assert!(show_length(&motion(MotionPref::Off)).is_zero());
     }
 }

@@ -228,7 +228,7 @@ impl Dock {
         if self.mode != Mode::Expanded || normal.is_zero() {
             return 1.0;
         }
-        let start = self.revealed_at + m.dock_content_delay() + stagger;
+        let start = self.revealed_at + super::show_content_delay(m) + stagger;
         let Some(elapsed) = now.checked_duration_since(start) else { return 0.0 };
         m.spring.ease((elapsed.as_secs_f32() / normal.as_secs_f32()).min(1.0))
     }
@@ -237,7 +237,7 @@ impl Dock {
         let m = &theme.tokens().motion;
         self.mode == Mode::Expanded
             && m.enabled
-            && now < self.revealed_at + m.dock_content_delay() + tokens::stagger::MAX + m.duration_normal()
+            && now < self.revealed_at + super::show_content_delay(m) + tokens::stagger::MAX + m.duration_normal()
     }
 
     /// FLIP offset of a part during a section switch.
@@ -349,14 +349,19 @@ impl Render for Dock {
         let row = self.row(cx);
         let full = self.full_outline(&row, window, cx);
         let m = tokens.motion.clone();
-        if self.mode == Mode::Expanded && self.morph.target() != full {
+        // Not while a show waits for its first frame: it starts from the capsule.
+        if self.mode == Mode::Expanded && self.show.is_none() && self.morph.target() != full {
             // The content changed width (a widget appeared, a section switched): the surface follows.
             let curve = super::motion::Curve::new(Duration::ZERO, m.duration_normal(), m.bounce);
             self.morph.retarget(full, curve, now);
         }
         let visible = self.mode == Mode::Expanded || self.leaving;
+        if visible {
+            self.arm_show(window, cx);
+        }
         let outline = self.morph.at(now);
-        let finite = self.morph.running(now)
+        let finite = self.show.is_some()
+            || self.morph.running(now)
             || self.content.running(now)
             || self.surface_alpha.running(now)
             || self.entrance_running(&theme, now)
@@ -1007,12 +1012,16 @@ impl Render for Dock {
         }
 
         let content_alpha = self.content.at(now);
+        // The clip is a rectangle: while the shape is narrower than the dock it keeps clear of the
+        // round ends, so nothing ever shows outside the capsule.
+        let inset = outline.corner.min((full.width - outline.width).max(0.0) / 2.0);
+        let (b0, b1) = (b0 + inset, (b1 - inset).max(b0 + inset));
         children.push(
             div()
                 .absolute()
                 .left(px(b0))
                 .top(px(outline.top))
-                .w(px((b1 - b0).max(0.0)))
+                .w(px(b1 - b0))
                 .h(px(outline.height))
                 .overflow_hidden()
                 .opacity(content_alpha)
@@ -1075,7 +1084,8 @@ impl Render for Dock {
             };
             if let Some(card) = drawn {
                 if self.flyouts.wanted() == Some(kind) {
-                    self.flyouts.aim(card.bounds, z, &m, now);
+                    let well = well_of(kind, &hits, self.pointer_on, &card.bounds, full.top);
+                    self.flyouts.aim(card.bounds, card.radius, well, z, &m, now);
                 }
                 contents.push((card, self.flyouts.alpha(kind, now)));
             }
@@ -1128,7 +1138,7 @@ impl Render for Dock {
         };
         self.sync_natives(&full, extra, reach, !(finite || overlay_animating), window, cx);
         // After `sync_natives`, which asks the window to grow for a card that just opened.
-        self.flyouts.room(self.window_fits(window), now);
+        self.flyouts.room(self.window_fits(window), &m, now);
         if finite || overlay_animating {
             window.request_animation_frame();
         }
@@ -1184,6 +1194,27 @@ impl Render for Dock {
             }))
             .child(self.on_window(window).children(children))
             .into_any_element()
+    }
+}
+
+/// The well a `kind` preview opens from: the centre and the bottom (window px) of the control
+/// under the pointer when it opens that preview, else of its first control; without one, the
+/// card's own centre at the dock's bottom. `hits` are relative to the dock's top at `top`.
+fn well_of(
+    kind: Kind,
+    hits: &[(Control, Bounds<Pixels>)],
+    pointer: Option<Control>,
+    card: &Bounds<Pixels>,
+    top: f32,
+) -> (f32, f32) {
+    let of = |control: Control| Kind::of(control) == Some(kind);
+    let hit = pointer
+        .filter(|&c| of(c))
+        .and_then(|c| hits.iter().find(|(h, _)| *h == c))
+        .or_else(|| hits.iter().find(|(c, _)| of(*c)));
+    match hit {
+        Some((_, b)) => (f32::from(b.center().x), f32::from(b.bottom()) + top),
+        None => (f32::from(card.center().x), f32::from(card.origin.y)),
     }
 }
 
