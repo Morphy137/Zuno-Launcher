@@ -27,6 +27,10 @@
   widgets, remembers its place per monitor, and has its own menu: return to panel, lock, size, remove.
 - **Search** lights up when focused: accent edge and glow, a brighter field and an accent magnifier.
 - **Dock labels**: hovering an app shows just its name floating under it, readable on any wallpaper.
+- **Livelier dock**: the dock appears as a small capsule at the centre that stretches out to its full width
+  with a light bounce while its apps fade in, and hides by shrinking back quickly. Widget previews drop as a dot
+  from their well, bounce once and grow into the card; closing shrinks them back into the well. Both stay short
+  (about 0.2–0.4 s), lose the bounce with reduced motion and are instant with motion off.
 - **Motion**: the main window opens, minimizes and restores with Windows' own animations, and its taskbar
   button minimizes and restores it like any app (so do the dock's Open Zuno button and the hotkey); menus,
   dropdowns and flyouts grow
