@@ -490,7 +490,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - Right-click on a reminder edits it, elsewhere on the card opens the widget menu.
   - Dock well: the value (`223/240`, a countdown, Done) starts at the name's x like every well that
     pairs a label with a value (owner, 2026-12-14), in a fixed 64 px column of tabular digits, so the
-    complete button after it never moves and the well keeps its width.
+    complete button after it never moves and the well keeps its width. The well carries **no rotation
+    marks or divider** (owner, 2026-12-14, design variant A): it is icon, name over value and the check,
+    still rotating through the reminders; the marks stay in the preview, the card and the desktop sizes.
   - **Game art:** a game shows the image the user picks, drops or pastes (copied to `%APPDATA%\Zuno\games`),
     else the installed app's icon, else its initials. The accent comes from the banner. **Presets ship their
     own icon and banner** (owner, 2026-12-12; this replaces "no third-party game art in the repository"):
@@ -664,7 +666,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   ellipsis, values sit in fixed columns (right-aligned where they line up: reminder times, prices, the
   Game reminders value with its complete button). Only the dock bar grows, with the number of wells. Well
   widths (unscaled px): Subscriptions 220, Running sets 150, Focus 146, Agent usage 128 (cost) / 255 (with
-  the hours), Open apps 212, Discord 132 (room for three people), Game reminders 179, Agents 213 (the
+  the hours), Open apps 212, Discord 132 (room for three people), Game reminders 130, Agents 213 (the
   request pill, Allow and Deny fill the same width), GitHub by what it shows (reviews, CI or both, room for
   two reviewers and the re-run button), Service status 182, Music by its settings (text column 112 and the
   chosen buttons; nothing playing spans the same width). The app card (T5) is one width (room for three

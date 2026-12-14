@@ -1,5 +1,5 @@
-//! The dock well (art, name, value or countdown with its complete button, rotation marks) and the
-//! preview that opens under it.
+//! The dock well (art, name, value or countdown with its complete button) and the preview that opens
+//! under it.
 
 use zuno_core::widgets::games::GameReminders;
 use zuno_shell::gpui::{
@@ -14,7 +14,7 @@ use zuno_ui::{
     theme::hsla,
 };
 
-use super::{Now, RowStyle, accent, bar, check, fraction, game_icon, marks, marks_up_to, row, time_text};
+use super::{Now, RowStyle, accent, bar, check, fraction, game_icon, marks, row, time_text};
 
 /// Left padding, icon and gap before the text.
 const TEXT_X: f32 = 6.0 + 22.0 + 8.0;
@@ -24,14 +24,10 @@ const RIGHT: f32 = 12.0;
 /// The value column (`88 h 88 m`, `160/160`, Done in tabular digits): the value starts under the
 /// name, as in the other wells, and the complete button after the column never moves.
 const VALUE_W: f32 = 64.0;
-/// Text column next to the rotation marks: the value, its gap and the button.
+/// Text column: the value, its gap and the button.
 const TEXT_W: f32 = VALUE_W + CHECK_GAP + CHECK;
-/// Rotation marks the well shows at most (a longer rotation scrolls them).
-const WELL_MARKS: usize = 5;
-/// The divider before the marks, and the marks themselves.
-const MARKS_AREA: f32 = 8.0 + 1.0 + 8.0 + 8.0 + (WELL_MARKS - 1) as f32 * (4.0 + 2.0);
 /// The well's one width, whatever reminder it shows.
-pub const WIDTH: f32 = TEXT_X + TEXT_W + MARKS_AREA + RIGHT;
+pub const WIDTH: f32 = TEXT_X + TEXT_W + RIGHT;
 /// Preview width.
 pub const PREVIEW_W: f32 = zuno_core::tokens::sizes::preview::REGULAR;
 
@@ -74,9 +70,6 @@ pub fn well(theme: &Theme, data: &GameReminders, hovered: bool, check_hot: bool,
     let prominent = entry.energy.is_some() || entry.done;
     let color = if prominent || check_hot { c.success } else { c.text_tertiary };
     let glyph = if entry.done { "checkCircleFilled" } else { "checkCircleLine" };
-    let count = now.rotation.len();
-    // Without a rotation the text takes the marks' room too.
-    let text = if count > 1 { TEXT_W } else { TEXT_W + MARKS_AREA };
     let content = div()
         .absolute()
         .left_0()
@@ -88,7 +81,7 @@ pub fn well(theme: &Theme, data: &GameReminders, hovered: bool, check_hot: bool,
                 .absolute()
                 .left(s(TEXT_X))
                 .top(s(3.0))
-                .w(s(text))
+                .w(s(TEXT_W))
                 .flex()
                 .flex_col()
                 .child(name_line(entry.reminder.name.clone().into()))
@@ -111,17 +104,6 @@ pub fn well(theme: &Theme, data: &GameReminders, hovered: bool, check_hot: bool,
                         .child(Glyph::new(glyph).size(CHECK).color(hsla(color))),
                 ),
         )
-        .when(count > 1, |el| {
-            el.child(div().absolute().left(s(TEXT_X + text + 8.0)).top(s(9.0)).w(s(1.0)).h(s(16.0)).bg(hsla(c.stroke)))
-                .child(div().absolute().left(s(TEXT_X + text + 17.0)).top(s(16.0)).child(marks_up_to(
-                    theme,
-                    count,
-                    now.index,
-                    WELL_MARKS,
-                    (8.0, 4.0),
-                    (hsla(c.text_primary), hsla(c.stroke_strong)),
-                )))
-        })
         .into_any_element();
     let check = Some((TEXT_X + VALUE_W + CHECK_GAP - 2.0, 16.0, CHECK + 4.0, 16.0));
     Well { content, check, label: format!("{} · {}", entry.game.name, entry.reminder.name).into() }
