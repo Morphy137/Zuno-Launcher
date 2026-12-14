@@ -1,6 +1,9 @@
 //! The data behind every surface. Logs are read in the background, only while the widget is
 //! placed and one of its surfaces shows (every [`SHOWING`]), or while an alert is on (every
 //! [`WATCHING`]). Otherwise no timer exists.
+//!
+//! The last snapshot is kept on disk ([`cache`]): after a restart the surfaces show it at once,
+//! and once there is data a scan only ever replaces it in place.
 
 use std::{
     sync::{Arc, Mutex},
@@ -10,6 +13,7 @@ use std::{
 use zuno_core::{
     agent_usage::{
         alerts::{self, Alert, Sent},
+        cache::{self, Basis},
         report::{self, Snapshot},
         store::{Roots, Store as Logs, local_seconds, unix_now},
     },
@@ -38,6 +42,8 @@ struct Feed {
     settings: Option<AgentUsageSettings>,
     logs: Option<Arc<Mutex<Logs>>>,
     data: Option<Arc<Snapshot>>,
+    /// The saved snapshot was looked for.
+    loaded: bool,
     scanning: bool,
     /// Something changed during the scan: run another when it ends.
     again: bool,
@@ -85,11 +91,40 @@ pub fn sync(cx: &mut App) {
         // Removed: free the history and stop.
         feed.logs = None;
         feed.data = None;
+        feed.loaded = false;
         feed.timer = None;
         cx.refresh_windows();
         return;
     }
+    load(cx);
     refresh(cx);
+}
+
+/// Shows the snapshot saved by the last run, if it was summed with these settings and nothing
+/// newer arrived meanwhile.
+fn load(cx: &mut App) {
+    let feed = cx.default_global::<Feed>();
+    if feed.loaded || feed.data.is_some() {
+        return;
+    }
+    let (Some(settings), Some(file)) = (feed.settings.clone(), cache::file()) else { return };
+    feed.loaded = true;
+    cx.spawn(async move |cx| {
+        let read = cx.background_spawn(async move {
+            let local = local_seconds(unix_now());
+            let hour = (local.rem_euclid(86_400) / 3600) as usize;
+            cache::load(&file, &Basis::of(&settings), local.div_euclid(86_400), hour)
+        });
+        let Some(snapshot) = read.await else { return };
+        cx.update(|cx| {
+            let feed = cx.default_global::<Feed>();
+            if feed.data.is_none() && feed.settings.is_some() {
+                feed.data = Some(Arc::new(snapshot));
+                cx.refresh_windows();
+            }
+        });
+    })
+    .detach();
 }
 
 fn refresh(cx: &mut App) {
@@ -110,16 +145,16 @@ fn refresh(cx: &mut App) {
         let read = cx.background_spawn(async move {
             let mut logs = logs.lock().unwrap_or_else(|e| e.into_inner());
             let now = unix_now();
-            logs.scan(&Roots::of_user(settings.claude, settings.codex), now);
-            report::snapshot(logs.records(), logs.names(), &settings, now, local_seconds(now))
+            logs.scan(&Roots::of_user(&settings), now);
+            (report::snapshot(logs.records(), logs.names(), &settings, now, local_seconds(now)), Basis::of(&settings))
         });
-        let snapshot = read.await;
-        cx.update(|cx| finish(snapshot, cx));
+        let (snapshot, basis) = read.await;
+        cx.update(|cx| finish(snapshot, basis, cx));
     })
     .detach();
 }
 
-fn finish(snapshot: Snapshot, cx: &mut App) {
+fn finish(snapshot: Snapshot, basis: Basis, cx: &mut App) {
     let feed = cx.default_global::<Feed>();
     feed.scanning = false;
     let Some(settings) = feed.settings.clone() else { return };
@@ -129,8 +164,12 @@ fn finish(snapshot: Snapshot, cx: &mut App) {
     }
     let feed = cx.default_global::<Feed>();
     if changed {
-        feed.data = Some(Arc::new(snapshot));
+        let snapshot = Arc::new(snapshot);
+        feed.data = Some(snapshot.clone());
         cx.refresh_windows();
+        if let Some(file) = cache::file() {
+            cx.background_spawn(async move { cache::save(&file, &basis, &snapshot) }).detach();
+        }
     }
     if std::mem::take(&mut cx.default_global::<Feed>().again) {
         refresh(cx);
