@@ -7,6 +7,10 @@
 //! (an SVG rasterised) once per device size, off the main thread, so GPUI draws it 1:1.
 //! Resampling runs on premultiplied colour, so transparent edges keep their colour instead of
 //! fringing dark. Nothing runs per frame: a drawn size is a hash lookup.
+//!
+//! A picture can also be cut to a circle or a rounded square with an antialiased edge, over an
+//! opaque plate ([`Dress`]): app icons inside widgets take the shape their slot calls for, and a
+//! GPUI `rounded` box would only clip them to a rectangle.
 
 use std::{collections::HashMap, path::Path, sync::Arc};
 
@@ -28,10 +32,45 @@ pub enum Fit {
     Cover,
 }
 
+/// The edge a picture is cut to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+// Each variant is drawn by some of the widgets' features.
+#[cfg_attr(
+    not(all(feature = "agent-usage", feature = "agents", feature = "discord", feature = "service-status")),
+    allow(dead_code)
+)]
+pub enum Shape {
+    /// The picture's own edge.
+    Plain,
+    Circle,
+    /// A rounded square with this corner radius, in logical px.
+    Rounded(Pixels),
+}
+
+/// A picture's shape and the opaque colour (`0xRRGGBB`) under its transparent parts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Dress {
+    pub shape: Shape,
+    pub plate: Option<u32>,
+}
+
+impl Dress {
+    pub const PLAIN: Dress = Dress { shape: Shape::Plain, plate: None };
+}
+
+/// [`Shape`] in device px, hashable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Cut {
+    Plain,
+    Circle,
+    Rounded(u32),
+}
+
 #[derive(Clone)]
-enum Bytes {
+pub enum Bytes {
     Embedded(&'static [u8]),
-    File(Arc<Path>),
+    /// The first of these files that can be read.
+    Files(Arc<[std::path::PathBuf]>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -40,6 +79,8 @@ struct Key {
     width: u32,
     height: u32,
     fit: Fit,
+    cut: Cut,
+    plate: Option<u32>,
 }
 
 enum Entry {
@@ -64,24 +105,33 @@ pub fn embedded(id: impl Into<SharedString>, bytes: &'static [u8], size: Size<Pi
 
 /// A picture file, for a box of `size` logical px.
 pub fn file(path: &Path, size: Size<Pixels>, fit: Fit) -> ImageSource {
-    source(path.to_string_lossy().into_owned().into(), Bytes::File(path.into()), size, fit)
+    source(path.to_string_lossy().into_owned().into(), Bytes::Files(Arc::new([path.to_path_buf()])), size, fit)
 }
 
 fn source(id: SharedString, bytes: Bytes, size: Size<Pixels>, fit: Fit) -> ImageSource {
-    ImageSource::Custom(Arc::new(move |window, cx| load(&id, &bytes, size, fit, window, cx)))
+    ImageSource::Custom(Arc::new(move |window, cx| load(&id, &bytes, size, fit, Dress::PLAIN, window, cx)))
 }
 
-fn load(
+/// The picture for an `ImageSource::Custom` loader: baked in the background on first use, then
+/// served from the cache. `None` while it bakes; the waiting windows are refreshed when it is ready.
+pub fn load(
     id: &SharedString,
     bytes: &Bytes,
     size: Size<Pixels>,
     fit: Fit,
+    dress: Dress,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
     let scale = window.scale_factor();
     let device = |v: Pixels| ((f32::from(v) * scale).round().max(1.0) as u32).min(MAX_SIDE);
-    let key = Key { id: id.clone(), width: device(size.width), height: device(size.height), fit };
+    let cut = match dress.shape {
+        Shape::Plain => Cut::Plain,
+        Shape::Circle => Cut::Circle,
+        Shape::Rounded(radius) => Cut::Rounded((f32::from(radius) * scale).round().max(0.0) as u32),
+    };
+    let key =
+        Key { id: id.clone(), width: device(size.width), height: device(size.height), fit, cut, plate: dress.plate };
     let here = window.window_handle();
     let pictures = cx.default_global::<Pictures>();
     match pictures.entries.get_mut(&key) {
@@ -99,13 +149,14 @@ fn load(
 
     let bytes = bytes.clone();
     let svg = cx.svg_renderer();
-    let (width, height) = (key.width, key.height);
+    let (width, height, plate) = (key.width, key.height, key.plate);
     let task = cx.background_executor().spawn(async move {
         let data = match &bytes {
             Bytes::Embedded(data) => std::borrow::Cow::Borrowed(*data),
-            Bytes::File(path) => std::borrow::Cow::Owned(std::fs::read(path).ok()?),
+            Bytes::Files(paths) => std::borrow::Cow::Owned(paths.iter().find_map(|p| std::fs::read(p).ok())?),
         };
-        bake(&data, (width, height), fit, &svg)
+        let image = bake(&data, (width, height), fit, &svg)?;
+        if cut == Cut::Plain && plate.is_none() { Some(image) } else { dressed(&image, (width, height), cut, plate) }
     });
     cx.spawn(async move |cx| {
         let baked = task.await;
@@ -151,6 +202,66 @@ fn rasterize(data: &[u8], (width, height): (u32, u32), fit: Fit, svg: &SvgRender
         return Some(first);
     }
     svg.render_parsed(&tree, SvgSize::ExactSize(px(target.0, target.1))).ok()
+}
+
+/// `image` (BGRA) centred in a `width` × `height` box, over `plate` and cut to `cut` with an
+/// antialiased edge (each pixel keeps the share of it inside the shape).
+fn dressed(image: &RenderImage, (width, height): (u32, u32), cut: Cut, plate: Option<u32>) -> Option<Arc<RenderImage>> {
+    let drawn = image.size(0);
+    let (iw, ih) = (u32::try_from(drawn.width.0).ok()?, u32::try_from(drawn.height.0).ok()?);
+    let mut source = RgbaImage::from_raw(iw, ih, image.as_bytes(0)?.to_vec())?;
+    if plate.is_some() && filled(&source) < GLYPH_FILL {
+        // A bare glyph (no plate of its own) would touch the cut: drawn smaller on ours instead.
+        let side = |v: u32| ((v as f32 * GLYPH_SCALE).round() as u32).max(1);
+        source = resample(&source, (side(iw), side(ih)));
+    }
+    let (iw, ih) = source.dimensions();
+    let (ox, oy) = ((i64::from(iw) - i64::from(width)) / 2, (i64::from(ih) - i64::from(height)) / 2);
+    let radius = match cut {
+        Cut::Plain => 0.0,
+        Cut::Circle => width.min(height) as f32 / 2.0,
+        Cut::Rounded(r) => (r as f32).min(width.min(height) as f32 / 2.0),
+    };
+    // BGRA, like the picture.
+    let plate = plate.map(|c| [c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF].map(|v| v as f32));
+    let pixels = RgbaImage::from_fn(width, height, |x, y| {
+        let (sx, sy) = (i64::from(x) + ox, i64::from(y) + oy);
+        let inside = (0..i64::from(iw)).contains(&sx) && (0..i64::from(ih)).contains(&sy);
+        let mut p = if inside { source.get_pixel(sx as u32, sy as u32).0 } else { [0; 4] };
+        if let Some(plate) = plate {
+            let a = f32::from(p[3]) / 255.0;
+            for i in 0..3 {
+                p[i] = (f32::from(p[i]) * a + plate[i] * (1.0 - a)).round() as u8;
+            }
+            p[3] = 255;
+        }
+        let cover = coverage((x, y), (width, height), radius);
+        p[3] = (f32::from(p[3]) * cover).round() as u8;
+        Rgba(p)
+    });
+    Some(Arc::new(RenderImage::new([Frame::new(pixels)])))
+}
+
+/// A dressed picture covering less of its box than this is a bare glyph...
+const GLYPH_FILL: f32 = 0.6;
+/// ...drawn at this share of the box, like the bundled brand icons.
+const GLYPH_SCALE: f32 = 0.62;
+
+/// The share of `image` that is opaque.
+fn filled(image: &RgbaImage) -> f32 {
+    let alpha: u64 = image.pixels().map(|p| u64::from(p.0[3])).sum();
+    alpha as f32 / (255.0 * (image.width() * image.height()).max(1) as f32)
+}
+
+/// How much of pixel (`x`, `y`) lies inside a `width` × `height` rounded rectangle of corner
+/// `radius`, from its signed distance to the edge (a one-pixel ramp).
+fn coverage((x, y): (u32, u32), (width, height): (u32, u32), radius: f32) -> f32 {
+    let (hw, hh) = (width as f32 / 2.0, height as f32 / 2.0);
+    let (px, py) = ((x as f32 + 0.5 - hw).abs(), (y as f32 + 0.5 - hh).abs());
+    let (qx, qy) = (px - (hw - radius), py - (hh - radius));
+    let outside = qx.max(0.0).hypot(qy.max(0.0));
+    let distance = outside + qx.max(qy).min(0.0) - radius;
+    (0.5 - distance).clamp(0.0, 1.0)
 }
 
 /// The size a `source`-sized picture is drawn at in a `bounds` box.
@@ -228,6 +339,46 @@ mod tests {
         assert_eq!(image.size(0), size(DevicePixels(30), DevicePixels(15)));
         let image = bake(mark, (30, 30), Fit::Cover, &svg).unwrap();
         assert_eq!(image.size(0), size(DevicePixels(60), DevicePixels(30)));
+    }
+
+    #[test]
+    fn a_dressed_picture_is_cut_with_a_soft_edge_over_its_plate() {
+        // A transparent 20 × 20 picture on a white plate, cut to a circle.
+        let clear = RenderImage::new([Frame::new(RgbaImage::new(20, 20))]);
+        let image = dressed(&clear, (20, 20), Cut::Circle, Some(0xFFFFFF)).unwrap();
+        let bytes = image.as_bytes(0).unwrap();
+        let alpha = |x: usize, y: usize| bytes[(y * 20 + x) * 4 + 3];
+        assert_eq!(alpha(10, 10), 255);
+        assert_eq!(&bytes[(10 * 20 + 10) * 4..][..3], &[255, 255, 255]);
+        assert_eq!(alpha(0, 0), 0, "corners are outside the circle");
+        let edge: Vec<u8> = (0..20).map(|x| alpha(x, 3)).collect();
+        assert!(edge.iter().any(|&a| a > 0 && a < 255), "{edge:?}");
+        // A rounded square keeps its straight sides whole.
+        let image = dressed(&clear, (20, 20), Cut::Rounded(4), Some(0)).unwrap();
+        let bytes = image.as_bytes(0).unwrap();
+        assert_eq!(bytes[(10 * 20) * 4 + 3], 255);
+        assert_eq!(bytes[3], 0);
+    }
+
+    #[test]
+    fn a_bare_glyph_is_drawn_smaller_on_the_plate() {
+        // A thin ring touching the box's edge covers little of it.
+        let ring = RgbaImage::from_fn(40, 40, |x, y| {
+            let d = ((x as f32 - 19.5).powi(2) + (y as f32 - 19.5).powi(2)).sqrt();
+            if (17.0..20.0).contains(&d) { Rgba([0, 0, 0, 255]) } else { Rgba([0; 4]) }
+        });
+        let image = dressed(&RenderImage::new([Frame::new(ring)]), (40, 40), Cut::Circle, Some(0xFFFFFF)).unwrap();
+        let bytes = image.as_bytes(0).unwrap();
+        // The ring's left edge moved in: the pixel it covered is the plate now.
+        assert_eq!(&bytes[(20 * 40 + 1) * 4..][..3], &[255, 255, 255]);
+    }
+
+    #[test]
+    fn a_larger_picture_is_cropped_to_the_middle_of_the_box() {
+        let wide =
+            RgbaImage::from_fn(30, 10, |x, _| if (10..20).contains(&x) { Rgba([1, 2, 3, 255]) } else { Rgba([0; 4]) });
+        let image = dressed(&RenderImage::new([Frame::new(wide)]), (10, 10), Cut::Plain, None).unwrap();
+        assert_eq!(&image.as_bytes(0).unwrap()[..4], &[1, 2, 3, 255]);
     }
 
     #[test]
