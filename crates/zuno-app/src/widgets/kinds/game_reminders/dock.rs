@@ -21,8 +21,8 @@ const TEXT_X: f32 = 6.0 + 22.0 + 8.0;
 const CHECK: f32 = 13.0;
 const CHECK_GAP: f32 = 5.0;
 const RIGHT: f32 = 12.0;
-/// The value column (`88 h 88 m`, `160/160`, Done in tabular digits); the value is right-aligned
-/// in it so the complete button never moves.
+/// The value column (`88 h 88 m`, `160/160`, Done in tabular digits): the value starts under the
+/// name, as in the other wells, and the complete button after the column never moves.
 const VALUE_W: f32 = 64.0;
 /// Text column next to the rotation marks: the value, its gap and the button.
 const TEXT_W: f32 = VALUE_W + CHECK_GAP + CHECK;
@@ -98,7 +98,7 @@ pub fn well(theme: &Theme, data: &GameReminders, hovered: bool, check_hot: bool,
                         .items_center()
                         .gap(s(CHECK_GAP))
                         .child(
-                            div().flex_none().w(s(VALUE_W)).flex().justify_end().child(
+                            div().flex_none().w(s(VALUE_W)).flex().child(
                                 div()
                                     .min_w_0()
                                     .truncate()
