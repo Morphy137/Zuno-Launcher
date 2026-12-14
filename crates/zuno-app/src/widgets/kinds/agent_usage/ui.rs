@@ -135,7 +135,7 @@ pub fn agent_icon(look: &Look, agent: Agent, size: f32, shape: Shape) -> AnyElem
         Agent::ClaudeCode => Brand::Claude,
         Agent::Codex => Brand::OpenAi,
     };
-    brand::icon(brand, look.px(size), shape)
+    brand::icon(brand, look.px(size), shape, &look.theme)
 }
 
 /// The agents shown by the snapshot, most used first; both before any reading.

@@ -8,9 +8,10 @@
 //! Resampling runs on premultiplied colour, so transparent edges keep their colour instead of
 //! fringing dark. Nothing runs per frame: a drawn size is a hash lookup.
 //!
-//! A picture can also be cut to a circle or a rounded square with an antialiased edge, over an
-//! opaque plate ([`Dress`]): app icons inside widgets take the shape their slot calls for, and a
-//! GPUI `rounded` box would only clip them to a rectangle.
+//! A picture can also be cut to a circle or a rounded square with an antialiased edge ([`Dress`]):
+//! app icons inside widgets take the shape their slot calls for, and a GPUI `rounded` box would
+//! only clip them to a rectangle. An icon with its own shape keeps its transparency; only a bare
+//! glyph gets an opaque plate.
 
 use std::{collections::HashMap, path::Path, sync::Arc};
 
@@ -47,7 +48,7 @@ pub enum Shape {
     Rounded(Pixels),
 }
 
-/// A picture's shape and the opaque colour (`0xRRGGBB`) under its transparent parts.
+/// A picture's shape, and the opaque colour (`0xRRGGBB`) under it when it is a bare glyph.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Dress {
     pub shape: Shape,
@@ -204,14 +205,18 @@ fn rasterize(data: &[u8], (width, height): (u32, u32), fit: Fit, svg: &SvgRender
     svg.render_parsed(&tree, SvgSize::ExactSize(px(target.0, target.1))).ok()
 }
 
-/// `image` (BGRA) centred in a `width` × `height` box, over `plate` and cut to `cut` with an
-/// antialiased edge (each pixel keeps the share of it inside the shape).
+/// `image` (BGRA) centred in a `width` × `height` box and cut to `cut` with an antialiased edge
+/// (each pixel keeps the share of it inside the shape). A picture with its own background or shape
+/// (a filled square, a disc with transparent corners) keeps its transparency; a bare glyph is drawn
+/// smaller over `plate`.
 fn dressed(image: &RenderImage, (width, height): (u32, u32), cut: Cut, plate: Option<u32>) -> Option<Arc<RenderImage>> {
     let drawn = image.size(0);
     let (iw, ih) = (u32::try_from(drawn.width.0).ok()?, u32::try_from(drawn.height.0).ok()?);
     let mut source = RgbaImage::from_raw(iw, ih, image.as_bytes(0)?.to_vec())?;
-    if plate.is_some() && filled(&source) < GLYPH_FILL {
-        // A bare glyph (no plate of its own) would touch the cut: drawn smaller on ours instead.
+    let glyph = filled(&source) < GLYPH_FILL;
+    let plate = plate.filter(|_| glyph);
+    if plate.is_some() {
+        // A bare glyph would touch the cut: drawn smaller on the plate instead.
         let side = |v: u32| ((v as f32 * GLYPH_SCALE).round() as u32).max(1);
         source = resample(&source, (side(iw), side(ih)));
     }
@@ -242,7 +247,7 @@ fn dressed(image: &RenderImage, (width, height): (u32, u32), cut: Cut, plate: Op
     Some(Arc::new(RenderImage::new([Frame::new(pixels)])))
 }
 
-/// A dressed picture covering less of its box than this is a bare glyph...
+/// A dressed picture covering less of its box than this is a bare glyph (a disc covers 79 %)...
 const GLYPH_FILL: f32 = 0.6;
 /// ...drawn at this share of the box, like the bundled brand icons.
 const GLYPH_SCALE: f32 = 0.62;
@@ -371,6 +376,20 @@ mod tests {
         let bytes = image.as_bytes(0).unwrap();
         // The ring's left edge moved in: the pixel it covered is the plate now.
         assert_eq!(&bytes[(20 * 40 + 1) * 4..][..3], &[255, 255, 255]);
+    }
+
+    #[test]
+    fn an_icon_with_its_own_shape_keeps_its_transparency() {
+        // A blue disc with transparent corners in a rounded-square slot: no plate behind it.
+        let disc = RgbaImage::from_fn(40, 40, |x, y| {
+            let d = ((x as f32 - 19.5).powi(2) + (y as f32 - 19.5).powi(2)).sqrt();
+            if d < 20.0 { Rgba([255, 0, 0, 255]) } else { Rgba([0; 4]) }
+        });
+        let image = dressed(&RenderImage::new([Frame::new(disc)]), (40, 40), Cut::Rounded(8), Some(0xFFFFFF)).unwrap();
+        let bytes = image.as_bytes(0).unwrap();
+        let pixel = |x: usize, y: usize| &bytes[(y * 40 + x) * 4..][..4];
+        assert_eq!(pixel(3, 3)[3], 0, "the corner stays transparent");
+        assert_eq!(pixel(20, 20), &[255, 0, 0, 255]);
     }
 
     #[test]

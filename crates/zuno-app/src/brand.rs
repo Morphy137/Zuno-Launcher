@@ -1,8 +1,9 @@
 //! The original icon of an app or service shown inside a widget (a provider, the agent, the
 //! service whose status it shows): the installed app's own icon from the catalog when there is
 //! one, else a bundled full-colour icon (`resources/icons/brands`, see its `NOTICE.md`). Either is
-//! cut to the shape of its slot with an antialiased edge over a white plate, through
-//! [`crate::picture`].
+//! cut to the shape of its slot with an antialiased edge through [`crate::picture`]: an icon with
+//! its own background or shape keeps it (and its transparent corners); a bare glyph (ChatGPT's,
+//! GitHub's) is drawn in the theme's light or dark version on the theme's solid card colour.
 //!
 //! The app is found when the icon is drawn (the image loader has the [`App`]), so surfaces built
 //! without a context (the dock's) still follow the catalog as apps come and go.
@@ -11,14 +12,12 @@ use std::{path::PathBuf, sync::Arc};
 
 use zuno_core::catalog::{CatalogApp, cache::IconScheme};
 use zuno_shell::gpui::{AnyElement, ImageSource, IntoElement as _, Pixels, SharedString, Styled as _, img, size};
+use zuno_ui::Theme;
 
 use crate::{
     picture::{self, Bytes, Dress, Fit, Shape},
     state::Store,
 };
-
-/// Under the transparent parts of an icon (an unplated glyph such as ChatGPT's), as in the design.
-const PLATE: u32 = 0xFFFFFF;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 // Each variant is drawn by some of the widgets' features.
@@ -36,25 +35,17 @@ pub enum Brand {
 }
 
 impl Brand {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Claude => "claude",
-            Self::OpenAi => "openai",
-            Self::Gemini => "gemini",
-            Self::Discord => "discord",
-            Self::GitHub => "github",
-            Self::Cloudflare => "cloudflare",
-        }
-    }
-
-    fn bundled(self) -> &'static [u8] {
-        match self {
-            Self::Claude => include_bytes!("../../../resources/icons/brands/claude.svg"),
-            Self::OpenAi => include_bytes!("../../../resources/icons/brands/openai.svg"),
-            Self::Gemini => include_bytes!("../../../resources/icons/brands/gemini.svg"),
-            Self::Discord => include_bytes!("../../../resources/icons/brands/discord.svg"),
-            Self::GitHub => include_bytes!("../../../resources/icons/brands/github.svg"),
-            Self::Cloudflare => include_bytes!("../../../resources/icons/brands/cloudflare.svg"),
+    /// The bundled icon; black glyphs have a white version for dark themes.
+    fn bundled(self, dark: bool) -> (&'static str, &'static [u8]) {
+        match (self, dark) {
+            (Self::Claude, _) => ("claude", include_bytes!("../../../resources/icons/brands/claude.svg")),
+            (Self::OpenAi, false) => ("openai", include_bytes!("../../../resources/icons/brands/openai.svg")),
+            (Self::OpenAi, true) => ("openai-dark", include_bytes!("../../../resources/icons/brands/openai-dark.svg")),
+            (Self::Gemini, _) => ("gemini", include_bytes!("../../../resources/icons/brands/gemini.svg")),
+            (Self::Discord, _) => ("discord", include_bytes!("../../../resources/icons/brands/discord.svg")),
+            (Self::GitHub, false) => ("github", include_bytes!("../../../resources/icons/brands/github.svg")),
+            (Self::GitHub, true) => ("github-dark", include_bytes!("../../../resources/icons/brands/github-dark.svg")),
+            (Self::Cloudflare, _) => ("cloudflare", include_bytes!("../../../resources/icons/brands/cloudflare.svg")),
         }
     }
 
@@ -88,23 +79,32 @@ impl Brand {
     }
 }
 
-/// `brand`'s icon in a `side` box, cut to `shape`.
-pub fn icon(brand: Brand, side: Pixels, shape: Shape) -> AnyElement {
-    img(source(brand, side, shape)).flex_none().size(side).into_any_element()
+/// `brand`'s icon in a `side` box, cut to `shape`, for a surface of `theme`.
+pub fn icon(brand: Brand, side: Pixels, shape: Shape, theme: &Theme) -> AnyElement {
+    img(source(brand, side, shape, theme)).flex_none().size(side).into_any_element()
 }
 
-fn source(brand: Brand, side: Pixels, shape: Shape) -> ImageSource {
-    let dress = Dress { shape, plate: Some(PLATE) };
+fn source(brand: Brand, side: Pixels, shape: Shape, theme: &Theme) -> ImageSource {
+    let dark = theme.is_dark();
+    let c = theme.tokens().colors.card_solid;
+    let plate = (u32::from(c.r) << 16) | (u32::from(c.g) << 8) | u32::from(c.b);
+    let dress = Dress { shape, plate: Some(plate) };
     ImageSource::Custom(Arc::new(move |window, cx| {
         let store = Store::of(cx);
         let (id, bytes): (SharedString, Bytes) = match brand.installed(&store.apps) {
             Some(stem) => {
-                // On the white plate the icon made for light backgrounds, when the app has one.
+                // A packaged app's glyph for this theme's background (the `-light` file on light
+                // themes), else its one icon.
                 let path = |scheme| store.cache().icon_path(stem, 64, scheme);
-                let files: Arc<[PathBuf]> = Arc::new([path(IconScheme::Light), path(IconScheme::Dark)]);
-                (format!("brand:{stem}").into(), Bytes::Files(files))
+                let order =
+                    if dark { [IconScheme::Dark, IconScheme::Light] } else { [IconScheme::Light, IconScheme::Dark] };
+                let files: Arc<[PathBuf]> = Arc::new(order.map(path));
+                (format!("brand:{stem}:{dark}").into(), Bytes::Files(files))
             }
-            None => (format!("brand:{}", brand.name()).into(), Bytes::Embedded(brand.bundled())),
+            None => {
+                let (name, bytes) = brand.bundled(dark);
+                (format!("brand:{name}").into(), Bytes::Embedded(bytes))
+            }
         };
         picture::load(&id, &bytes, size(side, side), Fit::Cover, dress, window, cx)
     }))
@@ -152,10 +152,17 @@ mod tests {
     }
 
     #[test]
-    fn bundled_icons_are_full_bleed_svgs() {
+    fn bundled_icons_parse_in_both_schemes() {
         for brand in [Brand::Claude, Brand::OpenAi, Brand::Gemini, Brand::Discord, Brand::GitHub, Brand::Cloudflare] {
-            let svg = std::str::from_utf8(brand.bundled()).unwrap();
-            assert!(svg.contains(r#"<rect width="24" height="24""#), "{brand:?}");
+            for dark in [false, true] {
+                let (name, bytes) = brand.bundled(dark);
+                let svg = std::str::from_utf8(bytes).unwrap();
+                assert!(svg.starts_with("<svg") && svg.contains(" d=\""), "{name}");
+            }
+        }
+        // No white tile behind the glyphs: only Claude and Discord draw their own background.
+        for brand in [Brand::OpenAi, Brand::Gemini, Brand::GitHub, Brand::Cloudflare] {
+            assert!(!std::str::from_utf8(brand.bundled(true).1).unwrap().contains("<rect"), "{brand:?}");
         }
     }
 }

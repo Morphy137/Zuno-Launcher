@@ -53,7 +53,7 @@ impl Paint {
 
     /// Discord's app icon (the installed app's, else the bundled one) cut to `shape`.
     pub fn app_icon(&self, size: f32, shape: Shape) -> AnyElement {
-        brand::icon(Brand::Discord, self.px(size), shape)
+        brand::icon(Brand::Discord, self.px(size), shape, &self.theme)
     }
 
     /// A rounded-square slot's corner: `designed` following Personalization › Corners.

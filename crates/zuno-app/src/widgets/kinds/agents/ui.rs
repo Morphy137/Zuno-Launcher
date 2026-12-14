@@ -127,7 +127,7 @@ pub fn agent_icon(look: &Look, agent: Agent, size: f32, shape: Shape) -> AnyElem
         Agent::Codex => Brand::OpenAi,
         Agent::Gemini => Brand::Gemini,
     };
-    brand::icon(brand, look.px(size), shape)
+    brand::icon(brand, look.px(size), shape, &look.theme)
 }
 
 /// The agent's app icon in a circle.

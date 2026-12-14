@@ -3,13 +3,14 @@
 Full-colour icons for Claude, ChatGPT / Codex (OpenAI), Gemini, Discord, GitHub and Cloudflare. A
 widget shows the **installed app's own icon** (from the app catalog) when there is one; these files
 are the fallback when the app is not installed, and the icons of services that have no app (GitHub,
-Cloudflare). Each is a full-bleed square; the widget cuts it to the circle or rounded square of its slot.
+Cloudflare). Claude and Discord are full-bleed squares in their brand colour; the others are bare marks
+(OpenAI and GitHub in black, with a white `-dark` version for dark themes) that the widget draws on the
+theme's card colour. The widget cuts each to the circle or rounded square of its slot.
 
 The marks are the [Simple Icons](https://simpleicons.org) paths (served by
 [Iconify](https://iconify.design), set `simple-icons`: `claude`, `openai`, `googlegemini`, `discord`,
 `github`, `cloudflare`), released under **CC0 1.0** (public domain dedication), drawn in each brand's
-own colours over its usual background (Claude orange with a white mark, Discord blurple with a white
-mark, the others on white).
+own colours (Claude orange with a white mark, Discord blurple with a white mark).
 
 **The trademarks and logos belong to their respective owners** (Anthropic, OpenAI, Google, Discord,
 GitHub and Cloudflare). Zuno is not affiliated with, endorsed by or sponsored by them; the icons only

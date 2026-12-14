@@ -50,7 +50,7 @@ mod parts {
 
     fn logo_in(look: &Look, row: &Row, size: f32, shape: Shape) -> AnyElement {
         match row.logo {
-            Logo::Brand(brand) => brand::icon(brand, look.px(size), shape),
+            Logo::Brand(brand) => brand::icon(brand, look.px(size), shape, &look.theme),
             Logo::Server => div()
                 .flex_none()
                 .size(look.px(size))

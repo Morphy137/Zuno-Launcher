@@ -774,12 +774,14 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   else a bundled full-colour icon (`resources/icons/brands`, Simple Icons CC0 paths in the brands'
   colours, `NOTICE.md`; GitHub and Cloudflare are services with no app and always use it). The app is
   looked up when the icon is drawn, so the dock follows the catalog too. `picture.rs` cuts each icon
-  to its slot's shape with an antialiased edge over a white plate: a circle where the design draws
-  discs (rings, stacks, the Discord rail), a rounded square with the theme's corners
-  (`Theme::corners`) where it draws tiles (dock and card tiles, settings rows, service logos). An
-  icon covering under 60 % of its square (a bare glyph such as ChatGPT's) is drawn at 62 % on the
-  plate so the cut never crops it; packaged apps' light-background file is used on the plate. Slot
-  sizes and overlaps are unchanged. Music, Open apps and Game reminders already drew catalog icons
+  to its slot's shape with an antialiased edge: a circle where the design draws discs (rings,
+  stacks, the Discord rail), a rounded square with the theme's corners (`Theme::corners`) where it
+  draws tiles (dock and card tiles, settings rows, service logos). **No white plate** (owner,
+  2026-12-14): an icon with its own background or shape (Claude's square, Discord's disc with
+  transparent corners) is drawn as it is, keeping its transparency; only a bare glyph (under 60 % of
+  its square covered: ChatGPT's, GitHub's, Gemini's, Cloudflare's) gets a plate in the theme's solid
+  card colour, drawn at 62 % in the theme's version (packaged apps' `-light` file and black bundled
+  marks on light themes, white ones on dark themes). Slot sizes and overlaps are unchanged. Music, Open apps and Game reminders already drew catalog icons
   as they are; the GitHub widget keeps GitHub's own one-colour mark.
 - Scripts launch in a visible PowerShell console with `-ExecutionPolicy RemoteSigned` for that process only.
 - "Recent" lives in `%LOCALAPPDATA%\Zuno\recent.json` (state, never exported); sets and pinned items live in
