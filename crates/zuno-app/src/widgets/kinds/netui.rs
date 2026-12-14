@@ -147,19 +147,6 @@ pub fn icon(look: &Look, name: &str, size: f32, color: Hsla) -> AnyElement {
     svg().flex_none().path(format!("icons/logos/{name}.svg")).size(look.px(size)).text_color(color).into_any_element()
 }
 
-/// The brand colour a service's mark is drawn in.
-pub fn brand_color(name: &str) -> Hsla {
-    rgb(match name {
-        "claude" => 0xD97757,
-        "github" => 0x1F2328,
-        "discord" => 0x5865F2,
-        "openai" => 0x10A37F,
-        "cloudflare" => 0xF38020,
-        _ => 0x6B7280,
-    })
-    .into()
-}
-
 /// A person's initial in a coloured circle (no avatar is downloaded).
 pub fn avatar(look: &Look, name: &str, size: f32) -> Div {
     const PALETTE: [u32; 6] = [0x8B5CF6, 0x10B981, 0xF59E0B, 0xEC4899, 0x3B82F6, 0xE07A5F];

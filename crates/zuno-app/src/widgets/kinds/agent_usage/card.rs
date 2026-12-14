@@ -169,7 +169,7 @@ fn header(look: &Look, data: Option<&Snapshot>, range: Range, choice: Entity<(Ra
         .flex()
         .items_center()
         .gap(look.px(10.0))
-        .child(ui::agents(look, &agents, 28.0, 20.0, ring, 15.0))
+        .child(ui::agents(look, &agents, 28.0, 20.0, ring))
         .child(
             div()
                 .flex_1()

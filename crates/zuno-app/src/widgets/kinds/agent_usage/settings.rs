@@ -19,7 +19,7 @@ use zuno_ui::{
 };
 
 use super::ui::{self, Look};
-use crate::{hub, state::Store};
+use crate::{hub, picture::Shape, state::Store};
 
 fn set(cx: &mut App, f: impl FnOnce(&mut AgentUsageSettings)) {
     hub::edit(cx, |c| c.edit_agent_usage(f));
@@ -184,19 +184,13 @@ fn sources(look: &Look, settings: &AgentUsageSettings, cx: &App) -> Div {
     use zuno_core::agent_usage::Agent;
     let source = |agent: Agent, path: &str, on: bool, apply: fn(&mut AgentUsageSettings, bool)| {
         let name = ui::agent_name(agent);
+        let corner = look.px(look.theme.corners(6.0));
         let tile = div()
             .flex_none()
             .size(look.px(28.0))
-            .rounded(look.px(6.0))
-            .bg(rgb(if agent == Agent::ClaudeCode { 0xD97757 } else { 0xFFFFFF }))
+            .rounded(corner)
             .shadow(vec![look.theme.ring(look.theme.tokens().colors.card_stroke)])
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(match agent {
-                Agent::ClaudeCode => ui::icon(look, "claude", 17.0, rgb(0xFFFFFF).into()),
-                Agent::Codex => ui::agent_icon(look, agent, 15.0),
-            });
+            .child(ui::agent_icon(look, agent, 28.0, Shape::Rounded(corner)));
         row(look)
             .p(look.px(8.0))
             .rounded(look.px(8.0))

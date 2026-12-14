@@ -15,10 +15,7 @@ use zuno_ui::{
     theme::hsla,
 };
 
-use super::{
-    feed::{self, Logo},
-    parts::logo,
-};
+use super::{feed, parts::logo};
 use crate::{
     hub,
     state::Store,
@@ -177,16 +174,7 @@ fn service_row(look: &Look, service: &Official, cx: &App) -> Div {
     let mark = match &feed_row {
         Some(r) => logo(look, r, 28.0),
         None => {
-            let known = match service.id.as_str() {
-                "claude" | "github" | "discord" | "openai" | "cloudflare" => Logo::Brand(match service.id.as_str() {
-                    "claude" => "claude",
-                    "github" => "github",
-                    "discord" => "discord",
-                    "openai" => "openai",
-                    _ => "cloudflare",
-                }),
-                _ => Logo::Server,
-            };
+            let known = feed::logo_of(service);
             let stand_in = feed::Row {
                 id: service.id.clone(),
                 name: name.clone(),

@@ -471,6 +471,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     completed" and "Pause on hover" are options. Dock well and preview, rail ring, panel card, desktop S / M and
     a 500 px Large board (spotlight, one energy tile per game, agenda by Today / This week / Later).
   - Right-click on a reminder edits it, elsewhere on the card opens the widget menu.
+  - Dock well: the value (`223/240`, a countdown, Done) starts at the name's x like every well that
+    pairs a label with a value (owner, 2026-12-14), in a fixed 64 px column of tabular digits, so the
+    complete button after it never moves and the well keeps its width.
   - **Game art:** a game shows the image the user picks, drops or pastes (copied to `%APPDATA%\Zuno\games`),
     else the installed app's icon, else its initials. The accent comes from the banner. **Presets ship their
     own icon and banner** (owner, 2026-12-12; this replaces "no third-party game art in the repository"):
@@ -600,7 +603,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - A day is amber with any incident and red with a major outage. A URL's days come from Zuno's own checks,
     kept in `%LOCALAPPDATA%\Zuno\service-status.json`, so they start empty.
   - Alerts: down, degraded, recovered; URLs only after N failed checks; quiet hours.
-  - Logos are bundled Simple Icons (CC0) in `resources/icons/logos` (`NOTICE.md`).
+  - Logos are the services' app icons or bundled brand icons (see "App and service icons" below).
 - Both widgets: dock well with a hover preview (dock timer 31), rail ring, panel card, desktop S (the panel
   card) / M / L and a settings page; their strings live in `resources/locales/net.{en,es}.json`.
 
@@ -764,6 +767,22 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   premultiplied colour; SVGs rasterised at that size) on a background thread and drawn 1:1; the cache
   keeps one image per picture and size. A picture rounded inside a tile is rounded itself:
   `overflow_hidden` clips to a rectangle.
+- **App and service icons inside widgets are the apps' original icons** (owner, 2026-12-14: the Claude
+  mark tinted on a white disc was not Claude's icon). Agent usage, Agents, Discord and Service status
+  draw them through `zuno-app/src/brand.rs`: the installed app's own catalog icon (the same extraction
+  as the dock's app slots; Claude → Claude desktop, OpenAI / Codex → ChatGPT or Codex, Gemini, Discord),
+  else a bundled full-colour icon (`resources/icons/brands`, Simple Icons CC0 paths in the brands'
+  colours, `NOTICE.md`; GitHub and Cloudflare are services with no app and always use it). The app is
+  looked up when the icon is drawn, so the dock follows the catalog too. `picture.rs` cuts each icon
+  to its slot's shape with an antialiased edge: a circle where the design draws discs (rings,
+  stacks, the Discord rail), a rounded square with the theme's corners (`Theme::corners`) where it
+  draws tiles (dock and card tiles, settings rows, service logos). **No white plate** (owner,
+  2026-12-14): an icon with its own background or shape (Claude's square, Discord's disc with
+  transparent corners) is drawn as it is, keeping its transparency; only a bare glyph (under 60 % of
+  its square covered: ChatGPT's, GitHub's, Gemini's, Cloudflare's) gets a plate in the theme's solid
+  card colour, drawn at 62 % in the theme's version (packaged apps' `-light` file and black bundled
+  marks on light themes, white ones on dark themes). Slot sizes and overlaps are unchanged. Music, Open apps and Game reminders already drew catalog icons
+  as they are; the GitHub widget keeps GitHub's own one-colour mark.
 - Scripts launch in a visible PowerShell console with `-ExecutionPolicy RemoteSigned` for that process only.
 - "Recent" lives in `%LOCALAPPDATA%\Zuno\recent.json` (state, never exported); sets and pinned items live in
   the config.

@@ -59,7 +59,7 @@ fn loading(look: &Look, cx: &App) -> Div {
         .flex()
         .flex_col()
         .gap(look.px(8.0))
-        .child(ui::agents(look, &ui::shown_agents(None), 22.0, 14.0, look.ink(0.08), 12.0))
+        .child(ui::agents(look, &ui::shown_agents(None), 22.0, 14.0, look.ink(0.08)))
         .child(look.text(t(cx, "widgets.agentUsage.loading"), 11.0, look.tertiary()))
 }
 
@@ -146,7 +146,7 @@ pub fn rail(shows: RailShows, cx: &App) -> AnyElement {
         .flex_col()
         .items_center()
         .gap(look.px(3.0))
-        .child(ui::agents(&look, &agents, 26.0, 16.0, ring, 14.0))
+        .child(ui::agents(&look, &agents, 26.0, 16.0, ring))
         .child(look.text(rail_value(shows, data.as_deref()), 11.0, look.primary()).font_weight(look.bold()))
         .into_any_element()
 }

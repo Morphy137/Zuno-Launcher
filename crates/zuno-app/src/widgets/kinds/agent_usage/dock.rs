@@ -84,7 +84,6 @@ pub fn well(theme: Theme, height: f32, cx: &App) -> Div {
             CIRCLE,
             OFFSET,
             ring,
-            12.0,
         )))
         .child(
             div()
