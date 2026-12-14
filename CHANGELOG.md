@@ -83,6 +83,8 @@
   changes colour or corners; previews fade in from clear and fade out fully, also when the dock hides.
 - The Sharp and Rounded corner styles now reach every widget card, in the panel and on the desktop.
 - Desktop widgets move frozen while dragged and update once on drop, and floating ones stay on top.
+- The Game reminders dock well is narrower: it dropped the divider and rotation marks, which stay in its
+  preview.
 
 ## 0.1.0 — MVP
 

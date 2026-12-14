@@ -237,21 +237,9 @@ pub fn marks(theme: &Theme, count: usize, active: usize, wide: f32, narrow: f32)
 
 /// [`marks`] in the given colours, for marks drawn over a picture.
 pub fn marks_in(theme: &Theme, count: usize, active: usize, wide: f32, narrow: f32, on: Hsla, off: Hsla) -> AnyElement {
-    marks_up_to(theme, count, active, MARKS, (wide, narrow), (on, off))
-}
-
-/// [`marks`] showing at most `max` dashes.
-pub fn marks_up_to(
-    theme: &Theme,
-    count: usize,
-    active: usize,
-    max: usize,
-    (wide, narrow): (f32, f32),
-    (on, off): (Hsla, Hsla),
-) -> AnyElement {
-    let shown = count.min(max);
+    let shown = count.min(MARKS);
     // A long rotation scrolls the marks so the active one stays in view.
-    let first = if count > max { active.saturating_sub(max - 1).min(count - max) } else { 0 };
+    let first = if count > MARKS { active.saturating_sub(MARKS - 1).min(count - MARKS) } else { 0 };
     div()
         .flex()
         .flex_none()
