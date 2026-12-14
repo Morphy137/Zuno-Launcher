@@ -107,6 +107,8 @@ impl ActivityColors {
 pub struct AgentUsageSettings {
     pub claude: bool,
     pub codex: bool,
+    pub opencode: bool,
+    pub gemini: bool,
     /// Cache reads and writes count towards tokens and cost.
     pub count_cache: bool,
     pub dock: DockShows,
@@ -130,6 +132,8 @@ impl Default for AgentUsageSettings {
         Self {
             claude: true,
             codex: true,
+            opencode: true,
+            gemini: true,
             count_cache: true,
             dock: DockShows::default(),
             rail: RailShows::default(),
@@ -193,6 +197,8 @@ mod tests {
         assert_eq!(settings.sections.len(), Section::ALL.len());
         assert_eq!(settings.sections[0], SectionChoice { section: Section::Activity, shown: false });
         assert!(settings.claude && settings.count_cache && !settings.any_alert());
+        // Files written before OpenCode and Gemini CLI were read turn them on.
+        assert!(settings.opencode && settings.gemini);
     }
 
     #[test]

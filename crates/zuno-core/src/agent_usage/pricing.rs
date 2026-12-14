@@ -46,6 +46,7 @@ static TABLE: LazyLock<Table> = LazyLock::new(|| {
 
 /// The entry with the longest id that prefixes `model` (dated names carry a suffix).
 fn find(model: &str) -> Option<&'static Model> {
+    let model = super::model_name(model);
     TABLE
         .models
         .iter()
@@ -120,6 +121,17 @@ mod tests {
         assert_eq!(price("gpt-5.4-mini"), Some(0.75));
         assert_eq!(price("mystery-model"), None);
         assert_eq!(price("gpt-55"), None);
+        assert_eq!(price("anthropic/claude-sonnet-4.5"), Some(3.0));
+        // A million prompt tokens is past the 200k tier.
+        assert_eq!(price("gemini-3.1-pro-preview-customtools"), Some(4.0));
+        assert_eq!(price("gemini-3.1-flash-lite"), Some(0.25));
+        assert_eq!(price("gemini-4-carbon"), Some(4.0));
+    }
+
+    #[test]
+    fn gemini_long_prompts_use_the_higher_tier() {
+        let long = Tokens { input: 300_000, ..Tokens::default() };
+        assert!((cost("gemini-3.1-pro-preview", &long).unwrap().total - 1.2).abs() < 1e-9);
     }
 
     #[test]

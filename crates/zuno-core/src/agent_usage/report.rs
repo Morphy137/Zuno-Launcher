@@ -3,6 +3,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use serde::{Deserialize, Serialize};
+
 use super::{Agent, Family, Record, Tokens, pricing, store::Names};
 use crate::widgets::agent_usage::{AgentUsageSettings, Range};
 
@@ -14,7 +16,8 @@ pub const SLOTS: usize = 12;
 
 pub type ByFamily = [f64; FAMILIES];
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Day {
     /// Days since 1970-01-01.
     pub ordinal: i64,
@@ -27,28 +30,32 @@ impl Day {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ModelUse {
     pub family: Family,
     pub tokens: u64,
     pub cost: f64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProjectUse {
     pub name: String,
     pub sessions: usize,
     pub cost: f64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Totals {
     pub cost: f64,
     pub tokens: u64,
     pub sessions: usize,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Report {
     pub totals: Totals,
     /// The period of the same length just before.
@@ -71,13 +78,15 @@ pub struct Report {
     pub activity: [[u64; SLOTS]; 7],
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Hour {
     pub cost: ByFamily,
     pub tokens: u64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Today {
     pub hours: [Hour; 24],
     pub totals: Totals,
@@ -89,7 +98,8 @@ pub struct Today {
     pub hour: usize,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     pub today: Today,
     /// In [`Range::ALL`] order.
@@ -121,19 +131,24 @@ struct Priced {
 fn price(records: &[Record], names: &Names, settings: &AgentUsageSettings) -> Vec<Priced> {
     records
         .iter()
-        .filter(|r| match r.agent {
-            Agent::ClaudeCode => settings.claude,
-            Agent::Codex => settings.codex,
-        })
+        .filter(|r| r.agent.is_on(settings))
         .map(|&record| {
             let model = &names.models[record.model as usize];
             let tokens = if settings.count_cache { record.tokens } else { record.tokens.without_cache() };
-            let cost = if settings.count_cache {
+            let table = if settings.count_cache {
                 pricing::cost(model, &record.tokens)
             } else {
                 pricing::cost_without_cache(model, &record.tokens)
-            }
-            .unwrap_or_default();
+            };
+            // What the agent reported wins, cache included; without the cache only the table can
+            // split it out, so the report stands only for a model the table does not know.
+            let cost = match table {
+                Some(cost) if settings.count_cache && record.reported > 0.0 => {
+                    pricing::Cost { total: record.reported, ..cost }
+                }
+                Some(cost) => cost,
+                None => pricing::Cost { total: record.reported, saved: 0.0 },
+            };
             Priced { record, family: Family::of(model), tokens, cost: cost.total.max(0.0), saved: cost.saved }
         })
         .collect()
@@ -253,7 +268,7 @@ pub fn snapshot(
         last_hour: priced.iter().filter(|p| p.record.at > now - 3600 && p.record.at <= now).map(|p| p.cost).sum(),
         hour: hour_of(local_now),
     };
-    let mut agents: Vec<(Agent, u64)> = [Agent::ClaudeCode, Agent::Codex]
+    let mut agents: Vec<(Agent, u64)> = Agent::ALL
         .into_iter()
         .map(|a| (a, priced.iter().filter(|p| p.record.agent == a).map(|p| p.tokens.total()).sum()))
         .filter(|(_, tokens)| *tokens > 0)
@@ -285,7 +300,7 @@ mod tests {
     fn record(ago: i64, model: u32, project: u32, session: u32, output: u64) -> Record {
         let agent = if model == 0 { Agent::ClaudeCode } else { Agent::Codex };
         let tokens = Tokens { output, ..Tokens::default() };
-        Record { agent, at: NOW - ago, local: NOW - ago, model, session, project, tokens }
+        Record { agent, at: NOW - ago, local: NOW - ago, model, session, project, tokens, reported: 0.0 }
     }
 
     #[test]
@@ -330,5 +345,25 @@ mod tests {
         let counted = snapshot(&records, &names(), &AgentUsageSettings::default(), NOW, NOW);
         assert_eq!(counted.report(Range::Today).cache_hit, 0.5);
         assert!((counted.report(Range::Today).saved - 3.8).abs() < 1e-9);
+    }
+
+    #[test]
+    fn reported_costs_win_and_unknown_models_keep_them() {
+        let mut names = names();
+        names.models.push("kimi-k2".into());
+        let tokens = Tokens { input: 1_000_000, ..Tokens::default() };
+        let opencode = |model: u32, reported: f64| Record {
+            agent: Agent::OpenCode,
+            tokens,
+            reported,
+            ..record(60, model, 0, 1, 0)
+        };
+        let records = [opencode(0, 1.25), opencode(2, 0.5), opencode(0, 0.0)];
+        let snap = snapshot(&records, &names, &AgentUsageSettings::default(), NOW, NOW);
+        // 1.25 reported, 0.5 reported for a model without a price, 4.0 from the table.
+        assert!((snap.today.totals.cost - 5.75).abs() < 1e-9);
+        assert_eq!(snap.agents, [Agent::OpenCode]);
+        let off = AgentUsageSettings { opencode: false, ..AgentUsageSettings::default() };
+        assert_eq!(snapshot(&records, &names, &off, NOW, NOW).today.totals.tokens, 0);
     }
 }

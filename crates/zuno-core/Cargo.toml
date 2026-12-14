@@ -7,7 +7,7 @@ publish.workspace = true
 
 [features]
 # Local log reading of the Agent usage widget (enabled by the app's feature of the same name).
-agent-usage = ["dep:ruzstd"]
+agent-usage = ["dep:ruzstd", "dep:rusqlite"]
 # Hook helper, named pipe and session model of the Agents widget.
 agents = []
 
@@ -20,6 +20,8 @@ png = "0.18"
 roxmltree = "0.21"
 # Codex compresses finished session logs; Windows has no zstd API.
 ruzstd = { version = "0.9", optional = true }
+# OpenCode keeps its history in SQLite; bundled, so no system library is needed.
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"], optional = true }
 
 [target.'cfg(windows)'.dependencies.windows]
 workspace = true

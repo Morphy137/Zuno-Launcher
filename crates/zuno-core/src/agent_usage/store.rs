@@ -1,7 +1,8 @@
 //! The requests read so far. Each scan only reads what the logs appended since the last one:
 //! every file keeps the offset of its last complete line. Files untouched for longer than the
 //! history the reports need are never opened (their size and time come with the folder listing),
-//! and what ages out of that history is dropped from memory on every scan.
+//! and what ages out of that history is dropped from memory on every scan. OpenCode keeps a
+//! database instead of logs: [`opencode`] reads the rows added since the last scan.
 
 use std::{
     collections::HashMap,
@@ -13,9 +14,10 @@ use std::{
 };
 
 use super::{
-    Agent, Record,
-    parse::{self, CodexSession, Entry},
+    Agent, Record, opencode,
+    parse::{self, CodexSession, Entry, GeminiSession},
 };
+use crate::widgets::AgentUsageSettings;
 
 /// The longest range (30 days) plus the period it is compared against.
 pub const HISTORY_DAYS: i64 = 62;
@@ -47,7 +49,48 @@ struct File {
     listed: u64,
     /// Bytes consumed, always at a line boundary.
     offset: u64,
-    codex: CodexSession,
+    tail: Tail,
+}
+
+/// What a growing log said so far that its next lines need.
+#[derive(Clone)]
+enum Tail {
+    Claude,
+    Codex(CodexSession),
+    Gemini(GeminiSession),
+}
+
+impl Tail {
+    fn new(agent: Agent, path: &Path, root: &Path) -> Self {
+        let file = path.to_string_lossy();
+        match agent {
+            Agent::Codex => Self::Codex(CodexSession::for_file(&file)),
+            Agent::GeminiCli => Self::Gemini(GeminiSession::for_file(&file, gemini_project(path, root))),
+            Agent::ClaudeCode | Agent::OpenCode => Self::Claude,
+        }
+    }
+
+    fn line(&mut self, text: &str) -> Option<Entry> {
+        match self {
+            Self::Claude => parse::claude(text),
+            Self::Codex(session) => session.line(text),
+            Self::Gemini(session) => session.line(text),
+        }
+    }
+}
+
+/// Gemini CLI keeps each project's chats in `<root>/<project>/chats`, the project folder holding
+/// the real path in `.project_root` (older folders are a hash of it).
+fn gemini_project(path: &Path, root: &Path) -> String {
+    let Some(folder) = path.strip_prefix(root).ok().and_then(|p| p.components().next()) else {
+        return String::new();
+    };
+    let folder = root.join(folder);
+    std::fs::read_to_string(folder.join(".project_root"))
+        .ok()
+        .map(|p| parse::project_name(p.trim()))
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
 }
 
 /// Where the agents write their logs; `None` for a source the user turned off.
@@ -55,18 +98,31 @@ struct File {
 pub struct Roots {
     pub claude: Option<PathBuf>,
     pub codex: Option<PathBuf>,
+    /// OpenCode's database file.
+    pub opencode: Option<PathBuf>,
+    pub gemini: Option<PathBuf>,
 }
 
 impl Roots {
-    /// The default folders under the user profile (`CLAUDE_CONFIG_DIR` and `CODEX_HOME` move them).
-    pub fn of_user(claude: bool, codex: bool) -> Self {
+    /// The default places under the user profile, for the sources the settings read.
+    /// `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_DATA_HOME` (OpenCode) and `GEMINI_CLI_HOME` (the
+    /// folder that holds `.gemini`) move them.
+    pub fn of_user(settings: &AgentUsageSettings) -> Self {
         let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from);
         let folder = |var: &str, default: &str| {
-            std::env::var_os(var).map(PathBuf::from).or_else(|| home.as_ref().map(|h| h.join(default)))
+            std::env::var_os(var)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| home.as_ref().map(|h| h.join(default)))
+        };
+        let on = |on: bool, var: &str, default: &str, inside: &str| {
+            on.then(|| folder(var, default)).flatten().map(|d| d.join(inside))
         };
         Self {
-            claude: claude.then(|| folder("CLAUDE_CONFIG_DIR", ".claude")).flatten().map(|d| d.join("projects")),
-            codex: codex.then(|| folder("CODEX_HOME", ".codex")).flatten().map(|d| d.join("sessions")),
+            claude: on(settings.claude, "CLAUDE_CONFIG_DIR", ".claude", "projects"),
+            codex: on(settings.codex, "CODEX_HOME", ".codex", "sessions"),
+            opencode: on(settings.opencode, "XDG_DATA_HOME", ".local/share", "opencode/opencode.db"),
+            gemini: on(settings.gemini, "GEMINI_CLI_HOME", "", ".gemini/tmp"),
         }
     }
 }
@@ -89,6 +145,7 @@ pub struct Store {
     keys: Vec<u64>,
     names: Names,
     files: HashMap<PathBuf, File>,
+    opencode: opencode::Cursor,
     scans: u64,
     /// Unix seconds → seconds on the local clock.
     local: fn(i64) -> i64,
@@ -102,6 +159,7 @@ impl Store {
             keys: Vec::new(),
             names: Names::default(),
             files: HashMap::new(),
+            opencode: opencode::Cursor::default(),
             scans: 0,
             local,
         }
@@ -121,15 +179,24 @@ impl Store {
         let mut stats = ScanStats::default();
         self.scans += 1;
         let cutoff = UNIX_EPOCH + Duration::from_secs((now - HISTORY_DAYS * 86_400).max(0) as u64);
-        if let Some(root) = &roots.claude {
-            for (path, meta) in logs(root) {
-                self.read(Agent::ClaudeCode, path, &meta, cutoff, now, &mut stats);
+        let logged =
+            [(Agent::ClaudeCode, &roots.claude), (Agent::Codex, &roots.codex), (Agent::GeminiCli, &roots.gemini)];
+        for (agent, root) in logged {
+            let Some(root) = root else { continue };
+            for (path, meta) in logs(root, agent) {
+                self.read(agent, root, path, &meta, cutoff, now, &mut stats);
             }
         }
-        if let Some(root) = &roots.codex {
-            for (path, meta) in logs(root) {
-                self.read(Agent::Codex, path, &meta, cutoff, now, &mut stats);
+        match &roots.opencode {
+            Some(db) => {
+                let read = opencode::read(db, &mut self.opencode, now - HISTORY_DAYS * 86_400, now);
+                stats.files_read += usize::from(read.opened);
+                for entry in read.entries {
+                    stats.changed |= self.insert(Agent::OpenCode, entry, now);
+                }
             }
+            // Turned off: read it all again if it comes back.
+            None => self.opencode = opencode::Cursor::default(),
         }
         let scan = self.scans;
         self.files.retain(|_, f| f.listed == scan);
@@ -138,9 +205,11 @@ impl Store {
         stats
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn read(
         &mut self,
         agent: Agent,
+        root: &Path,
         path: PathBuf,
         meta: &Metadata,
         cutoff: SystemTime,
@@ -153,6 +222,8 @@ impl Store {
         }
         let created = meta.created().ok();
         let compressed = path.extension().is_some_and(|e| e == "zst");
+        // Gemini CLI's older chats are one JSON object, rewritten whole.
+        let whole = path.extension().is_some_and(|e| e == "json");
         let scan = self.scans;
         if let Some(f) = self.files.get_mut(&path) {
             f.listed = scan;
@@ -162,10 +233,25 @@ impl Store {
             return;
         }
         // A compressed file cannot be tailed; a shorter or replaced one was rewritten: start over.
-        let resume = state.filter(|f| !compressed && len >= f.offset && f.created == created);
-        let (mut offset, mut codex) = resume
-            .map_or_else(|| (0, CodexSession::for_file(&path.to_string_lossy())), |f| (f.offset, f.codex.clone()));
+        let resume = state.filter(|f| !compressed && !whole && len >= f.offset && f.created == created);
+        let (mut offset, mut tail) =
+            resume.map_or_else(|| (0, Tail::new(agent, &path, root)), |f| (f.offset, f.tail.clone()));
         let Ok(mut file) = std::fs::File::open(&path) else { return };
+        if whole {
+            let mut text = String::new();
+            if file.read_to_string(&mut text).is_err() {
+                return;
+            }
+            stats.files_read += 1;
+            stats.bytes_read += text.len() as u64;
+            if let Tail::Gemini(session) = &mut tail {
+                for entry in session.record(&text) {
+                    stats.changed |= self.insert(agent, entry, now);
+                }
+            }
+            self.files.insert(path, File { len, modified, created, listed: scan, offset: len, tail });
+            return;
+        }
         if offset > 0 && file.seek(SeekFrom::Start(offset)).is_err() {
             return;
         }
@@ -193,15 +279,11 @@ impl Store {
             offset += read as u64;
             stats.bytes_read += read as u64;
             let Ok(text) = std::str::from_utf8(&line) else { continue };
-            let entry = match agent {
-                Agent::ClaudeCode => parse::claude(text),
-                Agent::Codex => codex.line(text),
-            };
-            if let Some(entry) = entry {
+            if let Some(entry) = tail.line(text) {
                 stats.changed |= self.insert(agent, entry, now);
             }
         }
-        self.files.insert(path, File { len, modified, created, listed: scan, offset, codex });
+        self.files.insert(path, File { len, modified, created, listed: scan, offset, tail });
     }
 
     /// Drops what aged out of the history, so a long session does not keep growing. True when
@@ -243,8 +325,10 @@ impl Store {
         if let Some(&index) = self.seen.get(&key) {
             let record = &mut self.records[index];
             let grown = record.tokens.max(entry.tokens);
-            let changed = grown != record.tokens;
+            let reported = record.reported.max(entry.cost);
+            let changed = grown != record.tokens || reported != record.reported;
             record.tokens = grown;
+            record.reported = reported;
             return changed;
         }
         let names = &mut self.names;
@@ -264,14 +348,17 @@ impl Store {
             session,
             project,
             tokens: entry.tokens,
+            reported: entry.cost,
         });
         true
     }
 }
 
 /// Every `*.jsonl` (and compressed `*.jsonl.zst`) below `root`, with the metadata the folder
-/// listing already carries (no extra `stat` per file).
-fn logs(root: &Path) -> Vec<(PathBuf, Metadata)> {
+/// listing already carries (no extra `stat` per file). Gemini CLI's are the `*.jsonl` and older
+/// `*.json` of its `chats` folders.
+fn logs(root: &Path, agent: Agent) -> Vec<(PathBuf, Metadata)> {
+    let gemini = agent == Agent::GeminiCli;
     let mut out = Vec::new();
     let mut folders = vec![root.to_path_buf()];
     while let Some(folder) = folders.pop() {
@@ -282,8 +369,11 @@ fn logs(root: &Path) -> Vec<(PathBuf, Metadata)> {
             let name = name.to_string_lossy();
             if kind.is_dir() {
                 folders.push(entry.path());
-            } else if (name.ends_with(".jsonl") || name.ends_with(".jsonl.zst"))
-                && let Ok(meta) = entry.metadata()
+            } else if (if gemini {
+                is_gemini_chat(&entry.path())
+            } else {
+                name.ends_with(".jsonl") || name.ends_with(".jsonl.zst")
+            }) && let Ok(meta) = entry.metadata()
             {
                 out.push((entry.path(), meta));
             }
@@ -291,6 +381,11 @@ fn logs(root: &Path) -> Vec<(PathBuf, Metadata)> {
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out
+}
+
+fn is_gemini_chat(path: &Path) -> bool {
+    let json = path.extension().is_some_and(|e| e == "jsonl" || e == "json");
+    json && path.ancestors().skip(1).any(|a| a.file_name().is_some_and(|n| n == "chats"))
 }
 
 /// Unix seconds now.
@@ -350,7 +445,7 @@ mod tests {
         // The second line is still being written.
         let half = line("m2", 5);
         std::fs::write(&log, format!("{}\n{}", line("m1", 2), &half[..40])).unwrap();
-        let roots = Roots { claude: Some(dir.clone()), codex: None };
+        let roots = Roots { claude: Some(dir.clone()), ..Roots::default() };
         let mut store = Store::new(|at| at);
         let first = store.scan(&roots, NOW);
         assert_eq!((store.records().len(), first.files_read, first.changed), (1, 1, true));
@@ -376,7 +471,7 @@ mod tests {
         std::fs::write(dir.join("project/a.jsonl"), format!("{}\n", line("m1", 2))).unwrap();
         std::fs::write(dir.join("project/b.jsonl"), format!("{}\n", line("m1", 2))).unwrap();
         let mut store = Store::new(|at| at);
-        store.scan(&Roots { claude: Some(dir.clone()), codex: None }, NOW);
+        store.scan(&Roots { claude: Some(dir.clone()), ..Roots::default() }, NOW);
         assert_eq!(store.records().len(), 1);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -385,7 +480,7 @@ mod tests {
     fn what_ages_out_of_the_window_is_evicted_with_its_names() {
         let dir = temp("evict");
         std::fs::write(dir.join("project/a.jsonl"), format!("{}\n", line("m1", 2))).unwrap();
-        let roots = Roots { claude: Some(dir.clone()), codex: None };
+        let roots = Roots { claude: Some(dir.clone()), ..Roots::default() };
         let mut store = Store::new(|at| at);
         store.scan(&roots, NOW);
         assert_eq!((store.records().len(), store.keys.len(), store.seen.len()), (1, 1, 1));
@@ -403,7 +498,7 @@ mod tests {
         let old = line("m0", 1).replace("2026-12-11T10:00:00Z", "2026-10-01T10:00:00Z").replace("\"s\"", "\"old\"");
         let log = dir.join("project/a.jsonl");
         std::fs::write(&log, format!("{}\n{}\n", old, line("m1", 2).replace("demo", "kept"))).unwrap();
-        let roots = Roots { claude: Some(dir.clone()), codex: None };
+        let roots = Roots { claude: Some(dir.clone()), ..Roots::default() };
         let mut store = Store::new(|at| at);
         store.scan(&roots, NOW - 40 * 86_400);
         // At that clock both lines are in the future, so both are kept.
@@ -422,7 +517,7 @@ mod tests {
         let dir = temp("replaced");
         let log = dir.join("project/a.jsonl");
         std::fs::write(&log, format!("{}\n", line("m1", 2))).unwrap();
-        let roots = Roots { claude: Some(dir.clone()), codex: None };
+        let roots = Roots { claude: Some(dir.clone()), ..Roots::default() };
         let mut store = Store::new(|at| at);
         store.scan(&roots, NOW);
         assert_eq!(store.records().len(), 1);
@@ -440,7 +535,7 @@ mod tests {
         let dir = temp("forget");
         let log = dir.join("project/a.jsonl");
         std::fs::write(&log, format!("{}\n", line("m1", 2))).unwrap();
-        let roots = Roots { claude: Some(dir.clone()), codex: None };
+        let roots = Roots { claude: Some(dir.clone()), ..Roots::default() };
         let mut store = Store::new(|at| at);
         store.scan(&roots, NOW);
         assert_eq!(store.files.len(), 1);
@@ -451,12 +546,81 @@ mod tests {
     }
 
     #[test]
+    fn gemini_chats_count_once_across_their_old_and_new_files() {
+        let dir = temp("gemini");
+        let chats = dir.join("zuno/chats");
+        std::fs::create_dir_all(&chats).unwrap();
+        std::fs::write(dir.join("zuno/.project_root"), "c:\\dev\\zuno\n").unwrap();
+        let header = r#"{"sessionId":"g1","projectHash":"ab","startTime":"2026-12-11T09:00:00.000Z"}"#;
+        let reply = |id: &str, output: u64| {
+            format!(
+                r#"{{"id":"{id}","timestamp":"2026-12-11T09:01:00.000Z","type":"gemini","content":"","model":"gemini-3.1-pro-preview","tokens":{{"input":10,"output":{output},"cached":0,"thoughts":0,"tool":0,"total":0}}}}"#
+            )
+        };
+        let log = chats.join("session-2026-12-11T09-00-g1.jsonl");
+        std::fs::write(&log, format!("{header}\n{}\n", reply("m1", 5))).unwrap();
+        // The older whole-file record of the same session, migrated next to it.
+        std::fs::write(
+            chats.join("session-2026-12-11T09-00-g1.json"),
+            format!(r#"{{"sessionId":"g1","messages":[{}]}}"#, reply("m1", 5)),
+        )
+        .unwrap();
+        // Logs outside `chats` are not chats.
+        std::fs::write(dir.join("zuno/logs.json"), format!("[{}]", reply("x", 1))).unwrap();
+        let roots = Roots { gemini: Some(dir.clone()), ..Roots::default() };
+        let mut store = Store::new(|at| at);
+        store.scan(&roots, NOW);
+        assert_eq!(store.records().len(), 1);
+        assert_eq!(store.names().projects, ["zuno"]);
+        assert_eq!(store.records()[0].agent, Agent::GeminiCli);
+
+        let mut file = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+        writeln!(file, "{}", reply("m2", 9)).unwrap();
+        drop(file);
+        store.scan(&roots, NOW);
+        assert_eq!(store.records().iter().map(|r| r.tokens.output).collect::<Vec<_>>(), [5, 9]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn opencode_rows_join_the_records_with_their_reported_cost() {
+        let dir = temp("opencode");
+        let db = dir.join("opencode.db");
+        let writer = rusqlite::Connection::open(&db).unwrap();
+        writer
+            .execute_batch(
+                r#"PRAGMA journal_mode = WAL;
+                CREATE TABLE message (id text PRIMARY KEY, session_id text NOT NULL,
+                  time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL);
+                INSERT INTO message VALUES ('msg_1', 'ses_1', 1796983200000, 1796983200000,
+                  '{"role":"assistant","cost":1.5,"tokens":{"input":10,"output":5,"reasoning":0,"cache":{"read":0,"write":0}},"modelID":"gpt-5.6-sol","sessionID":"ses_1","time":{"created":1796983200000,"completed":1796983201000}}');"#,
+            )
+            .unwrap();
+        let roots = Roots { opencode: Some(db), ..Roots::default() };
+        let mut store = Store::new(|at| at);
+        assert!(store.scan(&roots, NOW).changed);
+        let [record] = store.records() else { panic!("one record") };
+        assert_eq!((record.agent, record.reported, record.tokens.output), (Agent::OpenCode, 1.5, 5));
+        assert!(!store.scan(&roots, NOW).changed);
+        drop(writer);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn roots_follow_the_settings() {
+        let settings = AgentUsageSettings { claude: false, gemini: false, ..AgentUsageSettings::default() };
+        let roots = Roots::of_user(&settings);
+        assert!(roots.claude.is_none() && roots.gemini.is_none());
+        assert!(roots.opencode.as_ref().is_some_and(|p| p.ends_with("opencode/opencode.db")));
+    }
+
+    #[test]
     fn old_files_are_left_alone() {
         let dir = temp("old");
         std::fs::write(dir.join("project/a.jsonl"), format!("{}\n", line("m1", 2))).unwrap();
         let mut store = Store::new(|at| at);
         let later = unix_now() + (HISTORY_DAYS + 1) * 86_400;
-        let stats = store.scan(&Roots { claude: Some(dir.clone()), codex: None }, later);
+        let stats = store.scan(&Roots { claude: Some(dir.clone()), ..Roots::default() }, later);
         assert_eq!((stats.files_read, store.records().len()), (0, 0));
         let _ = std::fs::remove_dir_all(dir);
     }
