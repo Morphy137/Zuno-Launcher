@@ -5,6 +5,7 @@
 //! [`report`] sums them into what the surfaces draw.
 
 pub mod alerts;
+pub mod cache;
 #[cfg(windows)]
 mod opencode;
 #[cfg(windows)]
