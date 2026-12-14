@@ -446,6 +446,39 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - **Card:** no ⋯ button; right click (or the Menu key) opens the widget menu, which includes its settings.
   - **Dependency:** `ruzstd` (pure Rust), only with the `agent-usage` feature, because Codex compresses logs;
     kept for now, pending the owner's explicit yes.
+  - **OpenCode and Gemini CLI** (2026-12-14), each with its own source toggle (on by default):
+    - **OpenCode** keeps everything in `opencode.db` (SQLite in WAL mode, gigabytes because of the message parts;
+      `$XDG_DATA_HOME/opencode`, else `~/.local/share/opencode`). Only the `message` table is read: each
+      assistant row's JSON has its tokens (`input` without the cache; `reasoning` apart and added to output),
+      model, session, folder and cost. The database is opened read-only (`SQLITE_OPEN_READONLY`, the same as
+      `mode=ro`) once per scan and closed right after, so OpenCode's writer is never held; a scan is skipped
+      while the database and its WAL keep their size and time, and only rows with a `rowid` above the last one
+      read are fetched (plus replies still being written, read again for up to 6 h). A database that shrank
+      (a vacuum renumbers rows) is read again whole; messages count once by id. The cost OpenCode reports wins
+      when above zero (with cache tokens counted); otherwise the price table prices the model. `auth.json`
+      (secrets) is never opened. Message rows hold the same totals as OpenCode's per-session ones (checked on
+      the owner's database), so the parts table is never read.
+    - **Gemini CLI** (`$GEMINI_CLI_HOME/.gemini/tmp`, else `~/.gemini/tmp`): the `chats` folders of each
+      project, `session-*.jsonl` (header line, then messages, a reply written again whole once its tokens
+      arrive) and the older whole-file `session-*.json`; both count each message once by session and id.
+      `input` includes `cached`, `tool` counts as input, `thoughts` as output. The project name comes from the
+      folder's `.project_root`. Antigravity (`~/.gemini/antigravity*`, binary protobuf) is out of scope. Format
+      checked against Gemini CLI's source (`chatRecordingService.ts`); not installed on the owner's PC, so
+      verified with fixtures only.
+    - **Families:** one Gemini family (its model names no longer say Pro or Flash). Model ids routed through a
+      provider (`openrouter/anthropic/claude-sonnet-4.5`) drop the prefix, and Claude's dotted versions are
+      read as dashed, for both family and price. Gemini prices (Standard paid tier) are in the table; Gemini
+      has no cache write fee.
+    - **Dependency:** `rusqlite` with `bundled` (SQLite compiled in, no system library), only with the
+      `agent-usage` feature.
+  - **Last snapshot on disk** (2026-12-14): every changed snapshot is saved off the UI thread to
+    `%LOCALAPPDATA%\Zuno\agent-usage-snapshot.json` (next to the other caches) and loaded when the widget's
+    settings are first read, so the surfaces show the last numbers right after a restart instead of
+    "Reading logs…". It is ignored if the sources read or the cache setting differ, or its format changed; one
+    from an earlier day keeps its ranges and starts today empty. Once there is data a scan only replaces it in
+    place. The store's per-file offsets and records are **not** saved: the Codex and Gemini tail state, the
+    interned names and up to 62 days of records would need a versioned format of the whole store, and with
+    the snapshot shown at once the first full scan runs unseen in the background.
 - **Open apps** (2026-12-11, feature `open-apps`; not in a new install's panel, added from the picker):
   - **Measured** per app, summed over its processes: CPU as a share of all cores (30 s history), memory, GPU 3D
     engine (PDH `GPU Engine`), process count and, off by default, disk. Memory is the **private working set**
@@ -666,7 +699,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   ellipsis, values sit in fixed columns (right-aligned where they line up: reminder times, prices, the
   Game reminders value with its complete button). Only the dock bar grows, with the number of wells. Well
   widths (unscaled px): Subscriptions 220, Running sets 150, Focus 146, Agent usage 128 (cost) / 255 (with
-  the hours), Open apps 212, Discord 132 (room for three people), Game reminders 130, Agents 213 (the
+  the hours) for two sources, 14 more per further source read (room for every source's circle), Open apps 212, Discord 132 (room for three people), Game reminders 130, Agents 213 (the
   request pill, Allow and Deny fill the same width), GitHub by what it shows (reviews, CI or both, room for
   two reviewers and the re-run button), Service status 182, Music by its settings (text column 112 and the
   chosen buttons; nothing playing spans the same width). The app card (T5) is one width (room for three
@@ -678,7 +711,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   dock measures labels with the same weight and features it draws them with (`view::text_width`).
 - **Shared layout tokens** are defined once: `zuno_core::tokens::sizes` (well height 34, rail tile 48,
   preview widths narrow 260 / regular 300, preview padding 12 and radius 10, popup gap 8, screen margin 8,
-  the badge's 16 px height, 16–30 px width and `99+` cap, and the elevations preview 0 10 28, app card
+  the badge's 16 px height, 16–30 px width and `99+` cap, the Agent usage preview's fixed 205 px height
+  (its legend lists the four costliest families in two rows), and the elevations preview 0 10 28, app card
   0 12 28, capsule 0 6 16, desktop card 0 4 12, lifted card 0 10 16), the theme's `gradients.preview`
   (the popup surface, the fill of every dock preview card), `Theme::card_radius` / `Theme::corners` (card
   radii follow Personalization › Corners, Sharp included) and `dock/tokens.rs` (hover grace 250 / 300 ms,
