@@ -728,7 +728,7 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
             .p(s(8.0))
             .left(s(slide))
             .rounded(theme.radius_control())
-            .bg(hsla(c.card_solid).opacity(i.hover))
+            .bg(hsla(c.subtle_hover).opacity(i.hover))
             .child(
                 div()
                     .flex_none()

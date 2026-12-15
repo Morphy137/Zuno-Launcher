@@ -239,11 +239,21 @@ pub fn just_opened(id: &ElementId, open: bool, window: &mut Window, cx: &mut App
     open && !before
 }
 
-/// `a` → `b` by `t`, per RGBA channel (like a CSS colour transition).
+/// `a` → `b` by `t`, in premultiplied RGBA space (matching CSS `color-mix` and colour transitions).
 pub fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    let t = t.clamp(0.0, 1.0);
     let (a, b) = (a.to_rgb(), b.to_rgb());
-    zuno_shell::gpui::Rgba { r: lerp(a.r, b.r, t), g: lerp(a.g, b.g, t), b: lerp(a.b, b.b, t), a: lerp(a.a, b.a, t) }
-        .into()
+    let alpha = lerp(a.a, b.a, t);
+    if alpha <= 1e-6 {
+        return zuno_shell::gpui::Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }.into();
+    }
+    zuno_shell::gpui::Rgba {
+        r: (lerp(a.r * a.a, b.r * b.a, t) / alpha).clamp(0.0, 1.0),
+        g: (lerp(a.g * a.a, b.g * b.a, t) / alpha).clamp(0.0, 1.0),
+        b: (lerp(a.b * a.a, b.b * b.a, t) / alpha).clamp(0.0, 1.0),
+        a: alpha,
+    }
+    .into()
 }
 
 /// One soft press-and-settle (`pressBounce` in `motion.ts`): down to 92 % at 35 % of the
@@ -325,6 +335,48 @@ mod tests {
         let mid = mix(black, white, 0.5).to_rgb();
         assert!((mid.r - 0.5).abs() < 1e-3 && (mid.a - 1.0).abs() < 1e-3);
         assert_eq!(mix(black, white, 0.0).to_rgb().r, 0.0);
+        assert_eq!(mix(black, white, -0.5).to_rgb().r, 0.0);
+        assert_eq!(mix(black, white, 1.5).to_rgb().r, 1.0);
+    }
+
+    #[test]
+    fn mix_premultiplied_avoids_brightness_spike_between_translucent_tint_and_dark() {
+        let tint: Hsla = zuno_shell::gpui::Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.05 }.into();
+        let dark: Hsla =
+            zuno_shell::gpui::Rgba { r: 0x2A as f32 / 255.0, g: 0x2A as f32 / 255.0, b: 0x2F as f32 / 255.0, a: 1.0 }
+                .into();
+
+        // Premultiplied RGB (the energy contributed over any dark surface) must move
+        // monotonically from tint (0.05) to dark (~0.165), never spiking mid-transition.
+        let mut prev_premul = tint.to_rgb().r * tint.to_rgb().a;
+        let mut prev_alpha = tint.to_rgb().a;
+        for t in [0.25, 0.5, 0.75, 1.0] {
+            let c = mix(tint, dark, t).to_rgb();
+            let premul_r = c.r * c.a;
+            let premul_g = c.g * c.a;
+            let premul_b = c.b * c.a;
+            assert!(c.a > prev_alpha, "alpha must rise monotonically at t={t}: {} <= {prev_alpha}", c.a);
+            assert!(premul_r >= prev_premul - 1e-4, "premul_r dropped at t={t}: {premul_r} < {prev_premul}");
+            assert!(premul_r <= dark.to_rgb().r + 1e-4, "brightness spiked at t={t}: {premul_r}");
+            assert!(premul_g <= dark.to_rgb().g + 1e-4, "brightness spiked at t={t}: {premul_g}");
+            assert!(premul_b <= dark.to_rgb().b + 1e-4, "brightness spiked at t={t}: {premul_b}");
+            prev_premul = premul_r;
+            prev_alpha = c.a;
+        }
+    }
+
+    #[test]
+    fn mix_transparent_to_color_preserves_rgb() {
+        let target: Hsla = zuno_shell::gpui::Rgba { r: 0.4, g: 0.6, b: 0.9, a: 0.8 }.into();
+        let clear = target.opacity(0.0);
+        assert_eq!(mix(clear, target, 0.0).to_rgb().a, 0.0);
+        for t in [0.25, 0.5, 0.75] {
+            let c = mix(clear, target, t).to_rgb();
+            assert!((c.r - 0.4).abs() < 1e-3, "r drifted at t={t}: {}", c.r);
+            assert!((c.g - 0.6).abs() < 1e-3, "g drifted at t={t}: {}", c.g);
+            assert!((c.b - 0.9).abs() < 1e-3, "b drifted at t={t}: {}", c.b);
+            assert!((c.a - 0.8 * t).abs() < 1e-3, "a wrong at t={t}: {}", c.a);
+        }
     }
 
     #[test]
