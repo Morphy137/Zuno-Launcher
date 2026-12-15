@@ -121,7 +121,7 @@ pub fn rail(cx: &mut App) -> Vec<AnyElement> {
     .top_0()
     .size_full();
     let centre = match &top {
-        Some(usage) => parts::tile(&theme, usage, 28.0, false),
+        Some(usage) => parts::circular_tile(&theme, usage, 28.0, false),
         None => Glyph::new("cpu").size(18.0).color(hsla(c.glyph)).into_any_element(),
     };
     let badge = snapshot.as_ref().map(|snapshot| {

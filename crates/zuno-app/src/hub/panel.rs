@@ -528,7 +528,6 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             }
             #[cfg(feature = "agent-usage")]
             WidgetView::AgentUsage { settings } => {
-                live_icon = true;
                 vec![crate::widgets::kinds::agent_usage::rail(settings.rail, cx)]
             }
             #[cfg(not(feature = "agent-usage"))]
@@ -586,7 +585,6 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 None => Vec::new(),
             },
             WidgetView::ZunoActions(view) => {
-                live_icon = true;
                 vec![zuno_actions::rail(view, &theme)]
             }
             #[cfg(feature = "discord")]

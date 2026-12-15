@@ -348,8 +348,8 @@ fn idle_ring(side: f32, thickness: f32, glyph: f32, cx: &App) -> zuno_shell::gpu
         .child(Glyph::new("music").size(glyph).color(color))
 }
 
-/// The live rail icon: the cover inside its progress ring (a square cover carries a small bar); with
-/// no session, an empty track ring with the music glyph. Never a card: the rail draws no shadow for it.
+/// The live rail icon: a circular cover or vinyl disc inside its 48 px progress ring; with no
+/// session, an empty track ring with the music glyph. Never a card: the rail draws no shadow for it.
 pub fn rail(
     media: Option<&MediaInfo>,
     hwnd: isize,
@@ -364,29 +364,16 @@ pub fn rail(
         parts::tick("music-rail", SECOND, hwnd, window, cx);
     }
     let kit = Kit::new(theme, 1.0);
-    let el = match (now.look, now.progress()) {
-        (ArtworkLook::Square, progress) => div()
-            .relative()
-            .size(kit.px(46.0))
-            .child(parts::square(&kit, &now, art, "rail-art", 46.0, 12.0, window))
-            .children(progress.map(|p| {
-                let white = zuno_shell::gpui::white();
-                parts::bar(kit.px(3.0), p, white, white.opacity(0.35))
-                    .absolute()
-                    .left(kit.px(6.0))
-                    .top(kit.px(39.0))
-                    .w(kit.px(34.0))
-            })),
-        (_, progress) => div()
-            .relative()
-            .size(kit.px(RAIL_TILE))
-            .children(progress.map(|p| parts::ring(kit.px(RAIL_TILE), kit.px(3.0), p, hsla(now.accent))))
-            .child(
-                parts::cover(&kit, &now, art, ("rail-record", "rail-art"), 36.0, 18.0, false, 0, window)
-                    .absolute()
-                    .left(kit.px(6.0))
-                    .top(kit.px(6.0)),
-            ),
+    let cover = if now.look == ArtworkLook::Vinyl {
+        parts::vinyl(&kit, &now, art, ("rail-record", "rail-art"), 36.0, 0, window)
+    } else {
+        parts::disc(&kit, &now, art, "rail-art", 36.0, 0, window)
     };
-    el.when(!now.info.playing, |el| el.opacity(0.8)).into_any_element()
+    div()
+        .relative()
+        .size(kit.px(RAIL_TILE))
+        .child(parts::ring(kit.px(RAIL_TILE), kit.px(3.0), now.progress().unwrap_or(0.0), hsla(now.accent)))
+        .child(cover.absolute().left(kit.px(6.0)).top(kit.px(6.0)))
+        .when(!now.info.playing, |el| el.opacity(0.8))
+        .into_any_element()
 }

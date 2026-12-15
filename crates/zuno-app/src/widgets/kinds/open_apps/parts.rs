@@ -120,8 +120,7 @@ fn background_glyph(usage: &Usage) -> &'static str {
     }
 }
 
-/// The square tile with an app's icon, or a glyph for background programs.
-pub fn tile(theme: &Theme, usage: &Usage, size: f32, background: bool) -> AnyElement {
+fn tile_with(theme: &Theme, usage: &Usage, size: f32, background: bool, circular: bool) -> AnyElement {
     let c = &theme.tokens().colors;
     let base = div()
         .flex_none()
@@ -129,7 +128,7 @@ pub fn tile(theme: &Theme, usage: &Usage, size: f32, background: bool) -> AnyEle
         .flex()
         .items_center()
         .justify_center()
-        .rounded(theme.px((size / 4.0).round()))
+        .map(|el| if circular { el.rounded_full() } else { el.rounded(theme.px((size / 4.0).round())) })
         .shadow(vec![theme.ring(c.stroke)]);
     if background {
         return base
@@ -138,8 +137,22 @@ pub fn tile(theme: &Theme, usage: &Usage, size: f32, background: bool) -> AnyEle
             .into_any_element();
     }
     base.bg(hsla(c.field_focus))
-        .child(AppIcon::new(ItemKind::App, usage.icon.clone().map(Into::into)).size((size * 0.78).round()))
+        .child(
+            AppIcon::new(ItemKind::App, usage.icon.clone().map(Into::into))
+                .size((size * 0.78).round())
+                .circular(circular),
+        )
         .into_any_element()
+}
+
+/// The square tile with an app's icon, or a glyph for background programs.
+pub fn tile(theme: &Theme, usage: &Usage, size: f32, background: bool) -> AnyElement {
+    tile_with(theme, usage, size, background, false)
+}
+
+/// The circular tile with an app's icon for the compact widget rail.
+pub fn circular_tile(theme: &Theme, usage: &Usage, size: f32, background: bool) -> AnyElement {
+    tile_with(theme, usage, size, background, true)
 }
 
 fn element_id(surface: &str, part: &str, key: &str) -> SharedString {

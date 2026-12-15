@@ -6,7 +6,7 @@ use zuno_core::{
 };
 use zuno_shell::gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, rgb,
+    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use zuno_ui::{
     actions::{CONTEXT, ShowContextMenu},
@@ -134,20 +134,27 @@ fn rail_value(shows: RailShows, data: Option<&Snapshot>) -> String {
     }
 }
 
-/// The folded panel's live icon: the agents and today's tokens or cost.
+/// The folded panel's live icon: the agents and today's tokens or cost inside the 48 px circular card.
 pub fn rail(shows: RailShows, cx: &App) -> AnyElement {
     let look = Look::new(cx);
     let data = feed::data(cx);
     let agents = ui::shown_agents(data.as_deref(), cx);
-    // The ring blends the circles into the panel behind them.
-    let ring = if look.theme.is_dark() { hsla(look.theme.tokens().colors.panel) } else { rgb(0xE9EDF2).into() };
+    let ring = hsla(look.theme.tokens().colors.card_solid);
+    let (circle, offset) = match agents.len() {
+        0 | 1 => (20.0, 12.0),
+        2 => (18.0, 11.0),
+        3 => (16.0, 9.5),
+        _ => (15.0, 7.5),
+    };
     div()
+        .max_w(look.px(42.0))
+        .overflow_hidden()
         .flex()
         .flex_col()
         .items_center()
-        .gap(look.px(3.0))
-        .child(ui::agents(&look, &agents, 26.0, 16.0, ring))
-        .child(look.text(rail_value(shows, data.as_deref()), 11.0, look.primary()).font_weight(look.bold()))
+        .gap(look.px(2.0))
+        .child(ui::agents(&look, &agents, circle, offset, ring))
+        .child(look.text(rail_value(shows, data.as_deref()), 10.0, look.primary()).font_weight(look.bold()))
         .into_any_element()
 }
 
