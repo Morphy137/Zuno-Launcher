@@ -240,8 +240,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   settings gear on the right, and the widgets panel. Recent opens upward as a drawer above the footer (about four
   rows, the rest scrolls), so the grid keeps the space. The ⋯ menu holds New set, Pin a folder, Pin a script
   and two checks, Recent and All apps (A–Z); the "Edit sections" footer button, the "Show sections" heading and
-  the disabled "Reorder sections" row are gone. "All apps ›" opens the A–Z list as its own view with a back
-  button, like the Windows 11 Start menu.
+  the disabled "Reorder sections" row are gone. "All apps ›" opens the A–Z list as a right-hand column
+  beside the Pinned grid without hiding folders (toggling "All apps ›", clicking its back button,
+  typing into search, or pressing Esc closes it).
 - The window size is the user's (owner feedback round 3). Defaults: 860 with the panel, 660 with the rail
   (440 px workspace plus the 34 px titlebar). Expanding or folding the panel only adds or removes the panel's
   width difference (200 px × interface size) from the current width: one native motion of the right edge, the

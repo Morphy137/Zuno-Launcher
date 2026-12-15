@@ -201,6 +201,7 @@ pub struct Hub {
     zoom_applied: f64,
     windows_task: Option<Task<()>>,
     root_focus: FocusHandle,
+    apps_focus: FocusHandle,
 }
 
 /// Opens the hub window hidden; it renders nothing until the first [`Hub::show`].
@@ -294,6 +295,7 @@ impl Hub {
             zoom_applied,
             windows_task: None,
             root_focus: cx.focus_handle(),
+            apps_focus: cx.focus_handle(),
         };
         hub.apply_material(cx);
         hub.restore_placement(window, cx);
@@ -548,6 +550,14 @@ impl Hub {
     fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
         let handle = self.search.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
+    }
+
+    pub(super) fn close_all_apps(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = Page::Home;
+        if self.apps_focus.contains_focused(window, cx) {
+            window.focus(&self.root_focus, cx);
+        }
+        cx.notify();
     }
 
     // ---- Theme ------------------------------------------------------------------------------------
@@ -1254,8 +1264,7 @@ impl Hub {
             self.search.update(cx, |s, cx| s.set_value("", window, cx));
             self.set_query(String::new(), cx);
         } else if self.page == Page::AllApps {
-            self.page = Page::Home;
-            cx.notify();
+            self.close_all_apps(window, cx);
         } else {
             self.hide(window, cx);
         }

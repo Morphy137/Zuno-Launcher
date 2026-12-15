@@ -1,6 +1,7 @@
 //! The hub's left column (`.left` in `Main.svelte`): the search row, the Home layer (Pinned grid
-//! with drag reorder, or search results, plus the optional All apps section) and the All apps
-//! layer, the Recent drawer that opens upward above the footer, and the footer.
+//! with drag reorder, or search results, plus the optional All apps section) with the All apps
+//! column that opens on its right, the Recent drawer that opens upward above the footer, and the
+//! footer.
 
 use zuno_core::{
     dialog::PickKind,
@@ -10,7 +11,7 @@ use zuno_core::{
 use zuno_shell::gpui::{
     AnyElement, App, Context, ElementId, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels,
     Point, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Toggled, Window, deferred, div, point,
-    prelude::FluentBuilder as _, px,
+    prelude::FluentBuilder as _, px, relative,
 };
 use zuno_ui::{
     Theme,
@@ -31,6 +32,11 @@ use crate::state::Store;
 
 /// Recent shows about four rows; the rest scrolls.
 const RECENT_MAX: f32 = 164.0;
+/// The All apps column: its share of the left column, its widest, and the gutter left for its
+/// scrollbar (logical px). The Home layer keeps at least one tile beside it.
+const APPS_SHARE: f32 = 0.45;
+const APPS_MAX: f32 = 280.0;
+const APPS_SCROLL_GUTTER: f32 = 14.0;
 
 pub fn kind(kind: Kind) -> ItemKind {
     match kind {
@@ -77,9 +83,13 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         let (el, i) = interactive(
             id.clone(),
             t(cx, "section.allApps.link"),
-            Some(handler(on_hub(cx, |hub, _, cx| {
-                hub.page = Page::AllApps;
-                cx.notify();
+            Some(handler(on_hub(cx, |hub, window, cx| {
+                if hub.page == Page::AllApps {
+                    hub.close_all_apps(window, cx);
+                } else {
+                    hub.page = Page::AllApps;
+                    cx.notify();
+                }
             }))),
             window,
             cx,
@@ -127,17 +137,15 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         window,
         cx,
     );
-    let home_layer = (page_t < 0.999).then(|| {
+    let home_layer = {
         let content = if searching { results(hub, window, cx) } else { home(hub, &config, window, cx) };
+        let (tile_width, ..) = cell(cx);
         div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left(s(-24.0 * page_t))
-            .w_full()
-            .opacity(1.0 - page_t.clamp(0.0, 1.0))
+            .flex_1()
+            .min_w(px(tile_width))
+            .h_full()
             .child(ScrollArea::new("hub-home-scroll").size_full().child(content))
-    });
+    };
     let apps_layer = (page_t > 0.001).then(|| {
         let count = hub.model.apps.len() as u64;
         let back = ui::square(
@@ -146,14 +154,14 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
             t(cx, "allApps.back"),
             32.0,
             false,
-            handler(on_hub(cx, |hub, _, cx| {
-                hub.page = super::Page::Home;
-                cx.notify();
-            })),
+            handler(on_hub(cx, |hub, window, cx| hub.close_all_apps(window, cx))),
             window,
             cx,
         );
         let head = div()
+            .w_full()
+            .min_w_0()
+            .overflow_hidden()
             .h(s(32.0))
             .flex()
             .items_center()
@@ -161,6 +169,10 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
             .child(back)
             .child(
                 div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
                     .text_size(theme.text_size(TextSize::Body))
                     .font_weight(theme.semibold())
                     .child(t(cx, "section.allApps")),
@@ -168,6 +180,10 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
             .when(count > 0, |el| {
                 el.child(
                     div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
                         .text_size(theme.text_size(TextSize::Caption))
                         .text_color(hsla(c.text_tertiary))
                         .child(format!("· {}", plural(cx, "section.items", count, &[]))),
@@ -175,22 +191,36 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
             });
         let list = app_list(hub, "apps", window, cx);
         div()
-            .absolute()
-            .top_0()
-            .bottom_0()
+            .relative()
+            .track_focus(&hub.apps_focus)
+            .flex_basis(relative(APPS_SHARE))
+            .flex_shrink(1.0)
+            .min_w_0()
+            .max_w(s(APPS_MAX))
+            .h_full()
+            .pl(s(8.0))
+            .border_l_1()
+            .border_color(hsla(c.stroke))
             .left(s(24.0 * (1.0 - page_t)))
-            .w_full()
             .opacity(page_t.clamp(0.0, 1.0))
             .child(
-                ScrollArea::new("hub-apps-scroll")
-                    .size_full()
-                    .child(div().flex().flex_col().gap(s(12.0)).child(head).child(list)),
+                ScrollArea::new("hub-apps-scroll").size_full().child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(s(12.0))
+                        .pr(s(APPS_SCROLL_GUTTER))
+                        .child(head)
+                        .child(list),
+                ),
             )
     });
-    let views = div().relative().flex_1().min_h_0().overflow_hidden().children(home_layer).children(apps_layer);
+    let views = div().flex_1().min_h_0().overflow_hidden().flex().gap(s(8.0)).child(home_layer).children(apps_layer);
 
     // ---- Recent drawer and footer ----------------------------------------------------------------
-    let recent_open = config.recent.visible && !config.recent.collapsed && !searching && hub.page == Page::Home;
+    let recent_open = config.recent.visible && !config.recent.collapsed && !searching;
     let recent = config.recent.visible.then(|| recent_drawer(hub, recent_open, window, cx));
     let footer = footer(hub, &config, window, cx);
     let more_menu = more_menu(hub, &config, window, cx);
@@ -493,7 +523,13 @@ fn app_list(hub: &mut Hub, scope: &'static str, window: &mut Window, cx: &mut Co
                 ui::measure(&id, el, window, cx).into_any_element()
             })
             .collect();
-    div().flex().flex_col().id("app-list").role(Role::List).children(rows).into_any_element()
+    div()
+        .flex()
+        .flex_col()
+        .id(SharedString::from(format!("{scope}-app-list")))
+        .role(Role::List)
+        .children(rows)
+        .into_any_element()
 }
 
 /// Recent: a drawer above the footer that opens upward (about four rows, the rest scrolls).
