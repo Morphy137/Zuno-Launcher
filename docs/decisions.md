@@ -229,7 +229,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 ## App window
 - v6 window design (V1–V4) approved as is.
 
-- Main window: undecorated, resizable and maximizable Mica window (`860 × 474` default with widgets expanded, min `580 × 400`, shown in the taskbar while visible) with a 34 px frameless titlebar hosting Minimize, Maximize/Restore and Close (hides) controls. Esc closes the innermost layer first (menu, picker, set, search) and hides Zuno when nothing is left. Typing anywhere focuses the search; arrows move focus spatially across tiles and rows; search results and the set picker rank most-used (`recent.json` launch counts) and most-recent apps first.
+- Main window: undecorated, resizable and maximizable Mica window (`860 × 474` default with widgets expanded, min `580 × 400`, shown in the taskbar while visible) with a 34 px frameless titlebar hosting Minimize, Maximize/Restore and Close (hides) controls. Esc closes the innermost layer first (menu, picker, set, search) and hides Zuno when nothing is left. Opening the window focuses no control, the search included (owner feedback): it takes focus on a click, on typing anywhere (which focuses it) or through a Zuno action's Search; arrows move focus spatially across tiles and rows; search results and the set picker rank most-used (`recent.json` launch counts) and most-recent apps first.
 - No window border (owner feedback): the main window draws no stroke, no top light edge and no corner radius
   of its own, and DWM draws no border line. The edge is the content, the Windows corners and the DWM shadow
   (popups, menus and dialogs keep `windowStroke` + `highlight`). The client area is the whole window: with a

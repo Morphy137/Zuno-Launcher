@@ -321,7 +321,6 @@ impl Hub {
         crate::perf::mark_hub_request();
         if self.is_shown() {
             zuno_core::window::desktop::activate(self.hwnd);
-            self.focus_search(window, cx);
             return;
         }
         crate::catalog::reconcile_if_stale(cx);
@@ -336,7 +335,8 @@ impl Hub {
         }
         cx.on_next_frame(window, |_, _, _| crate::perf::mark_hub_revealed());
         self.sync_open_apps(cx);
-        self.focus_search(window, cx);
+        // The search waits for a click, typing or the Search action; the root takes the keys.
+        window.focus(&self.root_focus, cx);
     }
 
     /// Keeps a hidden hub on screen before it shows; one the user never placed opens under the dock.
