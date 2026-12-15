@@ -80,8 +80,26 @@ impl RenderOnce for Slider {
         let ring = focus_visible(&focus, window);
         let pointer_state = pointer(&id, window, cx);
         let p = *pointer_state.read(cx);
-        let dragging = window.use_keyed_state(child_id(&id, "drag"), cx, |_, _| None::<u8>);
-        let drag = *dragging.read(cx);
+        let dragging = window.use_keyed_state(child_id(&id, "drag"), cx, |window, cx| {
+            cx.observe_window_activation(window, |drag: &mut Option<u8>, window, cx| {
+                if !window.is_window_active() && drag.is_some() {
+                    cx.notify();
+                }
+            })
+            .detach();
+            None::<u8>
+        });
+        let drag = if !window.is_window_active() {
+            // Focus loss (e.g. Win+Shift+S or Alt+Tab) can swallow WM_LBUTTONUP; settle cleanly.
+            if let Some(v) = dragging.update(cx, |d, _| d.take())
+                && let Some(on_commit) = self.on_commit.clone()
+            {
+                window.defer(cx, move |window, cx| on_commit(v, window, cx));
+            }
+            None
+        } else {
+            *dragging.read(cx)
+        };
         let bounds = bounds_state(&id, window, cx);
         let grow = animate(
             child_id(&id, "grow"),
