@@ -78,6 +78,9 @@ const WINDOWS_SETTLE: Duration = Duration::from_millis(60);
 /// Widths of the widgets panel and of the rail (logical px), and the divider before them.
 const PANEL_WIDTH: f32 = 280.0;
 const RAIL_WIDTH: f32 = 80.0;
+/// Pointer must travel this far past the hub viewport edge (logical px, scaled) before a dragged
+/// widget detaches onto the desktop, so vertical reordering near the edge does not eject it.
+const DETACH_MARGIN: f32 = 28.0;
 
 actions!(zuno_hub, [Escape, NavUp, NavDown, NavLeft, NavRight, MoveWidgetUp, MoveWidgetDown]);
 
@@ -1433,8 +1436,8 @@ impl Hub {
         };
         let Some(desktop) = Desktop::get(cx) else { return false };
         let viewport = window.viewport_size();
-        let outside =
-            position.x < px(0.) || position.y < px(0.) || position.x >= viewport.width || position.y >= viewport.height;
+        let margin = Theme::of(cx).px(DETACH_MARGIN);
+        let outside = widget_outside(position, viewport, margin, self.widget_out);
         if !outside {
             if std::mem::take(&mut self.widget_out) {
                 desktop.update(cx, |d, cx| d.drag_back(kind, cx));
@@ -1680,9 +1683,35 @@ impl Render for Hub {
     }
 }
 
+/// Whether a dragged widget is outside the hub: requires crossing `margin` beyond the viewport
+/// to detach, and re-entering the viewport to return.
+fn widget_outside(position: Point<Pixels>, viewport: gpui::Size<Pixels>, margin: Pixels, was_out: bool) -> bool {
+    let m = if was_out { px(0.) } else { margin };
+    position.x < -m || position.y < -m || position.x >= viewport.width + m || position.y >= viewport.height + m
+}
+
 #[cfg(test)]
 mod tests {
-    use super::pick;
+    use zuno_shell::gpui::{point, px, size};
+
+    use super::{pick, widget_outside};
+
+    #[test]
+    fn widget_detach_requires_crossing_the_dead_zone_and_reattaches_inside() {
+        let viewport = size(px(800.0), px(600.0));
+        let margin = px(28.0);
+        // Inside viewport or within the 28 px dead-zone outside does not detach.
+        assert!(!widget_outside(point(px(799.0), px(300.0)), viewport, margin, false));
+        assert!(!widget_outside(point(px(805.0), px(300.0)), viewport, margin, false));
+        assert!(!widget_outside(point(px(827.0), px(300.0)), viewport, margin, false));
+        assert!(!widget_outside(point(px(-27.0), px(300.0)), viewport, margin, false));
+        // Crossing past the dead-zone detaches.
+        assert!(widget_outside(point(px(828.0), px(300.0)), viewport, margin, false));
+        assert!(widget_outside(point(px(-29.0), px(300.0)), viewport, margin, false));
+        // Once detached, stays outside until re-entering the viewport itself.
+        assert!(widget_outside(point(px(805.0), px(300.0)), viewport, margin, true));
+        assert!(!widget_outside(point(px(799.0), px(300.0)), viewport, margin, true));
+    }
 
     #[test]
     fn pick_prefers_the_aligned_neighbour() {

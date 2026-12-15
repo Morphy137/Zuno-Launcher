@@ -106,6 +106,7 @@ pub fn render(hub: &mut Hub, collapsed: bool, window: &mut Window, cx: &mut Cont
     let header = div()
         .flex_none()
         .h(s(34.0))
+        .when(collapsed, |el| el.px(s(23.0)))
         .flex()
         .items_center()
         .gap(s(8.0))
@@ -149,9 +150,10 @@ pub fn render(hub: &mut Hub, collapsed: bool, window: &mut Window, cx: &mut Cont
         .gap(s(12.0))
         .pt(s(12.0))
         .pb(s(16.0))
-        .pl(s(if collapsed { 23.0 } else { 18.0 }))
+        .pl(s(if collapsed { 0.0 } else { 18.0 }))
         // Expanded, the scroll area runs on into the right margin so its bar has a gutter of its own.
-        .pr(s(if collapsed { 23.0 } else { 23.0 - CARD_GUTTER }))
+        // Collapsed, the scroll area spans the full 80 px rail so 48 px tiles stay centered without clipping.
+        .pr(s(if collapsed { 0.0 } else { 23.0 - CARD_GUTTER }))
         .role(Role::Complementary)
         .aria_label(t(cx, "widgets.title"))
         // Live numbers in every card and tile keep their width while they tick.
@@ -651,6 +653,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             continue;
         }
         let focus = widget_focus(kind, window, cx);
+        let menu_view = cx.entity().downgrade();
         slots.push(
             measured(
                 div()
@@ -664,14 +667,19 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                     .id(SharedString::from(format!("rail-slot:{}", kind_key(kind))))
                     .role(Role::ListItem)
                     .on_mouse_down(MouseButton::Left, start_drag(kind, index, cx))
+                    .on_mouse_down(MouseButton::Right, move |e, _, cx| {
+                        cx.stop_propagation();
+                        let _ = menu_view.update(cx, |hub, cx| hub.open_menu(e.position, MenuSpec::Widget(kind), cx));
+                    })
                     .child(icon),
                 &slot_bounds,
             )
             .into_any_element(),
         );
     }
-    measured(
+    let list = measured(
         div()
+            .w_full()
             .relative()
             .flex()
             .flex_col()
@@ -684,7 +692,12 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             .children(top_layer),
         &ui::bounds(&"widgets-list".into(), window, cx),
     )
-    .into_any_element()
+    .w_full();
+    ScrollArea::new("rail-scroll")
+        .flex_1()
+        .min_h_0()
+        .child(div().w_full().pt(s(4.0)).pb(s(16.0)).child(list))
+        .into_any_element()
 }
 
 /// The add-widget picker: a flyout under the + button listing the registry.
@@ -694,8 +707,9 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
     let theme = Theme::of(cx).clone();
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
-    // Desktop widgets are not in the panel but are added all the same.
-    let added: Vec<WidgetKind> = crate::state::Store::of(cx).config.widgets.iter().map(|w| w.kind()).collect();
+    let config = &crate::state::Store::of(cx).config;
+    let added: Vec<WidgetKind> = config.widgets.iter().map(|w| w.kind()).collect();
+    let on_desktop: Vec<WidgetKind> = config.desktop_widgets.iter().map(|w| w.kind).collect();
     let heading = div()
         .flex_none()
         .px(s(8.0))
@@ -709,21 +723,54 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
     for kind in WidgetKind::ALL.into_iter().filter(|k| widgets::available(*k)) {
         let glyph = widgets::spec(kind).glyph;
         let is_added = added.contains(&kind);
+        let is_desktop = on_desktop.contains(&kind);
+        let in_panel = is_added && !is_desktop;
+        let present = is_added || is_desktop;
         let row_id: ElementId = SharedString::from(format!("pick-widget:{}", kind_key(kind))).into();
-        let run = (!is_added).then(|| {
-            handler(on_hub(cx, move |hub, _, cx| {
+        let run = if !present {
+            Some(handler(on_hub(cx, move |hub, _, cx| {
                 hub.picker_open = false;
                 edit(cx, |c| c.add_widget(kind));
-            }))
-        });
-        let (el, i) = interactive(row_id.clone(), t(cx, label_key(kind)), run, window, cx);
-        let el = el
+            })))
+        } else if is_desktop {
+            Some(handler(on_hub(cx, move |hub, _, cx| {
+                hub.picker_open = false;
+                edit(cx, |c| {
+                    c.add_widget(kind);
+                    c.return_to_panel(kind);
+                });
+            })))
+        } else {
+            None
+        };
+        let aria = if is_desktop {
+            SharedString::from(format!("{}: {}", t(cx, label_key(kind)), t(cx, "widgets.desktop.returnToPanel")))
+        } else {
+            t(cx, label_key(kind))
+        };
+        let (el, i) = interactive(row_id.clone(), aria, run, window, cx);
+        let subtitle = if is_desktop {
+            t(cx, "widgets.picker.onDesktop")
+        } else {
+            t(cx, &format!("{}.desc", label_key(kind)))
+        };
+        let trailing = if !present {
+            Glyph::new("plus").size(14.0).color(mix(hsla(c.text_tertiary), hsla(c.text_primary), i.hover))
+        } else if is_desktop {
+            Glyph::new("panel").size(14.0).color(mix(hsla(c.accent_glyph), hsla(c.text_primary), i.hover))
+        } else {
+            Glyph::new("check").size(14.0).color(hsla(c.text_tertiary))
+        };
+        let main = el
+            .flex_1()
+            .min_w_0()
             .flex()
             .items_center()
             .gap(s(10.0))
             .p(s(8.0))
             .rounded(theme.radius_control())
             .bg(hsla(c.subtle_hover).opacity(i.hover))
+            .when(is_desktop, |el| el.tooltip(Tooltip::text(t(cx, "widgets.desktop.returnToPanel"))))
             .child(
                 div()
                     .flex_none()
@@ -734,8 +781,8 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
                     .rounded(theme.radius_control())
                     .bg(hsla(c.card))
                     .shadow(vec![theme.ring(c.stroke)])
-                    .when(is_added, |el| el.opacity(0.55))
-                    .child(Glyph::new(glyph).size(18.0).on(!is_added).color(hsla(c.glyph))),
+                    .when(in_panel, |el| el.opacity(0.55))
+                    .child(Glyph::new(glyph).size(18.0).on(!in_panel).color(hsla(c.glyph))),
             )
             .child(
                 div()
@@ -744,7 +791,7 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
                     .flex()
                     .flex_col()
                     .gap(s(1.0))
-                    .when(is_added, |el| el.opacity(0.55))
+                    .when(in_panel, |el| el.opacity(0.55))
                     .child(
                         div()
                             .text_size(theme.text_size(TextSize::Caption))
@@ -754,17 +801,45 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
                     .child(
                         div()
                             .text_size(theme.text_size(TextSize::Small))
-                            .text_color(hsla(c.text_secondary))
-                            .child(t(cx, &format!("{}.desc", label_key(kind)))),
+                            .text_color(hsla(if is_desktop { c.accent_glyph } else { c.text_secondary }))
+                            .child(subtitle),
                     ),
             )
-            .child(Glyph::new(if is_added { "check" } else { "plus" }).size(14.0).color(mix(
-                hsla(c.text_tertiary),
-                hsla(c.text_primary),
-                if is_added { 0.0 } else { i.hover },
-            )))
+            .child(trailing)
             .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 1.0)));
-        rows.push(ui::measure(&row_id, el, window, cx).into_any_element());
+        let remove = present.then(|| {
+            let remove_id: ElementId = SharedString::from(format!("pick-widget-remove:{}", kind_key(kind))).into();
+            let (rm, ri) = interactive(
+                remove_id.clone(),
+                t(cx, "widgets.remove"),
+                Some(handler(on_hub(cx, move |_, _, cx| {
+                    edit(cx, |c| c.remove_widget(kind));
+                }))),
+                window,
+                cx,
+            );
+            let rm = rm
+                .flex_none()
+                .size(s(26.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(theme.radius_control())
+                .cursor_pointer()
+                .bg(hsla(c.subtle_hover).opacity(ri.hover))
+                .tooltip(Tooltip::text(t(cx, "widgets.remove")))
+                .child(Glyph::new("trash").size(13.0).color(mix(hsla(c.text_tertiary), hsla(c.danger), ri.hover)))
+                .when(ri.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 1.0)));
+            ui::measure(&remove_id, rm, window, cx)
+        });
+        let row = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(s(2.0))
+            .child(ui::measure(&row_id, main, window, cx).flex_1().min_w_0())
+            .children(remove);
+        rows.push(row.into_any_element());
     }
     let mut shadows = vec![theme.ring(c.window_stroke)];
     shadows.push(theme.shadow(&zuno_core::tokens::Shadow::inset(0.0, 1.0, 0.0, c.highlight)));
@@ -779,11 +854,13 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
         .absolute()
         .top(s(PICKER_TOP - 8.0 * (1.0 - t_open)))
         .right(s(14.0))
-        .w(s(244.0))
+        .w(s(268.0))
         .flex()
         .flex_col()
         .gap(s(2.0))
-        .p(s(8.0))
+        .py(s(8.0))
+        .pl(s(8.0))
+        .pr(s(4.0))
         // Taller than the window leaves room for: the list scrolls under its heading.
         .max_h((window.viewport_size().height - s(TITLE_BAR + PICKER_TOP + 12.0)).max(s(120.0)))
         .opacity((t_open * 1.6).min(1.0))
@@ -795,7 +872,7 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
             ScrollArea::new("widgets-picker-scroll")
                 .flex_1()
                 .min_h_0()
-                .child(div().w_full().flex().flex_col().gap(s(2.0)).children(rows)),
+                .child(div().w_full().pr(s(CARD_GUTTER)).flex().flex_col().gap(s(2.0)).children(rows)),
         )
         .when(open, |el| {
             el.on_mouse_down_out(move |_, window, cx| {

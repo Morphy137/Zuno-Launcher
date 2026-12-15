@@ -23,6 +23,7 @@ pub struct PageHeader {
     title: SharedString,
     description: SharedString,
     options: Option<AnyElement>,
+    actions: Option<AnyElement>,
     on_back: Option<Handler>,
 }
 
@@ -42,6 +43,7 @@ impl PageHeader {
             title: title.into(),
             description: description.into(),
             options: None,
+            actions: None,
             on_back: None,
         }
     }
@@ -54,6 +56,12 @@ impl PageHeader {
     /// The card of widget-wide options, drawn on the right.
     pub fn options(mut self, options: impl IntoElement) -> Self {
         self.options = Some(options.into_any_element());
+        self
+    }
+
+    /// Compact actions aligned to the top-right of the header (alongside the breadcrumb).
+    pub fn actions(mut self, actions: impl IntoElement) -> Self {
+        self.actions = Some(actions.into_any_element());
         self
     }
 }
@@ -87,25 +95,32 @@ impl RenderOnce for PageHeader {
                 .on_click(move |_, window, cx| back(window, cx))
                 .on_action(move |_: &Activate, window, cx| key(window, cx));
         }
+        let mut breadcrumb = Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(s(6.0))
+                .text_size(small)
+                .child(crumb)
+                .child(Glyph::new("chevronRight").size(10.0).color(hsla(c.text_tertiary)))
+                .child(
+                    div().font_weight(theme.semibold()).text_color(hsla(c.text_secondary)).child(self.title.clone()),
+                ),
+        );
+        let top_bar = self.actions.map(|actions| {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(s(12.0))
+                .children(breadcrumb.take())
+                .child(actions)
+        });
         let text = div()
             .flex()
             .flex_col()
             .gap(s(2.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(s(6.0))
-                    .text_size(small)
-                    .child(crumb)
-                    .child(Glyph::new("chevronRight").size(10.0).color(hsla(c.text_tertiary)))
-                    .child(
-                        div()
-                            .font_weight(theme.semibold())
-                            .text_color(hsla(c.text_secondary))
-                            .child(self.title.clone()),
-                    ),
-            )
+            .children(breadcrumb)
             .child(
                 div()
                     .text_size(theme.text_size(TextSize::Subtitle))
@@ -114,14 +129,12 @@ impl RenderOnce for PageHeader {
                     .child(self.title),
             )
             .child(div().text_size(small).text_color(hsla(c.text_secondary)).child(self.description));
-        div()
-            .flex()
-            .flex_wrap()
-            .items_end()
-            .justify_between()
-            .gap(s(12.0))
-            .mb(s(12.0))
-            .child(text)
-            .children(self.options)
+        let main =
+            div().flex().flex_wrap().items_end().justify_between().gap(s(12.0)).child(text).children(self.options);
+        if let Some(top_bar) = top_bar {
+            div().flex().flex_col().gap(s(6.0)).mb(s(12.0)).child(top_bar).child(main)
+        } else {
+            main.mb(s(12.0))
+        }
     }
 }
