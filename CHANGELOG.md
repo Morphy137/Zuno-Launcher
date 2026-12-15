@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.1
+
+### Fixes
+- **Game reminders**: completing an energy reminder marks it done (instead of showing `0/240`) and removes it from the queue until full again; once everything is completed, every surface shows "All done" and rotates the game icons (including circularly clipped catalog icons in the rail).
+- **Subscriptions**: circular logos across all surfaces, removed the unwanted amber/accent ring behind panel and dock well icons, and stacked the catalog pane directly below the Subscriptions list in settings.
+- **Compact widget rail**: unified every widget into 48 px circular tiles/rings (Music, Open apps, Zuno actions, Agent usage, Agents, Game reminders).
+- **Hover consistency**: premultiplied color transitions prevent brightness spikes on dark themes, set folder inner boxes stay steady while only the outer tile highlights, and dark-theme buttons, dropdowns, and menus keep consistent hover fills.
+- **Hub**: opening the window no longer auto-focuses the search bar (typing anywhere or the Search action still focuses it); All apps opens as a right-hand column beside pinned folders without hiding them.
+
 ## 0.2.0 — Native app
 
 ### Highlights
