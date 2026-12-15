@@ -34,6 +34,8 @@ const MENU_HUB: u32 = 3;
 
 /// A burst of file events (an atomic save is several) is read once after this quiet time.
 const FILES_SETTLE: Duration = Duration::from_millis(150);
+#[cfg(debug_assertions)]
+const DEV_RESOURCES_SETTLE: Duration = Duration::from_millis(200);
 
 pub enum Input {
     Shell(ShellEvent),
@@ -42,6 +44,9 @@ pub enum Input {
     #[cfg_attr(not(feature = "media"), allow(dead_code))]
     Media(Option<MediaInfo>),
     FilesChanged,
+    /// Debug-only: a theme or locale JSON changed under `resources/`.
+    #[cfg(debug_assertions)]
+    DevResourcesChanged,
     /// A catalog watcher saw apps installed, updated or removed.
     CatalogChanged,
     /// A catalog scan started or finished.
@@ -149,6 +154,21 @@ pub fn run(
         watch::directory(dir, files_tx.clone());
     }
     forward(cx, files_rx, tx.clone(), |()| Input::FilesChanged);
+    #[cfg(debug_assertions)]
+    if let Some(dev_dir) = zuno_core::dev_resources_dir() {
+        let (dev_tx, dev_rx) = async_channel::unbounded();
+        let mut watching = false;
+        for sub in ["themes", "locales"] {
+            let dir = dev_dir.join(sub);
+            if dir.is_dir() {
+                watch::directory(dir, dev_tx.clone());
+                watching = true;
+            }
+        }
+        if watching {
+            forward(cx, dev_rx, tx.clone(), |()| Input::DevResourcesChanged);
+        }
+    }
     media::sync_source(cx);
     let dock_task = dock::open(cx);
     let hub_task = hub::open(cx);
@@ -196,6 +216,16 @@ pub fn run(
                 cx.background_executor().timer(FILES_SETTLE).await;
                 while let Ok(next) = rx.try_recv() {
                     if !matches!(next, Input::FilesChanged) {
+                        held = Some(next);
+                        break;
+                    }
+                }
+            }
+            #[cfg(debug_assertions)]
+            if let Input::DevResourcesChanged = input {
+                cx.background_executor().timer(DEV_RESOURCES_SETTLE).await;
+                while let Ok(next) = rx.try_recv() {
+                    if !matches!(next, Input::DevResourcesChanged) {
                         held = Some(next);
                         break;
                     }
@@ -297,7 +327,7 @@ fn handle(
         Input::ZunoActions(command) => widgets::kinds::zuno_actions::handle(modules, command, cx),
         Input::Notch(event) => match event {
             NotchEvent::ColorModeChanged => {
-                if !apply_themes(modules, cx) {
+                if !apply_themes(modules, cx).0 {
                     // GPUI's WM_SETTINGCHANGE resets DWMWA_USE_IMMERSIVE_DARK_MODE to the system
                     // mode even when a fixed theme stays unchanged; restore the hub's DWM state.
                     modules.hub(cx, |h, w, cx| h.apply_material(w, cx));
@@ -326,6 +356,8 @@ fn handle(
             let changes = cx.update_global(|store: &mut Store, _| store.reload());
             apply(modules, service, changes, cx);
         }
+        #[cfg(debug_assertions)]
+        Input::DevResourcesChanged => reload_dev_resources(modules, service, cx),
         Input::StoreEdited(changes) => apply(modules, service, changes, cx),
         Input::CatalogChanged => catalog::changed(cx),
         Input::CatalogBusy => modules.hub(cx, |h, w, cx| h.catalog_busy_changed(w, cx)),
@@ -371,17 +403,36 @@ fn apply(modules: &Modules, service: &Option<ShellService>, changes: Changes, cx
 }
 
 /// Re-resolves both themes (theme, personalization, Windows light/dark mode and animation
-/// setting) and redraws. Returns whether the hub's resolved theme changed.
-fn apply_themes(modules: &Modules, cx: &mut App) -> bool {
+/// setting) and redraws. Returns `(hub_changed, dock_changed)`.
+fn apply_themes(modules: &Modules, cx: &mut App) -> (bool, bool) {
     let themes = Store::of(cx).themes();
     let hub_changed = Theme::of(cx).tokens() != &themes.window;
     if hub_changed {
         Theme::set(themes.window, cx);
         modules.hub(cx, |h, w, cx| h.theme_changed(w, cx));
     }
-    if DockTheme::of(cx).tokens() != &themes.dock {
+    let dock_changed = DockTheme::of(cx).tokens() != &themes.dock;
+    if dock_changed {
         DockTheme::set(themes.dock, cx);
         modules.dock(cx, |d, w, cx| d.theme_changed(w, cx));
     }
-    hub_changed
+    (hub_changed, dock_changed)
+}
+
+#[cfg(debug_assertions)]
+fn reload_dev_resources(modules: &Modules, service: &Option<ShellService>, cx: &mut App) {
+    let (hub_theme, dock_theme) = apply_themes(modules, cx);
+    let theme_changed = hub_theme || dock_theme;
+    let locale_changed = I18n::reload(cx);
+    if locale_changed {
+        if let Some(service) = service {
+            service.set_tray(Some(tray_options(cx)));
+        }
+        modules.hub(cx, |h, w, cx| h.locale_changed(w, cx));
+        modules.dock(cx, |d, _, cx| d.locale_changed(cx));
+    }
+    if !theme_changed && !locale_changed {
+        // Edits to an inactive built-in palette still affect Personalization swatches.
+        cx.refresh_windows();
+    }
 }

@@ -1,7 +1,9 @@
 //! Localization shared by the Rust side (tray) and the UI, which receives the resolved messages.
 //! Dictionaries live in `resources/locales` as flat `key → text` JSON; English is the fallback.
 
-use std::{borrow::Cow, collections::BTreeMap, fmt::Display, sync::OnceLock};
+#[cfg(any(not(debug_assertions), test))]
+use std::sync::OnceLock;
+use std::{borrow::Cow, collections::BTreeMap, fmt::Display};
 
 use serde::{Deserialize, Serialize};
 
@@ -45,10 +47,10 @@ impl Language {
         Self::ALL.into_iter().find(|l| l.tag().eq_ignore_ascii_case(primary))
     }
 
-    fn sources(self) -> [&'static str; 2] {
+    fn sources(self) -> [(&'static str, &'static str); 2] {
         match self {
-            Self::En => [EN, NET_EN],
-            Self::Es => [ES, NET_ES],
+            Self::En => [("en.json", EN), ("net.en.json", NET_EN)],
+            Self::Es => [("es.json", ES), ("net.es.json", NET_ES)],
         }
     }
 }
@@ -64,12 +66,13 @@ pub fn resolve(pref: LanguagePref, system_tags: &[String]) -> Language {
 
 type Dictionary = BTreeMap<String, String>;
 
+#[cfg(any(not(debug_assertions), test))]
 fn dictionary(lang: Language) -> &'static Dictionary {
     static CACHE: [OnceLock<Dictionary>; 2] = [OnceLock::new(), OnceLock::new()];
     let slot = &CACHE[lang as usize];
     slot.get_or_init(|| {
         let mut entries = Dictionary::new();
-        for source in lang.sources() {
+        for (_, source) in lang.sources() {
             let part: Dictionary = serde_json::from_str(source).expect("bundled dictionary is valid JSON");
             entries.extend(part);
         }
@@ -77,8 +80,43 @@ fn dictionary(lang: Language) -> &'static Dictionary {
     })
 }
 
+#[cfg(debug_assertions)]
+fn load_dictionary_from(lang: Language, dev_dir: Option<&std::path::Path>) -> Dictionary {
+    let mut entries = Dictionary::new();
+    for (file_name, embedded) in lang.sources() {
+        let disk_part = dev_dir.and_then(|dir| {
+            let path = dir.join("locales").join(file_name);
+            match std::fs::read_to_string(&path) {
+                Ok(text) => match serde_json::from_str::<Dictionary>(&text) {
+                    Ok(part) => Some(part),
+                    Err(e) => {
+                        eprintln!("dev locale {} invalid, using bundled: {e}", path.display());
+                        None
+                    }
+                },
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => {
+                    eprintln!("dev locale {} unreadable, using bundled: {e}", path.display());
+                    None
+                }
+            }
+        });
+        let part =
+            disk_part.unwrap_or_else(|| serde_json::from_str(embedded).expect("bundled dictionary is valid JSON"));
+        entries.extend(part);
+    }
+    entries
+}
+
+#[cfg(debug_assertions)]
+fn load_messages_from(language: Language, dev_dir: Option<&std::path::Path>) -> Messages {
+    let en = load_dictionary_from(Language::En, dev_dir);
+    let entries = if language == Language::En { en } else { merge(&en, &load_dictionary_from(language, dev_dir)) };
+    Messages { language, entries }
+}
+
 /// Messages for one language with English filled in for missing keys.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Messages {
     pub language: Language,
     pub entries: Dictionary,
@@ -86,7 +124,14 @@ pub struct Messages {
 
 impl Messages {
     pub fn new(language: Language) -> Self {
-        Self { language, entries: merge(dictionary(Language::En), dictionary(language)) }
+        #[cfg(debug_assertions)]
+        {
+            load_messages_from(language, crate::dev_resources_dir().as_deref())
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            Self { language, entries: merge(dictionary(Language::En), dictionary(language)) }
+        }
     }
 
     /// Text for `key`, or the key itself so a missing string is visible instead of blank.
@@ -249,5 +294,39 @@ mod tests {
         for (key, text) in en {
             assert_eq!(placeholders(text), placeholders(&es[key]), "{key}");
         }
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn dev_disk_override_loads_base_and_split_files_with_safe_fallback() {
+        let dir = std::env::temp_dir().join(format!("zuno-dev-locale-test-{}", std::process::id()));
+        let locales_dir = dir.join("locales");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&locales_dir).unwrap();
+
+        // Missing files fall back to bundled dictionaries.
+        let bundled = load_messages_from(Language::Es, Some(&dir));
+        assert_eq!(bundled.get("tray.quit"), "Salir");
+
+        // Valid overrides on both main and split (`net.*`) files apply live.
+        std::fs::write(locales_dir.join("en.json"), r#"{"tray.quit": "Exit Live", "only.en": "Fallback EN"}"#).unwrap();
+        std::fs::write(locales_dir.join("net.en.json"), r#"{"widgets.kind.github": "GH Live"}"#).unwrap();
+        std::fs::write(locales_dir.join("es.json"), r#"{"tray.quit": "Salir Live"}"#).unwrap();
+
+        let en = load_messages_from(Language::En, Some(&dir));
+        assert_eq!(en.get("tray.quit"), "Exit Live");
+        assert_eq!(en.get("widgets.kind.github"), "GH Live");
+
+        let es = load_messages_from(Language::Es, Some(&dir));
+        assert_eq!(es.get("tray.quit"), "Salir Live");
+        assert_eq!(es.get("only.en"), "Fallback EN");
+
+        // Malformed JSON falls back per-file to the embedded dictionary without breaking valid siblings.
+        std::fs::write(locales_dir.join("en.json"), "{ broken").unwrap();
+        let recovered = load_messages_from(Language::En, Some(&dir));
+        assert_eq!(recovered.get("tray.quit"), dictionary(Language::En)["tray.quit"]);
+        assert_eq!(recovered.get("widgets.kind.github"), "GH Live");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

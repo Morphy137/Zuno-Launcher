@@ -121,13 +121,36 @@ impl ThemeChoice {
 
 impl Theme {
     pub fn builtin(id: &str) -> Option<Self> {
-        let json = match id {
+        let embedded = match id {
             DEFAULT_THEME_ID => FROST,
             "graphite" => GRAPHITE,
             "midnight" => MIDNIGHT,
             _ => return None,
         };
-        Some(serde_json::from_str(json).expect("bundled theme is valid"))
+        #[cfg(debug_assertions)]
+        {
+            Some(Self::load_builtin_from(id, embedded, crate::dev_resources_dir().as_deref()))
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            Some(serde_json::from_str(embedded).expect("bundled theme is valid"))
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    fn load_builtin_from(id: &str, embedded: &str, dev_dir: Option<&std::path::Path>) -> Self {
+        if let Some(dir) = dev_dir {
+            let path = dir.join("themes").join(format!("{id}.json"));
+            match std::fs::read_to_string(&path) {
+                Ok(text) => match serde_json::from_str::<Self>(&text) {
+                    Ok(theme) => return theme,
+                    Err(e) => eprintln!("dev theme {} invalid, using bundled: {e}", path.display()),
+                },
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => eprintln!("dev theme {} unreadable, using bundled: {e}", path.display()),
+            }
+        }
+        serde_json::from_str(embedded).expect("bundled theme is valid")
     }
 
     /// The built-in palette `id`, or the default one when the id is unknown.
@@ -236,5 +259,31 @@ mod tests {
             ("user-ember", "#E5583E", "dark")
         );
         assert_eq!(choice.base(false, &[user]), "graphite");
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn dev_disk_override_loads_and_falls_back_safely() {
+        let dir = std::env::temp_dir().join(format!("zuno-dev-theme-test-{}", std::process::id()));
+        let themes_dir = dir.join("themes");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&themes_dir).unwrap();
+
+        // Missing file falls back to the embedded palette.
+        let missing = Theme::load_builtin_from(DEFAULT_THEME_ID, FROST, Some(&dir));
+        assert_eq!(missing.color["accent"], "#2F6BEB");
+
+        // Valid JSON on disk overrides the embedded palette.
+        let edited = FROST.replace("#2F6BEB", "#FF3366");
+        std::fs::write(themes_dir.join("frost.json"), edited).unwrap();
+        let overridden = Theme::load_builtin_from(DEFAULT_THEME_ID, FROST, Some(&dir));
+        assert_eq!(overridden.color["accent"], "#FF3366");
+
+        // Malformed JSON (e.g. mid-save) falls back cleanly without panicking.
+        std::fs::write(themes_dir.join("frost.json"), "{ invalid json").unwrap();
+        let recovered = Theme::load_builtin_from(DEFAULT_THEME_ID, FROST, Some(&dir));
+        assert_eq!(recovered.color["accent"], "#2F6BEB");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
