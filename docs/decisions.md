@@ -33,6 +33,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   instead of 0.8–2.7 s per 45 s). The patched crate is committed in `vendor/gpui-pre-windows` and wired with
   `[patch.crates-io]`; `scripts/vendor-gpui.ps1` rebuilds it from the crates.io source + patches and `-Check`
   verifies the committed copy. Offer `frame_waker` upstream; re-check the patch on every GPUI upgrade.
+- **Backdrop patch** (`patches/gpui-pre-windows-backdrop.patch`): clears legacy `WCA_ACCENT_POLICY` and uses
+  Win11 `DWMWA_SYSTEMBACKDROP_TYPE` (including `DWMSBT_TRANSIENTWINDOW` for Acrylic), paired with sheet-of-glass
+  `DwmExtendFrameIntoClientArea(-1)` margins on translucent hub windows.
 - **Strangler migration** (`docs/migration-gpui.md`): `crates/zuno-shell` owns GPUI and all Win32 glue behind a
   Zuno API (window kinds, regions, hotkeys, tray, single instance) so GPUI churn stays in one crate;
   `zuno-core` stays UI-agnostic. The Tauri app kept shipping until phase 8 removed it.
@@ -283,10 +286,12 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   the dock, its shadow and the desktop widgets disable them). Windows plays its open motion only on a window's first
   show, so every open (hidden → shown) goes through the restore motion instead: the window is shown minimized (no
   motion, its taskbar button appears) and restored, coming up from its taskbar button. Close plays the native fade-out.
-  Tiles raise onto a card and expand the icon to 1.1 on hover (no lift, no overshoot; set folder tiles keep their inner 2×2 box steady on `card` fill and `card` shadow without inner hover lighting) and play the same single press as the dock on click; colour transitions (`zuno_ui::style::mix`) interpolate in premultiplied alpha space (`Button::Secondary` and `Dropdown` hover to `fieldFocus`, popup menu/picker rows use `subtleHover`) so dark themes never flash mid-transition or drop alpha; sections, set overlay, All apps, settings,
+  Tiles raise onto a card and expand the icon to 1.1 on hover (no lift, no overshoot; set folder tiles keep their inner 2×2 box steady on `card` fill and `card` shadow without inner hover lighting) and play the same single press as the dock on click; colour transitions (`zuno_ui::style::mix`) interpolate in premultiplied alpha space (`Button::Secondary` and `Dropdown` hover from `control` to `controlHover`, popup menu/picker rows use `subtleHover`) so dark themes never flash mid-transition or drop alpha; sections, set overlay, All apps, settings,
   dialogs, menus, and the quick flyout scale their motion by action impact using the same tokens. Menus, dropdowns,
   the ⋯ and widget pickers and the quick flyout fade in quickly while they slide 8 px out of their anchor and
-  scale up from it (a dropdown grows from its button), and reverse faster on close; dialogs scale in from 94 %
+  scale up from it, and reverse faster on close; a dropdown opens anchored below its trigger (flipping above only
+  on overflow) with a right-aligned accent checkmark rather than an over-button offset or left accent bar, and
+  closes on window deactivation; dialogs scale in from 94 %
   over a scrim that fades in with a 3–4 px backdrop blur. A set folder opens like a Windows 11 Start folder: the
   popup grows out of its tile (uniform zoom plus a clip to the tile's shape, so nothing stretches) over a dimmed,
   blurred hub and folds back into the tile on close. No overshoot on any of them; only transform, opacity, clip
@@ -319,7 +324,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   a menu (Remove), also on right-click. Cards reorder by dragging (owner feedback round 4; Move up / Move down
   removed): the Pinned grid's feel, a 5 px threshold, the lifted card follows the pointer on an opaque fill, its
   slot stays as an accent drop indicator while the others reflow with the spring token, and the order is saved
-  on drop. The rail's icons reorder the same way; Alt+Up / Alt+Down moves the focused widget. Collapsed to the rail (V4), each widget is a 48 × 48
+  on drop. The rail's icons reorder the same way; Alt+Up / Alt+Down moves the focused widget. Collapsed to the rail (V4), the rail scrolls vertically, supports right-click widget menus on each tile, and renders each widget as a 48 × 48
   circular live tile with its hint as a tooltip (artwork in its progress ring, running dot + count, nearest renewal "3d");
   widgets that draw their own 48 px circular ring (Music, Subscriptions, Open apps, Focus, GitHub, Service status, Agents, Game reminders) skip the round card behind it, while compact grids/summaries (Running sets, Agent usage, Zuno actions) sit inside the 48 px circular card (owner rule: every rail tile is
   a 48 × 48 circle; Music always uses the circular cover/vinyl disc in the rail even when Look is Square; Open apps uses a circular center app tile; idle Agents and Subscriptions wrap their glyph in a 48 px circular track ring).
@@ -354,11 +359,12 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Subscriptions: manual, local entries; the 1.0 model and surfaces are described under "Subscriptions 1.0" below.
 - **Desktop widgets** (phase 6, GPUI build; owner picked v13 **A — Card**): the theme's widget card on an
   opaque base (dark themes' see-through card tints never show the wallpaper) and a soft `0 4 12` desktop
-  shadow, no ⋯ button and no title row. Dragging a card or rail icon past the hub's edge turns it
-  into a live ghost of the card that follows the pointer over every window; dropping it outside the hub makes
-  it a desktop widget at that spot, dropping it back over the hub cancels. The hub's widget menu also has
-  "Place on desktop" (top right of the primary display, under the widgets there). One instance per kind: a
-  desktop widget is not in the panel and the add-widget picker shows it as added.
+  shadow, no ⋯ button and no title row. Dragging a card or rail icon past the hub's edge (with a `28 px` scaled
+  drag-out dead-zone hysteresis) turns it into a live ghost of the card that follows the pointer over every
+  window; dropping it outside the hub makes it a desktop widget at that spot, dropping it back over the hub
+  cancels. The hub's widget menu also has "Place on desktop" (top right of the primary display, under the widgets
+  there). One instance per kind: a desktop widget is not in the panel, and can be returned to the panel or
+  removed directly from the add-widget picker and **Settings › Widgets**.
 - A desktop widget is its own window (≈1 MB, 0 ms idle): bottom of the z-order, owned by the desktop so
   Win+D / Show desktop keeps it, no taskbar or Alt+Tab entry, never activated by a click. It shows the same
   card and body as the panel (one module per kind in `crates/zuno-app/src/widgets/kinds`), with Small (208 px),
@@ -418,7 +424,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
       hold drags. The shared `WidgetCard` has no menu button: right-click, the Menu key or Shift+F10 on the
       focused card (it is a tab stop) open the widget menu — panel: Settings, Place on desktop, Remove widget;
       desktop: Settings, Return to panel, Lock / Unlock, the two other sizes, Remove widget. Kinds that draw their
-      own card (Agent usage, Focus, Zuno actions) do the same. A desktop widget window is never activated by a
+      own card (Agent usage, Focus, Zuno actions) do the same, and dock widget wells also open a right-click
+      context menu. A desktop widget window is never activated by a
       click, so its menu is reached by right-click only.
     - **Widget hover and press (owner feedback, 2026-12-12).** Everything in a widget that answers the pointer
       shows it with the shared look (`zuno_ui::style::Feedback`): theme wash on hover, dimmed while pressed, the
@@ -491,6 +498,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - **Apps** are the programs with a window, named and drawn like the catalog, plus the processes they started.
     Everything else is **background**: the heaviest 1–3 show below, minus the never list (System Idle Process,
     Antimalware Service and Zuno by default).
+  - **Icons:** running apps and background processes resolve icons via a lazy STA worker cached in
+    `%LOCALAPPDATA%\Zuno\process-icons` (250-file cap): catalog → packaged AUMID → embedded exe icon (guarded by
+    `ExtractIconExW(-1) > 0`) → bounded 50 ms window `HICON` fallback → glyph.
   - **End task** asks in the row itself (no dialog), sends `WM_CLOSE`, waits 3 s and only then terminates; both
     steps can be turned off. It is hidden for the system's own processes and Zuno, never ends a reused process id,
     and "Open Task Manager" is there for the rest.
@@ -785,7 +795,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     still reaches 4.5:1 over white or black showing through (computed per theme). Panels and cards on top are
     either fills (light themes, alpha ≥ 0.5: opaque at 0, half their alpha at 100) or tints of the backdrop
     (dark themes, a few % of white or black), which keep their alpha: raising them turned Graphite cards
-    near-white under light text (owner feedback round 4). The slider is disabled for a solid window, which has
+    near-white under light text (owner feedback round 4). Built-in themes keep `backdropTop` translucent (`E0`),
+    and interactive controls use adaptive `control` / `controlHover` fills scaled by `personalize::apply` so they
+    follow the active material and transparency. The slider is disabled for a solid window, which has
     no material behind it.
   - **Shape**: corners Sharp / Default / Rounded set the radius tokens for windows and cards (window 0 / 8 /
     12 px, controls 2 / 4 / 8 px); a 0 px window radius also turns off the Windows 11 corner rounding. The main
