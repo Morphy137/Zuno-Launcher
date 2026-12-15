@@ -348,7 +348,7 @@ pub fn card(
         .into_any_element()
 }
 
-/// The rail's live icon: the first four keys as a 2 × 2 of bare icons.
+/// The rail's live icon: the first four keys as a 2 × 2 grid inside the 48 px circular card.
 pub fn rail(view: &View, theme: &Theme) -> AnyElement {
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
@@ -360,15 +360,18 @@ pub fn rail(view: &View, theme: &Theme) -> AnyElement {
         .map(|key| {
             let on = key.is_on(&view.state, theme.is_dark()) && view.settings.highlight;
             let ink = if on { hsla(c.accent) } else { hsla(c.text_secondary) };
-            glyph(key.glyph(), 15.0, ink, theme).into_any_element()
+            glyph(key.glyph(), 13.0, ink, theme).into_any_element()
         })
         .collect();
+    if icons.is_empty() {
+        return zuno_ui::components::Glyph::new(SPEC.glyph).size(18.0).color(hsla(c.text_secondary)).into_any_element();
+    }
     let mut icons = icons.into_iter();
     let rows = std::iter::from_fn(|| {
         let pair: Vec<_> = icons.by_ref().take(2).collect();
-        (!pair.is_empty()).then(|| div().flex().justify_center().gap(s(6.0)).children(pair))
+        (!pair.is_empty()).then(|| div().flex().justify_center().gap(s(4.0)).children(pair))
     });
-    div().flex().flex_col().gap(s(6.0)).children(rows).into_any_element()
+    div().flex().flex_col().gap(s(4.0)).children(rows).into_any_element()
 }
 
 // ---- Running keys ------------------------------------------------------------------------------

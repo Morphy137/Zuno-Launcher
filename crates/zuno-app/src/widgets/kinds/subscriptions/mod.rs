@@ -101,13 +101,13 @@ fn initial(name: &str) -> String {
     name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()
 }
 
-/// A subscription's logo on its tile: the catalog's, the picked image, an installed app's icon or
-/// the first letter.
-pub fn logo(theme: &Theme, row: &Row, size: f32, radius: f32) -> AnyElement {
+/// A subscription's logo on its circular tile: the catalog's, the picked image, an installed app's
+/// icon or the first letter.
+pub fn logo(theme: &Theme, row: &Row, size: f32) -> AnyElement {
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let tile =
-        || div().flex_none().size(s(size)).rounded(s(radius)).overflow_hidden().flex().items_center().justify_center();
+        || div().flex_none().size(s(size)).rounded_full().overflow_hidden().flex().items_center().justify_center();
     if let Some(preset) = Data::preset(row) {
         let tile = tile().bg(rgb(preset.tile)).shadow(vec![theme.ring(c.card_stroke)]);
         return match preset.mark {
@@ -136,7 +136,7 @@ pub fn logo(theme: &Theme, row: &Row, size: f32, radius: f32) -> AnyElement {
             .child(
                 img(picture::file(&path, gpui::size(s(size), s(size)), Fit::Cover))
                     .size(s(size))
-                    .rounded(s(radius))
+                    .rounded_full()
                     .object_fit(ObjectFit::Cover),
             )
             .into_any_element();
@@ -145,7 +145,8 @@ pub fn logo(theme: &Theme, row: &Row, size: f32, radius: f32) -> AnyElement {
         return div()
             .flex_none()
             .size(s(size))
-            .child(AppIcon::new(ItemKind::App, Some(icon.clone().into())).size(size))
+            .rounded_full()
+            .child(AppIcon::new(ItemKind::App, Some(icon.clone().into())).size(size).circular(true))
             .into_any_element();
     }
     tile()
@@ -193,23 +194,6 @@ pub fn ring(theme: &Theme, outer: f32, stroke: f32, fraction: f32, color: Hsla, 
     .top_0()
     .size_full()
     .into_any_element()
-}
-
-/// The next charge's logo inside its cycle ring, amber while the charge is within the highlight.
-pub fn logo_ring(theme: &Theme, data: &Data, row: &Row, outer: f32, stroke: f32, scale: f32) -> AnyElement {
-    let c = &theme.tokens().colors;
-    let color = if data.soon(row.days) { amber(theme) } else { hsla(c.accent) };
-    let inner = outer - 2.0 * stroke - 4.0 * scale;
-    div()
-        .relative()
-        .flex_none()
-        .size(theme.px(outer))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(ring(theme, outer, stroke, row.progress, color, hsla(c.track)))
-        .child(logo(theme, row, inner, inner * 0.26))
-        .into_any_element()
 }
 
 /// Paid part grey, the part still to charge in the accent colour.

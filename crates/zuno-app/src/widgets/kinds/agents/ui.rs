@@ -185,6 +185,22 @@ pub fn badge(look: &Look, fill: Hsla, glyph: &str, at: f32) -> Div {
         )))
 }
 
+/// Subtle empty track ring around the centred agent mark when no session is active.
+pub fn idle_ring(look: &Look, size: f32) -> Div {
+    let side = look.px(size);
+    let width = look.px(size * 0.07);
+    let inner = size * 0.625;
+    div()
+        .flex_none()
+        .relative()
+        .size(side)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(arc(side, width, -90.0, 1.0, look.ink(0.08)))
+        .child(agent_mark(look, Agent::Claude, inner))
+}
+
 /// The session's ring: working (an arc in the agent's colour), waiting (amber with a hand) or
 /// done (green with a check), around the agent's mark.
 pub fn ring(look: &Look, agent: Agent, state: State, size: f32) -> Div {

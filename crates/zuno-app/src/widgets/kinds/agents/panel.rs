@@ -89,22 +89,16 @@ fn empty(look: &Look, cx: &App) -> Div {
 /// The folded panel's live icon: the most urgent session's ring and the session count.
 pub fn rail(cx: &App) -> AnyElement {
     let look = Look::new(cx);
-    let Some(sessions) = feed::sessions(cx) else { return div().into_any_element() };
-    let Some(first) = sessions.most_urgent() else {
-        return div()
-            .size(look.px(zuno_core::tokens::sizes::RAIL_TILE))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(ui::agents_stack(&look, &[zuno_core::agents::Agent::Claude], 30.0))
-            .into_any_element();
+    let tile = zuno_core::tokens::sizes::RAIL_TILE;
+    let Some(first) = feed::sessions(cx).and_then(|s| s.most_urgent()) else {
+        return ui::idle_ring(&look, tile).into_any_element();
     };
-    let total = sessions.all().len();
+    let total = feed::sessions(cx).map_or(0, |s| s.all().len());
     let edge = hsla(look.theme.tokens().colors.panel);
     div()
         .relative()
-        .size(look.px(zuno_core::tokens::sizes::RAIL_TILE))
-        .child(ui::ring(&look, first.agent, first.state, zuno_core::tokens::sizes::RAIL_TILE))
+        .size(look.px(tile))
+        .child(ui::ring(&look, first.agent, first.state, tile))
         .when(total > 1, |el| {
             el.child(div().absolute().left(look.px(-5.0)).top(look.px(-3.0)).child(ui::count(&look, total, edge, 16.0)))
         })

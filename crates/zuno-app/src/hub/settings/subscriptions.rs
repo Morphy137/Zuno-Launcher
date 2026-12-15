@@ -344,15 +344,11 @@ impl Hub {
 
 // ---- The page ----------------------------------------------------------------------------------
 
-fn pane(theme: &Theme, basis: f32) -> Div {
+fn pane_surface(theme: &Theme) -> Div {
     let c = &theme.tokens().colors;
     let mut shadows = vec![theme.ring(c.card_stroke)];
     shadows.extend(theme.shadows(&theme.tokens().shadows.card_raised));
     div()
-        .flex_grow(1.0)
-        .flex_basis(theme.px(basis))
-        .min_w(theme.px(basis * 0.8))
-        .max_w(theme.px(basis * 1.3))
         .flex()
         .flex_col()
         .gap(theme.px(10.0))
@@ -360,6 +356,18 @@ fn pane(theme: &Theme, basis: f32) -> Div {
         .rounded(theme.px(8.0))
         .bg(theme.gradient(&theme.tokens().gradients.card))
         .shadow(shadows)
+}
+
+fn card_pane(theme: &Theme) -> Div {
+    pane_surface(theme).w_full()
+}
+
+fn pane(theme: &Theme, basis: f32) -> Div {
+    pane_surface(theme)
+        .flex_grow(1.0)
+        .flex_basis(theme.px(basis))
+        .min_w(theme.px(basis * 0.8))
+        .max_w(theme.px(basis * 1.3))
 }
 
 fn caption(theme: &Theme, text: impl Into<SharedString>) -> Div {
@@ -570,7 +578,7 @@ fn list_row(
             MouseButton::Right,
             cx.listener(move |hub, e: &MouseDownEvent, _, cx| hub.open_subs_menu(menu_target.clone(), e.position, cx)),
         )
-        .child(div().when(dim, |el| el.opacity(0.5)).child(logo(theme, &tile, 28.0, 8.0)))
+        .child(div().when(dim, |el| el.opacity(0.5)).child(logo(theme, &tile, 28.0)))
         .child(
             div()
                 .flex_1()
@@ -640,7 +648,7 @@ fn list_pane(
         .map(|e| list_row(e, selected.as_deref() == Some(e.id.as_str()), theme, window, cx))
         .collect();
     let empty = rows.is_empty();
-    pane(theme, 380.0)
+    card_pane(theme)
         .child(head)
         .child(
             div()
@@ -790,7 +798,7 @@ fn editor_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Context
     let title =
         t(cx, if existing.is_some() { "widgets.subscriptions.editTitle" } else { "widgets.subscriptions.addTitle" });
 
-    let logo_row = div().flex().items_center().gap(s(12.0)).child(logo(theme, &tile, 56.0, 14.0)).child(
+    let logo_row = div().flex().items_center().gap(s(12.0)).child(logo(theme, &tile, 56.0)).child(
         div()
             .flex()
             .flex_col()
@@ -1037,7 +1045,7 @@ fn catalog_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Contex
             .rounded(s(8.0))
             .bg(hsla(c.subtle_hover).opacity(0.5 + 0.5 * i.hover))
             .shadow(vec![theme.ring(c.stroke)])
-            .child(logo(theme, &row, 26.0, 7.0))
+            .child(logo(theme, &row, 26.0))
             .child(
                 ui::ellipsis(preset.short)
                     .flex_none()
@@ -1080,7 +1088,7 @@ fn catalog_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Contex
         .child(div().text_size(s(10.0)).text_color(hsla(c.text_secondary)).child(t(cx, "subs.catalog.custom")))
         .when(i.ring, |el| el.child(focus_ring(theme, s(8.0), 0.0)));
     tiles.push(ui::measure(&custom_id, custom, window, cx).into_any_element());
-    pane(theme, 290.0)
+    card_pane(theme)
         .child(div().text_size(s(13.0)).font_weight(FontWeight::BOLD).child(t(cx, "subs.catalog")))
         .child(search)
         .child(div().flex().flex_wrap().gap(s(8.0)).children(tiles))
@@ -1095,14 +1103,22 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
         return vec![widget_header(WidgetKind::Subscriptions, "settings.widgets.subscriptions.desc", None, cx)];
     };
     let header = widget_header(WidgetKind::Subscriptions, "subs.desc", Some(options_card(options, &theme, cx)), cx);
-    let panes = div()
+    let left_col = div()
+        .flex_grow(1.0)
+        .flex_basis(theme.px(380.0))
+        .min_w(theme.px(304.0))
+        .max_w(theme.px(494.0))
         .flex()
-        .flex_wrap()
-        .items_start()
+        .flex_col()
         .gap(theme.px(16.0))
         .child(list_pane(&hub.settings.subs, entries, options, &theme, window, cx))
-        .child(editor_pane(&hub.settings.subs, &theme, window, cx))
         .child(catalog_pane(&hub.settings.subs, &theme, window, cx));
+    let panes = div().flex().flex_wrap().items_start().gap(theme.px(16.0)).child(left_col).child(editor_pane(
+        &hub.settings.subs,
+        &theme,
+        window,
+        cx,
+    ));
     vec![header, panes.into_any_element()]
 }
 

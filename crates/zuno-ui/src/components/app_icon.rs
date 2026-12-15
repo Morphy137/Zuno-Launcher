@@ -2,7 +2,7 @@
 
 use zuno_shell::gpui::{
     self, App, IntoElement, ObjectFit, ParentElement as _, RenderOnce, SharedString, Styled as _, StyledImage as _,
-    Window, div, img,
+    Window, div, img, prelude::FluentBuilder as _,
 };
 
 use crate::{
@@ -34,15 +34,21 @@ pub struct AppIcon {
     /// Stem of the cached icon files (`<stem>-<size>[-light].png`).
     icon: Option<SharedString>,
     size: f32,
+    circular: bool,
 }
 
 impl AppIcon {
     pub fn new(kind: ItemKind, icon: Option<SharedString>) -> Self {
-        Self { kind, icon, size: 32.0 }
+        Self { kind, icon, size: 32.0, circular: false }
     }
 
     pub fn size(mut self, size: f32) -> Self {
         self.size = size;
+        self
+    }
+
+    pub fn circular(mut self, circular: bool) -> Self {
+        self.circular = circular;
         self
     }
 }
@@ -56,7 +62,12 @@ impl RenderOnce for AppIcon {
                 // The 64 px file when the icon is drawn over 32 physical px (2x and up).
                 let physical = f32::from(px) * window.scale_factor();
                 let file = theme.tokens().scheme.app_icon_file(&stem, if physical > 32.5 { 64 } else { 32 });
-                div().flex_none().size(px).child(img(catalog_path(&file)).size(px).object_fit(ObjectFit::Contain))
+                div().flex_none().size(px).when(self.circular, |el| el.rounded_full().overflow_hidden()).child(
+                    img(catalog_path(&file))
+                        .size(px)
+                        .object_fit(ObjectFit::Contain)
+                        .when(self.circular, |el| el.rounded_full()),
+                )
             }
             (kind, _) => {
                 let c = &theme.tokens().colors;
@@ -68,6 +79,7 @@ impl RenderOnce for AppIcon {
                 div()
                     .flex_none()
                     .size(px)
+                    .when(self.circular, |el| el.rounded_full())
                     .flex()
                     .items_center()
                     .justify_center()

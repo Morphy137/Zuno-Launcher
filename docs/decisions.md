@@ -138,8 +138,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   45 % Frost / 60 % Midnight, clipped to the well), computed once per track change. Rim and sheen are an extra
   `shape()` clip layer (inset box-shadow does not follow the clip-path corners). No `backdrop-filter`, no idle
   animation.
-- Dock widgets (v11): besides the media card, two compact wells: **next subscription renewal** (logo inside
-  its cycle ring, name, days and price, then what is left this month; hover opens the calendar) and **running set** (2×2 set folder, name, live
+- Dock widgets (v11): besides the media card, two compact wells: **next subscription renewal** (clean circular
+  logo without a cycle ring, name, days and price, then what is left this month; hover opens the calendar) and **running set** (2×2 set folder, name, live
   dot + "N of M open"). They reuse the Subscriptions and Running sets data of the hub widgets.
   They show only while the hub has the matching widget; the running well shows the dock's own set when it is
   running, else the first running one. Data comes with the dock state (event-driven, only while visible).
@@ -318,9 +318,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   removed): the Pinned grid's feel, a 5 px threshold, the lifted card follows the pointer on an opaque fill, its
   slot stays as an accent drop indicator while the others reflow with the spring token, and the order is saved
   on drop. The rail's icons reorder the same way; Alt+Up / Alt+Down moves the focused widget. Collapsed to the rail (V4), each widget is a 48 × 48
-  live tile with its hint as a tooltip (artwork in its progress ring, running dot + count, nearest renewal "3d");
-  widgets that draw their own icon (rings, grids) skip the round card behind it (owner rule: every rail tile is
-  48 × 48).
+  circular live tile with its hint as a tooltip (artwork in its progress ring, running dot + count, nearest renewal "3d");
+  widgets that draw their own 48 px circular ring (Music, Subscriptions, Open apps, Focus, GitHub, Service status, Agents, Game reminders) skip the round card behind it, while compact grids/summaries (Running sets, Agent usage, Zuno actions) sit inside the 48 px circular card (owner rule: every rail tile is
+  a 48 × 48 circle; Music always uses the circular cover/vinyl disc in the rail even when Look is Square; Open apps uses a circular center app tile; idle Agents and Subscriptions wrap their glyph in a 48 px circular track ring).
 - **Music** (1.0, config kind `media` for compatibility; shown as Music): the Windows media sessions (SMTC)
   shared with the dock, event-driven. One worker thread watches them only while the widget is added; removing
   it stops the thread, and the dock has no media well without the widget. Cargo feature `media`.
@@ -329,7 +329,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     player that starts last" is off); a pause never jumps to another player. A single player can be pinned,
     players can be left out, and priority is set by dragging (Alt+Up / Alt+Down).
   - **Look:** round artwork in a progress ring, square artwork, or vinyl; "Match player" (default) picks round
-    for Spotify, square for YouTube Music and Apple Music, vinyl for the rest. The accent comes from the
+    for Spotify, square for YouTube Music and Apple Music, vinyl for the rest (the compact rail always stays circular
+    with the 48 px progress ring and 36 px circular cover or vinyl disc). The accent comes from the
     artwork, the player's colour or one of five fixed colours.
   - **Surfaces:** dock well (artwork and the chosen buttons; title or artwork only as options) over an accent
     glow; a hover preview with progress and volume instead of button tooltips; the cover as the rail icon; a
@@ -616,10 +617,14 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     category, paid with, free trial, remind N days before, show in widget, paused, logo. New fields are optional
     with defaults, so older entries load and round-trip unchanged. Charge n is computed from the stored anchor
     (day clamped to short months); saving without touching the next charge keeps the anchor.
-  - Surfaces: dock well and month calendar (Monday first; a charge day shows only the logo, amber ring inside the
+  - Surfaces: all subscription logos are circular across every surface (`rounded_full`), without a cycle ring
+    around the logo on the dock well, panel card or desktop Small card (the 48 px cycle progress ring stays only on
+    the compact rail, and an empty rail wraps the calendar glyph in an idle track ring). Dock well and month calendar
+    (Monday first; a charge day shows only the circular logo with a circular hover veil, amber ring inside the
     highlight window, past charges at 40 %; hovering a charge day lists its charges, other days do nothing), rail
     ring with a days badge, panel card, desktop card (Small = panel card, Medium 460 px, Large 552 px; runway of
-    the next 30 days and the upcoming list) and the settings page (options, list with pause, editor, catalog).
+    the next 30 days and the upcoming list) and the settings page (options, list with pause and catalog stacked in the
+    left column beside the editor on the right).
   - Totals: there is no exchange-rate source (nothing is fetched), so totals only add entries in the chosen
     currency; other currencies are listed with their own symbol. "Yearly plans as monthly cost" off shows this
     month's real charges instead of the monthly equivalent. The runway's "Due" adds the charges it shows.

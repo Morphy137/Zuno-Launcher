@@ -14,7 +14,7 @@ use zuno_ui::{
     theme::hsla,
 };
 
-use super::{amber, date_text, logo, logo_ring, month_long, open_editor, paid_bar, price, short_days, total};
+use super::{amber, date_text, logo, month_long, open_editor, paid_bar, price, short_days, total};
 use crate::{
     hub::ui::{self, handler, interactive},
     widgets::MenuAction as OnMenu,
@@ -116,7 +116,7 @@ fn line(theme: &Theme, row: &Row, data: &Data, window: &mut Window, cx: &mut App
         .rounded(theme.radius_control())
         .pressable(theme)
         .text_size(s(11.0))
-        .child(logo(theme, row, 18.0, 5.0))
+        .child(logo(theme, row, 18.0))
         .child(ui::ellipsis(row.name.clone()).font_weight(theme.semibold()))
         .child(
             div()
@@ -166,7 +166,7 @@ fn head(theme: &Theme, row: &Row, data: &Data, window: &mut Window, cx: &mut App
         .px(s(4.0))
         .rounded(theme.radius_control())
         .pressable(theme)
-        .child(logo_ring(theme, data, row, 44.0, 3.0, 1.0))
+        .child(logo(theme, row, 40.0))
         .child(
             div()
                 .flex_1()
