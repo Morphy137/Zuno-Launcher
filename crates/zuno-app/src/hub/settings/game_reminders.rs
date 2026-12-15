@@ -832,7 +832,7 @@ fn games_column(hub: &mut Hub, data: &GameReminders, window: &mut Window, cx: &m
                 .p(s(7.0))
                 .rounded(s(8.0))
                 .bg(hsla(c.subtle_hover).opacity(i.hover))
-                .when(on, |el| el.bg(hsla(c.card_solid)).shadow(vec![theme.ring(c.accent.with_opacity(0.4))]))
+                .when(on, |el| el.bg(hsla(c.control)).shadow(vec![theme.ring(c.accent.with_opacity(0.4))]))
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |hub, e: &MouseDownEvent, _, cx| {
@@ -1414,7 +1414,7 @@ fn segmented<T: Copy + PartialEq + 'static>(
                 .text_size(s(11.0))
                 .map(|el| {
                     if on {
-                        el.bg(hsla(c.card_solid)).shadow(vec![theme.ring(c.stroke)]).font_weight(theme.semibold())
+                        el.bg(hsla(c.control)).shadow(vec![theme.ring(c.stroke)]).font_weight(theme.semibold())
                     } else {
                         el.text_color(hsla(c.text_secondary)).bg(hsla(c.subtle_hover).opacity(i.hover))
                     }

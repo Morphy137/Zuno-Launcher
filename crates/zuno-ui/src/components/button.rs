@@ -219,7 +219,7 @@ impl RenderOnce for Button {
                     .h(theme.px(32.0))
                     .px(theme.px(14.0))
                     .text_color(glyph_color)
-                    .bg(mix(hsla(c.card_solid), hsla(c.field_focus), hover))
+                    .bg(mix(hsla(c.control), hsla(c.control_hover), hover))
                     .shadow(shadows);
             }
             ButtonVariant::Subtle => {

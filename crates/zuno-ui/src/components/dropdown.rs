@@ -202,7 +202,7 @@ impl RenderOnce for Dropdown {
             .rounded(radius)
             .text_size(theme.text_size(TextSize::Caption))
             .text_color(hsla(c.text_primary))
-            .bg(mix(hsla(c.card_solid), hsla(c.field_focus), hover))
+            .bg(mix(hsla(c.control), hsla(c.control_hover), hover))
             .shadow(shadows)
             .when(!self.disabled, |el| el.track_focus(&button_focus).key_context(CONTEXT))
             .role(Role::ComboBox)

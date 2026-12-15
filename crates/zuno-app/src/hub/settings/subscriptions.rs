@@ -737,7 +737,7 @@ fn segments(draft: &Subscription, theme: &Theme, window: &mut Window, cx: &mut C
             .text_size(s(11.0))
             .map(|el| {
                 if on {
-                    el.bg(hsla(c.field_focus))
+                    el.bg(hsla(c.control))
                         .shadow(theme.shadows(&theme.tokens().shadows.control))
                         .font_weight(theme.semibold())
                 } else {

@@ -92,7 +92,7 @@ impl RenderOnce for HotkeyCard {
                 .px(s(8.0))
                 .rounded(radius)
                 .text_size(theme.text_size(TextSize::Caption))
-                .bg(hsla(c.card_solid))
+                .bg(hsla(c.control))
         };
         let chips: Vec<_> = if self.recording {
             let mut glow = theme.shadow(&Shadow { spread: 2.0, ..Shadow::new(0.0, 0.0, 0.0, c.accent_glow) });

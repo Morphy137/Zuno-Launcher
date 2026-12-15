@@ -21,7 +21,7 @@ use zuno_ui::{
     Theme,
     components::{AppIcon, Dropdown, Glyph, ItemKind, Toggle},
     i18n::t,
-    style::{bounds_state, focus_ring, measured},
+    style::{bounds_state, focus_ring, measured, mix},
     theme::hsla,
 };
 
@@ -410,7 +410,7 @@ fn look_tiles(settings: &MediaSettings, window: &mut Window, cx: &mut Context<Hu
             .justify_center()
             .gap(s(8.0))
             .rounded(s(8.0))
-            .bg(if selected { hsla(c.accent).opacity(0.08) } else { hsla(c.card_solid).opacity(0.6 + 0.4 * i.hover) })
+            .bg(if selected { hsla(c.accent).opacity(0.08) } else { mix(hsla(c.control), hsla(c.control_hover), i.hover) })
             .shadow(vec![theme.ring(if selected { c.accent } else { c.card_stroke })])
             .child(sample(look, &theme))
             .child(
@@ -456,7 +456,7 @@ fn accent_segments(settings: &MediaSettings, window: &mut Window, cx: &mut Conte
             .map(|el| {
                 if selected {
                     el.font_weight(theme.semibold())
-                        .bg(hsla(c.card_solid))
+                        .bg(hsla(c.control))
                         .shadow(vec![theme.shadow(&Shadow::new(0.0, 1.0, 3.0, c.shadow))])
                 } else {
                     el.text_color(hsla(c.text_secondary)).bg(hsla(c.subtle_hover).opacity(i.hover))
@@ -572,7 +572,7 @@ fn controls(settings: &MediaSettings, window: &mut Window, cx: &mut Context<Hub>
             if checked {
                 el.bg(hsla(c.accent)).child(Glyph::new("check").size(12.0).color(hsla(c.text_on_accent)))
             } else {
-                el.bg(hsla(c.card_solid)).shadow(vec![theme.ring(c.stroke_strong)])
+                el.bg(hsla(c.control)).shadow(vec![theme.ring(c.stroke_strong)])
             }
         });
         let el = el

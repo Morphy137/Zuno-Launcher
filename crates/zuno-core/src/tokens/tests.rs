@@ -322,6 +322,16 @@ fn a_broken_token_takes_the_default_themes_value() {
 }
 
 #[test]
+fn missing_control_tokens_fall_back_to_own_theme_fills() {
+    let mut theme = Theme::resolve("graphite");
+    theme.color.remove("control");
+    theme.color.remove("controlHover");
+    let t = ResolvedTheme::of_palette(&theme);
+    assert_eq!(t.colors.control, t.colors.card_solid);
+    assert_eq!(t.colors.control_hover, t.colors.field_focus);
+}
+
+#[test]
 fn every_theme_and_option_resolves_to_sane_values() {
     for base in palettes() {
         for prefs in option_sets() {

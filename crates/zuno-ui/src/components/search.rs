@@ -92,7 +92,7 @@ impl RenderOnce for SearchInput {
             .gap(s(10.0))
             .px(s(12.0))
             .rounded(theme.radius_control())
-            .bg(mix(hsla(c.card_solid), hsla(c.field_focus), t))
+            .bg(mix(hsla(c.control), hsla(c.field_focus), t))
             .shadow(shadows)
             .text_color(hsla(c.text_secondary))
             .child(
