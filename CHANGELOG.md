@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — Native app
 
 ### Highlights
 - **Native app**: Zuno is now a single native Rust app (GPUI) instead of Tauri + WebView2. It uses about half
@@ -11,6 +11,8 @@
   old WebView2 data. The uninstaller can optionally delete your settings and app cache.
 
 ### Features
+- **Agent usage widget**: tokens and cost per day, model and session for Claude Code, Codex, OpenCode and
+  Gemini CLI, read from their local logs; it shows the last reading at once, even right after a restart.
 - **GitHub widget**: reviews waiting for you, your pull requests with CI and review state, the latest workflow
   run with re-run, and the contribution graph, in the dock, panel and desktop.
 - **Service status widget**: official status pages and your own URLs, with 30 days of history and alerts.
