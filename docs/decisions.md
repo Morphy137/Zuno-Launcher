@@ -519,6 +519,12 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     game's server (Asia UTC+8, America UTC−5, Europe UTC+1, TW/HK/MO UTC+8, or the PC's time zone). Presets for
     four popular games are starting points and stay editable; their dated reminders start switched off.
   - One check completes a reminder for its cycle; on energy it means "spent" (back to 0, stored overflow kept).
+    Spent energy counts as completed until it is full again (owner, 2026-12-14): it shows "Done" instead of
+    `0/240` and leaves the queue like any other; reopening it does not give the energy back. The board's energy
+    tiles keep showing the real amount.
+  - Once everything is completed, every surface shows "All done" under the game icons, which keep taking turns.
+    With "Skip completed" off the completed reminders keep rotating instead.
+  - A held (hovered) rotation keeps its place, not its time: completing the shown reminder brings up the next.
   - The widget rotates through the reminders that are on, most urgent first or in the user's order; "Skip
     completed" and "Pause on hover" are options. Dock well and preview, rail ring, panel card, desktop S / M and
     a 500 px Large board (spotlight, one energy tile per game, agenda by Today / This week / Later).

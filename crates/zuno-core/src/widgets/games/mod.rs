@@ -345,28 +345,27 @@ impl GameReminders {
         self.reminder_mut(game, id).is_some_and(|r| std::mem::replace(&mut r.enabled, on) != on)
     }
 
-    /// The check button. Energy: it was spent, so it refills from zero. Anything else: the current
-    /// cycle is completed, or reopened when it already was.
+    /// The check button: the current cycle is completed, or reopened when it already was. Completing
+    /// energy also spends it, so it refills from zero.
     pub fn toggle_complete(&mut self, game: &str, id: &str, clock: &Clock) -> bool {
         let Some(owner) = self.game(game).cloned() else { return false };
         let Some(reminder) = self.reminder_mut(game, id) else { return false };
+        if engine::done(&owner, reminder, clock) {
+            reminder.done_for = None;
+            reminder.progress = 0;
+            reminder.progress_for = None;
+            return true;
+        }
         if let Some(energy) = engine::energy(reminder, clock.now) {
             reminder.energy = 0;
             reminder.stored = energy.stored;
             reminder.energy_at = clock.now;
-            return true;
         }
         let due = engine::due(&owner, reminder, clock);
-        if reminder.done_for == Some(due) {
-            reminder.done_for = None;
-            reminder.progress = 0;
-            reminder.progress_for = None;
-        } else {
-            reminder.done_for = Some(due);
-            if let Some(goal) = &reminder.goal {
-                reminder.progress = goal.target;
-                reminder.progress_for = Some(due);
-            }
+        reminder.done_for = Some(due);
+        if let Some(goal) = &reminder.goal {
+            reminder.progress = goal.target;
+            reminder.progress_for = Some(due);
         }
         true
     }

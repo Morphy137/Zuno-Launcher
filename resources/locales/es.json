@@ -704,6 +704,7 @@
   "games.type.monthly": "Mensual",
   "games.type.event": "Evento",
   "games.done": "Hecho",
+  "games.allDone": "Todo listo",
   "games.full": "Llena",
   "games.fullNow": "Ya está llena",
   "games.fullSince": "Llena desde las {time}",

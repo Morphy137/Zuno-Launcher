@@ -3,7 +3,7 @@
 
 use zuno_core::{tokens::Shadow, widgets::games::GameReminders};
 use zuno_shell::gpui::{
-    AnyElement, App, IntoElement, ParentElement as _, PathBuilder, PathStyle, Pixels, Point, SharedString,
+    AnyElement, App, Hsla, IntoElement, ParentElement as _, PathBuilder, PathStyle, Pixels, Point, SharedString,
     StrokeOptions, Styled as _, canvas, div, point, px,
 };
 use zuno_ui::{Theme, components::Glyph, i18n::t, theme::hsla};
@@ -25,22 +25,9 @@ fn arc(center: Point<Pixels>, radius: f32, to: f32) -> Vec<Point<Pixels>> {
         .collect()
 }
 
-/// The icon's content at `scale` (hover and press) and its one-line hint.
-pub fn content(data: &GameReminders, scale: f32, cx: &mut App) -> (Vec<AnyElement>, SharedString) {
-    let now = Now::of(data, "rail", false, cx);
-    let Some(entry) = now.current().copied() else {
-        let theme = Theme::of(cx);
-        let glyph = Glyph::new("boltLine").size(18.0 * scale).color(hsla(theme.tokens().colors.glyph));
-        return (vec![glyph.into_any_element()], t(cx, "games.empty"));
-    };
-    let hint = format!("{} · {}", entry.reminder.name, time_text(cx, &entry));
-    let theme = Theme::of(cx);
-    let icon = game_icon(theme, entry.game, 28.0 * scale, 8.0 * scale, cx);
-    let c = &theme.tokens().colors;
-    let color = accent(entry.game, theme);
-    let (track, progress) = (hsla(c.track), fraction(&entry));
-    let (width, radius) = (theme.px(STROKE * scale), theme.px((SIZE - STROKE) / 2.0 * scale));
-    let ring = canvas(
+fn ring(theme: &Theme, scale: f32, stroke: f32, progress: f32, color: Hsla, track: Hsla) -> AnyElement {
+    let (width, radius) = (theme.px(stroke * scale), theme.px((SIZE - stroke) / 2.0 * scale));
+    canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
             for (sweep, color) in [(360.0, track), (360.0 * progress, color)] {
@@ -61,7 +48,31 @@ pub fn content(data: &GameReminders, scale: f32, cx: &mut App) -> (Vec<AnyElemen
     .absolute()
     .left_0()
     .top_0()
-    .size_full();
+    .size_full()
+    .into_any_element()
+}
+
+/// The icon's content at `scale` (hover and press) and its one-line hint.
+pub fn content(data: &GameReminders, scale: f32, cx: &mut App) -> (Vec<AnyElement>, SharedString) {
+    let now = Now::of(data, "rail", false, cx);
+    let (game, progress, glyph, hint) = if let Some(entry) = now.current() {
+        let hint = format!("{} · {}", entry.reminder.name, time_text(cx, entry));
+        (entry.game, fraction(entry), type_glyph(&entry.reminder.schedule), hint)
+    } else if let Some(game) = now.resting {
+        (game, 1.0, "checkCircleFilled", format!("{} · {}", game.name, t(cx, "games.allDone")))
+    } else {
+        let theme = Theme::of(cx);
+        let color = hsla(theme.tokens().colors.glyph);
+        let ring = ring(theme, scale, 3.0, 0.0, color, color.opacity(0.15));
+        let glyph = Glyph::new("boltLine").size(18.0 * scale).color(color);
+        return (vec![ring, glyph.into_any_element()], t(cx, "games.empty"));
+    };
+    let theme = Theme::of(cx);
+    let icon = game_icon(theme, game, 28.0 * scale, 14.0 * scale, cx);
+    let c = &theme.tokens().colors;
+    let color = accent(game, theme);
+    let badge_color = if now.current().is_none() { hsla(c.success) } else { color };
+    let ring = ring(theme, scale, STROKE, progress, color, hsla(c.track));
     let badge = div()
         .absolute()
         .right_0()
@@ -73,6 +84,6 @@ pub fn content(data: &GameReminders, scale: f32, cx: &mut App) -> (Vec<AnyElemen
         .rounded_full()
         .bg(hsla(c.card_solid))
         .shadow(vec![theme.shadow(&Shadow::new(0.0, 1.0, 2.0, c.shadow_popup))])
-        .child(Glyph::new(type_glyph(&entry.reminder.schedule)).size(10.0 * scale).color(color));
-    (vec![ring.into_any_element(), icon, badge.into_any_element()], hint.into())
+        .child(Glyph::new(glyph).size(10.0 * scale).color(badge_color));
+    (vec![ring, icon, badge.into_any_element()], hint.into())
 }

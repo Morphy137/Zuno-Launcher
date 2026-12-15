@@ -1,7 +1,7 @@
 //! The large desktop card: header with the game filter, the rotating spotlight, one energy tile per
 //! game and the agenda by Today / This week / Later.
 
-use zuno_core::widgets::games::{Entry, Game, GameReminders, Region, Schedule, engine, engine::Span};
+use zuno_core::widgets::games::{Entry, Game, GameReminders, Region, Schedule, engine::Span};
 use zuno_shell::gpui::{
     self, AnyElement, App, ElementId, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ObjectFit,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Toggled, Window,
@@ -16,8 +16,8 @@ use zuno_ui::{
 };
 
 use super::{
-    Now, accent, bar, check, detail, duration, edits_on_right_click, fraction, game_icon, marks, marks_in, short_date,
-    ticker, time_of_day, time_text, type_glyph, type_key, weekday_name,
+    Now, accent, all_done, bar, check, detail, duration, edits_on_right_click, fraction, game_icon, marks, marks_in,
+    short_date, ticker, time_of_day, time_text, type_glyph, type_key, weekday_name,
 };
 use crate::{
     hub::ui::{self, handler, interactive},
@@ -28,24 +28,19 @@ const BOLD: FontWeight = FontWeight::BOLD;
 
 pub fn render(data: &GameReminders, now: &Now<'_>, key: &str, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let filter = ticker::filter(key, cx).filter(|id| data.game(id).is_some());
-    let shows = |e: &Entry<'_>| filter.as_ref().is_none_or(|id| &e.game.id == id);
     // A filtered board spotlights that game's own rotation.
-    let rotation: Vec<Entry<'_>> = now.rotation.iter().copied().filter(shows).collect();
-    let spotlight = match &filter {
-        None => now.current().map(|e| (*e, now.rotation.len(), now.index)),
-        Some(_) => {
-            let index = engine::rotation_index(rotation.len(), now.clock.now, data.rotate_seconds);
-            rotation.get(index).map(|e| (*e, rotation.len(), index))
-        }
-    };
-    let entries: Vec<Entry<'_>> = now.entries.iter().copied().filter(shows).collect();
+    let filtered = filter.as_ref().map(|id| now.only(data, id, key, cx));
+    let view = filtered.as_ref().unwrap_or(now);
+    let spotlight = view.current().copied();
     let mut out = vec![header(data, now, key, filter.as_deref(), window, cx)];
-    if let Some((entry, count, index)) = spotlight {
-        out.push(hero(key, &entry, count, index, now, window, cx));
+    if let Some(entry) = spotlight {
+        out.push(hero(key, &entry, view.rotation.len(), view.index, now, window, cx));
+    } else if let Some(game) = view.resting {
+        out.push(all_done(Theme::of(cx), game, 40.0, 16.0, cx));
     }
-    out.extend(energy_tiles(&entries, cx));
-    out.extend(agenda(key, &entries, now, window, cx));
-    vec![frame(spotlight.map(|(e, ..)| e.game), out, cx)]
+    out.extend(energy_tiles(&view.entries, cx));
+    out.extend(agenda(key, &view.entries, now, window, cx));
+    vec![frame(spotlight.map(|e| e.game).or(view.resting), out, cx)]
 }
 
 /// The board's own margin inside the card, and the soft wash of the spotlit game's colour behind
@@ -185,7 +180,7 @@ fn hero(
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let color = accent(entry.game, &theme);
-    let value: AnyElement = match entry.energy {
+    let value: AnyElement = match entry.energy.filter(|_| !entry.done) {
         Some(e) => {
             let state: SharedString = if e.full() {
                 t_with(cx, "games.fullSince", &[("time", &time_of_day(&now.clock, e.full_at))])
