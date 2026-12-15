@@ -204,7 +204,7 @@ pub fn game_icon(theme: &Theme, game: &Game, size: f32, radius: f32, cx: &App) -
         return div()
             .flex_none()
             .size(s(size))
-            .child(AppIcon::new(ItemKind::App, Some(icon.into())).size(size))
+            .child(AppIcon::new(ItemKind::App, Some(icon.into())).size(size).circular(radius >= size * 0.5 - 0.1))
             .into_any_element();
     }
     div()
