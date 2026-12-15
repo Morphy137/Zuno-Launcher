@@ -675,6 +675,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 
 ## Releases
 - Pre-MVP test builds started at **0.0.1**; **0.1.0** is the MVP release (tag `v0.1.0`, merged into `main`).
+- **0.2.0** is the first native (GPUI) release: tag `v0.2.0` on `development`, published as a GitHub
+  pre-release with its installer for testing on other machines; `main` stays at 0.1.0 until promoted.
 - Installer (phase 8, supersedes Tauri's NSIS bundle and its WebView2 bootstrapper): our own unsigned per-user
   NSIS script, `installer/zuno.nsi`, bilingual (`installer/l10n/{English,Spanish}.nsh`), built by
   `installer/build.ps1` into `target\release\bundle\nsis\Zuno_<version>_x64-setup.exe`. It keeps the Tauri
