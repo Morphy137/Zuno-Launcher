@@ -25,6 +25,7 @@ mod images;
 mod layout;
 #[cfg_attr(not(feature = "media"), path = "media_off.rs")]
 mod media;
+mod menu;
 mod motion;
 mod netflyout;
 #[cfg_attr(not(feature = "open-apps"), path = "open_apps_off.rs")]
@@ -277,6 +278,8 @@ pub struct Dock {
     usage: flyout::Hold,
     /// The previews under the wells on screen, with their open, glide and close motion.
     flyouts: flyout::Flyouts,
+    /// Context menu opened by right-clicking a dock widget well.
+    well_menu: Option<menu::WellMenu>,
     card: Option<card::Card>,
     #[cfg_attr(not(feature = "open-apps"), allow(dead_code))]
     apps_preview: open_apps::Preview,
@@ -380,6 +383,7 @@ impl Dock {
             discord: Default::default(),
             usage: Default::default(),
             flyouts: Default::default(),
+            well_menu: None,
             card: None,
             apps_preview: Default::default(),
             focus_preview: None,
@@ -1050,6 +1054,7 @@ impl Dock {
         self.notch.kill_timer(TIMER_SETTLE);
         let animate = animate && self.animations(cx);
         self.gate = Gate::Closed;
+        self.well_menu = None;
         self.close_card(cx);
         self.close_apps_preview(cx);
         self.sync_open_apps(cx);
