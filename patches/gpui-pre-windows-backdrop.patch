@@ -1,0 +1,44 @@
+diff --git a/src/window.rs b/src/window.rs
+index afe883d..4347f22 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -941,23 +941,36 @@ impl PlatformWindow for WindowsWindow {
+         let hwnd = self.inner.hwnd;
+         let build_number = self.inner.windows_build_number;
+ 
+-        // using Dwm APIs for Mica and MicaAlt backdrops.
+-        // others follow the set_window_composition_attribute approach
++        // On Windows 11 22H2+ (build 22621+), clear any legacy WCA_ACCENT_POLICY before setting
++        // DWMWA_SYSTEMBACKDROP_TYPE (an active accent policy overrides the system backdrop), and
++        // reset DWMWA_SYSTEMBACKDROP_TYPE to DWMSBT_NONE (1) when switching away from a DWM
++        // backdrop.
+         match background_appearance {
+             WindowBackgroundAppearance::Opaque => {
+                 set_window_composition_attribute(hwnd, build_number, None, 0);
++                dwm_set_window_composition_attribute(hwnd, build_number, 1);
+             }
+             WindowBackgroundAppearance::Transparent => {
++                dwm_set_window_composition_attribute(hwnd, build_number, 1);
+                 set_window_composition_attribute(hwnd, build_number, None, 2);
+             }
+             WindowBackgroundAppearance::Blurred => {
+-                set_window_composition_attribute(hwnd, build_number, Some((0, 0, 0, 0)), 4);
++                if build_number >= 22621 {
++                    set_window_composition_attribute(hwnd, build_number, None, 0);
++                    // DWMSBT_TRANSIENTWINDOW => Acrylic
++                    dwm_set_window_composition_attribute(hwnd, build_number, 3);
++                } else {
++                    dwm_set_window_composition_attribute(hwnd, build_number, 1);
++                    set_window_composition_attribute(hwnd, build_number, Some((0, 0, 0, 0)), 4);
++                }
+             }
+             WindowBackgroundAppearance::MicaBackdrop => {
++                set_window_composition_attribute(hwnd, build_number, None, 0);
+                 // DWMSBT_MAINWINDOW => MicaBase
+                 dwm_set_window_composition_attribute(hwnd, build_number, 2);
+             }
+             WindowBackgroundAppearance::MicaAltBackdrop => {
++                set_window_composition_attribute(hwnd, build_number, None, 0);
+                 // DWMSBT_TABBEDWINDOW => MicaAlt
+                 dwm_set_window_composition_attribute(hwnd, build_number, 4);
+             }

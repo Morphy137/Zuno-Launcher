@@ -583,7 +583,7 @@ fn segmented(mode: EdgeMode, theme: &Theme, window: &mut Window, cx: &mut Contex
                 .rounded(radius)
                 .text_size(s(11.0))
                 .when(mode == value, |el| {
-                    el.bg(hsla(c.card_solid)).shadow(vec![theme.ring(c.stroke)]).font_weight(theme.semibold())
+                    el.bg(hsla(c.control)).shadow(vec![theme.ring(c.stroke)]).font_weight(theme.semibold())
                 })
                 .child(text)
                 .when(i.ring, |el| el.child(focus_ring(theme, radius, 1.0)));

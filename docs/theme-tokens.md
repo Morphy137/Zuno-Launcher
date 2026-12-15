@@ -26,7 +26,7 @@ user themes ──────────────┘        Appearance pref
 | Field | Type | Source token group |
 |---|---|---|
 | `id`, `scheme` (`Light`/`Dark`), `icon_mode`, `materials` (window, dock), `rounded_window` | enums / flags | theme file |
-| `colors` | `Colors`: 55 `Rgba` fields (`text_primary`, `surface_top`, `accent_top`, `sheen`, `well`, …) + `well_glow` (opacity) | `color` |
+| `colors` | `Colors`: 60 `Rgba` fields (`text_primary`, `surface_top`, `accent_top`, `control`, `control_hover`, `sheen`, `well`, …) + `well_glow` (opacity) | `color` |
 | `shadows` | `ShadowTokens`: 11 `Shadows` (lists of `Shadow { x, y, blur, spread, color, inset }`) | `shadow` |
 | `fonts` | `Fonts`: families (stack), 5 sizes px, 2 weights | `font` |
 | `radii` | `Radii { window, control }` px | `radius` |
@@ -44,6 +44,10 @@ Motion values are the ones in `decisions.md`: durations 120 / 190 / 280 / 380 ms
 
 A UI crate converts these to its own types (`Rgba::to_f32()`, `Shadow` → framework shadow, `Duration`
 and `CubicBezier::points()` → its animation API); `zuno-core` stays free of `gpui`.
+
+Adaptive control fills (`control` and `controlHover`) are scaled by `personalize::apply` alongside the window
+backdrop so interactive controls follow material and transparency (user themes that omit them derive values
+from the base palette).
 
 ## CSS variable inventory
 

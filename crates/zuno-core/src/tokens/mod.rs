@@ -90,7 +90,20 @@ impl<'a> Source<'a> {
     }
 
     fn color(&self, key: &str) -> Rgba {
-        self.read(|t| &t.color, key, Rgba::parse).unwrap_or(Rgba::TRANSPARENT)
+        if let Some(color) = self.theme.color.get(key).and_then(|v| Rgba::parse(v)) {
+            return color;
+        }
+        // Older custom themes lack dedicated control surface tokens; fall back to the theme's own
+        // opaque control fills before falling back to the default (light) theme.
+        let compat = match key {
+            "control" => Some("cardSolid"),
+            "controlHover" => Some("fieldFocus"),
+            _ => None,
+        };
+        if let Some(color) = compat.and_then(|k| self.theme.color.get(k)).and_then(|v| Rgba::parse(v)) {
+            return color;
+        }
+        self.fallback.color.get(key).and_then(|v| Rgba::parse(v)).unwrap_or(Rgba::TRANSPARENT)
     }
 
     fn opacity(&self, key: &str) -> f32 {

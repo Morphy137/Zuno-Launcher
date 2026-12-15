@@ -95,7 +95,7 @@ fn checkbox(
         if checked {
             el.bg(hsla(c.accent)).child(Glyph::new("check").size(12.0).color(hsla(c.text_on_accent)))
         } else {
-            el.bg(hsla(c.field_focus)).shadow(vec![theme.ring(c.stroke_strong)])
+            el.bg(hsla(c.control)).shadow(vec![theme.ring(c.stroke_strong)])
         }
     });
     let el = el
@@ -151,7 +151,7 @@ fn segmented<T: Copy + PartialEq + 'static>(
             .text_size(s(11.0))
             .map(|el| {
                 if selected {
-                    el.bg(hsla(c.field_focus))
+                    el.bg(hsla(c.control))
                         .shadow(theme.shadows(&theme.tokens().shadows.control))
                         .font_weight(theme.semibold())
                 } else {

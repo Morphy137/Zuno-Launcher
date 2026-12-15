@@ -296,7 +296,7 @@ impl Page<'_> {
                     if selected {
                         let mut shadows = vec![theme.ring(c.card_stroke)];
                         shadows.extend(theme.shadows(&theme.tokens().shadows.card));
-                        el.bg(hsla(c.card_solid)).font_weight(theme.semibold()).shadow(shadows)
+                        el.bg(hsla(c.control)).font_weight(theme.semibold()).shadow(shadows)
                     } else {
                         el.text_color(hsla(c.text_secondary)).bg(mix(
                             hsla(c.subtle_hover).opacity(0.0),

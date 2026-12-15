@@ -19,6 +19,10 @@ const BACKDROP: [&str; 2] = ["backdrop", "backdropTop"];
 /// tint the backdrop with a few percent of white or black, which only reads right over it.
 const LAYERS: [&str; 5] = ["panel", "card", "cardTop", "cardBottom", "cardSubtle"];
 
+/// Interactive control surfaces (dropdowns, secondary buttons, keycaps, segmented controls).
+/// Adapted alongside `LAYERS` so option controls harmonize with translucent and solid windows.
+const CONTROLS: [&str; 2] = ["control", "controlHover"];
+
 /// Below this alpha a layer is a tint of the backdrop rather than a fill of its own.
 const TINT_ALPHA: f64 = 0.5;
 
@@ -249,8 +253,19 @@ pub fn apply(theme: &Theme, prefs: &Appearance, windows_animations: bool) -> The
         MaterialPref::Acrylic => Material::Acrylic,
         MaterialPref::Solid => Material::Solid,
     };
-    // A solid window has no material behind it: see-through layers would show the bare desktop.
-    if let Some(transparency) = prefs.transparency.filter(|_| out.material.window != Material::Solid) {
+    if out.material.window == Material::Solid {
+        // When Solid is explicitly selected, make semi-translucent control fills fully opaque
+        // (leaving themes whose built-in default is Solid untouched for `Appearance::default()`).
+        if prefs.material == MaterialPref::Solid {
+            for key in CONTROLS {
+                if let Some((rgb, alpha)) = out.color.get(key).and_then(|c| parse_rgba(c))
+                    && alpha >= TINT_ALPHA
+                {
+                    out.color.insert(key.into(), hex_alpha(rgb, 1.0));
+                }
+            }
+        }
+    } else if let Some(transparency) = prefs.transparency {
         let text = out.color.get("textPrimary").and_then(|c| parse_rgba(c)).map_or([0x80; 3], |(rgb, _)| rgb);
         for key in BACKDROP {
             if let Some((rgb, alpha)) = out.color.get(key).and_then(|c| parse_rgba(c)) {
@@ -258,10 +273,16 @@ pub fn apply(theme: &Theme, prefs: &Appearance, windows_animations: bool) -> The
                 out.color.insert(key.into(), hex_alpha(rgb, backdrop_alpha(alpha, transparency, floor)));
             }
         }
-        for key in LAYERS {
+        for key in LAYERS.into_iter().chain(CONTROLS) {
             if let Some((rgb, alpha)) = out.color.get(key).and_then(|c| parse_rgba(c)) {
                 out.color.insert(key.into(), hex_alpha(rgb, layer_alpha(alpha, transparency)));
             }
+        }
+        if transparency > 50
+            && let Some((rgb, alpha)) = out.color.get("fieldFocus").and_then(|c| parse_rgba(c))
+        {
+            let softened = alpha * (1.0 - 0.25 * f64::from(transparency.min(100) - 50) / 50.0);
+            out.color.insert("fieldFocus".into(), hex_alpha(rgb, softened));
         }
     }
     if prefs.corners != Corners::Default {
@@ -439,6 +460,48 @@ mod tests {
         let reduced = t(MotionPref::Reduced, true);
         assert_eq!(reduced.motion["durationNormal"], "168ms");
         assert_eq!(reduced.motion["easingSpring"], reduced.motion["easingEnter"]);
+    }
+
+    #[test]
+    fn control_surfaces_adapt_to_material_and_transparency_with_readable_contrast() {
+        for id in ["frost", "graphite", "midnight"] {
+            let base = theme(id);
+            let text = rgb(&base, "textPrimary");
+
+            // Solid material raises controls to crisp opaque fills with high contrast.
+            let solid = apply(&base, &Appearance { material: MaterialPref::Solid, ..Default::default() }, true);
+            let surface = rgb(&solid, "surfaceSolid");
+            for key in CONTROLS {
+                let (c_rgb, c_a) = parse_rgba(&solid.color[key]).unwrap();
+                assert_eq!(c_a, 1.0, "{id} {key} is opaque on Solid");
+                let shown = over(surface, &[(c_rgb, c_a)]);
+                assert!(contrast(text, shown) >= 7.0, "{id} {key} readable on Solid");
+            }
+
+            // Translucent materials scale controls cleanly from 0 -> 50 -> 100 and stay readable.
+            for material in [MaterialPref::Mica, MaterialPref::Acrylic] {
+                let at = |transparency| {
+                    apply(&base, &Appearance { material, transparency: Some(transparency), ..Default::default() }, true)
+                };
+                let (t0, t50, t100) = (at(0), at(50), at(100));
+                assert_eq!(alpha(&t0, "control"), 1.0, "{id} {material:?} control at 0");
+                assert!(alpha(&t50, "control") < 1.0 && alpha(&t50, "control") > 0.5, "{id} {material:?} at 50");
+                assert!(alpha(&t100, "control") < alpha(&t50, "control"), "{id} {material:?} softens at 100");
+                assert!(alpha(&t100, "fieldFocus") < alpha(&t50, "fieldFocus"), "{id} fieldFocus softens at 100");
+                for behind in [[0, 0, 0], [255, 255, 255]] {
+                    let bg_layer = parse_rgba(&t100.color["backdrop"]).unwrap();
+                    let card_layer = parse_rgba(&t100.color["card"]).unwrap();
+                    for key in CONTROLS.into_iter().chain(["fieldFocus"]) {
+                        let ctl_layer = parse_rgba(&t100.color[key]).unwrap();
+                        let shown = over(behind, &[bg_layer, card_layer, ctl_layer]);
+                        assert!(
+                            contrast(text, shown) >= 4.5,
+                            "{id} {material:?} {key} readable at 100 over {behind:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

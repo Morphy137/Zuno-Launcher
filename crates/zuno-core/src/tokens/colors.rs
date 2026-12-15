@@ -72,6 +72,8 @@ colors! {
     stroke_strong => "strokeStrong",
     window_stroke => "windowStroke",
     highlight => "highlight",
+    control => "control",
+    control_hover => "controlHover",
     field_focus => "fieldFocus",
     subtle => "subtle",
     subtle_hover => "subtleHover",

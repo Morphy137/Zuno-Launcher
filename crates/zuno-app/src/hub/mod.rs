@@ -300,7 +300,7 @@ impl Hub {
             root_focus: cx.focus_handle(),
             apps_focus: cx.focus_handle(),
         };
-        hub.apply_material(cx);
+        hub.apply_material(window, cx);
         hub.restore_placement(window, cx);
         open_apps::observe(|hub: &Hub| hub.surface.is_visible(), cx);
         hub
@@ -566,8 +566,7 @@ impl Hub {
     // ---- Theme ------------------------------------------------------------------------------------
 
     pub fn theme_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.apply_material(cx);
-        window.set_background_appearance(self.background(cx));
+        self.apply_material(window, cx);
         self.apply_min_size(cx);
         let zoom = self.zoom(cx);
         let from = std::mem::replace(&mut self.zoom_applied, zoom);
@@ -638,14 +637,20 @@ impl Hub {
         }
     }
 
-    /// DWM side of the theme: dark frame (Mica tint), corner rounding, caption row colour.
-    fn apply_material(&self, cx: &App) {
+    /// DWM side of the theme: system backdrop, sheet-of-glass margins, dark frame tint, corner
+    /// rounding and (for Solid windows) caption row colour.
+    pub fn apply_material(&self, window: &mut Window, cx: &App) {
         let tokens = Theme::of(cx).tokens();
+        let translucent = tokens.materials.window != Material::Solid;
+        window.set_background_appearance(self.background(cx));
+        self.surface.set_backdrop_margins(translucent);
         platform::set_dark_frame(self.hwnd, tokens.scheme.is_dark());
         platform::hide_accent_border(self.hwnd);
         platform::set_rounded_corners(self.hwnd, tokens.rounded_window);
-        let top = tokens.colors.surface_top;
-        platform::set_caption_color(self.hwnd, [top.r, top.g, top.b]);
+        if !translucent {
+            let top = tokens.colors.surface_top;
+            platform::set_caption_color(self.hwnd, [top.r, top.g, top.b]);
+        }
     }
 
     /// The usage logs are read while the hub shows that widget.

@@ -1,6 +1,7 @@
-//! Windows 11 combo box (`Dropdown.svelte`, 150 × 32). The list opens over the control with the
-//! selected option lined up on it, kept inside the window; Up/Down/Home/End move, Enter/Space
-//! choose, Esc or a click outside close and give focus back to the control.
+//! Combo box (`Dropdown`, 150 × 32). The list opens below the trigger button (flipping above only
+//! when it overflows the viewport and more room is available above), kept inside the window;
+//! Up/Down/Home/End move, Enter/Space choose, Esc, focus loss or a click outside close and give
+//! focus back to the control.
 
 use std::rc::Rc;
 
@@ -25,6 +26,9 @@ use crate::{
 
 const ITEM: f32 = 32.0;
 const PAD: f32 = 4.0;
+const GAP: f32 = 4.0;
+const MARGIN: f32 = 8.0;
+const SLIDE: f32 = 6.0;
 
 type OnChange = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -84,12 +88,31 @@ impl Ctl {
     }
 }
 
-/// Width in logical px of the button that shows the widest of `options` whole: padding, text,
-/// gap and chevron.
+/// Vertical placement of the popup list: anchored below the trigger button, flipping above only
+/// when the list overflows below and more room is available above. Returns `(top, flipped_above)`.
+fn popup_placement(
+    button_top: f32,
+    button_bottom: f32,
+    list_height: f32,
+    viewport_height: f32,
+    scale: f32,
+) -> (f32, bool) {
+    let gap = GAP * scale;
+    let margin = MARGIN * scale;
+    let space_below = (viewport_height - button_bottom - gap - margin).max(0.0);
+    let space_above = (button_top - gap - margin).max(0.0);
+    let flip_above = list_height > space_below && space_above > space_below;
+    let raw_top = if flip_above { button_top - gap - list_height } else { button_bottom + gap };
+    let top = raw_top.min(viewport_height - list_height - margin).max(margin);
+    (top, flip_above)
+}
+
+/// Width in logical px of the button that shows the widest of `options` whole: popup padding,
+/// option horizontal padding, semibold text, gap and checkmark/chevron.
 fn longest_option(options: &[SharedString], theme: &Theme, window: &Window) -> f32 {
     let size = theme.tokens().fonts.size_caption;
     let mut font = gpui::font(theme.font_family());
-    font.weight = theme.regular();
+    font.weight = theme.semibold();
     let widest = options
         .iter()
         .filter(|label| !label.is_empty())
@@ -105,16 +128,29 @@ fn longest_option(options: &[SharedString], theme: &Theme, window: &Window) -> f
             f32::from(window.text_system().layout_line(label.clone(), gpui::px(size), &[run], None).width)
         })
         .fold(0.0_f32, f32::max);
-    // 11 px padding each side, an 8 px gap, the 12 px chevron and a pixel of slack for rounding.
-    widest.ceil() + 11.0 * 2.0 + 8.0 + 12.0 + 1.0
+    // Popup padding (PAD * 2) + option padding (9 * 2) + 8 px gap + 12 px check + 2 px slack
+    // (also covers the button's 11 * 2 + 8 + 12 = 42 px chrome).
+    widest.ceil() + PAD * 2.0 + 9.0 * 2.0 + 8.0 + 12.0 + 2.0
 }
 
 impl RenderOnce for Dropdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
         let list_id = child_id(&id, "list");
-        let open_state = window.use_keyed_state(child_id(&id, "open"), cx, |_, _| false);
+        let open_state = window.use_keyed_state(child_id(&id, "open"), cx, |window, cx| {
+            cx.observe_window_activation(window, |open: &mut bool, window, cx| {
+                if !window.is_window_active() && *open {
+                    *open = false;
+                    cx.notify();
+                }
+            })
+            .detach();
+            false
+        });
         let highlight = window.use_keyed_state(child_id(&id, "highlight"), cx, |_, _| None::<usize>);
+        if !window.is_window_active() && *open_state.read(cx) {
+            open_state.update(cx, |o, _| *o = false);
+        }
         let open = *open_state.read(cx) && !self.disabled;
         let button_focus = focus_handle(&id, window, cx);
         let list_focus = focus_handle(&list_id, window, cx);
@@ -166,7 +202,7 @@ impl RenderOnce for Dropdown {
             .rounded(radius)
             .text_size(theme.text_size(TextSize::Caption))
             .text_color(hsla(c.text_primary))
-            .bg(mix(hsla(c.card_solid), hsla(c.field_focus), hover))
+            .bg(mix(hsla(c.control), hsla(c.control_hover), hover))
             .shadow(shadows)
             .when(!self.disabled, |el| el.track_focus(&button_focus).key_context(CONTEXT))
             .role(Role::ComboBox)
@@ -202,11 +238,13 @@ impl RenderOnce for Dropdown {
 
         let list = list_t.zip(*bounds.read(cx)).map(|(t, b)| {
             let n = self.options.len();
-            let height = s(n as f32 * ITEM + PAD * 2.0);
-            let index = self.selected.min(n.saturating_sub(1));
-            let viewport = window.viewport_size().height;
-            let top = b.top() + (b.size.height - s(ITEM)) / 2.0 - s(PAD) - s(ITEM) * index as f32;
-            let top = top.min(viewport - height - s(8.0)).max(s(8.0));
+            let height = f32::from(s(n as f32 * ITEM + PAD * 2.0));
+            let viewport = f32::from(window.viewport_size().height);
+            let scale = theme.tokens().ui_scale;
+            let (base_top, flip_above) =
+                popup_placement(f32::from(b.top()), f32::from(b.bottom()), height, viewport, scale);
+            let slide = s(if flip_above { SLIDE } else { -SLIDE } * (1.0 - t));
+            let top = gpui::px(base_top) + slide;
             let mut list = div()
                 .id(list_id.clone())
                 .track_focus(&list_focus)
@@ -235,25 +273,25 @@ impl RenderOnce for Dropdown {
                         .aria_label(label.clone())
                         .aria_selected(selected)
                         .when(current == Some(i), |el| el.aria_active_descendant())
-                        .relative()
                         .h(s(ITEM))
                         .flex_none()
                         .flex()
                         .items_center()
-                        .px(s(7.0))
+                        .justify_between()
+                        .gap(s(8.0))
+                        .px(s(9.0))
                         .rounded(theme.radius_control())
                         .bg(mix(hsla(c.subtle_hover).opacity(0.0), hsla(c.subtle_hover), bg))
                         .child(
                             div()
-                                .absolute()
-                                .left_0()
-                                .top(s(8.0))
-                                .w(s(3.0))
-                                .h(s(16.0))
-                                .rounded(s(2.0))
-                                .when(selected, |el| el.bg(hsla(c.accent))),
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .when(selected, |el| el.font_weight(theme.semibold()))
+                                .child(label.clone()),
                         )
-                        .child(label.clone())
+                        .when(selected, |el| el.child(Glyph::new("check").size(12.0).color(hsla(c.accent))))
                         .when(open, |el| {
                             el.on_hover(move |hovered, _, cx| {
                                 if *hovered {
@@ -318,9 +356,44 @@ impl RenderOnce for Dropdown {
                         }
                     });
             }
-            deferred(anchored().position(point(b.left(), top)).child(list)).with_priority(2).into_any_element()
+            deferred(anchored().position(point(b.left(), top)).snap_to_window_with_margin(s(MARGIN)).child(list))
+                .with_priority(2)
+                .into_any_element()
         });
 
         div().child(measured(button, &bounds)).children(list.map(|l: AnyElement| l))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::popup_placement;
+
+    #[test]
+    fn opens_below_when_space_permits() {
+        let (top, flipped) = popup_placement(100.0, 132.0, 168.0, 600.0, 1.0);
+        assert!(!flipped);
+        assert_eq!(top, 136.0);
+    }
+
+    #[test]
+    fn flips_above_only_when_overflowing_below_with_more_space_above() {
+        let (top, flipped) = popup_placement(500.0, 532.0, 168.0, 600.0, 1.0);
+        assert!(flipped);
+        assert_eq!(top, 328.0);
+    }
+
+    #[test]
+    fn stays_below_and_clamps_when_tight_on_both_sides_with_more_space_below() {
+        let (top, flipped) = popup_placement(60.0, 92.0, 220.0, 260.0, 1.0);
+        assert!(!flipped);
+        assert_eq!(top, 32.0);
+    }
+
+    #[test]
+    fn respects_ui_scale_for_gap_and_margin() {
+        let (top, flipped) = popup_placement(100.0, 148.0, 200.0, 800.0, 1.5);
+        assert!(!flipped);
+        assert_eq!(top, 154.0);
     }
 }

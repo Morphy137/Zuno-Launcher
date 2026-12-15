@@ -296,7 +296,16 @@ fn handle(
         }
         Input::ZunoActions(command) => widgets::kinds::zuno_actions::handle(modules, command, cx),
         Input::Notch(event) => match event {
-            NotchEvent::ColorModeChanged | NotchEvent::AnimationSettingChanged => apply_themes(modules, cx),
+            NotchEvent::ColorModeChanged => {
+                if !apply_themes(modules, cx) {
+                    // GPUI's WM_SETTINGCHANGE resets DWMWA_USE_IMMERSIVE_DARK_MODE to the system
+                    // mode even when a fixed theme stays unchanged; restore the hub's DWM state.
+                    modules.hub(cx, |h, w, cx| h.apply_material(w, cx));
+                }
+            }
+            NotchEvent::AnimationSettingChanged => {
+                apply_themes(modules, cx);
+            }
             NotchEvent::DisplayChanged => {
                 modules.desktop(cx, |d, cx| d.displays_changed(cx));
                 modules.dock(cx, |d, w, cx| d.on_notch(event, w, cx));
@@ -362,10 +371,11 @@ fn apply(modules: &Modules, service: &Option<ShellService>, changes: Changes, cx
 }
 
 /// Re-resolves both themes (theme, personalization, Windows light/dark mode and animation
-/// setting) and redraws.
-fn apply_themes(modules: &Modules, cx: &mut App) {
+/// setting) and redraws. Returns whether the hub's resolved theme changed.
+fn apply_themes(modules: &Modules, cx: &mut App) -> bool {
     let themes = Store::of(cx).themes();
-    if Theme::of(cx).tokens() != &themes.window {
+    let hub_changed = Theme::of(cx).tokens() != &themes.window;
+    if hub_changed {
         Theme::set(themes.window, cx);
         modules.hub(cx, |h, w, cx| h.theme_changed(w, cx));
     }
@@ -373,4 +383,5 @@ fn apply_themes(modules: &Modules, cx: &mut App) {
         DockTheme::set(themes.dock, cx);
         modules.dock(cx, |d, w, cx| d.theme_changed(w, cx));
     }
+    hub_changed
 }
