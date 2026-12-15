@@ -280,7 +280,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   the dock, its shadow and the desktop widgets disable them). Windows plays its open motion only on a window's first
   show, so every open (hidden → shown) goes through the restore motion instead: the window is shown minimized (no
   motion, its taskbar button appears) and restored, coming up from its taskbar button. Close plays the native fade-out.
-  Tiles raise onto a card and expand the icon to 1.1 on hover (no lift, no overshoot) and play the same single press as the dock on click; sections, set overlay, All apps, settings,
+  Tiles raise onto a card and expand the icon to 1.1 on hover (no lift, no overshoot; set folder tiles keep their inner 2×2 box steady on `card` fill and `card` shadow without inner hover lighting) and play the same single press as the dock on click; colour transitions (`zuno_ui::style::mix`) interpolate in premultiplied alpha space (`Button::Secondary` and `Dropdown` hover to `fieldFocus`, popup menu/picker rows use `subtleHover`) so dark themes never flash mid-transition or drop alpha; sections, set overlay, All apps, settings,
   dialogs, menus, and the quick flyout scale their motion by action impact using the same tokens. Menus, dropdowns,
   the ⋯ and widget pickers and the quick flyout fade in quickly while they slide 8 px out of their anchor and
   scale up from it (a dropdown grows from its button), and reverse faster on close; dialogs scale in from 94 %

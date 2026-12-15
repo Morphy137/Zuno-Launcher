@@ -18,7 +18,7 @@ use crate::{
     i18n::t,
     motion::{Transition, animate, child_id},
     style::{
-        bounds_state, focus_handle, focus_ring, focus_visible, measured_anchor, mix, pointer, press, press_bounce,
+        bounds_state, focus_handle, focus_ring, focus_visible, measured_anchor, pointer, press, press_bounce,
         press_clock, track_pointer,
     },
     theme::{TextSize, Theme, hsla},
@@ -155,7 +155,7 @@ impl RenderOnce for Tile {
                 .join(" — ");
                 (title, item_visual(theme, m.icon, scale, kind, icon, status), missing)
             }
-            Face::Set { preview } => (self.name.to_string(), set_visual(theme, &m, scale, grow, preview), false),
+            Face::Set { preview } => (self.name.to_string(), set_visual(theme, &m, scale, preview), false),
         };
 
         let mut card_shadows = vec![theme.ring(c.card_stroke)];
@@ -277,14 +277,13 @@ fn set_visual(
     theme: &Theme,
     m: &TileMetrics,
     scale: f32,
-    raised: f32,
     preview: Vec<(ItemKind, Option<SharedString>)>,
 ) -> AnyElement {
     let c = &theme.tokens().colors;
     let sh = &theme.tokens().shadows;
     let s = |v: f32| theme.px(v * scale);
     let mut shadows = vec![theme.ring(c.stroke)];
-    shadows.extend(theme.shadows(if raised > 0.5 { &sh.folder } else { &sh.card }));
+    shadows.extend(theme.shadows(&sh.card));
     let offset = theme.px((m.folder - m.folder * scale) / 2.0);
     div()
         .relative()
@@ -302,7 +301,7 @@ fn set_visual(
                 .content_start()
                 .gap(s(3.0))
                 .rounded(s(6.0))
-                .bg(mix(hsla(c.card), hsla(c.card_solid), raised))
+                .bg(hsla(c.card))
                 .shadow(shadows)
                 .children(preview.into_iter().map(|(kind, icon)| AppIcon::new(kind, icon).size(m.mini * scale))),
         )
