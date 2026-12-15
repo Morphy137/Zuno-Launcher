@@ -48,6 +48,13 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   with per-monitor v2 awareness, Windows 10/11 compatibility, common controls v6 and `asInvoker`; Zuno cannot
   add a second one, so `resources/windows/zuno.rc` only adds the icon and version info.
   `zuno_shell::init_process()` still sets the awareness for builds without that manifest.
+- **Fast debug workflow**: `[profile.dev]` compiles external dependencies at `opt-level = 2` with `debug = 0`
+  and workspace crates with `debug = "line-tables-only"`, linked via Rust's bundled `rust-lld` (`lld-link`
+  flavor) in `.cargo/config.toml`; `scripts/dev-run.ps1` handles incremental rebuilds, `-Watch` on `crates/`,
+  and `-Isolated <tag>` dev sessions. In debug builds (`#[cfg(debug_assertions)]`), built-in themes and locale
+  dictionaries read from `resources/` on disk (`ZUNO_DEV_RESOURCES` or `<workspace>/resources`, falling back to
+  embedded JSON on missing or malformed files) and hot-reload live via `ReadDirectoryChangesW` (0% idle CPU,
+  compiled out of release builds).
 
 ## App structure
 - Zuno starts by showing the **dock**. On first run it also opens the **main window**.
@@ -916,4 +923,5 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - All user-facing strings localized: `en` (default) and `es`.
 - One set of flat JSON dictionaries in `resources/locales`, used by Rust (tray) and sent resolved to
   the UI; English fills missing keys. Language follows the Windows display language unless the
-  user picks one in settings (stored in the config).
+  user picks one in settings (stored in the config). Debug builds override and hot-reload dictionaries live
+  from `resources/locales` with per-file fallback to embedded JSON; release builds use embedded strings only.

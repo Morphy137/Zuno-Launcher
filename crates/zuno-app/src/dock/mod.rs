@@ -1316,6 +1316,11 @@ impl Dock {
         self.rebuild_view(true, cx);
     }
 
+    #[cfg(debug_assertions)]
+    pub fn locale_changed(&mut self, cx: &mut Context<Self>) {
+        self.rebuild_view(true, cx);
+    }
+
     // ---- Actions --------------------------------------------------------------------------------
 
     fn switch_to(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {

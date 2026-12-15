@@ -35,6 +35,20 @@ impl I18n {
             cx.refresh_windows();
         }
     }
+
+    /// Re-reads the active language's dictionary from disk in debug builds and redraws every
+    /// window when any entry changed.
+    #[cfg(debug_assertions)]
+    pub fn reload(cx: &mut App) -> bool {
+        let language = cx.global::<Self>().language();
+        let fresh = Self::new(language);
+        if cx.global::<Self>().messages == fresh.messages {
+            return false;
+        }
+        cx.set_global(fresh);
+        cx.refresh_windows();
+        true
+    }
 }
 
 /// Text for `key` in the current language.

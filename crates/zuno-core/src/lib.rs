@@ -9,6 +9,10 @@ pub mod agents;
 pub mod autostart;
 pub mod catalog;
 pub mod config;
+#[cfg(debug_assertions)]
+mod dev_resources;
+#[cfg(debug_assertions)]
+pub use dev_resources::dev_resources_dir;
 #[cfg(windows)]
 pub mod dialog;
 pub mod discord;

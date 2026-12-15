@@ -577,6 +577,13 @@ impl Hub {
         cx.notify();
     }
 
+    #[cfg(debug_assertions)]
+    pub fn locale_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.set_window_title(&t(cx, "main.title"));
+        self.settings.refresh(cx);
+        cx.notify();
+    }
+
     /// Resizes the window for a new interface size, live.
     fn rescale(&mut self, from: f64, to: f64, window: &mut Window, cx: &mut Context<Self>) {
         if window.is_maximized() {
