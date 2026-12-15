@@ -15,6 +15,7 @@ pub use crate::widgets::MenuAction as OnMenu;
 use crate::{
     brand::{self, Brand},
     picture::Shape,
+    state::Store,
 };
 
 /// The theme at the scale of the surface being drawn.
@@ -82,6 +83,7 @@ impl Look {
             Family::Haiku => 0xF2B48C,
             Family::Gpt if self.theme.is_dark() => 0xC9CFDA,
             Family::Gpt => 0x2B3340,
+            Family::Gemini => 0x4796E3,
             Family::Other => 0x8A92A0,
         })
         .into()
@@ -113,6 +115,7 @@ pub fn family_name(family: Family, cx: &App) -> SharedString {
         Family::Sonnet => "Sonnet".into(),
         Family::Haiku => "Haiku".into(),
         Family::Gpt => "GPT-5".into(),
+        Family::Gemini => "Gemini".into(),
         Family::Other => t(cx, "widgets.agentUsage.family.other"),
     }
 }
@@ -121,6 +124,8 @@ pub fn agent_name(agent: Agent) -> &'static str {
     match agent {
         Agent::ClaudeCode => "Claude Code",
         Agent::Codex => "Codex",
+        Agent::OpenCode => "OpenCode",
+        Agent::GeminiCli => "Gemini CLI",
     }
 }
 
@@ -129,20 +134,25 @@ pub fn icon(look: &Look, name: &str, size: f32, color: Hsla) -> AnyElement {
     svg().flex_none().path(format!("icons/usage/{name}.svg")).size(look.px(size)).text_color(color).into_any_element()
 }
 
-/// The agent's app icon (Claude, ChatGPT / Codex) cut to `shape`.
+/// The agent's app icon (Claude, ChatGPT / Codex, OpenCode, Gemini) cut to `shape`.
 pub fn agent_icon(look: &Look, agent: Agent, size: f32, shape: Shape) -> AnyElement {
     let brand = match agent {
         Agent::ClaudeCode => Brand::Claude,
         Agent::Codex => Brand::OpenAi,
+        Agent::OpenCode => Brand::OpenCode,
+        Agent::GeminiCli => Brand::Gemini,
     };
     brand::icon(brand, look.px(size), shape, &look.theme)
 }
 
-/// The agents shown by the snapshot, most used first; both before any reading.
-pub fn shown_agents(data: Option<&Snapshot>) -> Vec<Agent> {
+/// The agents with usage in the snapshot, most used first; every source the settings read
+/// before there is any.
+pub fn shown_agents(data: Option<&Snapshot>, cx: &App) -> Vec<Agent> {
+    let settings = Store::of(cx).config.agent_usage();
+    let on = |agent: &Agent| settings.is_none_or(|s| agent.is_on(s));
     match data {
-        Some(data) if !data.agents.is_empty() => data.agents.clone(),
-        _ => vec![Agent::ClaudeCode, Agent::Codex],
+        Some(data) if data.agents.iter().any(on) => data.agents.iter().copied().filter(on).collect(),
+        _ => Agent::ALL.into_iter().filter(on).collect(),
     }
 }
 

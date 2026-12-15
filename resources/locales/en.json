@@ -496,6 +496,7 @@
   "widgets.agentUsage.settings.railShows": "Folded panel shows",
   "widgets.agentUsage.settings.sources": "Sources",
   "widgets.agentUsage.settings.localLogs": "{path} · local logs",
+  "widgets.agentUsage.settings.localDatabase": "{path} · local database",
   "widgets.agentUsage.settings.priceWith": "Price tokens with",
   "widgets.agentUsage.settings.officialPrices": "Official API prices",
   "widgets.agentUsage.settings.priceHint": "Prices update with Zuno. On a flat plan, cost shows what the same tokens would cost through the API.",

@@ -5,36 +5,65 @@
 //! [`report`] sums them into what the surfaces draw.
 
 pub mod alerts;
+pub mod cache;
+#[cfg(windows)]
+mod opencode;
 #[cfg(windows)]
 pub mod parse;
 pub mod pricing;
 pub mod report;
 pub mod store;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+use serde::{Deserialize, Serialize};
+
+use crate::widgets::AgentUsageSettings;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Agent {
     ClaudeCode,
     Codex,
+    OpenCode,
+    GeminiCli,
+}
+
+impl Agent {
+    pub const ALL: [Agent; 4] = [Agent::ClaudeCode, Agent::Codex, Agent::OpenCode, Agent::GeminiCli];
+
+    /// Whether the settings read this agent's logs.
+    pub fn is_on(self, settings: &AgentUsageSettings) -> bool {
+        match self {
+            Agent::ClaudeCode => settings.claude,
+            Agent::Codex => settings.codex,
+            Agent::OpenCode => settings.opencode,
+            Agent::GeminiCli => settings.gemini,
+        }
+    }
 }
 
 /// Models grouped the way the charts color them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Family {
     Fable,
     Opus,
     Sonnet,
     Haiku,
     Gpt,
+    Gemini,
     Other,
 }
 
 impl Family {
-    pub const ALL: [Family; 6] =
-        [Family::Fable, Family::Opus, Family::Sonnet, Family::Haiku, Family::Gpt, Family::Other];
+    pub const ALL: [Family; 7] =
+        [Family::Fable, Family::Opus, Family::Sonnet, Family::Haiku, Family::Gpt, Family::Gemini, Family::Other];
 
     pub fn of(model: &str) -> Self {
+        let model = model_name(model);
         if model.starts_with("gpt") || model.starts_with("codex") {
             Self::Gpt
+        } else if model.starts_with("gemini") {
+            Self::Gemini
         } else if model.contains("fable") || model.contains("mythos") {
             Self::Fable
         } else if model.contains("opus") {
@@ -53,7 +82,15 @@ impl Family {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// A model id without the provider routing prefix (`openrouter/anthropic/claude-sonnet-4.5`), and
+/// with Claude versions spelled the way Anthropic names them (`claude-sonnet-4-5`).
+pub fn model_name(model: &str) -> std::borrow::Cow<'_, str> {
+    let name = model.rsplit('/').next().unwrap_or(model);
+    if name.starts_with("claude-") && name.contains('.') { name.replace('.', "-").into() } else { name.into() }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Tokens {
     /// Input not served from or written to the cache.
     pub input: u64,
@@ -115,6 +152,8 @@ pub struct Record {
     pub session: u32,
     pub project: u32,
     pub tokens: Tokens,
+    /// What the agent itself said the request cost (USD); 0 when it did not say.
+    pub reported: f64,
 }
 
 #[cfg(test)]
@@ -129,5 +168,16 @@ mod tests {
         let mut sum = huge;
         sum.add(&huge);
         assert_eq!((sum.input, sum.cache_read), (u64::MAX, 2));
+    }
+
+    #[test]
+    fn routed_and_dotted_model_ids_find_their_family() {
+        assert_eq!(model_name("openrouter/anthropic/claude-sonnet-4.5"), "claude-sonnet-4-5");
+        assert_eq!(model_name("gpt-5.6-sol"), "gpt-5.6-sol");
+        assert_eq!(Family::of("openai/gpt-5.5"), Family::Gpt);
+        assert_eq!(Family::of("gemini-3.1-pro-preview"), Family::Gemini);
+        assert_eq!(Family::of("google/gemini-4-carbon"), Family::Gemini);
+        assert_eq!(Family::of("anthropic/claude-opus-5-5"), Family::Opus);
+        assert_eq!(Family::of("kimi-k2"), Family::Other);
     }
 }

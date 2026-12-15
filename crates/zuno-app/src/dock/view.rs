@@ -138,8 +138,7 @@ pub fn content(view: &DockView, cx: &App) -> Content {
 
 #[cfg(feature = "agent-usage")]
 fn usage_width(cx: &App) -> Option<f32> {
-    use crate::widgets::kinds::agent_usage::dock as usage;
-    usage::shows(cx).map(usage::width)
+    crate::widgets::kinds::agent_usage::dock::width(cx)
 }
 
 #[cfg(not(feature = "agent-usage"))]
@@ -283,7 +282,7 @@ impl Dock {
         }
         let part = row.part(PartKind::Usage)?;
         let z = theme.tokens().ui_scale;
-        let (width, height) = (usage::PREVIEW_WIDTH * z, usage::preview_height(cx) * z);
+        let (width, height) = (usage::PREVIEW_WIDTH * z, usage::PREVIEW_HEIGHT * z);
         let anchor = content_left + (part.x + part.width / 2.0) * z;
         let at = flyout::slot(anchor, width, body_h, self.screen_width(window), z);
         let bounds = Bounds::new(at, size(px(width), px(height)));

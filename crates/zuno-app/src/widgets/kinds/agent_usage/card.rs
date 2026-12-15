@@ -124,7 +124,7 @@ pub fn desktop_card(
 }
 
 fn header(look: &Look, data: Option<&Snapshot>, range: Range, choice: Entity<(Range, Range)>, cx: &App) -> Div {
-    let agents = ui::shown_agents(data);
+    let agents = ui::shown_agents(data, cx);
     let names = agents.iter().map(|&a| ui::agent_name(a)).collect::<Vec<_>>().join(" · ");
     let ring: Hsla = if look.theme.is_dark() { ui::text_on(look) } else { rgb(0xF4F6F9).into() };
     let segments = Range::ALL.into_iter().enumerate().map(|(i, option)| {

@@ -15,6 +15,8 @@ pub struct Entry {
     /// Project folder name.
     pub project: String,
     pub tokens: Tokens,
+    /// What the agent said the request cost (USD); 0 when it did not say.
+    pub cost: f64,
     /// The same request logged twice has the same identity.
     pub identity: (String, String),
 }
@@ -95,6 +97,7 @@ pub fn claude(line: &str) -> Option<Entry> {
         session: line.session_id.unwrap_or_default(),
         project: project_name(line.cwd.as_deref().unwrap_or_default()),
         tokens,
+        cost: 0.0,
         identity,
     })
 }
@@ -219,6 +222,7 @@ impl CodexSession {
                     session: self.session.clone(),
                     project: self.project.clone(),
                     tokens,
+                    cost: 0.0,
                     identity: (
                         if self.session.is_empty() { self.file.clone() } else { self.session.clone() },
                         format!("{}:{}", total.input_tokens, total.output_tokens),
@@ -227,6 +231,109 @@ impl CodexSession {
             }
             _ => None,
         }
+    }
+}
+
+// ---- Gemini CLI -----------------------------------------------------------------------------------
+
+/// A line of a session log, or a message of the older whole-file record. Only `gemini` messages
+/// carry tokens; the header line names the session.
+#[derive(Deserialize)]
+struct GeminiLine {
+    #[serde(rename = "sessionId")]
+    session_id: Option<String>,
+    id: Option<String>,
+    timestamp: Option<String>,
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    model: Option<String>,
+    tokens: Option<GeminiTokens>,
+}
+
+#[derive(Deserialize)]
+struct GeminiRecord {
+    #[serde(rename = "sessionId")]
+    session_id: Option<String>,
+    #[serde(default)]
+    messages: Vec<GeminiLine>,
+}
+
+/// The API's usage counts: `input` includes `cached`; `thoughts` and `tool` are counted apart.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct GeminiTokens {
+    input: u64,
+    output: u64,
+    cached: u64,
+    thoughts: u64,
+    tool: u64,
+}
+
+/// What a Gemini CLI session file said so far; kept between reads of a growing file.
+#[derive(Clone, Debug, Default)]
+pub struct GeminiSession {
+    /// The log file, which names the session until the header is read.
+    file: String,
+    session: String,
+    project: String,
+}
+
+impl GeminiSession {
+    pub fn for_file(file: &str, project: String) -> Self {
+        Self { file: file.to_string(), project, ..Self::default() }
+    }
+
+    /// A line of `~/.gemini/tmp/<project>/chats/session-*.jsonl`. A reply is written again
+    /// whole once its tokens arrive, so repeats share an identity.
+    pub fn line(&mut self, line: &str) -> Option<Entry> {
+        if !line.contains("\"tokens\"") && !line.contains("\"sessionId\"") {
+            return None;
+        }
+        let line: GeminiLine = serde_json::from_str(line).ok()?;
+        if line.kind.is_none() {
+            if let Some(session) = line.session_id.filter(|_| self.session.is_empty()) {
+                self.session = session;
+            }
+            return None;
+        }
+        self.message(line)
+    }
+
+    /// The older format: one JSON object with every message, rewritten on each change.
+    pub fn record(&mut self, text: &str) -> Vec<Entry> {
+        let Ok(record) = serde_json::from_str::<GeminiRecord>(text) else { return Vec::new() };
+        if let Some(session) = record.session_id {
+            self.session = session;
+        }
+        record.messages.into_iter().filter_map(|m| self.message(m)).collect()
+    }
+
+    fn message(&self, line: GeminiLine) -> Option<Entry> {
+        if line.kind.as_deref() != Some("gemini") {
+            return None;
+        }
+        let counts = line.tokens?;
+        let prompt = counts.input.saturating_add(counts.tool);
+        let cached = counts.cached.min(prompt);
+        let tokens = Tokens {
+            input: prompt - cached,
+            output: counts.output.saturating_add(counts.thoughts),
+            cache_read: cached,
+            ..Tokens::default()
+        };
+        if tokens.total() == 0 {
+            return None;
+        }
+        let session = if self.session.is_empty() { self.file.clone() } else { self.session.clone() };
+        Some(Entry {
+            at: timestamp(&line.timestamp?)?,
+            model: line.model.unwrap_or_else(|| "gemini".into()),
+            session: session.clone(),
+            project: self.project.clone(),
+            tokens,
+            cost: 0.0,
+            identity: (session, line.id?),
+        })
     }
 }
 
@@ -340,6 +447,45 @@ mod tests {
         assert_eq!(second.tokens, Tokens { input: 50, output: 20, cache_read: 100, ..Tokens::default() });
         let null = r#"{"type":"event_msg","payload":{"type":"token_count","info":null}}"#;
         assert!(session.line(null).is_none());
+    }
+
+    const GEMINI_HEADER: &str = r#"{"sessionId":"g1","projectHash":"ab12","startTime":"2026-12-11T09:00:00.000Z","lastUpdated":"2026-12-11T09:00:00.000Z","kind":"main"}"#;
+    const GEMINI_REPLY: &str = r#"{"id":"m2","timestamp":"2026-12-11T09:01:00.000Z","type":"gemini","content":"done","model":"gemini-3.1-pro-preview","tokens":{"input":1200,"output":80,"cached":1000,"thoughts":20,"tool":5,"total":1305}}"#;
+
+    #[test]
+    fn gemini_replies_carry_their_tokens() {
+        let mut session = GeminiSession::for_file("a.jsonl", "demo".into());
+        assert!(session.line(GEMINI_HEADER).is_none());
+        let user = r#"{"id":"m1","timestamp":"2026-12-11T09:00:30.000Z","type":"user","content":"say \"tokens\""}"#;
+        assert!(session.line(user).is_none());
+        // Written before its tokens arrived, then again with them.
+        let bare = r#"{"id":"m2","timestamp":"2026-12-11T09:01:00.000Z","type":"gemini","content":"done","model":"gemini-3.1-pro-preview"}"#;
+        assert!(session.line(bare).is_none());
+        let entry = session.line(GEMINI_REPLY).unwrap();
+        assert_eq!(entry.tokens, Tokens { input: 205, output: 100, cache_read: 1000, ..Tokens::default() });
+        assert_eq!(entry.identity, ("g1".into(), "m2".into()));
+        assert_eq!(
+            (entry.model.as_str(), entry.project.as_str(), entry.session.as_str()),
+            ("gemini-3.1-pro-preview", "demo", "g1")
+        );
+        assert_eq!(entry.at, timestamp("2026-12-11T09:01:00Z").unwrap());
+        assert!(session.line(r#"{"$set":{"lastUpdated":"2026-12-11T09:02:00.000Z"}}"#).is_none());
+        assert!(session.line(r#"{"$rewindTo":"m2"}"#).is_none());
+    }
+
+    #[test]
+    fn gemini_whole_file_records_list_every_reply() {
+        let record = format!(
+            r#"{{"sessionId":"g1","projectHash":"ab12","messages":[{GEMINI_REPLY},{{"id":"m3","type":"info","content":"x"}}]}}"#
+        );
+        let mut session = GeminiSession::for_file("a.json", "demo".into());
+        let entries = session.record(&record);
+        assert_eq!(entries.len(), 1);
+        // The same reply in the newer log of the session counts once.
+        let mut log = GeminiSession::for_file("a.jsonl", "demo".into());
+        log.line(GEMINI_HEADER);
+        assert_eq!(log.line(GEMINI_REPLY).unwrap().identity, entries[0].identity);
+        assert!(session.record("{ broken").is_empty());
     }
 
     #[test]

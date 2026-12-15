@@ -1,7 +1,14 @@
 //! The dock well (agents, today's cost or tokens, the day hour by hour) and the preview shown
 //! while the pointer rests on it. The dock places both.
 
-use zuno_core::{agent_usage::report::Snapshot, tokens::sizes, widgets::agent_usage::DockShows};
+use zuno_core::{
+    agent_usage::{
+        Agent,
+        report::{ModelUse, Snapshot},
+    },
+    tokens::sizes,
+    widgets::agent_usage::DockShows,
+};
 use zuno_shell::gpui::{App, Div, Hsla, ParentElement as _, SharedString, Styled as _, div, rgb};
 use zuno_ui::{
     Theme,
@@ -26,13 +33,13 @@ const OFFSET: f32 = 14.0;
 const CELL: f32 = 7.0;
 const CELL_GAP: f32 = 2.0;
 const GRID: f32 = 12.0 * CELL + 11.0 * CELL_GAP;
-/// The agents' circles: room for every agent the widget reads, however many have logs.
-const AGENTS_W: f32 = CIRCLE + OFFSET * (AGENTS - 1) as f32;
-const AGENTS: usize = 2;
+/// Families listed in the preview: two rows, the costliest first.
+const PREVIEW_MODELS: usize = 4;
 /// The cost and tokens column (`$1,234.56`, `12.3M tokens` in tabular digits; longer truncates).
 const TEXT_W: f32 = 64.0;
 
 pub const PREVIEW_WIDTH: f32 = sizes::preview::REGULAR;
+pub const PREVIEW_HEIGHT: f32 = sizes::preview::USAGE_HEIGHT;
 
 /// What the well shows, when the widget is placed and the well is not turned off.
 pub fn shows(cx: &App) -> Option<DockShows> {
@@ -54,10 +61,18 @@ pub fn lines(cx: &App) -> Option<(SharedString, SharedString)> {
     })
 }
 
-/// The well's one width for what it shows (a setting), whatever today's numbers are.
-pub fn width(shows: DockShows) -> f32 {
+/// The agents' circles: room for every source the settings read, however many have logs.
+fn agents_width(cx: &App) -> f32 {
+    let sources = Store::of(cx).config.agent_usage().map_or(0, |s| Agent::ALL.iter().filter(|a| a.is_on(s)).count());
+    CIRCLE + OFFSET * sources.saturating_sub(1) as f32
+}
+
+/// The well's one width for its settings (what it shows, the sources read), whatever today's
+/// numbers are; `None` when it is not shown.
+pub fn width(cx: &App) -> Option<f32> {
+    let shows = shows(cx)?;
     let grid = if shows == DockShows::Cost { 0.0 } else { GAP + 1.0 + GAP + GRID };
-    PAD_LEFT + AGENTS_W + GAP + TEXT_W + grid + PAD_RIGHT
+    Some(PAD_LEFT + agents_width(cx) + GAP + TEXT_W + grid + PAD_RIGHT)
 }
 
 /// The inside of the well, `height` tall.
@@ -78,9 +93,9 @@ pub fn well(theme: Theme, height: f32, cx: &App) -> Div {
         .items_center()
         .gap(look.px(GAP))
         .pl(look.px(PAD_LEFT))
-        .child(div().flex_none().w(look.px(AGENTS_W)).child(ui::agents(
+        .child(div().flex_none().w(look.px(agents_width(cx))).child(ui::agents(
             &look,
-            &ui::shown_agents(data.as_deref()),
+            &ui::shown_agents(data.as_deref(), cx),
             CIRCLE,
             OFFSET,
             ring,
@@ -136,25 +151,13 @@ fn hours(look: &Look, data: Option<&Snapshot>, ramp: [u32; 4]) -> Div {
         .children([0, 12].map(|start| div().flex().gap(look.px(CELL_GAP)).children((start..start + 12).map(cell))))
 }
 
-/// The preview's height, so the dock can clip its window to it.
-pub fn preview_height(cx: &App) -> f32 {
-    match feed::data(cx) {
-        Some(d) => {
-            let rows = d.today.models.len().div_ceil(2).max(1) as f32;
-            // padding, header, hours, models, token mix and the gaps between them
-            24.0 + 44.0 + 52.0 + (rows * 14.0 + (rows - 1.0) * 6.0) + 21.0 + 30.0
-        }
-        None => 44.0,
-    }
-}
-
 /// Today at a glance. The dock's preview card draws its background (`popup`), corners, stroke
 /// and shadow.
 pub fn preview(theme: Theme, cx: &App) -> Div {
     let look = Look::of(theme);
     let card = div()
         .w(look.px(PREVIEW_WIDTH))
-        .h(look.px(preview_height(cx)))
+        .h(look.px(PREVIEW_HEIGHT))
         .overflow_hidden()
         .flex()
         .flex_col()
@@ -243,5 +246,15 @@ pub fn preview(theme: Theme, cx: &App) -> Div {
         .child(ui::split(&look, &parts.map(|p| (p.0, p.1)), 2.0))
         .child(legend);
 
-    card.child(header).child(bars).child(ui::model_grid(&look, &today.models, |m| money(m.cost), 11.0, cx)).child(mix)
+    let models = ui::model_grid(&look, &costliest(&today.models), |m| money(m.cost), 11.0, cx);
+    card.child(header).child(bars).child(models).child(mix)
+}
+
+/// The costliest families, in chart order, so the legend keeps its two rows.
+fn costliest(models: &[ModelUse]) -> Vec<ModelUse> {
+    let mut kept = models.to_vec();
+    kept.sort_by(|a, b| b.cost.total_cmp(&a.cost).then(b.tokens.cmp(&a.tokens)));
+    kept.truncate(PREVIEW_MODELS);
+    kept.sort_by_key(|m| m.family);
+    kept
 }
