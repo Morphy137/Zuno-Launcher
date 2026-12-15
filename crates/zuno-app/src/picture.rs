@@ -106,7 +106,15 @@ pub fn embedded(id: impl Into<SharedString>, bytes: &'static [u8], size: Size<Pi
 
 /// A picture file, for a box of `size` logical px.
 pub fn file(path: &Path, size: Size<Pixels>, fit: Fit) -> ImageSource {
-    source(path.to_string_lossy().into_owned().into(), Bytes::Files(Arc::new([path.to_path_buf()])), size, fit)
+    file_shaped(path, size, fit, Shape::Plain)
+}
+
+/// A picture file cut to `shape` (circle or rounded square), for a box of `size` logical px.
+pub fn file_shaped(path: &Path, size: Size<Pixels>, fit: Fit, shape: Shape) -> ImageSource {
+    let id: SharedString = path.to_string_lossy().into_owned().into();
+    let bytes = Bytes::Files(Arc::new([path.to_path_buf()]));
+    let dress = Dress { shape, plate: None };
+    ImageSource::Custom(Arc::new(move |window, cx| load(&id, &bytes, size, fit, dress, window, cx)))
 }
 
 fn source(id: SharedString, bytes: Bytes, size: Size<Pixels>, fit: Fit) -> ImageSource {

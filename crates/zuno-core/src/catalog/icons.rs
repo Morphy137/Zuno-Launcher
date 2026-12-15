@@ -30,11 +30,11 @@ use super::{
 /// Worker cap: each worker is its own STA with shell state, and 4 already scales well.
 const MAX_WORKERS: usize = 4;
 
-struct Rgba {
-    w: u32,
-    h: u32,
+pub(crate) struct Rgba {
+    pub(crate) w: u32,
+    pub(crate) h: u32,
     /// Straight RGBA.
-    px: Vec<u8>,
+    pub(crate) px: Vec<u8>,
 }
 
 /// Extracts icons for `apps[indexes]` and sets `icon` on each success.
@@ -88,7 +88,7 @@ fn extract_one(cache: &CatalogCache, app: &CatalogApp) -> Option<String> {
     Some(stem)
 }
 
-fn shell_icon(shell_path: &str, size: u32) -> Option<Rgba> {
+pub(crate) fn shell_icon(shell_path: &str, size: u32) -> Option<Rgba> {
     let wide: Vec<u16> = shell_path.encode_utf16().chain(std::iter::once(0)).collect();
     let factory: IShellItemImageFactory = unsafe { SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None) }.ok()?;
     let bitmap = unsafe { factory.GetImage(SIZE { cx: size as i32, cy: size as i32 }, SIIGBF_ICONONLY) }.ok()?;
@@ -99,7 +99,7 @@ fn shell_icon(shell_path: &str, size: u32) -> Option<Rgba> {
     image.map(|i| fit(i, size))
 }
 
-fn hbitmap_to_rgba(bitmap: HBITMAP) -> Option<Rgba> {
+pub(crate) fn hbitmap_to_rgba(bitmap: HBITMAP) -> Option<Rgba> {
     unsafe {
         let mut info = BITMAP::default();
         if GetObjectW(HGDIOBJ(bitmap.0), size_of::<BITMAP>() as i32, Some(&mut info as *mut _ as *mut _)) == 0 {
@@ -138,12 +138,12 @@ fn hbitmap_to_rgba(bitmap: HBITMAP) -> Option<Rgba> {
     }
 }
 
-fn fit(image: Rgba, size: u32) -> Rgba {
+pub(crate) fn fit(image: Rgba, size: u32) -> Rgba {
     if image.w == size && image.h == size { image } else { resize(&image, size, size) }
 }
 
 /// Separable triangle-filter resize in premultiplied space (area-averaging when shrinking).
-fn resize(src: &Rgba, dw: u32, dh: u32) -> Rgba {
+pub(crate) fn resize(src: &Rgba, dw: u32, dh: u32) -> Rgba {
     fn weights(sn: u32, dn: u32) -> Vec<Vec<(usize, f32)>> {
         let scale = sn as f32 / dn as f32;
         let support = scale.max(1.0);
@@ -221,7 +221,7 @@ fn decode_png(path: &Path) -> Option<Rgba> {
     Some(Rgba { w: info.width, h: info.height, px })
 }
 
-fn write_png(path: &Path, image: &Rgba) -> std::io::Result<()> {
+pub(crate) fn write_png(path: &Path, image: &Rgba) -> std::io::Result<()> {
     let file = std::io::BufWriter::new(std::fs::File::create(path)?);
     let mut encoder = png::Encoder::new(file, image.w, image.h);
     encoder.set_color(png::ColorType::Rgba);

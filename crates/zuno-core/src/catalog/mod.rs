@@ -8,7 +8,7 @@ pub mod model;
 #[cfg(windows)]
 pub mod helper;
 #[cfg(windows)]
-mod icons;
+pub(crate) mod icons;
 #[cfg(windows)]
 mod scan;
 #[cfg(windows)]

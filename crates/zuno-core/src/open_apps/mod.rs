@@ -2,6 +2,8 @@
 //! measures, and the rules that pick, order and protect what is shown. The Windows side is in
 //! [`sampler`] (processes, memory, GPU) and [`end`] (End task); [`group`] maps processes to apps.
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 use crate::widgets::Widget;
@@ -12,6 +14,8 @@ pub mod group;
 pub mod end;
 #[cfg(windows)]
 mod gpu;
+#[cfg(windows)]
+pub mod icons;
 #[cfg(windows)]
 pub mod sampler;
 #[cfg(windows)]
@@ -200,6 +204,8 @@ pub struct Usage {
     pub exe: String,
     /// Catalog icon file.
     pub icon: Option<String>,
+    /// Extracted 64 px process icon PNG, used when no catalog icon matched.
+    pub icon_path: Option<PathBuf>,
     pub processes: Vec<ProcessRef>,
     /// Share of all cores, percent.
     pub cpu: f32,
