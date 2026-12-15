@@ -98,9 +98,10 @@ impl Config {
     /// Removes a widget with its settings, from the panel or the desktop.
     pub fn remove_widget(&mut self, kind: WidgetKind) -> bool {
         let before = self.widgets.len();
+        let desktop_before = self.desktop_widgets.len();
         self.widgets.retain(|w| w.kind() != kind);
         self.desktop_widgets.retain(|w| w.kind != kind);
-        self.widgets.len() != before
+        self.widgets.len() != before || self.desktop_widgets.len() != desktop_before
     }
 
     /// The widget of `kind` is on the desktop.
@@ -579,10 +580,16 @@ mod tests {
         assert!(!cfg.return_to_panel(WidgetKind::Media));
         // Removing a desktop widget removes it everywhere; placing a removed kind adds it back.
         cfg.place_on_desktop(place(0.0));
-        cfg.remove_widget(WidgetKind::Media);
+        assert!(cfg.remove_widget(WidgetKind::Media));
         assert!(cfg.desktop_widgets.is_empty() && cfg.widgets.len() == 2);
         assert!(cfg.place_on_desktop(place(0.0)));
         assert_eq!(cfg.widgets.len(), 3);
+        // Removing an orphaned desktop entry (absent from `widgets`) still reports a change.
+        cfg.widgets.retain(|w| w.kind() != WidgetKind::Media);
+        assert!(cfg.desktop_widget(WidgetKind::Media).is_some());
+        assert!(cfg.remove_widget(WidgetKind::Media));
+        assert!(cfg.desktop_widget(WidgetKind::Media).is_none());
+        assert!(!cfg.remove_widget(WidgetKind::Media));
     }
 
     #[test]

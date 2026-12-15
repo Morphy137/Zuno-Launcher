@@ -6,8 +6,9 @@ use zuno_core::{
     tokens::Rgba,
 };
 use zuno_shell::gpui::{
-    AnyElement, App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, relative,
+    AnyElement, App, Div, FontWeight, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, prelude::FluentBuilder as _,
+    relative, size as gpui_size,
 };
 use zuno_ui::{
     Theme,
@@ -18,7 +19,10 @@ use zuno_ui::{
 };
 
 use super::monitor::Monitor;
-use crate::hub::ui::{self, handler, interactive};
+use crate::{
+    hub::ui::{self, handler, interactive},
+    picture::{self, Fit, Shape},
+};
 
 /// One line of text at `size` design px.
 pub fn text(theme: &Theme, content: impl Into<SharedString>, size: f32, color: Rgba, weight: FontWeight) -> Div {
@@ -120,6 +124,15 @@ fn background_glyph(usage: &Usage) -> &'static str {
     }
 }
 
+fn fallback_glyph(usage: &Usage, size: f32, background: bool, theme: &Theme) -> AnyElement {
+    let c = &theme.tokens().colors;
+    if background {
+        Glyph::new(background_glyph(usage)).size((size * 0.6).round()).color(hsla(c.text_secondary)).into_any_element()
+    } else {
+        AppIcon::new(ItemKind::App, None).size((size * 0.78).round()).into_any_element()
+    }
+}
+
 fn tile_with(theme: &Theme, usage: &Usage, size: f32, background: bool, circular: bool) -> AnyElement {
     let c = &theme.tokens().colors;
     let base = div()
@@ -130,19 +143,32 @@ fn tile_with(theme: &Theme, usage: &Usage, size: f32, background: bool, circular
         .justify_center()
         .map(|el| if circular { el.rounded_full() } else { el.rounded(theme.px((size / 4.0).round())) })
         .shadow(vec![theme.ring(c.stroke)]);
-    if background {
+    let icon_size = (size * 0.78).round();
+    let plate = hsla(if background { c.subtle } else { c.field_focus });
+    if let Some(stem) = &usage.icon {
         return base
-            .bg(hsla(c.subtle))
-            .child(Glyph::new(background_glyph(usage)).size((size * 0.6).round()).color(hsla(c.text_secondary)))
+            .bg(plate)
+            .child(AppIcon::new(ItemKind::App, Some(stem.clone().into())).size(icon_size).circular(circular))
             .into_any_element();
     }
-    base.bg(hsla(c.field_focus))
-        .child(
-            AppIcon::new(ItemKind::App, usage.icon.clone().map(Into::into))
-                .size((size * 0.78).round())
-                .circular(circular),
-        )
-        .into_any_element()
+    if let Some(path) = &usage.icon_path {
+        let side = theme.px(icon_size);
+        let shape = if circular { Shape::Circle } else { Shape::Plain };
+        let source = picture::file_shaped(path, gpui_size(side, side), Fit::Contain, shape);
+        let fallback_theme = theme.clone();
+        let fallback_usage = usage.clone();
+        return base
+            .bg(plate)
+            .child(
+                img(source)
+                    .size(side)
+                    .object_fit(ObjectFit::Contain)
+                    .when(circular, |el| el.rounded_full())
+                    .with_fallback(move || fallback_glyph(&fallback_usage, size, background, &fallback_theme)),
+            )
+            .into_any_element();
+    }
+    base.bg(plate).child(fallback_glyph(usage, size, background, theme)).into_any_element()
 }
 
 /// The square tile with an app's icon, or a glyph for background programs.

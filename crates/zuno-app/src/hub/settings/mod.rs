@@ -699,8 +699,11 @@ fn widget_header(
     options: Option<AnyElement>,
     cx: &mut Context<Hub>,
 ) -> AnyElement {
+    let config = &Store::of(cx).config;
+    let added = config.widgets.iter().any(|w| w.kind() == kind);
+    let on_desktop = config.desktop_widget(kind).is_some();
     let label = t(cx, crate::widgets::spec(kind).label);
-    let header = PageHeader::new(
+    let mut header = PageHeader::new(
         "widget-crumb",
         t(cx, "settings.nav.widgets"),
         t(cx, "settings.widgets.back"),
@@ -708,6 +711,26 @@ fn widget_header(
         t(cx, description),
     )
     .on_back(on_hub(cx, |hub, window, cx| hub.set_widget_page(None, window, cx)));
+    if added || on_desktop {
+        let gap_px = Theme::of(cx).px(8.0);
+        let mut actions = div().flex_none().flex().items_center().gap(gap_px);
+        if on_desktop {
+            actions = actions.child(action("widget-header-return", "widgets.desktop.returnToPanel", cx, move |_, _, cx| {
+                edit(cx, |c| {
+                    c.add_widget(kind);
+                    c.return_to_panel(kind);
+                });
+            }));
+        }
+        actions = actions.child(
+            action("widget-header-remove", "widgets.remove", cx, move |hub, window, cx| {
+                edit(cx, |c| c.remove_widget(kind));
+                hub.set_widget_page(None, window, cx);
+            })
+            .danger(),
+        );
+        header = header.actions(actions);
+    }
     match options {
         Some(options) => header.options(options),
         None => header,
@@ -787,6 +810,11 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
     let s = |v: f32| theme.px(v);
     let page = hub.settings.page;
     let sections = hub.settings.sections_open && page == Page::Dock;
+    if let Some(kind) = hub.settings.widget
+        && !Store::of(cx).config.widgets.iter().any(|w| w.kind() == kind)
+    {
+        hub.settings.widget = None;
+    }
     let widget = hub.settings.widget.filter(|_| page == Page::Widgets);
     // Every widget page draws the shared widget header; the other pages keep the title bar.
     let own_header = widget.is_some();

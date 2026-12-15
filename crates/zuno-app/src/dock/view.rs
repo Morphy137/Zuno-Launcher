@@ -280,6 +280,9 @@ impl Dock {
     /// The preview that should show now: the one of the well under the pointer when it is open,
     /// else the first open one. An open app card leaves room only for the Open apps and Focus ones.
     fn wanted_flyout(&self) -> Option<Kind> {
+        if self.well_menu.is_some() {
+            return None;
+        }
         let mut open = Vec::with_capacity(2);
         if self.apps_preview_open() {
             open.push(Kind::OpenApps);
@@ -1057,10 +1060,16 @@ impl Render for Dock {
         }
         overlay_animating |= self.flyouts.running(now);
         self.flyouts.prune(now);
+        let menu_open = self.well_menu.is_some();
+        if let Some((el, bounds)) = self.render_well_menu(bottom, &theme, window, cx) {
+            children.push(el);
+            extra = Some(flyout::union(extra, bounds));
+            reach = Some(flyout::union(reach, bounds));
+        }
         // A wanted preview takes over from the label, which slides away under it instead of
         // vanishing; the app card only shows without a preview.
         let preview = self.flyouts.wanted().is_some();
-        if !preview && self.mode == Mode::Expanded && self.card.is_some() {
+        if !menu_open && !preview && self.mode == Mode::Expanded && self.card.is_some() {
             let anchor = match self.card_item() {
                 Some(i) => content_left + u(row.slot_center(i)),
                 None => content_left,
@@ -1070,7 +1079,9 @@ impl Render for Dock {
                 extra = Some(flyout::union(extra, bounds));
                 overlay_animating |= animating;
             }
-        } else if let Some((el, bounds, animating)) = self.render_tip(&full, &theme, !preview, now, window, cx) {
+        } else if !menu_open
+            && let Some((el, bounds, animating)) = self.render_tip(&full, &theme, !preview, now, window, cx)
+        {
             children.push(el);
             // Also while the dock collapses, so the label's own exit is not cut by the region.
             if visible {
@@ -1116,6 +1127,7 @@ impl Render for Dock {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                    this.close_well_menu(cx);
                     if this.gate == Gate::Open {
                         this.pressed = this.hit(this.on_screen(e.position));
                         cx.notify();
@@ -1136,7 +1148,7 @@ impl Render for Dock {
                 MouseButton::Right,
                 cx.listener(|this, e: &MouseDownEvent, _, cx| {
                     if this.gate == Gate::Open {
-                        this.actions_right_click(this.on_screen(e.position), cx);
+                        this.well_right_click(this.on_screen(e.position), cx);
                     }
                 }),
             )
