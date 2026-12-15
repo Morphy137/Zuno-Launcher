@@ -23,13 +23,13 @@ use crate::{
     },
 };
 
-const PAD_LEFT: f32 = 6.0;
-const PAD_RIGHT: f32 = 10.0;
+const PAD_LEFT: f32 = sizes::WELL_PAD_COMPACT;
+const PAD_RIGHT: f32 = sizes::WELL_PAD_COMPACT;
 const TILE: f32 = 24.0;
-const GAP: f32 = 12.0;
+const GAP: f32 = sizes::WELL_PAD_X;
 const AVATAR: f32 = 22.0;
-const OVERLAP: f32 = 16.0;
-const DOTS: f32 = 14.0;
+const OVERLAP: f32 = 13.0;
+const DOTS: f32 = 12.0;
 const PEOPLE: usize = 3;
 
 const PREVIEW_WIDTH: f32 = sizes::preview::NARROW;
@@ -78,14 +78,17 @@ impl Dock {
                         .right(paint.px(-6.0)),
                 )
             });
-        // The first person sits on top of the next one.
+        // Center fewer than 3 avatars inside the fixed stack slot; the first sits on top.
+        let shown = data.threads.len().min(PEOPLE);
+        let stack_w = if shown == 0 { 0.0 } else { AVATAR + (shown - 1) as f32 * OVERLAP };
+        let start_x = (PEOPLE_W - stack_w) / 2.0;
         let people = data.threads.iter().take(PEOPLE).enumerate().rev().map(|(i, thread)| {
             paint
                 .avatar(&thread.who, AVATAR)
                 .border_2()
                 .border_color(well)
                 .absolute()
-                .left(paint.px(i as f32 * OVERLAP))
+                .left(paint.px(start_x + i as f32 * OVERLAP))
                 .top_0()
         });
         div()
@@ -194,5 +197,16 @@ fn age(seconds: i64, cx: &App) -> String {
         0..60 => zuno_ui::i18n::t(cx, "widgets.discord.time.now").to_string(),
         s @ 60..3600 => t("widgets.discord.time.minutes", s / 60),
         s => t("widgets.discord.time.hours", s / 3600),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_well_width_and_avatar_slot() {
+        assert_eq!(PEOPLE_W, 48.0);
+        assert_eq!(WELL_W, 114.0);
     }
 }

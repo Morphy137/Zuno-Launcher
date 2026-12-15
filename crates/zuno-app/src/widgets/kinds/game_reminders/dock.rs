@@ -1,7 +1,7 @@
 //! The dock well (art, name, value or countdown with its complete button) and the preview that opens
 //! under it.
 
-use zuno_core::widgets::games::GameReminders;
+use zuno_core::{tokens::sizes, widgets::games::GameReminders};
 use zuno_shell::gpui::{
     AnyElement, App, FontWeight, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
     prelude::FluentBuilder as _,
@@ -16,20 +16,23 @@ use zuno_ui::{
 
 use super::{Now, RowStyle, accent, all_done, bar, check, fraction, game_icon, marks, row, time_text};
 
+const PAD_LEFT: f32 = sizes::WELL_PAD_COMPACT;
+const ICON: f32 = 22.0;
+const ICON_GAP: f32 = sizes::WELL_GAP_TIGHT;
 /// Left padding, icon and gap before the text.
-const TEXT_X: f32 = 6.0 + 22.0 + 8.0;
+const TEXT_X: f32 = PAD_LEFT + ICON + ICON_GAP;
 const CHECK: f32 = 13.0;
 const CHECK_GAP: f32 = 5.0;
-const RIGHT: f32 = 12.0;
+const RIGHT: f32 = sizes::WELL_PAD_X;
 /// The value column (`88 h 88 m`, `160/160`, Done in tabular digits): the value starts under the
 /// name, as in the other wells, and the complete button after the column never moves.
-const VALUE_W: f32 = 64.0;
+const VALUE_W: f32 = 54.0;
 /// Text column: the value, its gap and the button.
 const TEXT_W: f32 = VALUE_W + CHECK_GAP + CHECK;
 /// The well's one width, whatever reminder it shows.
 pub const WIDTH: f32 = TEXT_X + TEXT_W + RIGHT;
 /// Preview width.
-pub const PREVIEW_W: f32 = zuno_core::tokens::sizes::preview::REGULAR;
+pub const PREVIEW_W: f32 = sizes::preview::REGULAR;
 
 pub struct Well {
     pub content: AnyElement,
@@ -55,7 +58,7 @@ pub fn well(theme: &Theme, data: &GameReminders, hovered: bool, check_hot: bool,
                 .left_0()
                 .top_0()
                 .size_full()
-                .child(div().absolute().left(s(6.0)).top(s(6.0)).child(game_icon(theme, game, 22.0, 6.0, cx)))
+                .child(div().absolute().left(s(PAD_LEFT)).top(s(6.0)).child(game_icon(theme, game, ICON, 6.0, cx)))
                 .child(
                     div()
                         .absolute()
@@ -79,14 +82,14 @@ pub fn well(theme: &Theme, data: &GameReminders, hovered: bool, check_hot: bool,
         let name = t(cx, "widgets.gameReminders");
         let content = div()
             .absolute()
-            .left(s(6.0))
+            .left(s(PAD_LEFT))
             .top(s(3.0))
             .h(s(28.0))
             .flex()
             .items_center()
-            .gap(s(8.0))
+            .gap(s(ICON_GAP))
             .child(Glyph::new("boltLine").size(18.0).color(hsla(c.glyph)))
-            .child(div().w(s(WIDTH - 6.0 - 18.0 - 8.0 - RIGHT)).child(name_line(name.clone())))
+            .child(div().w(s(WIDTH - PAD_LEFT - 18.0 - ICON_GAP - RIGHT)).child(name_line(name.clone())))
             .into_any_element();
         return Well { content, check: None, label: name };
     };
@@ -103,7 +106,7 @@ pub fn well(theme: &Theme, data: &GameReminders, hovered: bool, check_hot: bool,
         .left_0()
         .top_0()
         .size_full()
-        .child(div().absolute().left(s(6.0)).top(s(6.0)).child(icon))
+        .child(div().absolute().left(s(PAD_LEFT)).top(s(6.0)).child(icon))
         .child(
             div()
                 .absolute()
@@ -241,4 +244,19 @@ pub fn preview(theme: &Theme, data: &GameReminders, window: &mut Window, cx: &mu
             .children(rows)
         });
     Some(body.into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_well_width_and_check_hit_rect() {
+        assert_eq!(TEXT_X, 35.0);
+        assert_eq!(WIDTH, 115.0);
+        let check_x = TEXT_X + VALUE_W + CHECK_GAP - 2.0;
+        let check_w = CHECK + 4.0;
+        assert_eq!(check_x, 92.0);
+        assert!(check_x + check_w <= WIDTH);
+    }
 }

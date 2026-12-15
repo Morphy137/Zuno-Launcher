@@ -8,6 +8,14 @@ use super::{Rgba, Shadow};
 
 /// Height of a dock well.
 pub const WELL_HEIGHT: f32 = 34.0;
+/// Standard outer horizontal padding inside a dock well.
+pub const WELL_PAD_X: f32 = 8.0;
+/// Compact outer horizontal padding for icon-leading dock wells.
+pub const WELL_PAD_COMPACT: f32 = 7.0;
+/// Standard horizontal gap between sections inside a dock well.
+pub const WELL_GAP: f32 = 7.0;
+/// Tight horizontal gap between sections inside a dock well.
+pub const WELL_GAP_TIGHT: f32 = 6.0;
 
 /// A tile of the folded widgets panel (the rail): every tile is this square.
 pub const RAIL_TILE: f32 = 48.0;

@@ -17,22 +17,35 @@ use super::{
 };
 use crate::state::Store;
 
-const PAD_LEFT: f32 = 5.0;
-const PAD_RIGHT: f32 = 10.0;
-const GAP: f32 = 8.0;
+const PAD_LEFT: f32 = sizes::WELL_PAD_COMPACT;
+const PAD_RIGHT: f32 = sizes::WELL_PAD_X;
+const GAP: f32 = sizes::WELL_GAP_TIGHT;
 const RING: f32 = 24.0;
 const PILL_PAD: f32 = 7.0;
 const BUTTON: f32 = 18.0;
 /// The title and what the session is doing.
-const TEXT_W: f32 = 104.0;
-/// The diff column: `+999 −999` in the mono font (10 px, 0.6 em a character).
-const DIFF_W: f32 = 9.0 * 10.0 * 0.6;
+const TEXT_W: f32 = 90.0;
+/// The diff column: `+999 −999` in the mono font (compact width).
+const DIFF_W: f32 = 44.0;
 const LEAD: f32 = PAD_LEFT + RING + GAP;
-/// The well's one width, request or not, whatever the session says (its texts truncate).
-pub const WIDTH: f32 = LEAD + TEXT_W + GAP + DIFF_W + PAD_RIGHT;
-/// Allow and Deny sit at the well's right end; the command pill takes the rest.
-const ALLOW_X: f32 = WIDTH - PAD_RIGHT - BUTTON - GAP - BUTTON;
-const PILL_W: f32 = ALLOW_X - GAP - LEAD;
+
+/// The well's fixed width for `show_diff`, request or not (texts and command pill truncate).
+pub fn width_for(show_diff: bool) -> f32 {
+    let diff = if show_diff { GAP + DIFF_W } else { 0.0 };
+    LEAD + TEXT_W + diff + PAD_RIGHT
+}
+
+/// The well's width for the current settings.
+pub fn width(cx: &App) -> f32 {
+    let show_diff = Store::of(cx).config.agents().is_some_and(|s| s.show_diff);
+    width_for(show_diff)
+}
+
+/// Left edges of Allow and Deny inside a well `well_w` wide.
+fn button_xs(well_w: f32) -> (f32, f32) {
+    let allow = well_w - PAD_RIGHT - BUTTON - GAP - BUTTON;
+    (allow, allow + BUTTON + GAP)
+}
 
 /// Width of the request preview and of the session list preview.
 pub const REQUEST_WIDTH: f32 = sizes::preview::REGULAR;
@@ -78,9 +91,9 @@ fn doing_label(session: &Session, cx: &App) -> SharedString {
 }
 
 /// Left edges of Allow and Deny in the well, unscaled, when it shows a request.
-pub fn buttons(session: &Session) -> Option<(f32, f32)> {
+pub fn buttons(session: &Session, cx: &App) -> Option<(f32, f32)> {
     session.request.as_ref()?;
-    Some((ALLOW_X, ALLOW_X + BUTTON + GAP))
+    Some(button_xs(width(cx)))
 }
 
 pub const BUTTON_SIZE: f32 = BUTTON;
@@ -88,9 +101,10 @@ pub const BUTTON_SIZE: f32 = BUTTON;
 /// The inside of the well, `height` tall. `hot` lights Allow (0) or Deny (1) under the pointer.
 pub fn well(theme: Theme, session: &Session, total: usize, height: f32, hot: Option<usize>, cx: &App) -> Div {
     let look = Look::of(theme);
+    let well_w = width(cx);
     let well: Hsla =
         if look.theme.is_dark() { hsla(look.theme.tokens().colors.surface_solid) } else { rgb(0xE0E5EC).into() };
-    let mut ring = div().relative().child(ui::ring(&look, session.agent, session.state, RING));
+    let mut ring = div().flex_none().relative().child(ui::ring(&look, session.agent, session.state, RING));
     if total > 1 && session.request.is_none() {
         ring = ring
             .child(div().absolute().left(look.px(13.0)).top(look.px(-4.0)).child(ui::count(&look, total, well, 12.0)));
@@ -99,18 +113,20 @@ pub fn well(theme: Theme, session: &Session, total: usize, height: f32, hot: Opt
         .absolute()
         .left_0()
         .top_0()
+        .w(look.px(well_w))
         .h(look.px(height))
         .flex()
         .items_center()
         .gap(look.px(GAP))
         .pl(look.px(PAD_LEFT))
+        .pr(look.px(PAD_RIGHT))
         .child(ring);
     if session.request.is_some() {
         let pill = div()
-            .flex_none()
+            .flex_1()
+            .min_w_0()
             .h(look.px(22.0))
             .px(look.px(PILL_PAD))
-            .w(look.px(PILL_W))
             .overflow_hidden()
             .flex()
             .items_center()
@@ -119,6 +135,7 @@ pub fn well(theme: Theme, session: &Session, total: usize, height: f32, hot: Opt
             .child(look.mono(command_label(session), 10.0, ui::color(0xE6E9EF)));
         let button = |glyph: &str, tint: u32, lit: bool| {
             div()
+                .flex_none()
                 .size(look.px(BUTTON))
                 .rounded(look.px(4.0))
                 .when(lit, |el| el.bg(look.ink(0.08)))
@@ -151,8 +168,6 @@ pub fn well(theme: Theme, session: &Session, total: usize, height: f32, hot: Opt
                 look.secondary(),
             ))),
     )
-    .w(look.px(WIDTH))
-    .pr(look.px(PAD_RIGHT))
     .when(!diff_label(session, cx).is_empty(), |row| {
         row.child(div().flex_none().max_w(look.px(DIFF_W)).overflow_hidden().child(ui::diff_text(
             &look,
@@ -239,4 +254,22 @@ pub fn preview(theme: Theme, cx: &App) -> Option<Div> {
 /// The label of the well for screen readers.
 pub fn label(session: &Session, cx: &App) -> SharedString {
     format!("{} · {}", t(cx, "widgets.kind.agents"), session.title).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_well_widths_and_request_buttons_fit() {
+        assert_eq!(width_for(true), 185.0);
+        assert_eq!(width_for(false), 135.0);
+        for show_diff in [false, true] {
+            let w = width_for(show_diff);
+            let (allow, deny) = button_xs(w);
+            assert!(allow > LEAD + GAP, "pill room exists for show_diff={show_diff}");
+            assert_eq!(deny, allow + BUTTON + GAP);
+            assert_eq!(deny + BUTTON + PAD_RIGHT, w);
+        }
+    }
 }

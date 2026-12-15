@@ -4,6 +4,8 @@
 //! width (per its settings, never per what it shows: its text truncates), so a ticking countdown
 //! or a new track never moves the others; only the number of wells grows the row. Pure.
 
+use zuno_core::tokens::sizes::{WELL_GAP, WELL_PAD_COMPACT, WELL_PAD_X};
+
 /// Row padding at both ends and gap between its parts.
 pub const PAD: f32 = 10.0;
 pub const GAP: f32 = 5.0;
@@ -16,25 +18,24 @@ pub const DIVIDER: f32 = 2.0;
 pub const SLOT_W: f32 = 38.0;
 pub const SLOT_H: f32 = 40.0;
 pub const SLOT_GAP: f32 = 6.0;
-/// Text column of the Running sets well.
-pub const RUNNING_TEXT: f32 = 104.0;
+/// Left edge and text column of the Running sets well.
+pub const RUNNING_TEXT_X: f32 = WELL_PAD_X + 22.0 + WELL_GAP;
+pub const RUNNING_TEXT: f32 = 90.0;
 /// Countdown column of the Focus well: `0:00:00` in tabular digits.
-pub const FOCUS_TIME: f32 = 46.0;
+pub const FOCUS_TIME: f32 = 40.0;
 /// Width of a media button slot.
 pub const CONTROL: f32 = 21.0;
-/// Gap inside a well.
-pub const WELL_GAP: f32 = 7.0;
 pub const ART: f32 = 26.0;
 /// Gap and text column of the media well.
-pub const MEDIA_GAP: f32 = 8.0;
-pub const MEDIA_TEXT: f32 = 112.0;
+pub const MEDIA_GAP: f32 = WELL_GAP;
+pub const MEDIA_TEXT: f32 = 98.0;
 /// Room between the text and the first button slot, and after the last one.
 pub const CONTROLS_LEAD: f32 = 4.0;
-pub const CONTROLS_TRAIL: f32 = 6.0;
+pub const CONTROLS_TRAIL: f32 = 4.0;
 /// The Zuno actions well: bare icons.
-pub const ACTION_PAD: f32 = 12.0;
+pub const ACTION_PAD: f32 = WELL_PAD_X;
 pub const ACTION_ICON: f32 = 18.0;
-pub const ACTION_GAP: f32 = 14.0;
+pub const ACTION_GAP: f32 = 10.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PartKind {
@@ -105,7 +106,7 @@ pub struct Row {
     pub width: f32,
 }
 
-pub const RUNNING_W: f32 = 8.0 + 22.0 + WELL_GAP + RUNNING_TEXT + 9.0;
+pub const RUNNING_W: f32 = RUNNING_TEXT_X + RUNNING_TEXT + WELL_PAD_X;
 
 /// The track column (artwork, gap, text) of the media well.
 pub fn media_info_width(media: &Media) -> f32 {
@@ -114,7 +115,7 @@ pub fn media_info_width(media: &Media) -> f32 {
 
 pub fn media_width(media: &Media) -> f32 {
     let end = match media.buttons {
-        0 if media.text => 10.0,
+        0 if media.text => WELL_PAD_X,
         0 => 4.0,
         n => CONTROLS_LEAD + n as f32 * CONTROL + CONTROLS_TRAIL,
     };
@@ -136,9 +137,9 @@ pub fn apps_width(apps: usize) -> f32 {
 }
 
 /// Left edge of the Focus countdown, after the sky picture.
-pub const FOCUS_TIME_X: f32 = 8.0 + 24.0 + 10.0;
+pub const FOCUS_TIME_X: f32 = WELL_PAD_COMPACT + 24.0 + WELL_GAP;
 /// Sky picture, countdown, pause and stop.
-pub const FOCUS_W: f32 = FOCUS_TIME_X + FOCUS_TIME + 10.0 + 14.0 + 10.0 + 12.0 + 12.0;
+pub const FOCUS_W: f32 = FOCUS_TIME_X + FOCUS_TIME + WELL_GAP + 14.0 + WELL_GAP + 12.0 + WELL_PAD_X;
 
 pub fn row(content: &Content) -> Row {
     let mut parts = Vec::new();
@@ -271,14 +272,20 @@ mod tests {
             ]
         );
         assert_eq!(row.part(PartKind::Renewal).unwrap().width, 91.0);
-        assert_eq!(row.part(PartKind::Media).unwrap().width, 4.0 + 26.0 + 8.0 + MEDIA_TEXT + 4.0 + 63.0 + 6.0);
+        assert_eq!(
+            row.part(PartKind::Media).unwrap().width,
+            4.0 + 26.0 + WELL_GAP + MEDIA_TEXT + CONTROLS_LEAD + 63.0 + CONTROLS_TRAIL
+        );
+        assert_eq!(row.part(PartKind::Media).unwrap().width, 206.0);
         let last = row.parts.last().unwrap();
         assert_eq!(row.width, last.x + last.width + PAD);
     }
 
     #[test]
     fn the_actions_well_is_bare_icons_with_even_gaps() {
-        assert_eq!(actions_width(4), 12.0 + 4.0 * 18.0 + 3.0 * 14.0 + 12.0);
+        assert_eq!(actions_width(4), WELL_PAD_X + 4.0 * 18.0 + 3.0 * 10.0 + WELL_PAD_X);
+        assert_eq!(actions_width(4), 118.0);
+        assert_eq!(actions_width(6), 174.0);
         let row = row(&Content { apps: 1, actions: Some(4), ..Content::default() });
         assert!(row.part(PartKind::WellsDivider).is_some());
         assert_eq!(row.parts.last().map(|p| p.kind), Some(PartKind::Actions));
@@ -289,8 +296,8 @@ mod tests {
         let a = row(&Content { apps: 3, running: true, focus: true, ..Content::default() });
         let b = row(&Content { apps: 3, running: true, focus: true, ..Content::default() });
         assert_eq!(a, b);
-        assert_eq!(a.part(PartKind::Focus).unwrap().width, FOCUS_W);
-        assert_eq!(a.part(PartKind::Running).unwrap().width, RUNNING_W);
+        assert_eq!(a.part(PartKind::Focus).unwrap().width, 126.0);
+        assert_eq!(a.part(PartKind::Running).unwrap().width, 135.0);
     }
 
     #[test]

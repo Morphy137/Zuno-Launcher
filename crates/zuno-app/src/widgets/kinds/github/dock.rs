@@ -4,11 +4,12 @@
 use zuno_core::{
     github::model::{CheckState, Ci, Pr, Review},
     net::time::unix_now,
+    tokens::sizes,
     widgets::github::DockShows,
 };
 use zuno_shell::gpui::{
     AnyElement, App, Div, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
 };
 use zuno_ui::{
     Theme,
@@ -26,28 +27,29 @@ use crate::{
     widgets::kinds::netui::{self, Look, avatar, avatar_stack, icon},
 };
 
-pub const PREVIEW_W: f32 = zuno_core::tokens::sizes::preview::NARROW;
-const PAD: f32 = 10.0;
-const GAP: f32 = 8.0;
+pub const PREVIEW_W: f32 = sizes::preview::NARROW;
+const PAD: f32 = sizes::WELL_PAD_X;
+const GAP: f32 = sizes::WELL_GAP_TIGHT;
 const MARK: f32 = 16.0;
 const AVATAR: f32 = 20.0;
-const AVATAR_STEP: f32 = 12.0;
-const BARS_W: f32 = 40.0;
-const BUTTON: f32 = 22.0;
+const AVATAR_STEP: f32 = 10.0;
+const BARS_W: f32 = 36.0;
+const BUTTON: f32 = 20.0;
 /// The reviews column (`3 to review`, `#123 · #456`) and the CI column (bars, `2 failing`).
-const LEFT_W: f32 = 96.0;
-const RIGHT_W: f32 = 56.0;
+const LEFT_W: f32 = 78.0;
+const RIGHT_W: f32 = 48.0;
 /// Reviewers' avatars the well shows at most.
 const AVATARS: usize = 2;
 
-/// The well's one width for what it shows (a setting), whatever the numbers and names are.
-pub fn width(dock: DockShows) -> f32 {
+/// The well's width for what it shows (a setting); CI-only mode includes the re-run button slot
+/// only while a check is failing so passing states never leave a trailing void.
+pub fn width(dock: DockShows, has_failing: bool) -> f32 {
     let reviews = PAD + MARK + GAP + AVATAR + AVATAR_STEP * (AVATARS - 1) as f32 + GAP + LEFT_W;
-    let ci = RIGHT_W + GAP + BUTTON + PAD;
+    let ci_button = if has_failing { GAP + BUTTON } else { 0.0 };
     match dock {
         DockShows::Reviews => reviews + PAD,
-        DockShows::Ci => PAD + MARK + GAP + ci,
-        _ => reviews + GAP + 1.0 + GAP + ci,
+        DockShows::Ci => PAD + MARK + GAP + RIGHT_W + ci_button + PAD,
+        _ => reviews + GAP + 1.0 + GAP + RIGHT_W + GAP + BUTTON + PAD,
     }
 }
 /// Rows a preview section shows at most.
@@ -77,7 +79,7 @@ pub fn summary(cx: &App) -> Summary {
     let Some(data) = feed::data(cx) else {
         let sub = feed::problem(cx).map_or_else(|| t(cx, "widgets.github.loading"), |_| t(cx, "widgets.github.signIn"));
         return Summary {
-            width: width(dock),
+            width: width(dock, false),
             avatars: Vec::new(),
             left: Some((t(cx, "widgets.kind.github"), sub)),
             right: None,
@@ -110,16 +112,17 @@ pub fn summary(cx: &App) -> Summary {
         };
         (plural(cx, key, count as u64, &[]), failing > 0)
     });
+    let failing_pr = ci
+        .then(|| snapshot.mine.iter().find(|p| p.ci == Ci::Failing))
+        .flatten()
+        .map(|p| (p.repo.clone(), p.branch.clone()));
     Summary {
-        width: width(dock),
+        width: width(dock, failing_pr.is_some()),
         avatars: if reviews { snapshot.reviews.iter().take(2).map(|p| p.author.clone()).collect() } else { Vec::new() },
         left,
         right,
         ci: (failing, running, passing),
-        failing: ci
-            .then(|| snapshot.mine.iter().find(|p| p.ci == Ci::Failing))
-            .flatten()
-            .map(|p| (p.repo.clone(), p.branch.clone())),
+        failing: failing_pr,
     }
 }
 
@@ -185,8 +188,8 @@ pub fn well(theme: Theme, height: f32, summary: &Summary, button_hot: bool) -> D
         let color = if *failing { look.bad_text() } else { look.secondary() };
         row = row.child(
             div()
-                .flex_none()
-                .w(look.px(RIGHT_W))
+                .when(summary.left.is_none(), |el| el.flex_1().min_w_0())
+                .when(summary.left.is_some(), |el| el.flex_none().w(look.px(RIGHT_W)))
                 .flex()
                 .flex_col()
                 .gap(look.px(3.0))
@@ -354,4 +357,18 @@ pub fn preview(theme: &Theme, cx: &App) -> Option<AnyElement> {
         body = body.child(mine(&look, &data, cx));
     }
     Some(body.into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_well_widths_and_ci_passing_balance() {
+        assert_eq!(width(DockShows::Reviews, false), 152.0);
+        assert_eq!(width(DockShows::Ci, false), 86.0);
+        assert_eq!(width(DockShows::Ci, true), 112.0);
+        assert_eq!(width(DockShows::ReviewsCi, false), 239.0);
+        assert_eq!(width(DockShows::ReviewsCi, true), 239.0);
+    }
 }

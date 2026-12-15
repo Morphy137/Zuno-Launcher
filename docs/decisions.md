@@ -532,7 +532,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     a 500 px Large board (spotlight, one energy tile per game, agenda by Today / This week / Later).
   - Right-click on a reminder edits it, elsewhere on the card opens the widget menu.
   - Dock well: the value (`223/240`, a countdown, Done) starts at the name's x like every well that
-    pairs a label with a value (owner, 2026-12-14), in a fixed 64 px column of tabular digits, so the
+    pairs a label with a value (owner, 2026-12-14), in a fixed 54 px column of tabular digits, so the
     complete button after it never moves and the well keeps its width. The well carries **no rotation
     marks or divider** (owner, 2026-12-14, design variant A): it is icon, name over value and the check,
     still rotating through the reminders; the marks stay in the preview, the card and the desktop sizes.
@@ -709,23 +709,25 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Window radii follow Windows 11 (8 px window, 4 px controls); no exaggerated curves.
 - Each design iteration is a new page in `design/zuno-launcher.fig`; superseded versions are
   moved (never deleted) into a single **History** page, one labeled row per version.
-- **Fixed sizes, adaptive content** (owner rule, 2026-12-13): no component resizes with what it shows.
-  Every dock well, preview, rail tile, badge and widget card has a fixed size (per widget size or per
-  setting, never per text, value, track, name or count) and its content adapts: text truncates with an
-  ellipsis, values sit in fixed columns (right-aligned where they line up: reminder times, prices, the
-  Game reminders value with its complete button). Only the dock bar grows, with the number of wells. Well
-  widths (unscaled px): Subscriptions 220, Running sets 150, Focus 146, Agent usage 128 (cost) / 255 (with
-  the hours) for two sources, 14 more per further source read (room for every source's circle), Open apps 212, Discord 132 (room for three people), Game reminders 130, Agents 213 (the
-  request pill, Allow and Deny fill the same width), GitHub by what it shows (reviews, CI or both, room for
-  two reviewers and the re-run button), Service status 182, Music by its settings (text column 112 and the
-  chosen buttons; nothing playing spans the same width). The app card (T5) is one width (room for three
-  window previews). Before, each well measured its live text, so a countdown, a cost or a new track moved
-  every other well and resized the dock window.
+- **Fixed sizes, adaptive content** (owner rule, 2026-12-13; compacted 2026-12-15): no component resizes with live
+  text or ticking numbers. Every dock well, preview, rail tile, badge and widget card has a fixed size (per widget
+  size or per setting/active-source slot count, never per text, value, track or name) and its content adapts: text
+  truncates with an ellipsis, values sit in fixed columns (right-aligned where they line up: reminder times, prices,
+  the Game reminders value with its complete button). Only the dock bar grows, with the number of wells. Well widths
+  (unscaled px): Subscriptions 195, Running sets 135, Focus 126, Agent usage 111 (cost) / 232 (with the hours) for
+  two shown sources (12 more per further shown source, 1–4), Open apps 163 / 172 / 181 for 1 / 2 / 3 shown apps,
+  Discord 114 (room for three people, centering 1–2), Game reminders 115, Agents 135 (diff off) / 185 (diff on; the
+  request pill flexes with Allow and Deny inside the same width), GitHub by what it shows (Reviews 152, CI 86
+  passing / 112 failing with re-run button, Both 239), Service status 155, Music by its settings (text column 98 and
+  the chosen buttons, e.g. 206 with 3 buttons; nothing playing spans the same width), Zuno actions by key count (118
+  for 4 keys, 174 for 6 keys). The app card (T5) is one width (room for three window previews). Before, each well
+  measured its live text, so a countdown, a cost or a new track moved every other well and resized the dock window.
 - **Tabular digits**: changing numbers (countdowns, costs, tokens, percentages, sizes, timers) draw with the
   `tnum` OpenType feature (`zuno_ui::style::Numeric`, set once on the dock, the widgets panel and the
   desktop widget roots, and on the well columns that tick), so a value keeps its width as it changes. The
   dock measures labels with the same weight and features it draws them with (`view::text_width`).
-- **Shared layout tokens** are defined once: `zuno_core::tokens::sizes` (well height 34, rail tile 48,
+- **Shared layout tokens** are defined once: `zuno_core::tokens::sizes` (well height 34, well spacing `WELL_PAD_X` 8,
+  `WELL_PAD_COMPACT` 7, `WELL_GAP` 7, `WELL_GAP_TIGHT` 6, rail tile 48,
   preview widths narrow 260 / regular 300, preview padding 12 and radius 10, popup gap 8, screen margin 8,
   the badge's 16 px height, 16–30 px width and `99+` cap, the Agent usage preview's fixed 205 px height
   (its legend lists the four costliest families in two rows), and the elevations preview 0 10 28, app card

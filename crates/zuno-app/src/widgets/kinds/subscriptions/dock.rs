@@ -22,14 +22,17 @@ use zuno_ui::{
 
 use super::{amber, date_text, logo, month_long, month_short, paid_bar, price, renewal, total};
 
-/// Left padding, ring and gap before the text.
-const TEXT_X: f32 = 8.0 + 26.0 + 7.0;
-const RIGHT_GAP: f32 = 9.0;
+const PAD_LEFT: f32 = sizes::WELL_PAD_COMPACT;
+const PAD_RIGHT: f32 = sizes::WELL_PAD_X;
+const LOGO: f32 = 24.0;
+/// Left padding, logo and gap before the text.
+const TEXT_X: f32 = PAD_LEFT + LOGO + sizes::WELL_GAP;
+const RIGHT_GAP: f32 = sizes::WELL_GAP_TIGHT;
 /// The name and "in 3 days · $15.49" column, and the month total column.
-const TEXT: f32 = 96.0;
-const TOTALS: f32 = 52.0;
+const TEXT: f32 = 88.0;
+const TOTALS: f32 = 48.0;
 /// The well's one width: both columns, whatever they say (they truncate).
-pub const WIDTH: f32 = TEXT_X + TEXT + RIGHT_GAP + 1.0 + RIGHT_GAP + TOTALS + 12.0;
+pub const WIDTH: f32 = TEXT_X + TEXT + RIGHT_GAP + 1.0 + RIGHT_GAP + TOTALS + PAD_RIGHT;
 /// Preview width and inside padding of the preview card (set by the dock).
 pub const PREVIEW_W: f32 = sizes::preview::REGULAR;
 pub const PREVIEW_PAD: f32 = sizes::preview::PAD;
@@ -59,16 +62,16 @@ pub fn well(theme: &Theme, data: &Data, cx: &App) -> Well {
         let name = t(cx, "widgets.subscriptions.none");
         let content = div()
             .absolute()
-            .left(s(8.0))
+            .left(s(PAD_LEFT))
             .top(s(3.0))
             .h(s(28.0))
             .flex()
             .items_center()
-            .gap(s(8.0))
+            .gap(s(sizes::WELL_GAP))
             .child(Glyph::new("calendar").size(18.0).color(hsla(c.glyph)))
             .child(
                 div()
-                    .w(s(WIDTH - 8.0 - 18.0 - 8.0 - 12.0))
+                    .w(s(WIDTH - PAD_LEFT - 18.0 - sizes::WELL_GAP - PAD_RIGHT))
                     .text_size(s(11.0))
                     .font_weight(theme.semibold())
                     .truncate()
@@ -85,7 +88,7 @@ pub fn well(theme: &Theme, data: &Data, cx: &App) -> Well {
         .left_0()
         .top_0()
         .size_full()
-        .child(div().absolute().left(s(9.0)).top(s(5.0)).child(logo(theme, next, 24.0)))
+        .child(div().absolute().left(s(PAD_LEFT)).top(s(5.0)).child(logo(theme, next, LOGO)))
         .child(
             div()
                 .absolute()
@@ -379,4 +382,15 @@ pub fn preview(theme: &Theme, data: &Data, hovered: Option<u32>, on_hover: &DayH
 pub fn preview_height(data: &Data) -> f32 {
     let rows = (data.month_offset() + data.month_days() as usize).div_ceil(7) as f32;
     2.0 * PREVIEW_PAD + 22.0 + 6.0 + 20.0 + rows * ROW + 6.0 + 8.0 + 15.0 + 6.0 + 2.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_well_width() {
+        assert_eq!(TEXT_X, 38.0);
+        assert_eq!(WIDTH, 195.0);
+    }
 }

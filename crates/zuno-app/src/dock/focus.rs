@@ -2,7 +2,7 @@
 //! Both exist only while a session is under way with "Keep the timer in the dock" on.
 
 use std::time::Instant;
-use zuno_core::tokens::sizes::WELL_HEIGHT;
+use zuno_core::tokens::sizes::{WELL_GAP, WELL_HEIGHT, WELL_PAD_COMPACT};
 
 use zuno_core::dock::view::FocusWell;
 use zuno_shell::gpui::{
@@ -48,14 +48,14 @@ impl Dock {
         let u = |v: f32| px(v * z);
         let p = scene::palette(well.scene);
         let hover = Transition::enter(cx);
-        let pause_x = layout::FOCUS_TIME_X + layout::FOCUS_TIME + 10.0 + 7.0;
-        let stop_x = pause_x + 7.0 + 10.0 + 6.0;
+        let pause_x = layout::FOCUS_TIME_X + layout::FOCUS_TIME + WELL_GAP + 7.0;
+        let stop_x = pause_x + 7.0 + WELL_GAP + 6.0;
         let mid = WELL_HEIGHT / 2.0;
         let mut el = el
             .bg(scene::vertical(p.well[0], p.well[1]))
             .aria_label(well.time.clone())
             .children(scene::well_art(theme, well.scene))
-            .child(div().absolute().left(u(8.0)).top(u(6.0)).child(scene::mini(theme, well.scene)))
+            .child(div().absolute().left(u(WELL_PAD_COMPACT)).top(u(6.0)).child(scene::mini(theme, well.scene)))
             .child(
                 div()
                     .absolute()
@@ -63,6 +63,7 @@ impl Dock {
                     .top(u(mid - 9.0))
                     .w(u(layout::FOCUS_TIME))
                     .h(u(18.0))
+                    .text_center()
                     .text_size(u(13.0))
                     .line_height(u(18.0))
                     .truncate()
@@ -93,15 +94,16 @@ impl Dock {
                     .role(Role::Button)
                     .aria_label(t(cx, key))
                     .absolute()
-                    .left(u(x - 11.0))
+                    .left(u(x - 10.0))
                     .top(u(mid - 11.0))
-                    .size(u(22.0))
+                    .w(u(20.0))
+                    .h(u(22.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .child(Glyph::new(glyph).size(glyph_size * scale * press).color(hsla(p.text).opacity(alpha))),
             );
-            targets.push((control, u_f(x - 11.0, z), u_f(mid - 11.0, z), u_f(22.0, z), u_f(22.0, z)));
+            targets.push((control, u_f(x - 10.0, z), u_f(mid - 11.0, z), u_f(20.0, z), u_f(22.0, z)));
         }
         // The rest of the well only opens the preview; listed last so the buttons win.
         targets.push((Control::Focus, 0.0, 0.0, u_f(layout::FOCUS_W, z), u_f(WELL_HEIGHT, z)));

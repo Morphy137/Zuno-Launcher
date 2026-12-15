@@ -1,7 +1,7 @@
 //! The dock well (the service with a problem, or a summary) and the preview that opens under it.
 //! The dock places both (`dock::netflyout`).
 
-use zuno_core::{net::time::local_clock, service_status::Health, widgets::service_status::DockShows};
+use zuno_core::{net::time::local_clock, service_status::Health, tokens::sizes, widgets::service_status::DockShows};
 use zuno_shell::gpui::{
     AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, rgb,
@@ -21,13 +21,13 @@ use crate::{
     widgets::kinds::netui::{self, Look, icon},
 };
 
-pub const PREVIEW_W: f32 = zuno_core::tokens::sizes::preview::NARROW;
-const PAD_LEFT: f32 = 6.0;
-const PAD_RIGHT: f32 = 12.0;
-const GAP: f32 = 8.0;
+pub const PREVIEW_W: f32 = sizes::preview::NARROW;
+const PAD_LEFT: f32 = sizes::WELL_PAD_COMPACT;
+const PAD_RIGHT: f32 = sizes::WELL_PAD_X;
+const GAP: f32 = sizes::WELL_GAP_TIGHT;
 const MARK: f32 = 22.0;
 /// The service and what is wrong with it, or the summary.
-const TEXT_W: f32 = 104.0;
+const TEXT_W: f32 = 84.0;
 /// The well's one width, whatever it says (its lines truncate).
 pub const WIDTH: f32 = PAD_LEFT + 18.0 + GAP + MARK + 4.0 + GAP + TEXT_W + PAD_RIGHT;
 
@@ -206,4 +206,14 @@ fn list_preview(look: &Look, overview: &Overview, cx: &App) -> AnyElement {
         .child(look.text(t(cx, "widgets.serviceStatus.allUp"), 11.0, look.ok_text()).font_weight(look.semibold()))
         .children(rows)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_well_width() {
+        assert_eq!(WIDTH, 155.0);
+    }
 }

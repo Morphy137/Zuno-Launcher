@@ -2,10 +2,7 @@
 //! while the pointer rests on it. The dock places both.
 
 use zuno_core::{
-    agent_usage::{
-        Agent,
-        report::{ModelUse, Snapshot},
-    },
+    agent_usage::report::{ModelUse, Snapshot},
     tokens::sizes,
     widgets::agent_usage::DockShows,
 };
@@ -25,18 +22,18 @@ use super::{
 };
 use crate::state::Store;
 
-const PAD_LEFT: f32 = 6.0;
-const PAD_RIGHT: f32 = 12.0;
-const GAP: f32 = 10.0;
+const PAD_LEFT: f32 = sizes::WELL_PAD_X;
+const PAD_RIGHT: f32 = sizes::WELL_PAD_X;
+const GAP: f32 = sizes::WELL_GAP;
 const CIRCLE: f32 = 22.0;
-const OFFSET: f32 = 14.0;
+const OFFSET: f32 = 12.0;
 const CELL: f32 = 7.0;
 const CELL_GAP: f32 = 2.0;
 const GRID: f32 = 12.0 * CELL + 11.0 * CELL_GAP;
 /// Families listed in the preview: two rows, the costliest first.
 const PREVIEW_MODELS: usize = 4;
-/// The cost and tokens column (`$1,234.56`, `12.3M tokens` in tabular digits; longer truncates).
-const TEXT_W: f32 = 64.0;
+/// The cost and tokens column (`$999.99`, `99.9M tok` in tabular digits; longer truncates).
+const TEXT_W: f32 = 54.0;
 
 pub const PREVIEW_WIDTH: f32 = sizes::preview::REGULAR;
 pub const PREVIEW_HEIGHT: f32 = sizes::preview::USAGE_HEIGHT;
@@ -61,18 +58,25 @@ pub fn lines(cx: &App) -> Option<(SharedString, SharedString)> {
     })
 }
 
-/// The agents' circles: room for every source the settings read, however many have logs.
-fn agents_width(cx: &App) -> f32 {
-    let sources = Store::of(cx).config.agent_usage().map_or(0, |s| Agent::ALL.iter().filter(|a| a.is_on(s)).count());
-    CIRCLE + OFFSET * sources.saturating_sub(1) as f32
+/// Width of the overlapping agent icon stack for `count` shown sources (1..=4).
+fn stack_width(count: usize) -> f32 {
+    let n = count.clamp(1, 4);
+    CIRCLE + OFFSET * (n - 1) as f32
 }
 
-/// The well's one width for its settings (what it shows, the sources read), whatever today's
-/// numbers are; `None` when it is not shown.
+/// Width of the well for `shows` and `shown_count` active sources.
+fn width_for(shows: DockShows, shown_count: usize) -> f32 {
+    let grid = if shows == DockShows::Cost { 0.0 } else { GAP + 1.0 + GAP + GRID };
+    PAD_LEFT + stack_width(shown_count) + GAP + TEXT_W + grid + PAD_RIGHT
+}
+
+/// The well's width for its settings and shown sources, whatever today's numbers are; `None` when
+/// hidden.
 pub fn width(cx: &App) -> Option<f32> {
     let shows = shows(cx)?;
-    let grid = if shows == DockShows::Cost { 0.0 } else { GAP + 1.0 + GAP + GRID };
-    Some(PAD_LEFT + agents_width(cx) + GAP + TEXT_W + grid + PAD_RIGHT)
+    let data = feed::data(cx);
+    let shown = ui::shown_agents(data.as_deref(), cx);
+    Some(width_for(shows, shown.len()))
 }
 
 /// The inside of the well, `height` tall.
@@ -81,6 +85,7 @@ pub fn well(theme: Theme, height: f32, cx: &App) -> Div {
     let Some(shows) = shows(cx) else { return div() };
     let Some((big, small)) = lines(cx) else { return div() };
     let data = feed::data(cx);
+    let shown = ui::shown_agents(data.as_deref(), cx);
     let ring: Hsla =
         if look.theme.is_dark() { hsla(look.theme.tokens().colors.surface_solid) } else { rgb(0xE0E5EC).into() };
     let ramp = Store::of(cx).config.agent_usage().map(|s| s.activity_colors.ramp()).unwrap_or_default();
@@ -93,13 +98,12 @@ pub fn well(theme: Theme, height: f32, cx: &App) -> Div {
         .items_center()
         .gap(look.px(GAP))
         .pl(look.px(PAD_LEFT))
-        .child(div().flex_none().w(look.px(agents_width(cx))).child(ui::agents(
-            &look,
-            &ui::shown_agents(data.as_deref(), cx),
-            CIRCLE,
-            OFFSET,
-            ring,
-        )))
+        .child(
+            div()
+                .flex_none()
+                .w(look.px(stack_width(shown.len())))
+                .child(ui::agents(&look, &shown, CIRCLE, OFFSET, ring)),
+        )
         .child(
             div()
                 .flex_none()
@@ -257,4 +261,20 @@ fn costliest(models: &[ModelUse]) -> Vec<ModelUse> {
     kept.truncate(PREVIEW_MODELS);
     kept.sort_by_key(|m| m.family);
     kept
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_well_widths_follow_shown_sources() {
+        assert_eq!(stack_width(1), 22.0);
+        assert_eq!(stack_width(2), 34.0);
+        assert_eq!(stack_width(3), 46.0);
+        assert_eq!(stack_width(4), 58.0);
+        assert_eq!(width_for(DockShows::CostActivity, 2), 232.0);
+        assert_eq!(width_for(DockShows::TokensActivity, 2), 232.0);
+        assert_eq!(width_for(DockShows::Cost, 2), 111.0);
+    }
 }

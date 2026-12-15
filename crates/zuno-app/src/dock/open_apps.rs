@@ -33,12 +33,30 @@ const PAD: f32 = sizes::preview::PAD;
 const ROW: f32 = 37.0;
 /// The preview lists at most this many apps (a dock flyout, not a task manager).
 const MAX_APPS: u32 = 8;
-const ICONS_W: f32 = 44.0;
+const PAD_LEFT: f32 = sizes::WELL_PAD_COMPACT;
+const PAD_RIGHT: f32 = sizes::WELL_PAD_X;
+const GAP: f32 = sizes::WELL_GAP;
+const ICON: f32 = 22.0;
+const ICON_STEP: f32 = 9.0;
 /// The CPU and RAM columns: label and value (`100%`, `1023 MB` in tabular digits).
-const CPU_W: f32 = 54.0;
-const RAM_W: f32 = 76.0;
-/// The well's one width, whatever the readings are.
-const WELL_W: f32 = 6.0 + ICONS_W + 10.0 + CPU_W + 10.0 + RAM_W + 12.0;
+const CPU_W: f32 = 48.0;
+const RAM_W: f32 = 64.0;
+
+fn icons_width(count: usize) -> f32 {
+    let n = count.clamp(1, 3);
+    ICON + ICON_STEP * (n - 1) as f32
+}
+
+fn well_width_for(count: usize) -> f32 {
+    PAD_LEFT + icons_width(count) + GAP + CPU_W + GAP + RAM_W + PAD_RIGHT
+}
+
+fn top_apps(cx: &App) -> Vec<Usage> {
+    let options = options(cx);
+    let Some(monitor) = Monitor::read(cx) else { return Vec::new() };
+    let Some(snapshot) = Monitor::snapshot(cx) else { return Vec::new() };
+    monitor.selection(&snapshot, &options).apps.iter().take(3).map(|u| (*u).clone()).collect()
+}
 
 #[derive(Default)]
 pub struct Preview {
@@ -60,7 +78,7 @@ fn options(cx: &App) -> Options {
 
 /// Page-px width of the well, `None` when the widget is not added.
 pub(super) fn well_width(cx: &App) -> Option<f32> {
-    placed(cx).then_some(WELL_W)
+    placed(cx).then(|| well_width_for(top_apps(cx).len()))
 }
 
 fn preview_height(options: &Options) -> f32 {
@@ -124,21 +142,18 @@ impl Dock {
     pub(super) fn open_apps_well(&self, well: Div, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
-        let options = options(cx);
         let snapshot = Monitor::snapshot(cx);
-        let top: Vec<Usage> = snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
-            let selection = Monitor::get(cx).read(cx).selection(snapshot, &options);
-            selection.apps.iter().take(3).map(|u| (*u).clone()).collect()
-        });
+        let top = top_apps(cx);
+        let icons_w = icons_width(top.len());
         // The heaviest sits on top, at the left.
         let icons = top.iter().enumerate().rev().map(|(i, usage)| {
             div()
                 .absolute()
-                .left(s(i as f32 * 11.0))
+                .left(s(i as f32 * ICON_STEP))
                 .top_0()
                 .rounded(s(6.0))
                 .shadow(vec![theme.shadow(&Shadow::new(0.0, 1.0, 2.0, c.shadow_popup))])
-                .child(parts::tile(theme, usage, 22.0, false))
+                .child(parts::tile(theme, usage, ICON, false))
         });
         let column = |label: SharedString, value: SharedString, fraction: f32, color, width: f32| {
             div()
@@ -149,13 +164,15 @@ impl Dock {
                 .gap(s(3.0))
                 .child(
                     div()
+                        .w_full()
                         .flex()
                         .items_baseline()
+                        .justify_between()
                         .gap(s(4.0))
                         .overflow_hidden()
                         .child(parts::text(theme, label, 9.0, c.text_tertiary, FontWeight::SEMIBOLD))
                         .child(
-                            parts::text(theme, value, 12.0, c.text_primary, FontWeight::BOLD)
+                            parts::text(theme, value, 11.0, c.text_primary, FontWeight::BOLD)
                                 .flex_shrink(1.0)
                                 .min_w_0()
                                 .truncate()
@@ -185,13 +202,13 @@ impl Dock {
             .child(
                 div()
                     .absolute()
-                    .left(s(6.0))
+                    .left(s(PAD_LEFT))
                     .top_0()
                     .bottom_0()
                     .flex()
                     .items_center()
-                    .gap(s(10.0))
-                    .child(div().flex_none().relative().w(s(ICONS_W)).h(s(22.0)).children(icons))
+                    .gap(s(GAP))
+                    .child(div().flex_none().relative().w(s(icons_w)).h(s(ICON)).children(icons))
                     .child(cpu)
                     .child(ram),
             )
@@ -356,4 +373,18 @@ fn row(
         )));
     }
     row.child(parts::end_icon("dock-apps", theme, usage, 14.0, window, cx)).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_well_widths_match_shown_apps_count() {
+        assert_eq!(well_width_for(0), 163.0);
+        assert_eq!(well_width_for(1), 163.0);
+        assert_eq!(well_width_for(2), 172.0);
+        assert_eq!(well_width_for(3), 181.0);
+        assert_eq!(well_width_for(5), 181.0);
+    }
 }

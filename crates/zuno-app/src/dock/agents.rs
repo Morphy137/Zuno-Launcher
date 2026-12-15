@@ -32,9 +32,9 @@ pub(super) fn owns(control: Control) -> bool {
     matches!(control, Control::Agents | Control::AgentsAllow | Control::AgentsDeny)
 }
 
-/// The well's width in unscaled px, for the row layout: fixed, whatever the session says.
+/// The well's width in unscaled px, for the row layout: fixed per settings, whatever the session says.
 pub(super) fn width(cx: &App) -> Option<f32> {
-    look::followed(cx).map(|_| look::WIDTH)
+    look::followed(cx).map(|_| look::width(cx))
 }
 
 impl Dock {
@@ -48,7 +48,7 @@ impl Dock {
             _ => None,
         };
         let well = look::well(theme.clone(), &session, total, height, hot, cx);
-        Some((well, look::label(&session, cx), look::buttons(&session)))
+        Some((well, look::label(&session, cx), look::buttons(&session, cx)))
     }
 
     pub(super) fn agents_click(&mut self, control: Control, cx: &mut Context<Self>) {

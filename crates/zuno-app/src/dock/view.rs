@@ -5,7 +5,7 @@
 //! grace work exactly like the Tauri dock.
 
 use std::time::{Duration, Instant};
-use zuno_core::tokens::sizes::WELL_HEIGHT;
+use zuno_core::tokens::sizes::{WELL_HEIGHT, WELL_PAD_X};
 
 use zuno_core::dock::view::DockView;
 use zuno_shell::gpui::{
@@ -820,7 +820,7 @@ impl Render for Dock {
                     .child(
                         div()
                             .absolute()
-                            .left(px(u(8.0)))
+                            .left(px(u(WELL_PAD_X)))
                             .top(px(u(6.0)))
                             .size(px(u(22.0)))
                             .rounded(px(u(6.0)))
@@ -834,7 +834,7 @@ impl Render for Dock {
                             div().flex().items_center().child(live_dot(&theme)).child(div().truncate().child(detail)),
                             text_w,
                         )
-                        .left(px(u(37.0))),
+                        .left(px(u(layout::RUNNING_TEXT_X))),
                     )
                     .child(carve())
                     .into_any_element(),

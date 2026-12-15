@@ -3,7 +3,7 @@
 //! opens and written from one short-lived thread; nothing runs while the preview is closed.
 
 use std::{cell::Cell, rc::Rc, sync::mpsc, time::Instant};
-use zuno_core::tokens::sizes::WELL_HEIGHT;
+use zuno_core::tokens::sizes::{WELL_HEIGHT, WELL_PAD_X};
 use zuno_ui::style::Feedback as _;
 
 use zuno_core::{
@@ -218,7 +218,7 @@ impl Dock {
         let Some(info) = self.media.clone() else {
             let note = Glyph::new("music").size(16.0).color(hsla(c.text_secondary));
             // Nothing plays: the note and the idle text take the whole well, buttons' room included.
-            let idle = (w / z - layout::ART - layout::MEDIA_GAP - 14.0).max(0.0);
+            let idle = (w / z - 4.0 - layout::ART - layout::MEDIA_GAP - WELL_PAD_X).max(0.0);
             return well
                 .child(div().absolute().left(px(u(9.0))).top(px(u(9.0))).child(note))
                 .child(line(10.5, 11.0, t(cx, "widgets.media.idle"), idle).text_color(hsla(c.text_secondary)));
