@@ -20,7 +20,7 @@ use zuno_ui::{
     theme::hsla,
 };
 
-use super::{amber, date_text, logo, logo_ring, month_long, month_short, paid_bar, price, renewal, total};
+use super::{amber, date_text, logo, month_long, month_short, paid_bar, price, renewal, total};
 
 /// Left padding, ring and gap before the text.
 const TEXT_X: f32 = 8.0 + 26.0 + 7.0;
@@ -85,7 +85,7 @@ pub fn well(theme: &Theme, data: &Data, cx: &App) -> Well {
         .left_0()
         .top_0()
         .size_full()
-        .child(div().absolute().left(s(8.0)).top(s(4.0)).child(logo_ring(theme, data, next, 26.0, 2.5, 1.0)))
+        .child(div().absolute().left(s(9.0)).top(s(5.0)).child(logo(theme, next, 24.0)))
         .child(
             div()
                 .absolute()
@@ -149,7 +149,7 @@ fn details(theme: &Theme, data: &Data, date: Date, cx: &App, at: (bool, bool)) -
         let row = &data.rows[charge.row];
         let plan = if row.plan.is_empty() { String::new() } else { format!("{} · ", row.plan) };
         let when = if days < 0 { t(cx, "subs.paid") } else { renewal(days, cx) };
-        div().flex().items_center().gap(s(8.0)).child(logo(theme, row, 28.0, 7.0)).child(
+        div().flex().items_center().gap(s(8.0)).child(logo(theme, row, 28.0)).child(
             div()
                 .flex_1()
                 .min_w_0()
@@ -217,10 +217,10 @@ fn day_cell(
     let past = date < data.today;
     let slot = div().relative().flex_none().w(relative_cell()).h(s(ROW)).flex().items_center().justify_center();
     // The veil over each day; it is a wrapper so a faded past day does not brighten when pressed.
-    let answers = |content: zuno_shell::gpui::Div| {
+    let answers = |content: zuno_shell::gpui::Div, radius: f32| {
         div().id(("subs-cell", day as usize)).size(s(CELL)).child(content).veiled(
             format!("subs-cell:{day}"),
-            s(8.0),
+            s(radius),
             theme,
         )
     };
@@ -236,6 +236,7 @@ fn day_cell(
                     cell.text_color(hsla(c.text_secondary))
                 }
                 .child(SharedString::from(day.to_string())),
+                8.0,
             ))
             .into_any_element();
     };
@@ -252,7 +253,7 @@ fn day_cell(
     let report = on_hover.clone();
     let tile = div()
         .size(s(CELL))
-        .rounded(s(8.0))
+        .rounded_full()
         .when(past, |el| el.opacity(0.4))
         .when_some(stroke, |el, color| {
             el.shadow(vec![theme.shadow(&zuno_core::tokens::Shadow {
@@ -260,10 +261,10 @@ fn day_cell(
                 ..zuno_core::tokens::Shadow::new(0.0, 0.0, 0.0, color)
             })])
         })
-        .child(logo(theme, row, CELL, 8.0));
+        .child(logo(theme, row, CELL));
     slot.id(("subs-day", day as usize))
         .on_hover(move |inside, window, cx| report(day, *inside, window, cx))
-        .child(answers(tile))
+        .child(answers(tile, CELL / 2.0))
         .when(hovered == Some(day), |el| el.child(details(theme, data, date, cx, (row_index < 3, column >= 4))))
         .into_any_element()
 }

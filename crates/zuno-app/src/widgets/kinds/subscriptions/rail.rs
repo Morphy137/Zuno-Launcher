@@ -21,14 +21,14 @@ pub fn content(data: &Data, scale: f32, cx: &App) -> (Vec<AnyElement>, SharedStr
     let theme = Theme::of(cx);
     let c = &theme.tokens().colors;
     let Some(next) = data.next() else {
+        let track = ring(theme, SIZE * scale, STROKE * scale, 0.0, hsla(c.accent), hsla(c.track));
         let glyph = Glyph::new("calendar").size(18.0 * scale).color(hsla(c.glyph));
-        return (vec![glyph.into_any_element()], t(cx, "widgets.subscriptions.none"));
+        return (vec![track, glyph.into_any_element()], t(cx, "widgets.subscriptions.none"));
     };
     let soon = data.soon(next.days);
     let color = if soon { amber(theme) } else { hsla(c.accent) };
     let ring = ring(theme, SIZE * scale, STROKE * scale, next.progress, color, hsla(c.track));
-    let inner = 30.0 * scale;
-    let logo = logo(theme, next, inner, inner * 0.28);
+    let logo = logo(theme, next, 30.0 * scale);
     let badge = div()
         .absolute()
         .right(theme.px(-2.0 * scale))

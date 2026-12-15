@@ -146,7 +146,7 @@ fn next_block(look: &Look, data: &Data, row: &Row, window: &mut Window, cx: &mut
         .py(look.s(4.0))
         .rounded(theme.radius_control())
         .pressable(theme)
-        .child(logo(theme, row, 44.0 * look.scale, 10.0 * look.scale))
+        .child(logo(theme, row, 44.0 * look.scale))
         .child(text)
         .child(when)
         .child(amount);
@@ -180,7 +180,7 @@ fn runway(look: &Look, data: &Data, cx: &App) -> Div {
             .flex()
             .flex_col()
             .items_center()
-            .child(logo(theme, row, 20.0 * look.scale, 5.0 * look.scale))
+            .child(logo(theme, row, 20.0 * look.scale))
             .child(div().w(look.s(1.0)).h(look.s(10.0)).bg(stem))
     });
     let line_y = 32.0;
@@ -248,7 +248,7 @@ fn upcoming(look: &Look, data: &Data, window: &mut Window, cx: &mut App) -> Div 
             .flex()
             .items_center()
             .gap(look.s(10.0))
-            .child(logo(theme, row, 30.0 * look.scale, 8.0 * look.scale))
+            .child(logo(theme, row, 30.0 * look.scale))
             .child(
                 div()
                     .flex_1()
@@ -286,7 +286,7 @@ fn footer(look: &Look, data: &Data, cx: &App) -> Div {
         .iter()
         .filter(|ch| ch.date < data.today)
         .take(3)
-        .map(|ch| div().child(logo(theme, &data.rows[ch.row], 14.0 * look.scale, 4.0 * look.scale)));
+        .map(|ch| div().child(logo(theme, &data.rows[ch.row], 14.0 * look.scale)));
     let paid = div()
         .flex_1()
         .min_w_0()
