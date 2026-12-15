@@ -215,6 +215,20 @@ pub(crate) fn make_app_frame(hwnd: HWND) {
     }
 }
 
+/// Extends DWM's frame across the entire client area ("sheet of glass") when a translucent system
+/// backdrop (`Mica`, `MicaAlt`, `Acrylic`) is active, or restores the 1 px bottom margin for solid
+/// windows so square corners keep their drop shadow.
+pub(crate) fn set_backdrop_margins(hwnd: HWND, translucent: bool) {
+    let margins = if translucent {
+        MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 }
+    } else {
+        MARGINS { cyBottomHeight: 1, ..Default::default() }
+    };
+    unsafe {
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+    }
+}
+
 fn is_frameless(key: isize) -> bool {
     BEHAVIORS.with(|map| map.borrow().get(&key).is_some_and(|b| b.frameless))
 }

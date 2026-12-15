@@ -244,6 +244,14 @@ impl Surface {
         win::with_behavior(self.hwnd(), |b| b.min_size = size);
     }
 
+    /// Hub only: extends DWM's frame across the whole client area for translucent system backdrops,
+    /// or restores the 1 px bottom margin for solid windows.
+    pub fn set_backdrop_margins(&self, translucent: bool) {
+        if self.kind == SurfaceKind::Hub {
+            win::set_backdrop_margins(self.hwnd(), translucent);
+        }
+    }
+
     /// Physical offset of the client area inside the window rectangle (invisible resize border).
     pub fn client_offset(&self) -> (i32, i32) {
         win::client_offset(self.hwnd())
