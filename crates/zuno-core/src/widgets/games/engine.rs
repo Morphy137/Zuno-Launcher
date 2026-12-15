@@ -56,6 +56,12 @@ pub fn due(game: &Game, reminder: &Reminder, clock: &Clock) -> i64 {
     }
 }
 
+/// Whether the current cycle is completed. Completing energy means it was spent, so it stays
+/// completed until it is full again.
+pub fn done(game: &Game, reminder: &Reminder, clock: &Clock) -> bool {
+    reminder.done_for == Some(due(game, reminder, clock)) && energy(reminder, clock.now).is_none_or(|e| !e.full())
+}
+
 /// The end of the cycle that just passed, for the schedules that repeat.
 fn previous_due(game: &Game, reminder: &Reminder, clock: &Clock) -> Option<i64> {
     let (region, minute) = (game.region, game.daily_reset);
@@ -135,7 +141,7 @@ pub fn entries<'a>(data: &'a GameReminders, clock: &Clock) -> Vec<Entry<'a>> {
                 reminder,
                 due,
                 remaining: (due - clock.now).max(0),
-                done: energy.is_none() && reminder.done_for == Some(due),
+                done: done(game, reminder, clock),
                 progress: if reminder.progress_for == Some(due) { reminder.progress } else { 0 },
                 energy,
             }
@@ -155,6 +161,25 @@ pub fn rotation<'a>(data: &GameReminders, entries: &[Entry<'a>]) -> Vec<Entry<'a
 /// Which rotation entry shows at `now`: the same on every surface, with no state to keep.
 pub fn rotation_index(len: usize, now: i64, seconds: u32) -> usize {
     if len == 0 { 0 } else { (now.div_euclid(i64::from(seconds.max(1))) as usize) % len }
+}
+
+/// The reminder a surface shows: the rotation's, else the first open one. `None` once there is
+/// nothing left to show.
+pub fn current<'e, 'a>(entries: &'e [Entry<'a>], rotation: &'e [Entry<'a>], index: usize) -> Option<&'e Entry<'a>> {
+    rotation.get(index).or_else(|| entries.iter().find(|e| !e.done))
+}
+
+/// The games of `entries` once every one of their reminders is completed, else none.
+pub fn all_done<'a>(entries: &[Entry<'a>]) -> Vec<&'a Game> {
+    let mut games: Vec<&'a Game> = Vec::new();
+    if entries.iter().all(|e| e.done) {
+        for entry in entries {
+            if !games.iter().any(|g| g.id == entry.game.id) {
+                games.push(entry.game);
+            }
+        }
+    }
+    games
 }
 
 /// A notification that is due now.
@@ -317,6 +342,84 @@ mod tests {
         assert_eq!(rotation(&keep, &entries(&keep, &clock(now))).len(), 3);
         data.order = Order::Manual;
         assert_eq!(names(&entries(&data, &clock(now))), ["Weekly", "Daily", "E"]);
+    }
+
+    #[test]
+    fn completing_what_shows_empties_the_queue() {
+        let mut data = data();
+        let now = 10 * 86_400;
+        let mut shown = Vec::new();
+        // Press the check on whatever shows until nothing is left, as a surface does.
+        for _ in 0..3 {
+            let list = entries(&data, &clock(now));
+            let queue = rotation(&data, &list);
+            assert!(all_done(&list).is_empty());
+            let entry = current(&list, &queue, 0).unwrap();
+            let (game, id) = (entry.game.id.clone(), entry.reminder.id.clone());
+            shown.push(entry.reminder.name.clone());
+            assert!(data.toggle_complete(&game, &id, &clock(now)));
+        }
+        assert_eq!(shown, ["E", "Daily", "Weekly"]);
+        let list = entries(&data, &clock(now));
+        let queue = rotation(&data, &list);
+        assert!(queue.is_empty() && current(&list, &queue, 0).is_none());
+        assert_eq!(all_done(&list).iter().map(|g| g.id.as_str()).collect::<Vec<_>>(), ["game-1"]);
+    }
+
+    #[test]
+    fn spent_energy_is_completed_until_it_is_full_again() {
+        let mut data = data();
+        let now = 10 * 86_400;
+        assert!(data.toggle_complete("game-1", "r-3", &clock(now)));
+        let done = |data: &GameReminders, at: i64| {
+            entries(data, &clock(at)).iter().find(|e| e.reminder.id == "r-3").unwrap().done
+        };
+        let full_at = now + 240 * 360;
+        assert!(done(&data, now));
+        assert!(done(&data, full_at - 1));
+        assert!(!done(&data, full_at));
+        // Reopening keeps the energy spent.
+        assert!(data.toggle_complete("game-1", "r-3", &clock(now + 360)));
+        assert!(!done(&data, now + 360));
+        assert_eq!(data.reminder("game-1", "r-3").unwrap().energy, 0);
+    }
+
+    #[test]
+    fn completing_zero_energy_marks_done_and_wakes_for_all_done_rotation() {
+        let mut data = GameReminders::default();
+        let now = 10 * 86_400;
+        let g1 = data
+            .add_game(Game { name: "G1".into(), reminders: vec![energy_reminder(0, 0, now)], ..Game::default() }, now);
+        let g2 = data.add_game(
+            Game { name: "G2".into(), reminders: vec![Reminder::new("Daily", Schedule::Daily)], ..Game::default() },
+            now,
+        );
+        assert!(data.toggle_complete(&g1, "r-1", &clock(now)));
+        let list = entries(&data, &clock(now));
+        assert!(list.iter().find(|e| e.game.id == g1).unwrap().done);
+        let queue = rotation(&data, &list);
+        assert_eq!(queue.iter().map(|e| e.game.id.as_str()).collect::<Vec<_>>(), [g2.as_str()]);
+
+        assert!(data.toggle_complete(&g2, "r-1", &clock(now)));
+        let list = entries(&data, &clock(now + 3));
+        let queue = rotation(&data, &list);
+        assert!(queue.is_empty() && current(&list, &queue, 0).is_none());
+        assert_eq!(all_done(&list).iter().map(|g| g.id.as_str()).collect::<Vec<_>>(), [g2.as_str(), g1.as_str()]);
+        assert_eq!(next_change(&list, now + 3, Some(data.rotate_seconds)), Some(5));
+    }
+
+    #[test]
+    fn a_completed_reminder_left_in_rotation_still_shows() {
+        let mut data = one(Schedule::Daily, NotifyWhen::Due);
+        data.skip_completed = false;
+        assert!(data.toggle_complete("game-1", "r-1", &clock(0)));
+        let list = entries(&data, &clock(0));
+        let queue = rotation(&data, &list);
+        assert!(current(&list, &queue, 0).unwrap().done);
+        data.skip_completed = true;
+        let list = entries(&data, &clock(0));
+        let queue = rotation(&data, &list);
+        assert!(current(&list, &queue, 0).is_none());
     }
 
     #[test]

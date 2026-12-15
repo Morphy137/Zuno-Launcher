@@ -119,6 +119,10 @@ pub fn type_glyph(schedule: &Schedule) -> &'static str {
 /// "2 / 4", "4 / 6 stages", "287 / 300", "Not cleared", "3 days left".
 pub fn detail(cx: &App, entry: &Entry<'_>) -> Option<SharedString> {
     if let Some(energy) = entry.energy {
+        // Completed energy was spent: the amount would read as nothing done.
+        if entry.done {
+            return None;
+        }
         return Some(format!("{} / {}", energy.value, energy.cap).into());
     }
     if let Some(goal) = &entry.reminder.goal {
@@ -135,13 +139,13 @@ pub fn detail(cx: &App, entry: &Entry<'_>) -> Option<SharedString> {
     }
 }
 
-/// How full the reminder's bar is: energy, the goal, or how much of the cycle is gone.
+/// How full the reminder's bar is: full once completed, else energy, the goal, or how much of the cycle is gone.
 pub fn fraction(entry: &Entry<'_>) -> f32 {
-    if let Some(energy) = entry.energy {
-        return energy.fraction();
-    }
     if entry.done {
         return 1.0;
+    }
+    if let Some(energy) = entry.energy {
+        return energy.fraction();
     }
     if let Some(goal) = &entry.reminder.goal {
         return (entry.progress as f32 / goal.target.max(1) as f32).min(1.0);
@@ -271,10 +275,10 @@ pub fn check(
     let (game, reminder) = (entry.game.id.clone(), entry.reminder.id.clone());
     let label = t_with(
         cx,
-        if entry.energy.is_some() {
-            "games.action.spent"
-        } else if entry.done {
+        if entry.done {
             "games.action.reopen"
+        } else if entry.energy.is_some() {
+            "games.action.spent"
         } else {
             "games.action.complete"
         },
@@ -326,6 +330,9 @@ pub struct Now<'a> {
     pub entries: Vec<Entry<'a>>,
     pub rotation: Vec<Entry<'a>>,
     pub index: usize,
+    /// Once everything is completed, the game whose turn it is to stand for that.
+    pub resting: Option<&'a Game>,
+    held: bool,
 }
 
 impl<'a> Now<'a> {
@@ -334,19 +341,40 @@ impl<'a> Now<'a> {
         let clock = clock();
         let entries = engine::entries(data, &clock);
         let rotation = engine::rotation(data, &entries);
-        let held = data.pause_on_hover && hovered;
-        let at = ticker::rotation_time(key, held, clock.now, cx);
-        let index = engine::rotation_index(rotation.len(), at, data.rotate_seconds);
-        let rotate = (rotation.len() > 1 && !held).then_some(data.rotate_seconds);
+        Self::showing(data, clock, entries, rotation, key, data.pause_on_hover && hovered, cx)
+    }
+
+    /// The same view of one game's reminders, with its own place in the rotation.
+    pub fn only(&self, data: &GameReminders, game: &str, key: &str, cx: &mut App) -> Self {
+        let of_game = |list: &[Entry<'a>]| list.iter().copied().filter(|e| e.game.id == game).collect();
+        let (entries, rotation) = (of_game(&self.entries), of_game(&self.rotation));
+        Self::showing(data, self.clock, entries, rotation, &format!("{key}:{game}"), self.held, cx)
+    }
+
+    fn showing(
+        data: &GameReminders,
+        clock: Clock<'static>,
+        entries: Vec<Entry<'a>>,
+        rotation: Vec<Entry<'a>>,
+        key: &str,
+        held: bool,
+        cx: &mut App,
+    ) -> Self {
+        let done = engine::all_done(&entries);
+        // With nothing left in the queue, the completed games take the reminders' turns.
+        let turns = if rotation.is_empty() { done.len() } else { rotation.len() };
+        let index = ticker::index(key, held, turns, clock.now, data.rotate_seconds, cx);
+        let rotate = (turns > 1 && !held).then_some(data.rotate_seconds);
         if let Some(after) = engine::next_change(&entries, clock.now, rotate) {
             ticker::wake_in(after, cx);
         }
-        Self { clock, entries, rotation, index }
+        let resting = done.get(index).copied();
+        Self { clock, entries, rotation, index, resting, held }
     }
 
-    /// The shown reminder, else the most urgent one when nothing rotates.
+    /// The shown reminder; `None` when there is nothing left to do or nothing on.
     pub fn current(&self) -> Option<&Entry<'a>> {
-        self.rotation.get(self.index).or_else(|| self.entries.first())
+        engine::current(&self.entries, &self.rotation, self.index)
     }
 
     /// The `count` reminders after the shown one, in rotation order.
@@ -354,6 +382,41 @@ impl<'a> Now<'a> {
         let len = self.rotation.len();
         (1..len).take(count).map(|step| self.rotation[(self.index + step) % len]).collect()
     }
+}
+
+/// Every reminder is completed: the game's icon and that nothing is left.
+pub fn all_done(theme: &Theme, game: &Game, icon: f32, title: f32, cx: &App) -> AnyElement {
+    let c = &theme.tokens().colors;
+    let s = |v: f32| theme.px(v);
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(s(9.0))
+        .child(game_icon(theme, game, icon, icon * 0.28, cx))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(s(title))
+                        .font_weight(zuno_shell::gpui::FontWeight::BOLD)
+                        .text_color(hsla(c.success))
+                        .child(t(cx, "games.allDone")),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(s(10.0))
+                        .text_color(hsla(c.text_tertiary))
+                        .child(SharedString::from(game.name.clone())),
+                ),
+        )
+        .into_any_element()
 }
 
 /// A compact reminder row of the panel and the dock preview.
@@ -463,16 +526,18 @@ pub fn body(data: &GameReminders, size: WidgetSize, place: &str, window: &mut Wi
     let hover = pointer(&id, window, cx);
     let hovered = hover.read(cx).hovered;
     let now = Now::of(data, &key, hovered, cx);
-    let content: Vec<AnyElement> = match now.current() {
-        None => vec![title(cx), empty(data, window, cx)],
-        Some(_) if size == WidgetSize::Large => board::render(data, &now, &key, window, cx),
-        Some(current) => {
-            let mut out = hero(&key, current, window, cx);
-            if size == WidgetSize::Medium {
-                out.extend(next_rows(&key, &now, window, cx));
-            }
-            out
+    let content: Vec<AnyElement> = if size == WidgetSize::Large && !now.entries.is_empty() {
+        board::render(data, &now, &key, window, cx)
+    } else if let Some(current) = now.current() {
+        let mut out = hero(&key, current, window, cx);
+        if size == WidgetSize::Medium {
+            out.extend(next_rows(&key, &now, window, cx));
         }
+        out
+    } else if let Some(game) = now.resting {
+        vec![all_done(Theme::of(cx), game, 30.0, 14.0, cx)]
+    } else {
+        vec![title(cx), empty(data, window, cx)]
     };
     let theme = Theme::of(cx);
     let gap = theme.px(if size == WidgetSize::Large { 14.0 } else { 10.0 });

@@ -6,14 +6,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+use zuno_core::widgets::games::engine;
 use zuno_shell::gpui::{App, Global, Task};
 
 #[derive(Default)]
 struct Ticker {
     at: Option<Instant>,
     task: Option<Task<()>>,
-    /// Rotation instant a hovered surface is holding.
-    held: HashMap<String, i64>,
+    /// Place in the rotation a hovered surface is holding.
+    held: HashMap<String, usize>,
     /// Game the desktop board is filtered to, per surface.
     filters: HashMap<String, String>,
 }
@@ -40,15 +41,18 @@ pub fn wake_in(seconds: i64, cx: &mut App) {
     cx.default_global::<Ticker>().task = Some(task);
 }
 
-/// The instant the rotation of surface `key` reads: frozen while `hold`, else `now`.
-pub fn rotation_time(key: &str, hold: bool, now: i64, cx: &mut App) -> i64 {
+/// Which of the `len` rotation entries surface `key` shows. While `hold`, its place is kept rather
+/// than its time, so completing the shown reminder brings up the next one.
+pub fn index(key: &str, hold: bool, len: usize, now: i64, seconds: u32, cx: &mut App) -> usize {
+    let current = engine::rotation_index(len, now, seconds);
     let held = &mut cx.default_global::<Ticker>().held;
-    if hold {
-        *held.entry(key.to_string()).or_insert(now)
-    } else {
+    if !hold {
         held.remove(key);
-        now
+        return current;
     }
+    let place = held.entry(key.to_string()).or_insert(current);
+    *place %= len.max(1);
+    *place
 }
 
 pub fn filter(key: &str, cx: &mut App) -> Option<String> {

@@ -704,6 +704,7 @@
   "games.type.monthly": "Monthly",
   "games.type.event": "Event",
   "games.done": "Done",
+  "games.allDone": "All done",
   "games.full": "Full",
   "games.fullNow": "Full now",
   "games.fullSince": "Full since {time}",

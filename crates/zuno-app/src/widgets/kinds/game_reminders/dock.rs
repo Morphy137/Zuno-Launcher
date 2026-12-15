@@ -14,7 +14,7 @@ use zuno_ui::{
     theme::hsla,
 };
 
-use super::{Now, RowStyle, accent, bar, check, fraction, game_icon, marks, row, time_text};
+use super::{Now, RowStyle, accent, all_done, bar, check, fraction, game_icon, marks, row, time_text};
 
 /// Left padding, icon and gap before the text.
 const TEXT_X: f32 = 6.0 + 22.0 + 8.0;
@@ -48,6 +48,34 @@ pub fn well(theme: &Theme, data: &GameReminders, hovered: bool, check_hot: bool,
         line(9.0, 12.0).truncate().font_weight(theme.semibold()).text_color(hsla(c.text_tertiary)).child(name)
     };
     let Some(entry) = now.current().copied() else {
+        if let Some(game) = now.resting {
+            let done = t(cx, "games.allDone");
+            let content = div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .size_full()
+                .child(div().absolute().left(s(6.0)).top(s(6.0)).child(game_icon(theme, game, 22.0, 6.0, cx)))
+                .child(
+                    div()
+                        .absolute()
+                        .left(s(TEXT_X))
+                        .top(s(3.0))
+                        .w(s(TEXT_W))
+                        .flex()
+                        .flex_col()
+                        .child(name_line(game.name.clone().into()))
+                        .child(
+                            line(12.0, 16.0)
+                                .truncate()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(hsla(c.success))
+                                .child(done.clone()),
+                        ),
+                )
+                .into_any_element();
+            return Well { content, check: None, label: format!("{} · {done}", game.name).into() };
+        }
         let name = t(cx, "widgets.gameReminders");
         let content = div()
             .absolute()
@@ -62,7 +90,7 @@ pub fn well(theme: &Theme, data: &GameReminders, hovered: bool, check_hot: bool,
             .into_any_element();
         return Well { content, check: None, label: name };
     };
-    let value: SharedString = match entry.energy {
+    let value: SharedString = match entry.energy.filter(|_| !entry.done) {
         Some(e) => format!("{}/{}", e.value, e.cap).into(),
         None => time_text(cx, &entry),
     };
@@ -113,10 +141,12 @@ pub fn well(theme: &Theme, data: &GameReminders, hovered: bool, check_hot: bool,
 pub fn preview(theme: &Theme, data: &GameReminders, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     // The well's rotation is held, so the preview shows the same reminder.
     let now = Now::of(data, "dock", true, cx);
-    let entry = now.current().copied()?;
+    let Some(entry) = now.current().copied() else {
+        return now.resting.map(|game| all_done(theme, game, 34.0, 16.0, cx));
+    };
     let done = check(theme, "dock-preview", &entry, 20.0, 20.0, entry.energy.is_some(), window, cx);
     let icon = game_icon(theme, entry.game, 34.0, 10.0, cx);
-    let (value, sub): (SharedString, Option<SharedString>) = match entry.energy {
+    let (value, sub): (SharedString, Option<SharedString>) = match entry.energy.filter(|_| !entry.done) {
         Some(e) => (
             format!("{}/{}", e.value, e.cap).into(),
             Some(if e.stored > 0 {
@@ -168,7 +198,14 @@ pub fn preview(theme: &Theme, data: &GameReminders, window: &mut Window, cx: &mu
                 .flex()
                 .flex_col()
                 .items_end()
-                .child(div().text_size(s(16.0)).font_weight(FontWeight::BOLD).numeric().child(value))
+                .child(
+                    div()
+                        .text_size(s(16.0))
+                        .font_weight(FontWeight::BOLD)
+                        .numeric()
+                        .when(entry.done, |el| el.text_color(hsla(c.success)))
+                        .child(value),
+                )
                 .children(sub.map(|t| div().text_size(s(10.0)).text_color(hsla(c.text_tertiary)).child(t))),
         )
         .child(done);
