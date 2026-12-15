@@ -229,7 +229,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 ## App window
 - v6 window design (V1–V4) approved as is.
 
-- Main window: undecorated, resizable and maximizable Mica window (`860 × 474` default with widgets expanded, min `580 × 400`, shown in the taskbar while visible) with a 34 px frameless titlebar hosting Minimize, Maximize/Restore and Close (hides) controls. Esc closes the innermost layer first (menu, picker, set, search) and hides Zuno when nothing is left. Typing anywhere focuses the search; arrows move focus spatially across tiles and rows; search results and the set picker rank most-used (`recent.json` launch counts) and most-recent apps first.
+- Main window: undecorated, resizable and maximizable Mica window (`860 × 474` default with widgets expanded, min `580 × 400`, shown in the taskbar while visible) with a 34 px frameless titlebar hosting Minimize, Maximize/Restore and Close (hides) controls. Esc closes the innermost layer first (menu, picker, set, search) and hides Zuno when nothing is left. Opening the window focuses no control, the search included (owner feedback): it takes focus on a click, on typing anywhere (which focuses it) or through a Zuno action's Search; arrows move focus spatially across tiles and rows; search results and the set picker rank most-used (`recent.json` launch counts) and most-recent apps first.
 - No window border (owner feedback): the main window draws no stroke, no top light edge and no corner radius
   of its own, and DWM draws no border line. The edge is the content, the Windows corners and the DWM shadow
   (popups, menus and dialogs keep `windowStroke` + `highlight`). The client area is the whole window: with a
@@ -240,8 +240,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   settings gear on the right, and the widgets panel. Recent opens upward as a drawer above the footer (about four
   rows, the rest scrolls), so the grid keeps the space. The ⋯ menu holds New set, Pin a folder, Pin a script
   and two checks, Recent and All apps (A–Z); the "Edit sections" footer button, the "Show sections" heading and
-  the disabled "Reorder sections" row are gone. "All apps ›" opens the A–Z list as its own view with a back
-  button, like the Windows 11 Start menu.
+  the disabled "Reorder sections" row are gone. "All apps ›" opens the A–Z list as a right-hand column
+  beside the Pinned grid without hiding folders (toggling "All apps ›", clicking its back button,
+  typing into search, or pressing Esc closes it).
 - The window size is the user's (owner feedback round 3). Defaults: 860 with the panel, 660 with the rail
   (440 px workspace plus the 34 px titlebar). Expanding or folding the panel only adds or removes the panel's
   width difference (200 px × interface size) from the current width: one native motion of the right edge, the
