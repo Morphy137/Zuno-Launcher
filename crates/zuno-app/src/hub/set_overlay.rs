@@ -22,7 +22,7 @@ use zuno_ui::{
     actions::ShowContextMenu,
     components::{AppIcon, Button, Glyph, ItemKind, Tile, TileStatus},
     i18n::{t, t_with},
-    motion::{Transition, animate_from, lerp},
+    motion::{Transition, animate, animate_from, child_id, lerp},
     style::{bounds_state, focus_ring, measured, mix},
     theme::{TextSize, hsla},
 };
@@ -321,7 +321,8 @@ fn items(
         window,
         cx,
     );
-    let grow = ui::eased(&add_id, "grow", if i.hover > 0.5 { 1.08 } else { 1.0 }, window, cx);
+    let grow =
+        animate(child_id(&add_id, "grow"), if i.hover > 0.5 { 1.08 } else { 1.0 }, Transition::enter(cx), window, cx);
     let add = el
         .flex_none()
         .w(s(ITEM_TILE.width))

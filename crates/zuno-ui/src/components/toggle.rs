@@ -61,7 +61,7 @@ impl RenderOnce for Toggle {
         let ring = focus_visible(&focus, window);
         let on = animate(child_id(&id, "on"), f32::from(u8::from(self.checked)), Transition::spring(cx), window, cx);
         let fill = animate(child_id(&id, "fill"), f32::from(u8::from(self.checked)), Transition::enter(cx), window, cx);
-        let grow = animate(child_id(&id, "grow"), f32::from(u8::from(p.hovered)), Transition::spring(cx), window, cx);
+        let grow = animate(child_id(&id, "grow"), f32::from(u8::from(p.hovered)), Transition::enter(cx), window, cx);
         let stretch =
             animate(child_id(&id, "stretch"), f32::from(u8::from(p.pressed)), Transition::hover(cx), window, cx);
         let state_text = self.label.then(|| t(cx, if self.checked { "settings.on" } else { "settings.off" }));

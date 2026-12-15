@@ -74,7 +74,7 @@ pub(super) struct TipLayout {
 pub(super) struct TipMotion {
     pub enter_fast: Curve,
     pub exit_fast: Curve,
-    pub spring_fast: Curve,
+    pub capsule_enter: Curve,
     pub animations_enabled: bool,
 }
 
@@ -280,7 +280,7 @@ impl TipState {
         let kind_changed = self.shown_kind.is_some_and(|k| k != layout.kind);
         let enter_curve = match layout.kind {
             Kind::Drip => motion.enter_fast,
-            Kind::Capsule => motion.spring_fast,
+            Kind::Capsule => motion.capsule_enter,
         };
         if kind_changed {
             // Reset presence when switching between Drip and Capsule so the new shape enters cleanly.
@@ -572,7 +572,7 @@ impl Dock {
         let motion = TipMotion {
             enter_fast: Curve::new(Duration::ZERO, m.duration_fast(), m.enter),
             exit_fast: Curve::new(Duration::ZERO, m.duration_fast(), m.exit),
-            spring_fast: Curve::new(Duration::ZERO, m.duration_fast(), m.spring),
+            capsule_enter: Curve::new(Duration::ZERO, m.duration_faster(), m.enter),
             animations_enabled: m.enabled,
         };
         let frame = self.tip.advance(floating, self.tip.tip, layout, &motion, now)?;
@@ -678,7 +678,7 @@ impl Dock {
             Kind::Capsule => {
                 let top = body_bottom + zuno_core::tokens::sizes::POPUP_GAP * z;
                 let entering = self.tip.presence.target() > 0.5;
-                let (scale, dy) = if entering { (0.6 + 0.4 * p, 0.0) } else { (0.9 + 0.1 * p, -(1.0 - p) * 6.0 * z) };
+                let (scale, dy) = if entering { (0.85 + 0.15 * p, 0.0) } else { (0.9 + 0.1 * p, -(1.0 - p) * 6.0 * z) };
                 let (w, hh) = (width * scale, h * scale);
                 let look = &theme.tokens().dock;
                 let body = div()
@@ -732,10 +732,11 @@ mod tests {
 
     fn motion() -> TipMotion {
         let fast = Duration::from_millis(190);
+        let faster = Duration::from_millis(120);
         TipMotion {
             enter_fast: Curve::new(Duration::ZERO, fast, CubicBezier::new(0.22, 0.9, 0.32, 1.0)),
             exit_fast: Curve::new(Duration::ZERO, fast, CubicBezier::new(0.55, 0.0, 0.8, 0.4)),
-            spring_fast: Curve::new(Duration::ZERO, fast, CubicBezier::new(0.34, 1.56, 0.64, 1.0)),
+            capsule_enter: Curve::new(Duration::ZERO, faster, CubicBezier::new(0.22, 0.9, 0.32, 1.0)),
             animations_enabled: true,
         }
     }

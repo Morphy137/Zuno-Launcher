@@ -96,7 +96,6 @@ fn row(
 ) -> AnyElement {
     let id: ElementId = id.into();
     let (el, i) = interactive(id.clone(), label.clone(), Some(handler(on_hub(cx, run))), window, cx);
-    let slide = ui::eased(&id, "slide", if i.pressed { 0.0 } else { 2.0 * i.hover }, window, cx);
     let theme = Theme::of(cx);
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
@@ -115,7 +114,6 @@ fn row(
         .items_center()
         .gap(s(12.0))
         .px(s(10.0))
-        .left(s(slide))
         .rounded(radius)
         .text_size(theme.text_size(TextSize::Control))
         .bg(hsla(c.subtle).opacity(highlight))
@@ -259,7 +257,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
     let languages = hub.settings.quick.languages;
     // The rows slide in from the side they come from.
     let key = if languages { "quick-rows-languages" } else { "quick-rows" };
-    let enter = animate_from(key, 0.0, 1.0, Transition::bounce(cx), window, cx);
+    let enter = animate_from(key, 0.0, 1.0, Transition::enter(cx), window, cx);
     let dx = Theme::of(cx).px(if languages { 14.0 } else { -14.0 } * (1.0 - enter));
     let gap = Theme::of(cx).px(2.0);
     let body = div()

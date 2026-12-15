@@ -133,13 +133,8 @@ pub fn measure(id: &ElementId, el: impl IntoElement, window: &mut Window, cx: &m
     measured_anchor(id, el, &bounds, window)
 }
 
-/// Eased lift / slide for hover (spring), e.g. `-1` px up on hover and `0` at rest.
-pub fn eased(id: &ElementId, name: &'static str, target: f32, window: &mut Window, cx: &mut App) -> f32 {
-    animate(child_id(id, name), target, Transition::spring(cx), window, cx)
-}
-
-/// `.square`: a 34 px (or `size`) icon button; hover lifts it 1 px on the subtle fill, `on`
-/// raises it onto a card and lights its glyph.
+/// `.square`: a 34 px (or `size`) icon button on the subtle fill; `on` raises it onto a card
+/// and lights its glyph.
 #[allow(clippy::too_many_arguments)]
 pub fn square(
     id: impl Into<ElementId>,
@@ -153,7 +148,6 @@ pub fn square(
 ) -> Div {
     let id: ElementId = id.into();
     let (el, i) = interactive(id.clone(), label, Some(handler), window, cx);
-    let lift = eased(&id, "lift", if i.pressed { 0.0 } else { -i.hover }, window, cx);
     let theme = Theme::of(cx);
     let c = &theme.tokens().colors;
     let radius = theme.radius_control();
@@ -163,7 +157,6 @@ pub fn square(
     let el = el
         .flex_none()
         .size(theme.px(size))
-        .top(theme.px(lift))
         .flex()
         .items_center()
         .justify_center()
@@ -179,7 +172,7 @@ pub fn square(
     measure(&id, el, window, cx)
 }
 
-/// `.row`: a 36 px list row (All apps, Recent, search lists) that slides 2 px right on hover.
+/// `.row`: a 36 px list row (All apps, Recent, search lists).
 pub fn row(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -192,7 +185,6 @@ pub fn row(
     let id: ElementId = id.into();
     let (el, i) = interactive(id.clone(), label, Some(handler), window, cx);
     let highlight = if active { 1.0 } else { i.hover };
-    let slide = eased(&id, "slide", if i.pressed { 0.0 } else { 2.0 * highlight }, window, cx);
     let theme = Theme::of(cx);
     let c = &theme.tokens().colors;
     let radius = theme.radius_control();
@@ -203,7 +195,6 @@ pub fn row(
         .items_center()
         .gap(theme.px(10.0))
         .px(theme.px(10.0))
-        .left(theme.px(slide))
         .rounded(radius)
         .text_size(theme.text_size(TextSize::Control))
         .text_color(hsla(c.text_primary))

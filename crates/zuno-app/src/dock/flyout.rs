@@ -675,11 +675,11 @@ mod tests {
         let mid = f.frame(t0 + at + (total - at) / 3).unwrap();
         assert!(mid.bounds.size.width > px(9.0) && mid.bounds.size.width < px(320.0));
         assert!((f32::from(mid.bounds.center().x) - 250.0).abs() < 1.0);
-        assert!(mid.radius > RADIUS * 2.0 && mid.content == 0.0, "{mid:?}");
+        assert!(mid.radius > RADIUS * 1.5 && mid.content == 0.0, "{mid:?}");
         assert!(f.frame(t0 + total.mul_f32(tok::CONTENT_FROM) - MS(1)).unwrap().content == 0.0);
         assert!(f.frame(t0 + total - MS(16)).unwrap().content > 0.8);
-        // Then it rests as the card: about 0.3 s in all.
-        assert!(total >= MS(280) && total <= MS(350), "{total:?}");
+        // Then it rests as the card: about 0.21 s in all.
+        assert!(total >= MS(190) && total <= MS(230), "{total:?}");
         rests_as(f.frame(t0 + total).unwrap(), card(100.0, 300.0, 200.0));
         assert!(!f.running(t0 + total));
         assert_eq!(f.alpha(Kind::Games, t0), 1.0);
@@ -739,7 +739,7 @@ mod tests {
         f.want(None, &m, t1);
         assert!(f.shows(Kind::Media) && f.wanted().is_none());
         let len = beats(&m, tok::CLOSE_BEATS);
-        assert!(len >= MS(160) && len <= MS(200), "{len:?}");
+        assert!(len >= MS(130) && len <= MS(160), "{len:?}");
         let early = f.frame(t1 + len / 4).unwrap();
         assert!(early.content < 1.0 && early.alpha == 1.0 && early.bounds.size.width < px(260.0));
         let shrunk = f.frame(t1 + len.mul_f32(tok::CLOSE_SHRINK)).unwrap();

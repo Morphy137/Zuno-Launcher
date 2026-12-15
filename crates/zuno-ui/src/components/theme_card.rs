@@ -168,8 +168,7 @@ impl RenderOnce for ThemeCard {
         let more_ring = focus_visible(&more_focus, window);
         let more_hover =
             animate(child_id(&more_id, "hover"), f32::from(u8::from(more_hovered)), Transition::hover(cx), window, cx);
-        let lift_target = if p.hovered && !p.pressed { -3.0 } else { 0.0 };
-        let lift = animate(child_id(&id, "lift"), lift_target, Transition::spring(cx), window, cx);
+        let hover = animate(child_id(&id, "hover"), f32::from(u8::from(p.hovered)), Transition::hover(cx), window, cx);
         let radio =
             animate(child_id(&id, "radio"), f32::from(u8::from(self.selected)), Transition::enter(cx), window, cx);
         let anchor = bounds_state(&more_id, window, cx);
@@ -238,6 +237,13 @@ impl RenderOnce for ThemeCard {
             .role(Role::RadioButton)
             .aria_label(self.name.clone())
             .aria_toggled(if self.selected { Toggled::True } else { Toggled::False })
+            .when(hover > 0.001, |el| {
+                el.child(div().absolute().inset_0().rounded(radius).bg(mix(
+                    hsla(c.card_top).opacity(0.0),
+                    hsla(c.card_top),
+                    hover,
+                )))
+            })
             .child(preview)
             .child(label)
             .when(ring, |el| el.child(focus_ring(theme, radius, 2.0)))
@@ -286,6 +292,6 @@ impl RenderOnce for ThemeCard {
                     .child(measured(track_pointer(button, &more_pointer), &anchor)),
             );
         }
-        div().relative().top(s(lift)).w_full().child(card).children(more)
+        div().relative().w_full().child(card).children(more)
     }
 }

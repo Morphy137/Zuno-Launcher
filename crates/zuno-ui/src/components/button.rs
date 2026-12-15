@@ -158,9 +158,6 @@ impl RenderOnce for Button {
             window,
             cx,
         );
-        // Hover lifts 1 px; pressing sets it down again (the CSS press scale).
-        let lift_target = if active && p.hovered && !p.pressed { -1.0 } else { 0.0 };
-        let lift = animate(child_id(&id, "lift"), lift_target, Transition::spring(cx), window, cx);
         let pressed = animate(
             child_id(&id, "press"),
             f32::from(u8::from(active && p.pressed)),
@@ -180,7 +177,6 @@ impl RenderOnce for Button {
             .id(id.clone())
             .relative()
             .flex_none()
-            .top(theme.px(lift))
             .when(active, |el| el.track_focus(&focus).key_context(CONTEXT))
             .role(Role::Button)
             .aria_label(accessible)

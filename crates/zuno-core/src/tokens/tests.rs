@@ -176,7 +176,7 @@ fn motion_tokens_match_decisions_md() {
     );
     assert_eq!(m.enter, CubicBezier::new(0.22, 0.9, 0.32, 1.0));
     assert_eq!(m.exit, CubicBezier::new(0.55, 0.0, 0.8, 0.4));
-    assert_eq!(m.spring, CubicBezier::new(0.34, 1.56, 0.64, 1.0));
+    assert_eq!(m.spring, CubicBezier::new(0.22, 1.15, 0.36, 1.0));
     assert_eq!(m.bounce, CubicBezier::new(0.22, 1.22, 0.36, 1.0));
     assert_eq!(m.standard, CubicBezier::new(0.33, 0.0, 0.67, 1.0));
     assert_eq!(m.duration(DurationToken::Normal), Duration::from_millis(280));
@@ -215,8 +215,8 @@ fn easing_solver_matches_the_css_curves() {
         assert!(samples.windows(2).all(|w| w[0] <= w[1] + 1e-6), "{curve:?} is monotonic");
     }
     assert!((CubicBezier::LINEAR.ease(0.3) - 0.3).abs() < 1e-5);
-    let spring = CubicBezier::new(0.34, 1.56, 0.64, 1.0);
-    assert!((0..=20).any(|i| spring.ease(i as f32 / 20.0) > 1.05), "the spring overshoots");
+    let spring = CubicBezier::new(0.22, 1.15, 0.36, 1.0);
+    assert!((0..=20).any(|i| spring.ease(i as f32 / 20.0) > 1.0), "the spring overshoots");
     assert_eq!(CubicBezier::parse("cubic-bezier(0.22, 0.9, 0.32, 1)"), Some(CubicBezier::new(0.22, 0.9, 0.32, 1.0)));
     assert_eq!(CubicBezier::parse("ease"), None);
     assert_eq!(CubicBezier::parse("cubic-bezier(2, 0, 0, 1)"), None, "x must stay in 0..=1");

@@ -1578,7 +1578,7 @@ impl Render for Hub {
         // Settings slides in from the right over the hub, which drifts left and fades out.
         let settings_open = self.settings.open;
         let slide = if settings_open {
-            Transition::bounce(cx)
+            Transition::enter(cx)
         } else {
             Transition::token(cx, DurationToken::Fast, EasingToken::Exit)
         };

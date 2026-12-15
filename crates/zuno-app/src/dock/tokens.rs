@@ -1,4 +1,4 @@
-//! The dock's hover timing, fallback preview heights and entrance staggers, named once. Values
+//! The dock's hover timing, show/hide beats and fallback preview heights, named once. Values
 //! are the tuned ones: change them here, never as literals at the call sites. Layout values
 //! shared with the hub and the widgets live in `zuno_core::tokens::sizes`.
 
@@ -38,10 +38,10 @@ pub mod show {
     /// fraction of the dock's height tall, at the dock's centre.
     pub const CAPSULE_WIDTH: f32 = 1.0;
     pub const CAPSULE_HEIGHT: f32 = 0.9;
-    /// The stretch to the full width: `normal` × 1.35 (378 ms), passing it by 5 % of the way at
+    /// The stretch to the full width: `normal` × 0.9 (252 ms), passing it by 2 % of the way at
     /// half of it, back and settled at the end.
-    pub const BEATS: f32 = 1.35;
-    pub const SPRING: Spring = Spring::new(0.05, 0.5);
+    pub const BEATS: f32 = 0.9;
+    pub const SPRING: Spring = Spring::new(0.02, 0.5);
     /// The capsule fades in over `normal` × 0.25 (70 ms) as it appears.
     pub const FADE_IN_BEATS: f32 = 0.25;
     /// The content fades in from this fraction of the stretch, over one `fast` beat (190 ms).
@@ -59,23 +59,23 @@ pub mod preview {
 
     /// The dot a preview opens from, page px.
     pub const DOT: f32 = 9.0;
-    /// The dot shows in `fast` × 0.25 (48 ms) just below the well.
-    pub const DOT_FADE_BEATS: f32 = 0.25;
-    /// It drops to the card's top in `fast` × 0.8 (152 ms), passing it by 30 % of the drop
-    /// (a few px) at 55 % of that and coming back.
-    pub const DROP_BEATS: f32 = 0.8;
-    pub const DROP_SPRING: Spring = Spring::new(0.3, 0.55);
-    /// On the way back up (this far into the drop) it grows into the card in one `fast` beat,
-    /// passing the card's size by 4 %: the whole open takes about 304 ms.
-    pub const EXPAND_AT: f32 = 0.75;
-    pub const EXPAND_BEATS: f32 = 1.0;
-    pub const EXPAND_SPRING: Spring = Spring::new(0.04, 0.6);
+    /// The dot shows in `fast` × 0.2 (38 ms) just below the well.
+    pub const DOT_FADE_BEATS: f32 = 0.2;
+    /// It drops to the card's top in `fast` × 0.55 (105 ms), passing it by 8 % of the drop
+    /// at 55 % of that and coming back.
+    pub const DROP_BEATS: f32 = 0.55;
+    pub const DROP_SPRING: Spring = Spring::new(0.08, 0.55);
+    /// On the way back up (this far into the drop) it grows into the card in `fast` × 0.75 (142 ms),
+    /// passing the card's size by 2 %: the whole open takes about 210 ms.
+    pub const EXPAND_AT: f32 = 0.65;
+    pub const EXPAND_BEATS: f32 = 0.75;
+    pub const EXPAND_SPRING: Spring = Spring::new(0.02, 0.6);
     /// The content fades in over the open's last 40 %.
     pub const CONTENT_FROM: f32 = 0.6;
-    /// Closing in `fast` × 0.95 (180 ms), no bounce: the content leaves in the first 35 %, the
+    /// Closing in `fast` × 0.75 (142 ms), no bounce: the content leaves in the first 35 %, the
     /// card shrinks to the dot in the first 60 %, which rises into the well from 45 % and fades
     /// out from 40 %.
-    pub const CLOSE_BEATS: f32 = 0.95;
+    pub const CLOSE_BEATS: f32 = 0.75;
     pub const CLOSE_CONTENT: f32 = 0.35;
     pub const CLOSE_SHRINK: f32 = 0.6;
     pub const CLOSE_RISE_FROM: f32 = 0.45;
@@ -87,24 +87,3 @@ pub const FALLBACK_PREVIEW_H: f32 = 220.0;
 /// The same for the Zuno actions flyout.
 #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
 pub const FALLBACK_ACTIONS_H: f32 = 170.0;
-
-/// Entrance stagger of the controls after a reveal: app slots step by `APP_STEP` up to `MAX`,
-/// then the parts follow left to right.
-pub mod stagger {
-    use super::Duration;
-
-    pub const MAX: Duration = Duration::from_millis(130);
-    pub const APP_STEP_MS: u64 = 22;
-    pub const ADD_SLOT: Duration = Duration::from_millis(20);
-    pub const RENEWAL: Duration = Duration::from_millis(60);
-    pub const RUNNING: Duration = Duration::from_millis(70);
-    /// Focus, Agent usage, Open apps, Discord, Game reminders, Agents, GitHub, Service status.
-    pub const WELL: Duration = Duration::from_millis(75);
-    pub const MEDIA: Duration = Duration::from_millis(80);
-    pub const ACTIONS: Duration = Duration::from_millis(90);
-
-    /// Stagger of app slot `i`.
-    pub fn app(i: usize) -> Duration {
-        Duration::from_millis(i as u64 * APP_STEP_MS).min(MAX)
-    }
-}

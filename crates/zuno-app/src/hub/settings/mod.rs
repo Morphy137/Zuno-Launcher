@@ -574,7 +574,7 @@ fn nav(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Div {
         let pill = animate(
             zuno_ui::motion::child_id(&id, "pill"),
             f32::from(u8::from(selected)),
-            Transition::spring(cx),
+            Transition::enter(cx),
             window,
             cx,
         );
@@ -802,7 +802,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
     };
     // A page glides up as it appears; its scroll starts at the top.
     let key = format!("settings-page:{}:{sections}:{}", page.title_key(), widget.is_some());
-    let enter = animate_from(SharedString::from(key.clone()), 0.0, 1.0, Transition::bounce(cx), window, cx);
+    let enter = animate_from(SharedString::from(key.clone()), 0.0, 1.0, Transition::enter(cx), window, cx);
     let c = &theme.tokens().colors;
     let header = div()
         .flex_none()

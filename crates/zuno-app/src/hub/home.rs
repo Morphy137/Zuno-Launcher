@@ -133,7 +133,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
     let page_t = animate(
         "hub-page",
         f32::from(u8::from(to_apps)),
-        if to_apps { Transition::bounce(cx) } else { Transition::token(cx, DurationToken::Fast, EasingToken::Exit) },
+        if to_apps { Transition::enter(cx) } else { Transition::token(cx, DurationToken::Fast, EasingToken::Exit) },
         window,
         cx,
     );
@@ -654,12 +654,10 @@ fn footer(
             window,
             cx,
         );
-        let lift = ui::eased(&id, "lift", if i.pressed { 0.0 } else { -i.hover }, window, cx);
         let count = hub.model.recent.len() as u64;
         let el = el
             .flex_none()
             .ml(s(-8.0))
-            .top(s(lift))
             .h(s(30.0))
             .flex()
             .items_center()
@@ -799,7 +797,6 @@ fn more_menu(
             window,
             cx,
         );
-        let slide = ui::eased(&row_id, "slide", 2.0 * it.hover, window, cx);
         let lead = match checked {
             Some(true) => Glyph::new("check").size(14.0).color(hsla(c.accent)).into_any_element(),
             Some(false) => div().flex_none().size(s(14.0)).into_any_element(),
@@ -813,7 +810,6 @@ fn more_menu(
             .items_center()
             .gap(s(10.0))
             .px(s(10.0))
-            .left(s(slide))
             .rounded(theme.radius_control())
             .bg(hsla(c.subtle).opacity(it.hover.max(f32::from(u8::from(it.ring)))))
             .text_size(theme.text_size(TextSize::Control))

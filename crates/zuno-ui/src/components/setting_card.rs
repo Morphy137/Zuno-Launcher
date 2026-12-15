@@ -86,8 +86,6 @@ impl RenderOnce for SettingCard {
             window,
             cx,
         );
-        let lift_target = if clickable && p.hovered && !p.pressed { -1.0 } else { 0.0 };
-        let lift = animate(child_id(&id, "lift"), lift_target, Transition::spring(cx), window, cx);
 
         let theme = Theme::of(cx);
         let c = &theme.tokens().colors;
@@ -129,7 +127,6 @@ impl RenderOnce for SettingCard {
         let mut card = div()
             .id(id.clone())
             .relative()
-            .top(s(lift))
             .w_full()
             .h(s(60.0))
             .flex_none()

@@ -47,7 +47,7 @@ impl Dock {
         let z = theme.tokens().ui_scale;
         let u = |v: f32| px(v * z);
         let p = scene::palette(well.scene);
-        let hover = Transition::spring(cx);
+        let hover = Transition::enter(cx);
         let pause_x = layout::FOCUS_TIME_X + layout::FOCUS_TIME + 10.0 + 7.0;
         let stop_x = pause_x + 7.0 + 10.0 + 6.0;
         let mid = WELL_HEIGHT / 2.0;
@@ -85,7 +85,7 @@ impl Dock {
         let mut targets = Vec::new();
         for (k, (control, glyph, glyph_size, x, alpha, key)) in controls.into_iter().enumerate() {
             let hot = self.hot(control);
-            let scale = animate(("focus-scale", k), if hot { 1.18 } else { 1.0 }, hover, window, cx);
+            let scale = animate(("focus-scale", k), if hot { 1.10 } else { 1.0 }, hover, window, cx);
             let press = if self.active(control) { 0.9 } else { 1.0 };
             el = el.child(
                 div()

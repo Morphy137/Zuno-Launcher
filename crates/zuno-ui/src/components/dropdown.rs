@@ -135,20 +135,11 @@ impl RenderOnce for Dropdown {
         }
         let list_t = presence(&list_id, open, window, cx);
         let current = *highlight.read(cx);
-        let option_t: Vec<(f32, f32)> = (0..self.options.len())
+        let option_t: Vec<f32> = (0..self.options.len())
             .map(|i| {
                 let item = ElementId::NamedChild(std::sync::Arc::new(list_id.clone()), format!("option-{i}").into());
                 let lit = current == Some(i) || i == self.selected;
-                (
-                    animate(child_id(&item, "bg"), f32::from(u8::from(lit)), Transition::hover(cx), window, cx),
-                    animate(
-                        child_id(&item, "slide"),
-                        f32::from(u8::from(current == Some(i))),
-                        Transition::spring(cx),
-                        window,
-                        cx,
-                    ),
-                )
+                animate(child_id(&item, "bg"), f32::from(u8::from(lit)), Transition::hover(cx), window, cx)
             })
             .collect();
         let ctl = Rc::new(Ctl { open: open_state.clone(), highlight: highlight.clone(), button: button_focus.clone() });
@@ -234,7 +225,7 @@ impl RenderOnce for Dropdown {
                 .text_color(hsla(c.text_primary))
                 .opacity(t)
                 .children(self.options.iter().enumerate().map(|(i, label)| {
-                    let (bg, slide) = option_t[i];
+                    let bg = option_t[i];
                     let selected = i == self.selected;
                     let (ctl, on_change, current_value) = (ctl.clone(), self.on_change.clone(), self.selected);
                     let hl = highlight.clone();
@@ -245,7 +236,6 @@ impl RenderOnce for Dropdown {
                         .aria_selected(selected)
                         .when(current == Some(i), |el| el.aria_active_descendant())
                         .relative()
-                        .left(s(2.0 * slide))
                         .h(s(ITEM))
                         .flex_none()
                         .flex()

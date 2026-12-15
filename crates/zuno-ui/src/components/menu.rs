@@ -121,14 +121,11 @@ impl RenderOnce for ContextMenu {
         };
         let current = *highlight.read(cx);
         let len = self.entries.len();
-        let item_t: Vec<(f32, f32)> = (0..len)
+        let item_t: Vec<f32> = (0..len)
             .map(|i| {
                 let on = f32::from(u8::from(current == Some(i)));
                 let item = ElementId::NamedChild(std::sync::Arc::new(id.clone()), format!("item-{i}").into());
-                (
-                    animate(child_id(&item, "bg"), on, Transition::hover(cx), window, cx),
-                    animate(child_id(&item, "slide"), on, Transition::spring(cx), window, cx),
-                )
+                animate(child_id(&item, "bg"), on, Transition::hover(cx), window, cx)
             })
             .collect();
 
@@ -161,7 +158,7 @@ impl RenderOnce for ContextMenu {
             if entry.separated {
                 items.push(div().my(s(4.0)).h(px(1.)).bg(hsla(c.stroke)).into_any_element());
             }
-            let (bg, slide) = item_t[i];
+            let bg = item_t[i];
             let (close, action, hover_state) = (on_close.clone(), entry.action.clone(), highlight.clone());
             items.push(
                 div()
@@ -170,7 +167,6 @@ impl RenderOnce for ContextMenu {
                     .aria_label(entry.label.clone())
                     .when(current == Some(i), |el| el.aria_active_descendant())
                     .relative()
-                    .left(s(2.0 * slide))
                     .px(s(10.0))
                     .py(s(6.0))
                     // CSS `line-height: normal` for Segoe UI at the caption size.

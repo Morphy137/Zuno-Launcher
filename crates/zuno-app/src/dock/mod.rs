@@ -247,8 +247,6 @@ pub struct Dock {
     content: motion::Value,
     /// Surface opacity: drops only at the very end of a collapse.
     surface_alpha: motion::Value,
-    /// Last reveal, for the staggered entrance of the controls.
-    revealed_at: Instant,
     switch: Option<Switch>,
     /// The shape is at rest: the shadow may show under it.
     settled: bool,
@@ -342,7 +340,6 @@ impl Dock {
         let shadow = LayeredWindow::create(windows::core::w!("ZunoDockShadow"), true, None).expect("dock shadow");
         winevents::install(move |event| inputs.send(Input::Win(event)));
         let hwnd = surface.raw_handle();
-        let now = Instant::now();
         let mut dock = Self {
             surface,
             hwnd,
@@ -362,7 +359,6 @@ impl Dock {
             morph: Morph::default(),
             content: motion::Value::new(0.0),
             surface_alpha: motion::Value::new(0.0),
-            revealed_at: now,
             switch: None,
             settled: false,
             union_width: None,
@@ -1024,7 +1020,6 @@ impl Dock {
         self.content.go(1.0, motion::Curve::new(show_content_delay(m), m.duration_fast(), m.enter), now);
         let fade_in = m.duration_normal().mul_f32(tokens::show::FADE_IN_BEATS);
         self.surface_alpha.go(1.0, motion::Curve::new(Duration::ZERO, fade_in, m.enter), now);
-        self.revealed_at = now;
         self.notch.set_timer(TIMER_SETTLE, ms(stretch) + 20);
         cx.notify();
     }
@@ -1335,7 +1330,7 @@ impl Dock {
         let full = self.full_outline(&row, window, cx);
         let m = self.theme(cx).tokens().motion.clone();
         let now = Instant::now();
-        self.morph.retarget(full, motion::Curve::new(Duration::ZERO, m.duration_normal(), m.bounce), now);
+        self.morph.retarget(full, motion::Curve::new(Duration::ZERO, m.duration_fast(), m.enter), now);
         let fast = m.duration_fast();
         if fast.is_zero() {
             return;
@@ -1580,7 +1575,7 @@ mod tests {
         let m = motion(MotionPref::Full);
         let (full, now) = (full(), Instant::now());
         let length = show_length(&m);
-        assert!(length >= Duration::from_millis(350) && length <= Duration::from_millis(420), "{length:?}");
+        assert!(length >= Duration::from_millis(230) && length <= Duration::from_millis(280), "{length:?}");
         let mut morph = Morph::default();
         morph.start(
             capsule(&full),
@@ -1592,7 +1587,7 @@ mod tests {
         let widths: Vec<f32> = (0..=100).map(|i| morph.at(now + length * i / 100).width).collect();
         let top = widths.iter().copied().fold(0.0, f32::max);
         let over = (top - full.width) / full.width;
-        assert!((0.04..=0.06).contains(&over), "overshoot {over}");
+        assert!((0.015..=0.025).contains(&over), "overshoot {over}");
         assert!(top <= widest + 0.01, "{top} > {widest}");
         // Centred all the way.
         let mid = morph.at(now + length / 3);

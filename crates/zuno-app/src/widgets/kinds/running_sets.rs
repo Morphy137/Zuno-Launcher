@@ -139,7 +139,6 @@ pub fn body(
             if set.monitors > 1 {
                 text.push_str(&format!(" · {}", plural(cx, "widgets.running.monitors", set.monitors as u64, &[])));
             }
-            let slide = ui::eased(&id, "slide", 2.0 * i.hover, window, cx);
             let el = el
                 .flex()
                 .flex_col()
@@ -147,7 +146,6 @@ pub fn body(
                 .mx(s(-m.pad_x))
                 .px(s(m.pad_x))
                 .py(s(m.pad_y))
-                .left(s(slide))
                 .rounded(theme.radius_control())
                 .pressable(&theme)
                 .child(head(true, name, false, cx))

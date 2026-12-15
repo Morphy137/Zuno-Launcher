@@ -279,7 +279,7 @@ impl Dock {
         }
         let b = now.settings.buttons;
         let hover = Transition::hover(cx);
-        let spring = Transition::spring(cx);
+        let enter = Transition::enter(cx);
         let toggled = |on: bool| if on { hsla(now.accent) } else { hsla(c.glyph) };
         let buttons = [
             (
@@ -317,7 +317,7 @@ impl Dock {
         {
             let bx = start + k as f32 * u(layout::CONTROL);
             let hot = enabled && self.hot(control);
-            let grow = animate(("media-scale", k), if hot { 1.18 } else { 1.0 }, spring, window, cx);
+            let grow = animate(("media-scale", k), if hot { 1.10 } else { 1.0 }, enter, window, cx);
             let press =
                 animate(("media-press", k), if enabled && self.active(control) { 0.9 } else { 1.0 }, hover, window, cx);
             well = well.child(

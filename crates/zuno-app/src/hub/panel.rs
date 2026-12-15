@@ -84,8 +84,7 @@ pub fn render(hub: &mut Hub, collapsed: bool, window: &mut Window, cx: &mut Cont
         window,
         cx,
     );
-    let turn =
-        animate(child_id(&toggle_id, "turn"), f32::from(u8::from(collapsed)), Transition::spring(cx), window, cx);
+    let turn = animate(child_id(&toggle_id, "turn"), f32::from(u8::from(collapsed)), Transition::enter(cx), window, cx);
     let toggle = el
         .flex_none()
         .ml_auto()
@@ -596,9 +595,8 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             WidgetView::Discord { .. } => Vec::new(),
         };
         let is_lifted = lifted.as_ref().is_some_and(|(k, _)| *k == kind_key(kind));
-        let grow = ui::eased(
-            &id,
-            "grow",
+        let grow = animate(
+            child_id(&id, "grow"),
             if is_lifted {
                 1.12
             } else if i.pressed {
@@ -606,6 +604,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             } else {
                 1.0 + 0.1 * i.hover
             },
+            Transition::enter(cx),
             window,
             cx,
         );
@@ -718,13 +717,11 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
             }))
         });
         let (el, i) = interactive(row_id.clone(), t(cx, label_key(kind)), run, window, cx);
-        let slide = ui::eased(&row_id, "slide", 2.0 * i.hover, window, cx);
         let el = el
             .flex()
             .items_center()
             .gap(s(10.0))
             .p(s(8.0))
-            .left(s(slide))
             .rounded(theme.radius_control())
             .bg(hsla(c.subtle_hover).opacity(i.hover))
             .child(

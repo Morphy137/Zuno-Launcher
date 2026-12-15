@@ -1,5 +1,5 @@
 //! A collapsible hub section (`Section.svelte`): a header button with a turning chevron and the
-//! title (plus a hint while collapsed), and a body that folds its height with a bounce.
+//! title (plus a hint while collapsed), and a body that folds its height smoothly.
 
 use std::rc::Rc;
 
@@ -72,16 +72,10 @@ impl RenderOnce for Section {
         let open = !self.collapsed;
         let focus = focus_handle(&id, window, cx);
         let ring = focus_visible(&focus, window);
-        let chevron = animate(
-            child_id(&id, "chevron"),
-            f32::from(u8::from(open)),
-            Transition::token(cx, DurationToken::Normal, EasingToken::Spring),
-            window,
-            cx,
-        );
-        // Opening bounces the height; closing is quicker on the standard curve and fades faster.
+        let chevron = animate(child_id(&id, "chevron"), f32::from(u8::from(open)), Transition::enter(cx), window, cx);
+        // Opening eases the height smoothly; closing is quicker on the standard curve and fades faster.
         let (fold_t, fade_t) = if open {
-            (Transition::bounce(cx), Transition::token(cx, DurationToken::Fast, EasingToken::Standard))
+            (Transition::enter(cx), Transition::token(cx, DurationToken::Fast, EasingToken::Standard))
         } else {
             (Transition::token(cx, DurationToken::Fast, EasingToken::Standard), Transition::exit(cx))
         };
