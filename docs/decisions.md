@@ -371,10 +371,21 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   opaque base (dark themes' see-through card tints never show the wallpaper) and a soft `0 4 12` desktop
   shadow, no ⋯ button and no title row. Dragging a card or rail icon past the hub's edge (with a `28 px` scaled
   drag-out dead-zone hysteresis) turns it into a live ghost of the card that follows the pointer over every
-  window; dropping it outside the hub makes it a desktop widget at that spot, dropping it back over the hub
-  cancels. The hub's widget menu also has "Place on desktop" (top right of the primary display, under the widgets
-  there). One instance per kind: a desktop widget is not in the panel, and can be returned to the panel or
-  removed directly from the add-widget picker and **Settings › Widgets**.
+  window; dropping it outside the hub moves it off the panel onto the desktop at that spot (preserving its Dock
+  state), dropping it back over the hub cancels.
+- **Independent widget surfaces & inactive retention** (config v10): each widget independently toggles its three
+  surfaces — **Panel**, **Dock**, and **Desktop** — so a widget can live on any subset of them at the same time.
+  - **Option A (inactive data retention):** turning off all three surfaces keeps the widget's saved entry and
+    settings in `config.widgets` while gating every background service, watcher, feed and dock well on
+    `widget_active` (0 % idle CPU when inactive). Settings › Widgets lists all available kinds with uniform
+    `Panel · Dock · Desktop` pills, allows configuring a widget before enabling any surface, shows an
+    "Inactive · settings saved" note when retained with all surfaces off, and provides an explicit destructive
+    **Delete data** action inside each widget's settings header to wipe its saved entry.
+  - **Surface-scoped actions:** the hub `+` picker toggles the Panel surface non-destructively (showing active
+    Dock/Desktop or Saved tags), and right-click menus on Panel/rail cards, Dock wells, and Desktop windows toggle
+    the other two surfaces independently and remove only from the current surface. Redundant per-widget dock-off
+    controls (`Hidden` / `Never` / `dockTimer`) are removed from widget settings UI (serde variants stay
+    backwards-compatible).
 - A desktop widget is its own window (≈1 MB, 0 ms idle): bottom of the z-order, owned by the desktop so
   Win+D / Show desktop keeps it, no taskbar or Alt+Tab entry, never activated by a click. It shows the same
   card and body as the panel (one module per kind in `crates/zuno-app/src/widgets/kinds`), with Small (208 px),
@@ -918,6 +929,12 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Config schema v9 adds the personalization options to `appearance` (`accent`, `material`, `transparency`,
   `corners`, `tileSize`, `labels`, `density`, `icons`, `motion`); their defaults are the v8 look, so v8 files
   load unchanged. An unusable value falls back to its default instead of making the file unreadable.
+- Config schema v10 adds portable `widgetSurfaces` (`kind → { panel, dock }`, omitted when both are `true`),
+  decoupling hub panel, dock, and desktop (`desktopWidgets`, kept local) visibility per widget while retaining
+  inactive widget settings in `widgets`. Migrating from v9 marks existing desktop widgets `panel: false` and
+  folds legacy per-widget dock-off settings (`agentUsage.dock: "hidden"`, `agents.dock: "hidden"`,
+  `serviceStatus.dock: "never"`, `focus.dockTimer: false`) into `dock: false` while resetting those fields so
+  re-enabling Dock works immediately.
 - Config schema v8 drops `hub.runningSets` and `hub.pinned` and reduces `hub.widgets` to `{ collapsed }`; v7
   files with the panel hidden get the rail. It adds `mainWindow`, the local window placement.
 - Config schema v5 adds `dock.hiddenStyle`, `dock.edgeReveal` and `backup.lastExport` (local bookkeeping, never
