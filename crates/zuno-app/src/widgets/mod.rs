@@ -244,7 +244,7 @@ pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window
         WidgetView::OpenApps => kinds::open_apps::body(size, window, cx),
         #[cfg(feature = "game-reminders")]
         WidgetView::GameReminders { data } => {
-            kinds::game_reminders::body(data, size, live.host.key(), live.on_menu, window, cx)
+            kinds::game_reminders::body(data, size, live.host, live.on_menu, window, cx)
         }
         #[cfg(not(feature = "game-reminders"))]
         WidgetView::GameReminders { .. } => Vec::new(),

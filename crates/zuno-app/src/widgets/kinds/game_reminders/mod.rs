@@ -33,7 +33,7 @@ use crate::{
     app::{HubRequest, Input, Inputs},
     hub::ui::{self, handler, interactive},
     state::Store,
-    widgets::{MenuTarget, TargetMenuAction},
+    widgets::{Host, MenuTarget, TargetMenuAction},
 };
 
 pub use time::system_clock as clock;
@@ -535,32 +535,67 @@ fn title(cx: &App) -> AnyElement {
 pub fn body(
     data: &GameReminders,
     size: WidgetSize,
-    place: &str,
+    host: Host,
     on_menu: &TargetMenuAction,
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
+    let place = host.key();
+    let desktop = matches!(host, Host::Desktop(_));
     let key = format!("{place}:{size:?}");
     let id: ElementId = SharedString::from(format!("games-card:{key}")).into();
     let hover = pointer(&id, window, cx);
     let hovered = hover.read(cx).hovered;
     let now = Now::of(data, &key, hovered, cx);
+    let mut center = false;
     let content: Vec<AnyElement> = if size == WidgetSize::Large && !now.entries.is_empty() {
         board::render(data, &now, &key, on_menu, window, cx)
     } else if let Some(current) = now.current() {
         let mut out = hero(&key, current, on_menu, window, cx);
         if size == WidgetSize::Medium {
-            out.extend(next_rows(&key, &now, on_menu, window, cx));
+            let next = next_rows(&key, &now, on_menu, window, cx);
+            if desktop && !next.is_empty() {
+                let theme = Theme::of(cx);
+                let s = |v: f32| theme.px(v);
+                out.push(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .mx(s(-4.0))
+                        .px(s(4.0))
+                        .overflow_hidden()
+                        .flex()
+                        .flex_col()
+                        .gap(s(10.0))
+                        .children(next)
+                        .into_any_element(),
+                );
+            } else {
+                out.extend(next);
+            }
+        }
+        if desktop && size == WidgetSize::Small {
+            center = true;
         }
         out
     } else if let Some(game) = now.resting {
+        center = desktop;
         vec![all_done(Theme::of(cx), game, 30.0, 14.0, cx)]
     } else {
+        center = desktop;
         vec![title(cx), empty(data, window, cx)]
     };
     let theme = Theme::of(cx);
     let gap = theme.px(if size == WidgetSize::Large { 14.0 } else { 10.0 });
-    let root = div().id(id).w_full().flex().flex_col().gap(gap).children(content);
+    let root = div()
+        .id(id)
+        .w_full()
+        .when(desktop, |el| el.flex_1().min_h_0().h_full())
+        .flex()
+        .flex_col()
+        .when(center, |el| el.justify_center())
+        .gap(gap)
+        .children(content);
     vec![track_pointer(root, &hover).into_any_element()]
 }
 
@@ -638,6 +673,7 @@ fn hero(
     // One block: right-click opens the widget menu with "Edit reminder" at the top.
     let hero = div()
         .id(row_id("games-hero", key, entry))
+        .flex_none()
         .flex()
         .flex_col()
         .gap(s(10.0))

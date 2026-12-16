@@ -9,7 +9,7 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     Theme,
-    components::Glyph,
+    components::{Glyph, ScrollArea},
     i18n::{plural, t, t_with},
     style::{Feedback as _, focus_ring},
     theme::hsla,
@@ -44,7 +44,7 @@ pub fn render(
     if let Some(entry) = spotlight {
         out.push(hero(key, &entry, view.rotation.len(), view.index, now, on_menu, window, cx));
     } else if let Some(game) = view.resting {
-        out.push(all_done(Theme::of(cx), game, 40.0, 16.0, cx));
+        out.push(done_banner(game, cx));
     }
     out.extend(energy_tiles(&view.entries, on_menu, cx));
     out.extend(agenda(key, &view.entries, now, on_menu, window, cx));
@@ -68,8 +68,54 @@ fn frame(game: Option<&Game>, content: Vec<AnyElement>, cx: &App) -> AnyElement 
     div()
         .relative()
         .w_full()
+        .flex_1()
+        .h_full()
+        .min_h_0()
         .child(wash)
-        .child(div().relative().w_full().flex().flex_col().gap(s(14.0)).p(s(4.0)).children(content))
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h_full()
+                .min_h_0()
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .gap(s(14.0))
+                .p(s(4.0))
+                .children(content),
+        )
+        .into_any_element()
+}
+
+/// All-done spotlight banner sharing the exact 112 px height of [`hero`] so switching between
+/// active and completed games never shifts the sections below.
+fn done_banner(game: &Game, cx: &App) -> AnyElement {
+    let theme = Theme::of(cx);
+    let c = &theme.tokens().colors;
+    let s = |v: f32| theme.px(v);
+    let color = accent(game, theme);
+    let stroke = zuno_core::tokens::Rgba::parse(game.accent.as_deref().unwrap_or(""))
+        .map_or(c.card_stroke, |a| a.with_opacity(0.15));
+    div()
+        .flex_none()
+        .relative()
+        .w_full()
+        .h(s(112.0))
+        .rounded(s(10.0))
+        .bg(hsla(c.card_solid))
+        .border_1()
+        .border_color(hsla(stroke))
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .px(s(16.0))
+        .child(div().absolute().top_0().right_0().h_full().w(s(220.0)).bg(linear_gradient(
+            90.0,
+            linear_color_stop(color.opacity(0.0), 0.0),
+            linear_color_stop(color.opacity(0.12), 1.0),
+        )))
+        .child(div().relative().w_full().child(all_done(theme, game, 40.0, 16.0, cx)))
         .into_any_element()
 }
 
@@ -100,6 +146,7 @@ fn header(
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     div()
+        .flex_none()
         .w_full()
         .flex()
         .flex_wrap()
@@ -269,6 +316,7 @@ fn hero(
     });
     let hero = div()
         .id(id)
+        .flex_none()
         .relative()
         .w_full()
         .h(s(112.0))
@@ -401,7 +449,8 @@ fn energy_tiles(entries: &[Entry<'_>], on_menu: &TargetMenuAction, cx: &mut App)
             menu_on_right_click(tile, entry, on_menu).into_any_element()
         })
         .collect();
-    (!tiles.is_empty()).then(|| div().w_full().flex().gap(Theme::of(cx).px(8.0)).children(tiles).into_any_element())
+    (!tiles.is_empty())
+        .then(|| div().flex_none().w_full().flex().gap(Theme::of(cx).px(8.0)).children(tiles).into_any_element())
 }
 
 /// "Daily · 05:00", "Weekly · Mon 04:00", "Every 14 days", "Event · ends Dec 13".
@@ -468,8 +517,27 @@ fn agenda(
         );
         rows.extend(in_span.into_iter().map(|e| agenda_row(key, e, now, on_menu, window, cx)));
     }
-    (!rows.is_empty())
-        .then(|| div().w_full().flex().flex_col().gap(Theme::of(cx).px(6.0)).children(rows).into_any_element())
+    let theme = Theme::of(cx);
+    let s = |v: f32| theme.px(v);
+    (!rows.is_empty()).then(|| {
+        ScrollArea::new("game-reminders-agenda-scroll")
+            .flex_1()
+            .min_h_0()
+            .mx(s(-4.0))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .pl(s(4.0))
+                    .pr(s(18.0))
+                    .pb(s(2.0))
+                    .flex()
+                    .flex_col()
+                    .gap(s(6.0))
+                    .children(rows),
+            )
+            .into_any_element()
+    })
 }
 
 fn agenda_row(
