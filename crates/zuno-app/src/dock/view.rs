@@ -857,10 +857,15 @@ impl Render for Dock {
         #[cfg(feature = "game-reminders")]
         let mut games_anchor = 0.0;
         #[cfg(feature = "game-reminders")]
+        let mut games_animating = false;
+        #[cfg(not(feature = "game-reminders"))]
+        let games_animating = false;
+        #[cfg(feature = "game-reminders")]
         if let Some((x, w)) = x_of(PartKind::Games, self)
-            && let Some(inner) = self.games_well(&theme, cx)
+            && let Some(inner) = self.games_well(&theme, now, cx)
         {
             games_anchor = x + w / 2.0;
+            games_animating = self.games.transition_running(now);
             parts.push(
                 well(x, w, &theme)
                     .id("games")
@@ -875,6 +880,8 @@ impl Render for Dock {
                 hits.push((Control::GamesDone, rect(x + u(cx_), well_y + u(cy_), u(cw), u(ch))));
             }
             hits.push((Control::Games, rect(x, well_y, w, u(WELL_HEIGHT))));
+        } else {
+            self.games.reset_transition();
         }
         #[cfg(feature = "agent-usage")]
         if let Some((x, w)) = x_of(PartKind::Usage, self) {
@@ -1106,7 +1113,7 @@ impl Render for Dock {
         self.sync_natives(&full, extra, reach, !(finite || overlay_animating), window, cx);
         // After `sync_natives`, which asks the window to grow for a card that just opened.
         self.flyouts.room(self.window_fits(window), &m, now);
-        if finite || overlay_animating {
+        if finite || overlay_animating || games_animating {
             window.request_animation_frame();
         }
 
