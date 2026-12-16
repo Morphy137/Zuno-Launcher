@@ -16,17 +16,25 @@ use zuno_ui::{
 };
 
 use super::{
-    Now, accent, all_done, bar, check, detail, duration, edits_on_right_click, fraction, game_icon, marks, marks_in,
+    Now, accent, all_done, bar, check, detail, duration, fraction, game_icon, marks, marks_in, menu_on_right_click,
     short_date, ticker, time_of_day, time_text, type_glyph, type_key, weekday_name,
 };
 use crate::{
     hub::ui::{self, handler, interactive},
     picture::{self, Fit},
+    widgets::TargetMenuAction,
 };
 
 const BOLD: FontWeight = FontWeight::BOLD;
 
-pub fn render(data: &GameReminders, now: &Now<'_>, key: &str, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+pub fn render(
+    data: &GameReminders,
+    now: &Now<'_>,
+    key: &str,
+    on_menu: &TargetMenuAction,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<AnyElement> {
     let filter = ticker::filter(key, cx).filter(|id| data.game(id).is_some());
     // A filtered board spotlights that game's own rotation.
     let filtered = filter.as_ref().map(|id| now.only(data, id, key, cx));
@@ -34,12 +42,12 @@ pub fn render(data: &GameReminders, now: &Now<'_>, key: &str, window: &mut Windo
     let spotlight = view.current().copied();
     let mut out = vec![header(data, now, key, filter.as_deref(), window, cx)];
     if let Some(entry) = spotlight {
-        out.push(hero(key, &entry, view.rotation.len(), view.index, now, window, cx));
+        out.push(hero(key, &entry, view.rotation.len(), view.index, now, on_menu, window, cx));
     } else if let Some(game) = view.resting {
         out.push(all_done(Theme::of(cx), game, 40.0, 16.0, cx));
     }
-    out.extend(energy_tiles(&view.entries, cx));
-    out.extend(agenda(key, &view.entries, now, window, cx));
+    out.extend(energy_tiles(&view.entries, on_menu, cx));
+    out.extend(agenda(key, &view.entries, now, on_menu, window, cx));
     vec![frame(spotlight.map(|e| e.game).or(view.resting), out, cx)]
 }
 
@@ -163,12 +171,14 @@ fn chip(key: &str, game: Option<&Game>, on: bool, window: &mut Window, cx: &mut 
     ui::measure(&id, el, window, cx).into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn hero(
     key: &str,
     entry: &Entry<'_>,
     count: usize,
     index: usize,
     now: &Now<'_>,
+    on_menu: &TargetMenuAction,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -328,11 +338,11 @@ fn hero(
                 .child(done),
         )
         .veiled(SharedString::from(format!("games-spotlight:{key}")), s(10.0), &theme);
-    edits_on_right_click(hero, entry).into_any_element()
+    menu_on_right_click(hero, entry, on_menu).into_any_element()
 }
 
 /// One tile per game with an energy reminder, up to four.
-fn energy_tiles(entries: &[Entry<'_>], cx: &mut App) -> Option<AnyElement> {
+fn energy_tiles(entries: &[Entry<'_>], on_menu: &TargetMenuAction, cx: &mut App) -> Option<AnyElement> {
     let mut games: Vec<&str> = Vec::new();
     let tiles: Vec<AnyElement> = entries
         .iter()
@@ -398,7 +408,7 @@ fn energy_tiles(entries: &[Entry<'_>], cx: &mut App) -> Option<AnyElement> {
                         ),
                 )
                 .veiled(SharedString::from(format!("games-energy:{}", entry.game.id)), s(8.0), theme);
-            edits_on_right_click(tile, entry).into_any_element()
+            menu_on_right_click(tile, entry, on_menu).into_any_element()
         })
         .collect();
     (!tiles.is_empty()).then(|| div().w_full().flex().gap(Theme::of(cx).px(8.0)).children(tiles).into_any_element())
@@ -427,7 +437,14 @@ fn engine_weekday(now: &Now<'_>, instant: i64) -> i64 {
     zuno_core::widgets::games::time::weekday_of(now.clock.to_wall(Region::Local, instant).div_euclid(86_400))
 }
 
-fn agenda(key: &str, entries: &[Entry<'_>], now: &Now<'_>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+fn agenda(
+    key: &str,
+    entries: &[Entry<'_>],
+    now: &Now<'_>,
+    on_menu: &TargetMenuAction,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
     let mut rows: Vec<AnyElement> = Vec::new();
     for (span, label) in
         [(Span::Today, "games.span.today"), (Span::Week, "games.span.week"), (Span::Later, "games.span.later")]
@@ -459,13 +476,20 @@ fn agenda(key: &str, entries: &[Entry<'_>], now: &Now<'_>, window: &mut Window, 
                 .child(div().flex_1().h(s(1.0)).bg(hsla(c.track)))
                 .into_any_element(),
         );
-        rows.extend(in_span.into_iter().map(|e| agenda_row(key, e, now, window, cx)));
+        rows.extend(in_span.into_iter().map(|e| agenda_row(key, e, now, on_menu, window, cx)));
     }
     (!rows.is_empty())
         .then(|| div().w_full().flex().flex_col().gap(Theme::of(cx).px(6.0)).children(rows).into_any_element())
 }
 
-fn agenda_row(key: &str, entry: &Entry<'_>, now: &Now<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn agenda_row(
+    key: &str,
+    entry: &Entry<'_>,
+    now: &Now<'_>,
+    on_menu: &TargetMenuAction,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let theme = Theme::of(cx).clone();
     let done = check(&theme, &format!("{key}:agenda"), entry, 16.0, 16.0, false, window, cx);
     let icon = game_icon(&theme, entry.game, 20.0, 6.0, cx);
@@ -545,5 +569,5 @@ fn agenda_row(key: &str, entry: &Entry<'_>, now: &Now<'_>, window: &mut Window, 
                 .child(time),
         )
         .child(done);
-    edits_on_right_click(row, entry).into_any_element()
+    menu_on_right_click(row, entry, on_menu).into_any_element()
 }

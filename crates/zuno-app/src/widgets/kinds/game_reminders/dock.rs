@@ -321,7 +321,13 @@ pub fn render_well(
 }
 
 /// The card under the well: the current reminder large, then what comes next.
-pub fn preview(theme: &Theme, data: &GameReminders, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+pub fn preview(
+    theme: &Theme,
+    data: &GameReminders,
+    on_menu: &crate::widgets::TargetMenuAction,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
     // The well's rotation is held, so the preview shows the same reminder.
     let now = Now::of(data, "dock", true, cx);
     let Some(entry) = now.current().copied() else {
@@ -344,7 +350,8 @@ pub fn preview(theme: &Theme, data: &GameReminders, window: &mut Window, cx: &mu
     };
     let next = now.next(4);
     let style = RowStyle { icon: 18.0, glyph: 12.0, text: 11.0, gap: 7.0, check: 20.0, detail: true };
-    let rows: Vec<AnyElement> = next.iter().map(|e| row(theme, "dock-preview", e, &style, window, cx)).collect();
+    let rows: Vec<AnyElement> =
+        next.iter().map(|e| row(theme, "dock-preview", e, &style, on_menu, window, cx)).collect();
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let head = div()
@@ -398,12 +405,13 @@ pub fn preview(theme: &Theme, data: &GameReminders, window: &mut Window, cx: &mu
         .flex_col()
         .gap(s(10.0))
         .child(
-            div().w_full().flex().flex_col().gap(s(8.0)).child(super::edits_on_right_click(head, &entry)).child(bar(
-                theme,
-                fraction(&entry),
-                3.0,
-                accent(entry.game, theme),
-            )),
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(s(8.0))
+                .child(super::menu_on_right_click(head, &entry, on_menu))
+                .child(bar(theme, fraction(&entry), 3.0, accent(entry.game, theme))),
         )
         .when(!rows.is_empty(), |el| {
             el.child(

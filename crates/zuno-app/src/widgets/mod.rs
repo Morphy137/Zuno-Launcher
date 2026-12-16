@@ -96,42 +96,45 @@ pub enum CardPlace {
 }
 
 /// The whole card of a kind that has its own look instead of [`zuno_ui::components::WidgetCard`].
-/// `on_menu` opens the widget menu (right click).
+/// `on_menu` opens the widget menu (right click), optionally with a child-specific top entry.
 pub fn own_card(
     view: &WidgetView,
     place: CardPlace,
-    on_menu: MenuAction,
+    on_menu: TargetMenuAction,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
+    let plain = |menu: TargetMenuAction| -> MenuAction { Rc::new(move |at, window, cx| menu(at, None, window, cx)) };
     match view {
         #[cfg(feature = "agent-usage")]
         WidgetView::AgentUsage { settings } => Some(match place {
-            CardPlace::Panel => kinds::agent_usage::panel_card(on_menu, window, cx),
-            CardPlace::Desktop(size) => kinds::agent_usage::desktop_card(settings, size, on_menu, window, cx),
+            CardPlace::Panel => kinds::agent_usage::panel_card(plain(on_menu), window, cx),
+            CardPlace::Desktop(size) => kinds::agent_usage::desktop_card(settings, size, plain(on_menu), window, cx),
         }),
         #[cfg(feature = "focus")]
-        WidgetView::Focus => Some(kinds::focus::own_card(place, on_menu, window, cx)),
+        WidgetView::Focus => Some(kinds::focus::own_card(place, plain(on_menu), window, cx)),
         #[cfg(feature = "agents")]
         WidgetView::Agents { settings } => Some(match place {
-            CardPlace::Panel => kinds::agents::panel_card(on_menu, window, cx),
-            CardPlace::Desktop(size) => kinds::agents::desktop_card(settings, size, on_menu, window, cx),
+            CardPlace::Panel => kinds::agents::panel_card(plain(on_menu), window, cx),
+            CardPlace::Desktop(size) => kinds::agents::desktop_card(settings, size, plain(on_menu), window, cx),
         }),
         WidgetView::Subscriptions { data } => Some(match place {
-            CardPlace::Panel => kinds::subscriptions::panel::panel_card(data, on_menu, window, cx),
-            CardPlace::Desktop(size) => kinds::subscriptions::card::desktop_card(data, size, on_menu, window, cx),
+            CardPlace::Panel => kinds::subscriptions::panel::panel_card(data, plain(on_menu), window, cx),
+            CardPlace::Desktop(size) => {
+                kinds::subscriptions::card::desktop_card(data, size, plain(on_menu), window, cx)
+            }
         }),
         #[cfg(feature = "discord")]
-        WidgetView::Discord { .. } => Some(kinds::discord::own_card(place, on_menu, window, cx)),
+        WidgetView::Discord { .. } => Some(kinds::discord::own_card(place, plain(on_menu), window, cx)),
         #[cfg(feature = "github")]
         WidgetView::Github { settings } => Some(match place {
-            CardPlace::Panel => kinds::github::panel_card(on_menu, window, cx),
-            CardPlace::Desktop(size) => kinds::github::desktop_card(settings, size, on_menu, window, cx),
+            CardPlace::Panel => kinds::github::panel_card(plain(on_menu), window, cx),
+            CardPlace::Desktop(size) => kinds::github::desktop_card(settings, size, plain(on_menu), window, cx),
         }),
         #[cfg(feature = "service-status")]
         WidgetView::ServiceStatus { settings } => Some(match place {
-            CardPlace::Panel => kinds::service_status::panel_card(on_menu, window, cx),
-            CardPlace::Desktop(size) => kinds::service_status::desktop_card(settings, size, on_menu, window, cx),
+            CardPlace::Panel => kinds::service_status::panel_card(plain(on_menu), window, cx),
+            CardPlace::Desktop(size) => kinds::service_status::desktop_card(settings, size, plain(on_menu), window, cx),
         }),
         // The panel draws its own, with the hub's drag-aware press (`hub::panel`).
         WidgetView::ZunoActions(view) => match place {
@@ -148,7 +151,7 @@ pub fn own_card(
             )),
         },
         _ => {
-            let _ = (place, on_menu, window, cx);
+            let _ = (place, on_menu, plain, window, cx);
             None
         }
     }
@@ -172,7 +175,39 @@ pub fn own_radius(kind: WidgetKind, size: WidgetSize) -> f32 {
     }
 }
 
+/// A child-specific action placed at the top of a widget's context menu (before a separator).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuTarget {
+    #[cfg_attr(not(feature = "game-reminders"), allow(dead_code))]
+    GameReminder { game: String, reminder: String },
+    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
+    ActionKey(String),
+}
+
+impl MenuTarget {
+    pub fn label_key(&self) -> &'static str {
+        match self {
+            Self::GameReminder { .. } => "widgets.gameReminders.menu.editReminder",
+            Self::ActionKey(_) => "widgets.zunoActions.menu.editKey",
+        }
+    }
+
+    pub fn open(self, cx: &App) {
+        use crate::app::{HubRequest, Input, Inputs};
+        match self {
+            Self::GameReminder { game, reminder } => {
+                cx.global::<Inputs>().send(Input::Hub(HubRequest::GameReminders(Some((game, reminder)))));
+            }
+            Self::ActionKey(id) => {
+                cx.global::<Inputs>()
+                    .send(Input::ZunoActions(zuno_core::widgets::zuno_actions::Command::Edit(Some(id))));
+            }
+        }
+    }
+}
+
 pub type MenuAction = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
+pub type TargetMenuAction = Rc<dyn Fn(Point<Pixels>, Option<MenuTarget>, &mut Window, &mut App)>;
 type SetAction = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 /// What a body's controls do, given by the place that shows it (the hub acts in place, a desktop
@@ -189,6 +224,8 @@ pub struct Live<'a> {
     pub art: &'a mut Artwork,
     pub host: Host,
     pub actions: &'a Actions,
+    #[cfg_attr(not(feature = "game-reminders"), allow(dead_code))]
+    pub on_menu: &'a TargetMenuAction,
 }
 
 /// The inside of a widget card.
@@ -206,7 +243,9 @@ pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window
         WidgetView::Github { .. } | WidgetView::ServiceStatus { .. } => Vec::new(),
         WidgetView::OpenApps => kinds::open_apps::body(size, window, cx),
         #[cfg(feature = "game-reminders")]
-        WidgetView::GameReminders { data } => kinds::game_reminders::body(data, size, live.host.key(), window, cx),
+        WidgetView::GameReminders { data } => {
+            kinds::game_reminders::body(data, size, live.host.key(), live.on_menu, window, cx)
+        }
         #[cfg(not(feature = "game-reminders"))]
         WidgetView::GameReminders { .. } => Vec::new(),
     }

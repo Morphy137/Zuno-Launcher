@@ -8,12 +8,12 @@ use zuno_core::{
 };
 use zuno_shell::gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use zuno_ui::{
     actions::{CONTEXT, ShowContextMenu},
     i18n::{plural, t, t_with},
-    style::Feedback as _,
+    style::{Feedback as _, focus_handle, focus_ring, focus_visible},
     theme::hsla,
 };
 
@@ -109,20 +109,29 @@ pub fn desktop_card(
         body = body.child(axis(&look, &overview, cx));
     }
 
+    let focus = focus_handle(&ElementId::from("status-desktop-card"), window, cx);
+    let ring = focus_visible(&focus, window);
+    let corner = look.px(look.theme.corners(14.0));
     let mut shadows = vec![theme.ring(c.card_stroke)];
     shadows.extend(theme.shadows(&theme.tokens().shadows.card_raised));
     div()
         .id("status-desktop-card")
+        .relative()
+        .track_focus(&focus)
         .key_context(CONTEXT)
         .w_full()
         .min_w_0()
         .p(look.px(if large { 20.0 } else { 16.0 }))
-        .rounded(look.px(look.theme.corners(14.0)))
+        .rounded(corner)
         .bg(theme.gradient(&theme.tokens().gradients.card))
         .shadow(shadows)
         .text_color(hsla(c.text_primary))
         .child(body)
-        .on_mouse_down(MouseButton::Right, move |e, window, cx| on_menu(e.position, window, cx))
+        .when(ring, |el| el.child(focus_ring(theme, corner, 1.0)))
+        .on_mouse_down(MouseButton::Right, move |e, window, cx| {
+            cx.stop_propagation();
+            on_menu(e.position, window, cx);
+        })
         .on_action(move |_: &ShowContextMenu, window, cx| key(window.mouse_position(), window, cx))
         .into_any_element()
 }

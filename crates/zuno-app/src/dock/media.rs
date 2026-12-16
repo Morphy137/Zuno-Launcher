@@ -62,7 +62,8 @@ impl Control {
     pub(super) fn is_media(self) -> bool {
         matches!(
             self,
-            Control::Track
+            Control::Media
+                | Control::Track
                 | Control::Previous
                 | Control::PlayPause
                 | Control::Next
@@ -70,6 +71,35 @@ impl Control {
                 | Control::Repeat
         )
     }
+}
+
+/// Pushes hit rectangles for the Music well, ending with a full-well [`Control::Media`] fallback
+/// so right-clicking anywhere on the well (idle or playing, including margins and disabled buttons)
+/// always resolves to the Music widget.
+fn push_media_hits(
+    playing: bool,
+    media: &layout::Media,
+    buttons: &[(Control, bool)],
+    (x, well_y, w): (f32, f32, f32),
+    z: f32,
+    hits: &mut Vec<(Control, Bounds<Pixels>)>,
+) {
+    let u = |v: f32| v * z;
+    let rect = |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+    if playing {
+        let info_w = u(layout::media_info_width(media));
+        hits.push((Control::Track, rect(x + u(4.0), well_y, info_w, u(WELL_HEIGHT))));
+        if media.buttons > 0 {
+            let start = u(4.0) + info_w + u(layout::CONTROLS_LEAD);
+            for (k, &(control, enabled)) in buttons.iter().enumerate() {
+                if enabled {
+                    let bx = start + k as f32 * u(layout::CONTROL);
+                    hits.push((control, rect(x + bx, well_y, u(layout::CONTROL), u(WELL_HEIGHT))));
+                }
+            }
+        }
+    }
+    hits.push((Control::Media, rect(x, well_y, w, u(WELL_HEIGHT))));
 }
 
 /// What the row layout needs of the well: whether it has a text column and its button count.
@@ -216,6 +246,7 @@ impl Dock {
                 .child(text)
         };
         let Some(info) = self.media.clone() else {
+            push_media_hits(false, media, &[], (x, well_y, w), z, hits);
             let note = Glyph::new("music").size(16.0).color(hsla(c.text_secondary));
             // Nothing plays: the note and the idle text take the whole well, buttons' room included.
             let idle = (w / z - 4.0 - layout::ART - layout::MEDIA_GAP - WELL_PAD_X).max(0.0);
@@ -273,8 +304,8 @@ impl Dock {
             }
         }
         let info_w = u(layout::media_info_width(media));
-        hits.push((Control::Track, rect(x + u(4.0), well_y, info_w, u(WELL_HEIGHT))));
         if media.buttons == 0 {
+            push_media_hits(true, media, &[], (x, well_y, w), z, hits);
             return well;
         }
         let b = now.settings.buttons;
@@ -313,6 +344,7 @@ impl Dock {
             ),
         ];
         let start = u(4.0) + info_w + u(layout::CONTROLS_LEAD);
+        let mut hit_buttons = Vec::with_capacity(media.buttons);
         for (k, (_, control, glyph, glyph_size, enabled, color, key)) in buttons.into_iter().filter(|b| b.0).enumerate()
         {
             let bx = start + k as f32 * u(layout::CONTROL);
@@ -336,10 +368,9 @@ impl Dock {
                     .justify_center()
                     .child(Glyph::new(glyph).size(glyph_size * grow * press).color(color)),
             );
-            if enabled {
-                hits.push((control, rect(x + bx, well_y, u(layout::CONTROL), u(WELL_HEIGHT))));
-            }
+            hit_buttons.push((control, enabled));
         }
+        push_media_hits(true, media, &hit_buttons, (x, well_y, w), z, hits);
         well
     }
 
@@ -553,5 +584,56 @@ impl Dock {
             .child(volume_row);
         let bounds = Bounds::new(at, size(u(PREVIEW_W), u(height)));
         Some(Card::new(element.into_any_element(), bounds, theme))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dock::menu::widget_of;
+    use zuno_core::widgets::WidgetKind;
+
+    fn hit_at(hits: &[(Control, Bounds<Pixels>)], x: f32, y: f32) -> Option<Control> {
+        let p = point(px(x), px(y));
+        hits.iter().find(|(_, b)| b.contains(&p)).map(|(c, _)| *c)
+    }
+
+    #[test]
+    fn idle_media_well_covers_full_rect_with_media_fallback() {
+        let spec = layout::Media { text: true, buttons: 3 };
+        let w = 206.0;
+        let mut hits = Vec::new();
+        push_media_hits(false, &spec, &[], (100.0, 7.0, w), 1.0, &mut hits);
+        assert_eq!(hits.len(), 1);
+        for dx in [0.5, 2.0, 50.0, 150.0, w - 0.5] {
+            let hit = hit_at(&hits, 100.0 + dx, 20.0);
+            assert_eq!(hit, Some(Control::Media), "dx={dx}");
+            assert_eq!(hit.and_then(widget_of), Some(WidgetKind::Media));
+        }
+    }
+
+    #[test]
+    fn playing_media_well_keeps_controls_and_fills_gaps_with_fallback() {
+        let spec = layout::Media { text: true, buttons: 3 };
+        let w = 206.0;
+        let buttons = [(Control::Previous, false), (Control::PlayPause, true), (Control::Next, false)];
+        let mut hits = Vec::new();
+        push_media_hits(true, &spec, &buttons, (100.0, 7.0, w), 1.0, &mut hits);
+        // Left margin falls back to Control::Media.
+        assert_eq!(hit_at(&hits, 101.0, 20.0), Some(Control::Media));
+        // Artwork + text hits Control::Track.
+        assert_eq!(hit_at(&hits, 120.0, 20.0), Some(Control::Track));
+        // Disabled previous button falls back to Control::Media.
+        let prev_x = 100.0 + 4.0 + layout::media_info_width(&spec) + layout::CONTROLS_LEAD + 5.0;
+        assert_eq!(hit_at(&hits, prev_x, 20.0), Some(Control::Media));
+        // Enabled play/pause button still wins over the fallback.
+        let play_x = prev_x + layout::CONTROL;
+        assert_eq!(hit_at(&hits, play_x, 20.0), Some(Control::PlayPause));
+        // Right edge falls back to Control::Media.
+        assert_eq!(hit_at(&hits, 100.0 + w - 1.0, 20.0), Some(Control::Media));
+        // Every point maps to WidgetKind::Media.
+        for x in (0..w as usize).step_by(3) {
+            assert_eq!(hit_at(&hits, 100.0 + x as f32 + 0.5, 20.0).and_then(widget_of), Some(WidgetKind::Media));
+        }
     }
 }

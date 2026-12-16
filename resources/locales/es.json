@@ -674,6 +674,7 @@
 
   "widgets.gameReminders": "Recordatorios de juegos",
   "widgets.gameReminders.desc": "Energía, reinicios diarios y semanales y eventos de tus juegos",
+  "widgets.gameReminders.menu.editReminder": "Editar recordatorio",
   "games.empty": "Añade un juego para seguirlo",
   "games.nothingOn": "Activa un recordatorio",
   "games.newGame": "Juego nuevo",
@@ -835,6 +836,7 @@
   "games.settings.editGame": "Editar nombre, servidor y reinicios",
   "widgets.kind.zunoActions": "Acciones de Zuno",
   "widgets.kind.zunoActions.desc": "Teclas rápidas para el dock y Zuno",
+  "widgets.zunoActions.menu.editKey": "Editar tecla",
   "widgets.zunoActions.title": "Dock",
   "widgets.zunoActions.set": "Set {name}",
   "widgets.zunoActions.empty": "Aún no hay teclas",

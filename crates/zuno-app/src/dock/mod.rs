@@ -170,6 +170,8 @@ pub enum Control {
     Games,
     #[cfg_attr(not(feature = "game-reminders"), allow(dead_code))]
     GamesDone,
+    /// Full-well fallback hit for the Music well (idle or outside clickable controls).
+    Media,
     Track,
     Previous,
     PlayPause,
@@ -182,6 +184,9 @@ pub enum Control {
     Focus,
     FocusToggle,
     FocusStop,
+    /// Full-well fallback hit for the Zuno actions well (padding around keys).
+    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
+    Actions,
     /// Key of the Zuno actions well by position.
     #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
     Action(usize),
@@ -1495,7 +1500,9 @@ impl Dock {
                 self.actions_click(i, cx);
             }
             Control::Github | Control::GithubRerun | Control::Status => self.net_click(control, cx),
-            Control::Renewal
+            Control::Media
+            | Control::Actions
+            | Control::Renewal
             | Control::Running
             | Control::Usage
             | Control::OpenApps

@@ -427,13 +427,14 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
       `own_card` / `own_radius` for kinds that draw their whole card, `dress` for the shared `WidgetCard`
       (`radius`, `bare`) and `hub::has_settings`, which adds **Settings** as the first entry
       of every widget menu (panel and desktop) for kinds with a page.
-    - **Widget chrome (owner rule, 2026-12-12): no ⋯ button anywhere.** Right-click edits or deletes, press and
-      hold drags. The shared `WidgetCard` has no menu button: right-click, the Menu key or Shift+F10 on the
-      focused card (it is a tab stop) open the widget menu — panel: Settings, Place on desktop, Remove widget;
-      desktop: Settings, Return to panel, Lock / Unlock, the two other sizes, Remove widget. Kinds that draw their
-      own card (Agent usage, Focus, Zuno actions) do the same, and dock widget wells also open a right-click
-      context menu. A desktop widget window is never activated by a
-      click, so its menu is reached by right-click only.
+    - **Widget chrome (owner rule, 2026-12-12; unified 2026-12-16): no ⋯ button anywhere.** Right-clicking anywhere
+      on a widget (panel card, rail tile including its hover rim, desktop card, or any dock widget well — including
+      idle/playing Music and Zuno actions wells), or pressing the Menu key / Shift+F10 on a focused card or rail
+      tile, opens the widget menu — panel: Settings, Place on desktop, Remove widget; desktop: Settings, Return to
+      panel, Lock / Unlock, the two other sizes, Remove widget; dock: Settings, Place on desktop / Return to panel,
+      Remove widget. Child-specific edit actions ("Edit reminder" on Game reminders, "Edit key" on Zuno actions)
+      appear as the top entry followed by a separator rather than swallowing the widget menu. A desktop widget window
+      is never activated by a click, so its menu is reached by right-click only.
     - **Widget hover and press (owner feedback, 2026-12-12).** Everything in a widget that answers the pointer
       shows it with the shared look (`zuno_ui::style::Feedback`): theme wash on hover, dimmed while pressed, the
       hand cursor only where a left click does something (elements with their own fill get a veil with a hairline;
@@ -547,7 +548,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - The widget rotates through the reminders that are on, most urgent first or in the user's order; "Skip
     completed" and "Pause on hover" are options. Dock well and preview, rail ring, panel card, desktop S / M and
     a 500 px Large board (spotlight, one energy tile per game, agenda by Today / This week / Later).
-  - Right-click on a reminder edits it, elsewhere on the card opens the widget menu.
+  - Right-clicking anywhere on the card (or dock preview) opens the widget menu; on a specific reminder's hero,
+    row, energy tile or agenda row, **Edit reminder** sits as the top entry before a separator.
   - Dock well: the value (`223/240`, a countdown, Done) starts at the name's x like every well that
     pairs a label with a value (owner, 2026-12-14), in a fixed 54 px column of tabular digits, so the
     complete button after it never moves and the well keeps its width. The well carries **no rotation
@@ -580,7 +582,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     no lock. Their options are stored, and "Confirm before New dock" waits for them.
   - Surfaces: panel card (right-click: widget menu; no menu button), rail 2 × 2, desktop card S/M/L, dock well
     (the first 2/3/4/6 keys marked for it) with a hover preview of every key, and Settings › Widgets › Zuno
-    actions. Right-clicking a key anywhere edits it; in the settings grid it removes it.
+    actions. Right-clicking anywhere on the card, dock well or preview opens the widget menu, with **Edit key** as
+    the top entry before a separator when right-clicking a specific key; in the settings grid right-click still
+    removes the key.
   - **Per-key global shortcuts**, registered only while the widget is added; one already used by Zuno or refused
     by Windows is rejected and the old one stays.
   - Glyphs come from the design (Solar Linear) in `resources/icons/actions/`.

@@ -409,6 +409,7 @@ pub fn text_field(
 }
 
 /// The raised card of a panel or desktop surface, with the right-click menu wired.
+#[allow(clippy::too_many_arguments)]
 pub fn surface(
     look: &Look,
     id: &'static str,
@@ -416,25 +417,40 @@ pub fn surface(
     pad: f32,
     on_menu: OnMenu,
     body: impl IntoElement,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
-    use zuno_ui::actions::{CONTEXT, ShowContextMenu};
+    use zuno_shell::gpui::prelude::FluentBuilder as _;
+    use zuno_ui::{
+        actions::{CONTEXT, ShowContextMenu},
+        style::{focus_handle, focus_ring, focus_visible},
+    };
+    let focus = focus_handle(&ElementId::from(id), window, cx);
+    let ring = focus_visible(&focus, window);
     let theme = &look.theme;
     let c = &theme.tokens().colors;
+    let corner = look.px(theme.corners(radius));
     let mut shadows = vec![theme.ring(c.card_stroke)];
     shadows.extend(theme.shadows(&theme.tokens().shadows.card_raised));
     let key = on_menu.clone();
     div()
         .id(id)
+        .relative()
+        .track_focus(&focus)
         .key_context(CONTEXT)
         .w_full()
         .min_w_0()
         .p(look.px(pad))
-        .rounded(look.px(theme.corners(radius)))
+        .rounded(corner)
         .bg(theme.gradient(&theme.tokens().gradients.card))
         .shadow(shadows)
         .text_color(hsla(c.text_primary))
         .child(body)
-        .on_mouse_down(MouseButton::Right, move |e, window, cx| on_menu(e.position, window, cx))
+        .when(ring, |el| el.child(focus_ring(theme, corner, 1.0)))
+        .on_mouse_down(MouseButton::Right, move |e, window, cx| {
+            cx.stop_propagation();
+            on_menu(e.position, window, cx);
+        })
         .on_action(move |_: &ShowContextMenu, window, cx| key(window.mouse_position(), window, cx))
         .into_any_element()
 }

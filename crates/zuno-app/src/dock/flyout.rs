@@ -73,7 +73,7 @@ impl Kind {
             Control::Focus | Control::FocusToggle | Control::FocusStop => Self::Focus,
             Control::Discord => Self::Discord,
             Control::Usage => Self::Usage,
-            Control::Action(_) => Self::Actions,
+            Control::Actions | Control::Action(_) => Self::Actions,
             Control::Games | Control::GamesDone => Self::Games,
             Control::Agents | Control::AgentsAllow | Control::AgentsDeny => Self::Agents,
             Control::Renewal => Self::Subs,

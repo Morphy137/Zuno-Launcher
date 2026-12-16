@@ -243,7 +243,10 @@ pub fn desktop_card(
         card = card.child(session_card(&look, session, settings, i, cx));
     }
     let key = on_menu.clone();
-    card.on_mouse_down(MouseButton::Right, move |e, window, cx| on_menu(e.position, window, cx))
+    card.on_mouse_down(MouseButton::Right, move |e, window, cx| {
+        cx.stop_propagation();
+        on_menu(e.position, window, cx);
+    })
         .on_action(move |_: &ShowContextMenu, window, cx| key(window.mouse_position(), window, cx))
         .into_any_element()
 }

@@ -89,7 +89,7 @@ fn problem_text(problem: &Problem, cx: &App) -> SharedString {
 }
 
 /// The card of the panel: the latest run's pipeline, its error and who is waiting for a review.
-pub fn panel_card(on_menu: OnMenu, _window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn panel_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
     let look = Look::new(cx);
     let data = feed::data(cx);
     let problem = feed::problem(cx).filter(|_| data.is_none());
@@ -141,7 +141,7 @@ pub fn panel_card(on_menu: OnMenu, _window: &mut Window, cx: &mut App) -> AnyEle
             );
         }
     }
-    netui::surface(&look, "github-panel-card", 8.0, 12.0, on_menu, body)
+    netui::surface(&look, "github-panel-card", 8.0, 12.0, on_menu, body, window, cx)
 }
 
 /// The rail's tooltip.

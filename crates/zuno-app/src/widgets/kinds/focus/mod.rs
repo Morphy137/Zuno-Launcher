@@ -7,14 +7,15 @@ pub mod scene;
 use zuno_core::dock::view::FocusWell;
 use zuno_core::widgets::WidgetSize;
 use zuno_shell::gpui::{
-    AnyElement, App, Div, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, PathBuilder,
-    PathStyle, Pixels, Point, Role, SharedString, StatefulInteractiveElement as _, StrokeOptions, Styled as _, Window,
-    canvas, div, point, px,
+    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _,
+    PathBuilder, PathStyle, Pixels, Point, Role, SharedString, StatefulInteractiveElement as _, StrokeOptions,
+    Styled as _, Window, canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use zuno_ui::{
     Theme,
-    actions::ShowContextMenu,
+    actions::{CONTEXT, ShowContextMenu},
     i18n::{t, t_with},
+    style::{focus_handle, focus_ring, focus_visible},
     theme::hsla,
 };
 
@@ -34,15 +35,26 @@ pub fn own_card(place: CardPlace, on_menu: MenuAction, window: &mut Window, cx: 
     let snapshot = snapshot(cx);
     let body = card(&snapshot, Place::Widget(size), key, window, cx);
     let theme = Theme::of(cx).clone();
+    let id: ElementId = SharedString::from(format!("{key}:focus")).into();
+    let focus = focus_handle(&id, window, cx);
+    let ring = focus_visible(&focus, window);
+    let radius = theme.px(theme.corners(card::radius(Place::Widget(size))));
     let keys = on_menu.clone();
     let el = div()
-        .id(SharedString::from(format!("{key}:focus")))
+        .id(id)
+        .relative()
+        .track_focus(&focus)
+        .key_context(CONTEXT)
         .w_full()
         .role(Role::Group)
         .aria_label(t(cx, SPEC.label))
-        .on_mouse_down(MouseButton::Right, move |e, window, cx| on_menu(e.position, window, cx))
+        .on_mouse_down(MouseButton::Right, move |e, window, cx| {
+            cx.stop_propagation();
+            on_menu(e.position, window, cx);
+        })
         .on_action(move |_: &ShowContextMenu, window, cx| keys(window.mouse_position(), window, cx))
-        .child(body);
+        .child(body)
+        .when(ring, |el| el.child(focus_ring(&theme, radius, 1.0)));
     match place {
         // The desktop window draws the corners and shadow of every card.
         CardPlace::Desktop(_) => el.into_any_element(),
