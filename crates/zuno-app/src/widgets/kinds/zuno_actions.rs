@@ -20,7 +20,7 @@ use zuno_shell::gpui::{
 use zuno_ui::{
     Theme,
     actions::{CONTEXT, ShowContextMenu},
-    components::Tooltip,
+    components::{ScrollArea, Tooltip},
     i18n::{t, t_with},
     motion::{Transition, animate},
     style::{focus_handle, focus_ring, focus_visible, pointer, track_pointer},
@@ -325,11 +325,28 @@ pub fn card(
             .child(status(&view.state, shape, cx))
     });
     let header = if large {
-        div().flex().flex_col().child(title).children(line)
+        div().flex_none().flex().flex_col().child(title).children(line)
     } else {
-        div().flex().items_baseline().gap(s(6.0)).child(title).children(line)
+        div().flex_none().flex().items_baseline().gap(s(6.0)).child(title).children(line)
     };
     let keys = grid(prefix, view, metrics, &on_press, &on_menu, &theme, window, cx);
+    let content = if !desktop {
+        keys
+    } else if view.settings.keys.is_empty() {
+        div().w_full().flex_1().min_h_0().flex().items_center().justify_center().child(keys).into_any_element()
+    } else {
+        let (mr, pr) = match size {
+            WidgetSize::Small => (-8.0, 10.0),
+            WidgetSize::Medium => (-10.0, 12.0),
+            WidgetSize::Large => (-14.0, 14.0),
+        };
+        ScrollArea::new("zuno-actions-desktop-scroll")
+            .flex_1()
+            .min_h_0()
+            .mr(s(mr))
+            .child(div().w_full().min_w_0().pr(s(pr)).child(keys))
+            .into_any_element()
+    };
     let mut shadows = vec![theme.ring(c.card_stroke)];
     shadows.extend(theme.shadows(&theme.tokens().shadows.card_raised));
     shadows.push(theme.shadow(&Shadow::inset(0.0, 1.0, 0.0, c.highlight)));
@@ -345,6 +362,7 @@ pub fn card(
         .key_context(CONTEXT)
         .w_full()
         .min_w_0()
+        .when(desktop, |el| el.h_full().min_h_0().overflow_hidden())
         .flex()
         .flex_col()
         .gap(s(gap))
@@ -361,7 +379,7 @@ pub fn card(
         })
         .on_action(move |_: &ShowContextMenu, window, cx| key_menu(window.mouse_position(), None, window, cx))
         .child(header)
-        .child(keys)
+        .child(content)
         .when(ring, |el| el.child(focus_ring(&theme, corner, 1.0)))
         .into_any_element()
 }

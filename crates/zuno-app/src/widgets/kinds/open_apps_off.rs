@@ -3,11 +3,11 @@
 use zuno_core::widgets::WidgetSize;
 use zuno_shell::gpui::{AnyElement, App, Context, SharedString, Window};
 
-use super::super::Spec;
+use super::super::{Host, Spec};
 
 pub const SPEC: Spec = Spec { key: "openApps", label: "widgets.kind.openApps", glyph: "cpu" };
 
-pub fn body(_: WidgetSize, _: &mut Window, _: &mut App) -> Vec<AnyElement> {
+pub fn body(_: WidgetSize, _: Host, _: &mut Window, _: &mut App) -> Vec<AnyElement> {
     Vec::new()
 }
 

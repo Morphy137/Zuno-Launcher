@@ -232,7 +232,7 @@ pub struct Live<'a> {
 pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     match view {
         WidgetView::Media => kinds::media::body(live.media, live.host, size, live.art, window, cx),
-        WidgetView::RunningSets { sets } => kinds::running_sets::body(sets, size, live.actions, window, cx),
+        WidgetView::RunningSets { sets } => kinds::running_sets::body(sets, size, live.host, live.actions, window, cx),
         // Draw their own card ([`own_card`]).
         WidgetView::AgentUsage { .. }
         | WidgetView::Focus
@@ -241,7 +241,7 @@ pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window
         | WidgetView::Subscriptions { .. }
         | WidgetView::Discord { .. } => Vec::new(),
         WidgetView::Github { .. } | WidgetView::ServiceStatus { .. } => Vec::new(),
-        WidgetView::OpenApps => kinds::open_apps::body(size, window, cx),
+        WidgetView::OpenApps => kinds::open_apps::body(size, live.host, window, cx),
         #[cfg(feature = "game-reminders")]
         WidgetView::GameReminders { data } => {
             kinds::game_reminders::body(data, size, live.host, live.on_menu, window, cx)
