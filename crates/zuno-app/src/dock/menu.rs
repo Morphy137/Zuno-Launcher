@@ -49,6 +49,7 @@ pub fn widget_of(control: Control) -> Option<WidgetKind> {
         return Some(WidgetKind::Media);
     }
     match control {
+        Control::Media => Some(WidgetKind::Media),
         Control::OpenApps => Some(WidgetKind::OpenApps),
         Control::Renewal => Some(WidgetKind::Subscriptions),
         Control::Running => Some(WidgetKind::RunningSets),
@@ -59,7 +60,7 @@ pub fn widget_of(control: Control) -> Option<WidgetKind> {
         Control::Games | Control::GamesDone => Some(WidgetKind::GameReminders),
         Control::Github | Control::GithubRerun => Some(WidgetKind::Github),
         Control::Status => Some(WidgetKind::ServiceStatus),
-        Control::Action(_) => Some(WidgetKind::ZunoActions),
+        Control::Actions | Control::Action(_) => Some(WidgetKind::ZunoActions),
         _ => None,
     }
 }
@@ -246,7 +247,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn maps_widget_wells_including_action_keys() {
+    fn maps_widget_wells_including_fallbacks_and_action_keys() {
+        assert_eq!(widget_of(Control::Media), Some(WidgetKind::Media));
         assert_eq!(widget_of(Control::OpenApps), Some(WidgetKind::OpenApps));
         assert_eq!(widget_of(Control::Renewal), Some(WidgetKind::Subscriptions));
         assert_eq!(widget_of(Control::Running), Some(WidgetKind::RunningSets));
@@ -257,6 +259,7 @@ mod tests {
         assert_eq!(widget_of(Control::Games), Some(WidgetKind::GameReminders));
         assert_eq!(widget_of(Control::Github), Some(WidgetKind::Github));
         assert_eq!(widget_of(Control::Status), Some(WidgetKind::ServiceStatus));
+        assert_eq!(widget_of(Control::Actions), Some(WidgetKind::ZunoActions));
         assert_eq!(widget_of(Control::Action(0)), Some(WidgetKind::ZunoActions));
         assert_eq!(widget_of(Control::Open), None);
         assert_eq!(widget_of(Control::Item(0)), None);

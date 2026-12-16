@@ -134,6 +134,7 @@ pub fn text(dock: &Dock, control: Control, cx: &App) -> (SharedString, Option<Sh
         // The usage well shows its preview instead of a label.
         Control::Usage => (t(cx, "widgets.kind.agentUsage"), None),
         Control::Discord => (t(cx, "widgets.kind.discord"), None),
+        Control::Media => (SharedString::default(), None),
         Control::Track => match &view.media {
             Some(m) => (m.title.clone().into(), (!m.artist.is_empty()).then(|| m.artist.clone().into())),
             None => (SharedString::default(), None),
@@ -144,7 +145,7 @@ pub fn text(dock: &Dock, control: Control, cx: &App) -> (SharedString, Option<Sh
         Control::Github | Control::GithubRerun | Control::Status => (SharedString::default(), None),
         Control::Previous => (t(cx, "dock.media.previous"), None),
         // Never shown: the actions well has its preview.
-        Control::Action(_) => (SharedString::default(), None),
+        Control::Actions | Control::Action(_) => (SharedString::default(), None),
         Control::Next => (t(cx, "dock.media.next"), None),
         // Media controls show the preview instead of a label.
         Control::Shuffle | Control::Repeat => (SharedString::default(), None),

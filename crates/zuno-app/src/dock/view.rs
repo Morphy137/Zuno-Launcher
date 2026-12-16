@@ -212,7 +212,7 @@ impl Dock {
         self.pointer_on = hit;
         self.apps_hover(hit, cx);
         // The Open apps and actions wells open their own preview instead of a label.
-        if let Some(control) = hit.filter(|c| !matches!(c, Control::OpenApps | Control::Action(_))) {
+        if let Some(control) = hit.filter(|c| !matches!(c, Control::OpenApps | Control::Actions | Control::Action(_))) {
             let anchor = self.hits.iter().find(|(c, _)| *c == control).map_or(0.0, |(_, b)| f32::from(b.center().x));
             self.show_tip(control, anchor, cx);
         }
@@ -974,7 +974,7 @@ impl Render for Dock {
         }
         parts.extend(self.well_feedback(&hits, &theme, look.well, look.well_radius * z));
         if let Some((x, w)) = x_of(PartKind::Actions, self) {
-            parts.extend(self.actions_well(well(x, w, &theme), carve(), x, well_y, &theme, &mut hits, window, cx));
+            parts.extend(self.actions_well(well(x, w, &theme), carve(), x, well_y, w, &theme, &mut hits, window, cx));
         }
 
         let content_alpha = self.content.at(now);
@@ -1154,7 +1154,7 @@ impl Render for Dock {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, e: &MouseDownEvent, _, cx| {
-                    if this.gate == Gate::Open {
+                    if this.gate != Gate::Closed {
                         this.well_right_click(this.on_screen(e.position), cx);
                     }
                 }),

@@ -45,6 +45,7 @@ impl Dock {
         _: Div,
         _: f32,
         _: f32,
+        _: f32,
         _: &Theme,
         _: &mut Vec<(Control, Bounds<Pixels>)>,
         _: &mut Window,

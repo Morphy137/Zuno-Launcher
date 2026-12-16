@@ -38,7 +38,7 @@ pub fn card(
     _: WidgetSize,
     _: bool,
     _: Press,
-    _: crate::widgets::MenuAction,
+    _: crate::widgets::TargetMenuAction,
     _: &mut Window,
     _: &mut App,
 ) -> AnyElement {

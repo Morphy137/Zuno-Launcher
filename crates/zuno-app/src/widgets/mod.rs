@@ -224,6 +224,7 @@ pub struct Live<'a> {
     pub art: &'a mut Artwork,
     pub host: Host,
     pub actions: &'a Actions,
+    #[cfg_attr(not(feature = "game-reminders"), allow(dead_code))]
     pub on_menu: &'a TargetMenuAction,
 }
 
