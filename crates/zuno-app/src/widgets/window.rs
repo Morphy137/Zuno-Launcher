@@ -302,9 +302,6 @@ impl WidgetWindow {
 
     fn entries(&self, target: Option<MenuTarget>, cx: &mut Context<Self>) -> Vec<MenuEntry> {
         let kind = self.kind;
-        let config = &Store::of(cx).config;
-        let in_panel = config.widget_in_panel(kind);
-        let in_dock = config.widget_in_dock(kind);
         let desktop = move |f: fn(&mut Desktop, WidgetKind, &mut Context<Desktop>)| {
             move |_: &mut Window, cx: &mut App| {
                 if let Some(desktop) = Desktop::get(cx) {
@@ -313,39 +310,21 @@ impl WidgetWindow {
             }
         };
         let mut entries = Vec::new();
-        let mut sep_next = false;
         if let Some(target) = target {
             entries.push(MenuEntry::new(t(cx, target.label_key()), move |_, cx| target.clone().open(cx)));
-            sep_next = true;
         }
         if crate::hub::has_settings(kind) {
             let entry = MenuEntry::new(t(cx, "widgets.settings"), move |_, cx| {
                 cx.global::<Inputs>().send(Input::Hub(HubRequest::WidgetSettings(kind)));
             });
-            entries.push(if sep_next { entry.separated() } else { entry });
-            sep_next = false;
+            entries.push(if entries.is_empty() { entry } else { entry.separated() });
         }
-        let panel_entry = MenuEntry::new(
-            t(cx, if in_panel { "widgets.menu.removeFromPanel" } else { "widgets.menu.showInPanel" }),
-            move |_, cx| {
-                crate::hub::edit(cx, |c| c.set_widget_panel(kind, !in_panel));
-            },
-        );
-        entries.push(if sep_next { panel_entry.separated() } else { panel_entry });
-        entries.push(MenuEntry::new(
-            t(cx, if in_dock { "widgets.menu.removeFromDock" } else { "widgets.menu.showInDock" }),
-            move |_, cx| {
-                crate::hub::edit(cx, |c| c.set_widget_dock(kind, !in_dock));
-            },
-        ));
         let locked = self.locked(cx);
-        entries.push(
-            MenuEntry::new(
-                t(cx, if locked { "widgets.desktop.unlock" } else { "widgets.desktop.lock" }),
-                desktop(Desktop::toggle_lock),
-            )
-            .separated(),
+        let lock_entry = MenuEntry::new(
+            t(cx, if locked { "widgets.desktop.unlock" } else { "widgets.desktop.lock" }),
+            desktop(Desktop::toggle_lock),
         );
+        entries.push(if entries.is_empty() { lock_entry } else { lock_entry.separated() });
         let current = self.size(cx);
         for size in WidgetSize::ALL.into_iter().filter(|s| *s != current) {
             let key = match size {
@@ -636,10 +615,10 @@ impl Render for WidgetWindow {
 
 /// Exact `(rows, separators)` produced by [`WidgetWindow::entries`] for sizing the popup window.
 fn menu_counts(has_target: bool, has_settings: bool) -> (usize, usize) {
-    // Panel toggle, Dock toggle, Lock/Unlock, 2 other sizes, Remove from desktop (+ target & Settings).
-    let rows = 6 + usize::from(has_target) + usize::from(has_settings);
-    // Separators before Lock/Unlock and Remove from desktop (+ after target when present).
-    let seps = 2 + usize::from(has_target);
+    // Lock/Unlock, 2 other sizes, Remove from desktop (+ target & Settings).
+    let rows = 4 + usize::from(has_target) + usize::from(has_settings);
+    // Separator before Remove from desktop (+ after target and after Settings when present).
+    let seps = 1 + usize::from(has_target) + usize::from(has_settings);
     (rows, seps)
 }
 
@@ -649,10 +628,10 @@ mod tests {
 
     #[test]
     fn desktop_menu_counts_match_all_target_and_settings_combinations() {
-        assert_eq!(menu_counts(false, false), (6, 2));
-        assert_eq!(menu_counts(false, true), (7, 2));
-        assert_eq!(menu_counts(true, false), (7, 3));
-        assert_eq!(menu_counts(true, true), (8, 3));
+        assert_eq!(menu_counts(false, false), (4, 1));
+        assert_eq!(menu_counts(false, true), (5, 2));
+        assert_eq!(menu_counts(true, false), (5, 2));
+        assert_eq!(menu_counts(true, true), (6, 3));
     }
 
     #[test]
