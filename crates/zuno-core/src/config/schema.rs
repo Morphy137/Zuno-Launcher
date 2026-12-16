@@ -143,6 +143,9 @@ pub struct DockConfig {
     /// Section shown when the dock opens (a set id).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_section: Option<String>,
+    /// Left-to-right order of widget wells in the dock, independent of the hub panel order.
+    #[serde(default, deserialize_with = "crate::widgets::kind_list_lenient", skip_serializing_if = "Vec::is_empty")]
+    pub widget_order: Vec<WidgetKind>,
 }
 
 impl Default for DockConfig {
@@ -157,6 +160,7 @@ impl Default for DockConfig {
             rich_card: false,
             sections: None,
             active_section: None,
+            widget_order: Vec::new(),
         }
     }
 }

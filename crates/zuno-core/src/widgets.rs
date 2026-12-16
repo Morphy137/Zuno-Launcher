@@ -119,6 +119,51 @@ impl WidgetKind {
     }
 }
 
+/// Default left-to-right order of widget wells in the dock.
+pub const DEFAULT_DOCK_ORDER: [WidgetKind; 12] = [
+    WidgetKind::Subscriptions,
+    WidgetKind::RunningSets,
+    WidgetKind::Focus,
+    WidgetKind::AgentUsage,
+    WidgetKind::OpenApps,
+    WidgetKind::Discord,
+    WidgetKind::GameReminders,
+    WidgetKind::Agents,
+    WidgetKind::Github,
+    WidgetKind::ServiceStatus,
+    WidgetKind::Media,
+    WidgetKind::ZunoActions,
+];
+
+/// Resolves a saved dock well order to all 12 kinds: every saved kind (deduped) followed by any
+/// missing kinds in [`DEFAULT_DOCK_ORDER`].
+pub fn resolved_dock_order(saved: &[WidgetKind]) -> Vec<WidgetKind> {
+    let mut out = Vec::with_capacity(DEFAULT_DOCK_ORDER.len());
+    for &kind in saved.iter().chain(&DEFAULT_DOCK_ORDER) {
+        if !out.contains(&kind) {
+            out.push(kind);
+        }
+    }
+    out
+}
+
+/// Reads a `Vec<WidgetKind>` leaving out unknown kinds, malformed items, and duplicates so an
+/// entry from a newer build never resets the enclosing config section.
+pub fn kind_list_lenient<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<WidgetKind>, D::Error> {
+    let raw = serde_json::Value::deserialize(deserializer)?;
+    let mut out = Vec::new();
+    if let Some(items) = raw.as_array() {
+        for item in items {
+            if let Ok(kind) = serde_json::from_value::<WidgetKind>(item.clone())
+                && !out.contains(&kind)
+            {
+                out.push(kind);
+            }
+        }
+    }
+    Ok(out)
+}
+
 impl Widget {
     pub fn kind(&self) -> WidgetKind {
         match self {
@@ -381,5 +426,26 @@ mod tests {
 
         let broken: Holder = serde_json::from_str(r#"{ "surfaces": "not-an-object" }"#).unwrap();
         assert!(broken.surfaces.is_empty());
+    }
+
+    #[test]
+    fn kind_list_lenient_skips_unknown_invalid_and_duplicate_entries() {
+        #[derive(Deserialize)]
+        struct Holder {
+            #[serde(default, deserialize_with = "kind_list_lenient")]
+            order: Vec<WidgetKind>,
+        }
+        let json = r#"{ "order": ["media", "weather", 42, null, "media", "focus", "github"] }"#;
+        let holder: Holder = serde_json::from_str(json).unwrap();
+        assert_eq!(holder.order, [WidgetKind::Media, WidgetKind::Focus, WidgetKind::Github]);
+
+        let non_array: Holder = serde_json::from_str(r#"{ "order": "media" }"#).unwrap();
+        assert!(non_array.order.is_empty());
+
+        let resolved = resolved_dock_order(&[WidgetKind::Media, WidgetKind::Focus, WidgetKind::Media]);
+        assert_eq!(resolved.len(), DEFAULT_DOCK_ORDER.len());
+        assert_eq!(resolved[0], WidgetKind::Media);
+        assert_eq!(resolved[1], WidgetKind::Focus);
+        assert_eq!(resolved[2], WidgetKind::Subscriptions);
     }
 }

@@ -238,6 +238,13 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   (only the 2 px hot band). All three are the same native layered window, so the band stays the hot zone.
   "Show at the screen edge" off ignores the hover (the hotkey still reveals). Dock options apply live; turning
   auto-hide off shows the expanded dock at once, also when a fullscreen app closes.
+- **Drag-to-reorder dock widget wells** (2026-12-16): widget wells reorder directly inside the dock via left-drag
+  (`5 px` scaled threshold, preserving normal clicks on well buttons/controls and suppressing auto-hide, previews,
+  tooltips and wheel switching while active). The dragged well lifts on top with a subtle drop shadow and accent rim,
+  sibling wells reflow smoothly with a spring FLIP offset using a strictly monotonic slot-center rule (zero ping-pong
+  for mixed well widths), right-click cancels smoothly back, and drop settles into the final slot and saves to
+  `dock.widgetOrder` (additive, leniently deserialized, portable, independent of `config.widgets` panel order; hidden
+  or toggled-off dock widgets keep their relative slots).
 
 ## App window
 - v6 window design (V1–V4) approved as is.

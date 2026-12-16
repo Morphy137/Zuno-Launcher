@@ -279,6 +279,34 @@ impl Config {
         true
     }
 
+    /// Moves `kind` to visible slot `to` within the currently `visible` dock wells, preserving
+    /// the relative slots of hidden or conditionally-inactive dock widgets. False when nothing moves.
+    pub fn move_dock_widget(&mut self, kind: WidgetKind, to: usize, visible: &[WidgetKind]) -> bool {
+        let clamped_to = to.min(visible.len().saturating_sub(1));
+        if visible.iter().position(|k| *k == kind) == Some(clamped_to) {
+            return false;
+        }
+        let before = widgets::resolved_dock_order(&self.dock.widget_order);
+        let rest: Vec<WidgetKind> = before.iter().copied().filter(|k| *k != kind).collect();
+        let others: Vec<WidgetKind> = visible.iter().copied().filter(|k| *k != kind).collect();
+        let target = match others.get(to) {
+            Some(next) => rest.iter().position(|k| k == next),
+            None => others.last().and_then(|last| rest.iter().position(|k| k == last)).map(|i| i + 1),
+        };
+        let Some(index) = target else { return false };
+        let mut next = rest;
+        next.insert(index.min(next.len()), kind);
+        if next == before {
+            return false;
+        }
+        if next == widgets::DEFAULT_DOCK_ORDER {
+            self.dock.widget_order.clear();
+        } else {
+            self.dock.widget_order = next;
+        }
+        true
+    }
+
     /// The Agent usage widget's settings, when it is placed.
     pub fn agent_usage(&self) -> Option<&AgentUsageSettings> {
         self.widgets.iter().find_map(|w| match w {
@@ -855,5 +883,71 @@ mod tests {
         assert!(!cfg.widget_active(WidgetKind::Media));
         assert!(!cfg.widget_surfaces.contains_key(&WidgetKind::Media));
         assert!(cfg.desktop_widget(WidgetKind::Media).is_none());
+    }
+
+    #[test]
+    fn dock_widget_order_reorders_preserving_hidden_slots_and_round_trips() {
+        use WidgetKind::{Focus, Media, RunningSets, Subscriptions, ZunoActions};
+
+        let mut cfg = Config::default();
+        let visible = [Subscriptions, Focus, Media];
+
+        // No-op move returns false and keeps default empty list.
+        assert!(!cfg.move_dock_widget(Subscriptions, 0, &visible));
+        assert!(cfg.dock.widget_order.is_empty());
+
+        // Move Media before Subscriptions (visible index 0).
+        assert!(cfg.move_dock_widget(Media, 0, &visible));
+        let full = widgets::resolved_dock_order(&cfg.dock.widget_order);
+        let pos = |k: WidgetKind| full.iter().position(|x| *x == k).unwrap();
+        assert!(pos(Media) < pos(Subscriptions));
+        assert!(pos(Subscriptions) < pos(RunningSets), "hidden well stays in relative order");
+        assert!(pos(RunningSets) < pos(Focus));
+
+        // Move Subscriptions to visible end (index 2 -> after Focus, before hidden ZunoActions).
+        let visible2 = [Media, Subscriptions, Focus];
+        assert!(cfg.move_dock_widget(Subscriptions, 2, &visible2));
+        let full2 = widgets::resolved_dock_order(&cfg.dock.widget_order);
+        let pos2 = |k: WidgetKind| full2.iter().position(|x| *x == k).unwrap();
+        assert!(pos2(Media) < pos2(Focus));
+        assert!(pos2(Focus) < pos2(Subscriptions));
+        assert!(pos2(Subscriptions) < pos2(ZunoActions));
+
+        // Toggling dock off and back on preserves saved dock order.
+        let saved_order = cfg.dock.widget_order.clone();
+        assert!(cfg.set_widget_dock(Media, false));
+        assert_eq!(cfg.dock.widget_order, saved_order);
+        assert!(cfg.set_widget_dock(Media, true));
+        assert_eq!(cfg.dock.widget_order, saved_order);
+
+        // Serde round-trip and portable export preserve dock.widgetOrder.
+        let json = serde_json::to_string(&cfg).unwrap();
+        assert!(json.contains("\"widgetOrder\""));
+        let decoded: Config = crate::config::parse(&json).unwrap();
+        assert_eq!(decoded.dock.widget_order, cfg.dock.widget_order);
+
+        let portable = cfg.to_portable(&crate::config::PathEnv::default());
+        assert_eq!(portable.dock.widget_order, cfg.dock.widget_order);
+
+        // Unknown widget kinds inside dock.widgetOrder do not break DockConfig under lenient::tolerant.
+        let with_unknown = r#"{
+            "version": 10,
+            "dock": {
+                "autoHide": false,
+                "widgetOrder": ["media", "futureWidget", "media", "focus"]
+            }
+        }"#;
+        let parsed = crate::config::parse(with_unknown).unwrap();
+        assert!(!parsed.dock.auto_hide, "DockConfig fields stay intact");
+        assert_eq!(parsed.dock.widget_order, [Media, Focus]);
+
+        // Reordering all 12 wells works cleanly and returning to default clears widget_order.
+        let mut all_cfg = Config::default();
+        let all = widgets::DEFAULT_DOCK_ORDER;
+        assert!(all_cfg.move_dock_widget(Subscriptions, 1, &all));
+        assert!(!all_cfg.dock.widget_order.is_empty());
+        let moved_all = all_cfg.dock.widget_order.clone();
+        assert!(all_cfg.move_dock_widget(Subscriptions, 0, &moved_all));
+        assert!(all_cfg.dock.widget_order.is_empty());
     }
 }
