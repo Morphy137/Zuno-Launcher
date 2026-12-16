@@ -357,7 +357,7 @@ fn picker(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hu
     let back =
         Button::icon("picker-back", "chevronLeft", t(cx, "picker.back")).on_click(on_hub(cx, |hub, window, cx| {
             hub.set.mode = SetMode::Items;
-            hub.focus_search(window, cx);
+            window.focus(&hub.root_focus, cx);
             cx.notify();
         }));
     let search = ui::field(&hub.set.pick, t(cx, "picker.search"), 32.0, window, cx).flex_1();

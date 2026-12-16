@@ -34,8 +34,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   `[patch.crates-io]`; `scripts/vendor-gpui.ps1` rebuilds it from the crates.io source + patches and `-Check`
   verifies the committed copy. Offer `frame_waker` upstream; re-check the patch on every GPUI upgrade.
 - **Backdrop patch** (`patches/gpui-pre-windows-backdrop.patch`): clears legacy `WCA_ACCENT_POLICY` and uses
-  Win11 `DWMWA_SYSTEMBACKDROP_TYPE` (including `DWMSBT_TRANSIENTWINDOW` for Acrylic), paired with sheet-of-glass
-  `DwmExtendFrameIntoClientArea(-1)` margins on translucent hub windows.
+  Win11 `DWMWA_SYSTEMBACKDROP_TYPE` (including `DWMSBT_TRANSIENTWINDOW` for Acrylic). GPUI's
+  `WS_EX_NOREDIRECTIONBITMAP` composites the backdrop with the hub's 1 px bottom frame margin (`cyTopHeight = 0`),
+  so DWM never paints native caption buttons behind the custom titlebar.
 - **Strangler migration** (`docs/migration-gpui.md`): `crates/zuno-shell` owns GPUI and all Win32 glue behind a
   Zuno API (window kinds, regions, hotkeys, tray, single instance) so GPUI churn stays in one crate;
   `zuno-core` stays UI-agnostic. The Tauri app kept shipping until phase 8 removed it.
@@ -304,9 +305,11 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   blurred hub and folds back into the tile on close. No overshoot on any of them; only transform, opacity, clip
   and the scrim blur animate, and nothing runs once they end. Personalization › Motion (or the Windows
   "Animation effects" setting when it follows Windows) turns all of it off.
-- The search field lights up while focused: a brighter field (`fieldFocus` token), an accent edge with a
-  heavier bottom line, a soft accent glow and the magnifier in the accent (it has no Fluent Color version), all
-  eased; no browser outline.
+- The search field stays completely neutral while unfocused (subtle `stroke` ring, tertiary magnifier, no glow or
+  bottom bar) and blurs to the hub root on an outside click; while focused it brightens (`fieldFocus` token) with a
+  subtle tinted border, a crisp accent bottom bar, a soft blurred outer glow and the magnifier in the accent, all
+  eased; no browser outline. Closing overlays, menus, quick settings or settings returns focus to the hub root rather
+  than highlighting the search field.
 - Every scroll area (Settings pages, hub lists, the dock) takes the mouse wheel, a precision touchpad and a
   finger drag. Touchpad and touch go through Direct Manipulation in the vendored GPUI backend
   (`patches/gpui-pre-windows-wheel-touch.patch`): frames are pumped only while a gesture runs or glides, so idle

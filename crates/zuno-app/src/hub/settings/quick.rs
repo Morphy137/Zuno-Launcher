@@ -67,13 +67,13 @@ impl Hub {
         cx.notify();
     }
 
-    /// Closes the flyout and hands the keyboard back to the search field.
+    /// Closes the flyout and hands the keyboard back to the hub root.
     fn dismiss_quick_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.settings.quick.open {
             return;
         }
         self.settings.quick.close();
-        self.focus_search(window, cx);
+        window.focus(&self.root_focus, cx);
         cx.notify();
     }
 }
