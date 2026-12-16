@@ -53,7 +53,9 @@ fn search_shadows(theme: &Theme, t: f32) -> Vec<BoxShadow> {
     let c = &theme.tokens().colors;
     let accent = hsla(c.accent);
     let mut ring = theme.ring(c.stroke);
-    ring.color = mix(hsla(c.stroke), accent.opacity(0.45), t);
+    if t > 0.001 {
+        ring.color = mix(hsla(c.stroke), accent.opacity(0.45), t);
+    }
     let mut shadows = vec![ring];
     if t > 0.001 {
         let mut bottom = theme.shadow(&Shadow::inset(0.0, -1.5, 0.0, c.accent));
