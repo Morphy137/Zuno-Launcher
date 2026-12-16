@@ -3,7 +3,7 @@
 use zuno_core::{github::model::CheckState, net::time::unix_now};
 use zuno_shell::gpui::{
     AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use zuno_ui::{
     i18n::{plural, t, t_with},
@@ -58,6 +58,7 @@ fn header(look: &Look, cx: &App) -> Div {
             }
         });
     div()
+        .flex_none()
         .flex()
         .items_start()
         .gap(look.px(10.0))
@@ -90,20 +91,38 @@ fn problem_text(problem: &Problem, cx: &App) -> SharedString {
 
 /// The card of the panel: the latest run's pipeline, its error and who is waiting for a review.
 pub fn panel_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
+    card(false, on_menu, window, cx)
+}
+
+/// The Small desktop card: same compact layout inside a fixed desktop height.
+pub fn desktop_small_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
+    card(true, on_menu, window, cx)
+}
+
+fn card(desktop: bool, on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
     let look = Look::new(cx);
     let data = feed::data(cx);
     let problem = feed::problem(cx).filter(|_| data.is_none());
-    let mut body = div().flex().flex_col().gap(look.px(10.0)).child(header(&look, cx));
+    let id = if desktop { "github-desktop-small-card" } else { "github-panel-card" };
+    let mut middle: Vec<AnyElement> = Vec::new();
+    let mut center_middle = false;
     if let Some(problem) = problem {
-        body = body.child(look.text(problem_text(&problem, cx), 11.0, look.warn_text()).whitespace_normal());
+        center_middle = desktop;
+        middle.push(
+            look.text(problem_text(&problem, cx), 11.0, look.warn_text())
+                .whitespace_normal()
+                .when(desktop, |el| el.text_center())
+                .into_any_element(),
+        );
     }
+    let mut bottom: Option<Div> = None;
     if let Some(data) = &data {
         if let Some(run) = &data.run {
-            body = body.child(parts::pipeline(&look, &run.jobs, false));
+            middle.push(parts::pipeline(&look, &run.jobs, false).into_any_element());
             if let Some(failure) = run.jobs.iter().find(|j| j.state == CheckState::Failed) {
                 let detail =
                     if failure.detail.is_empty() { format!("{} failed", failure.name) } else { failure.detail.clone() };
-                body = body.child(
+                middle.push(
                     div()
                         .flex()
                         .items_center()
@@ -113,35 +132,61 @@ pub fn panel_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElem
                                 .size(13.0 * look.scale())
                                 .color(look.bad_text()),
                         )
-                        .child(look.clipped(detail, 11.0, look.bad_text()).flex_1()),
+                        .child(look.clipped(detail, 11.0, look.bad_text()).flex_1())
+                        .into_any_element(),
                 );
             }
         }
         let waiting = &data.snapshot.reviews;
         if !waiting.is_empty() {
             let names: Vec<String> = waiting.iter().map(|p| p.author.clone()).take(3).collect();
-            body = body.child(netui::rule(&look)).child(
-                div()
-                    .id("github-waiting")
-                    .flex()
-                    .items_center()
-                    .gap(look.px(10.0))
-                    .m(look.px(-4.0))
-                    .p(look.px(4.0))
-                    .rounded(look.theme.radius_control())
-                    .pressable(&look.theme)
-                    .child(avatar_stack(&look, &names, 20.0, 12.0, look.ink(0.0)))
-                    .child(look.text(parts::waiting_text(cx, waiting.len()), 12.0, look.primary()).flex_1())
-                    .child(
-                        zuno_ui::components::Glyph::new("chevronRight")
-                            .size(13.0 * look.scale())
-                            .color(look.tertiary()),
-                    )
-                    .on_click(|_, _, _| netui::open("https://github.com/pulls/review-requested")),
+            bottom = Some(
+                div().flex_none().flex().flex_col().gap(look.px(10.0)).child(netui::rule(&look)).child(
+                    div()
+                        .id("github-waiting")
+                        .flex()
+                        .items_center()
+                        .gap(look.px(10.0))
+                        .m(look.px(-4.0))
+                        .p(look.px(4.0))
+                        .rounded(look.theme.radius_control())
+                        .pressable(&look.theme)
+                        .child(avatar_stack(&look, &names, 20.0, 12.0, look.ink(0.0)))
+                        .child(look.text(parts::waiting_text(cx, waiting.len()), 12.0, look.primary()).flex_1())
+                        .child(
+                            zuno_ui::components::Glyph::new("chevronRight")
+                                .size(13.0 * look.scale())
+                                .color(look.tertiary()),
+                        )
+                        .on_click(|_, _, _| netui::open("https://github.com/pulls/review-requested")),
+                ),
             );
         }
     }
-    netui::surface(&look, "github-panel-card", 8.0, 12.0, on_menu, body, window, cx)
+    let mut body = div()
+        .when(desktop, |el| el.w_full().flex_1().h_full().min_h_0().overflow_hidden())
+        .flex()
+        .flex_col()
+        .gap(look.px(10.0))
+        .child(header(&look, cx));
+    if desktop {
+        body = body.child(
+            div()
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .when(center_middle, |el| el.justify_center())
+                .gap(look.px(10.0))
+                .children(middle),
+        );
+    } else {
+        body = body.children(middle);
+    }
+    body = body.children(bottom);
+    netui::surface(&look, id, 8.0, 12.0, desktop, on_menu, body, window, cx)
 }
 
 /// The rail's tooltip.

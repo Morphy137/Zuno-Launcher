@@ -10,11 +10,14 @@ use zuno_core::{
     widgets::{GithubSettings, WidgetSize},
 };
 use zuno_shell::gpui::{
-    AnyElement, App, Div, InteractiveElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, rgb,
+    AnyElement, App, Div, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, rgb,
 };
-use zuno_ui::i18n::{plural, t, t_with};
-use zuno_ui::style::Feedback as _;
+use zuno_ui::{
+    components::ScrollArea,
+    i18n::{plural, t, t_with},
+    style::Feedback as _,
+};
 
 use super::{
     feed::{self, Data, Target},
@@ -30,42 +33,74 @@ pub fn desktop_card(
     cx: &mut App,
 ) -> AnyElement {
     if size == WidgetSize::Small {
-        return panel::panel_card(on_menu, window, cx);
+        return panel::desktop_small_card(on_menu, window, cx);
     }
     let look = Look::new(cx);
     let data = feed::data(cx);
     let large = size == WidgetSize::Large;
-    let mut body = div().flex().flex_col().gap(look.px(14.0)).child(header(&look, data.as_deref(), cx));
+    let mut body = div()
+        .w_full()
+        .flex_1()
+        .h_full()
+        .min_h_0()
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .gap(look.px(14.0))
+        .child(header(&look, data.as_deref(), cx));
     match &data {
         None => {
             let text = feed::problem(cx).map_or_else(
                 || t(cx, "widgets.github.loading"),
                 |p| t(cx, &format!("widgets.github.problem.{}", problem_key(&p))),
             );
-            body = body.child(look.text(text, 12.0, look.tertiary()).whitespace_normal());
+            body = body.child(
+                div()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(look.text(text, 12.0, look.tertiary()).whitespace_normal().text_center()),
+            );
         }
         Some(data) => {
             body = body.child(kpis(&look, data, settings, cx));
+            let mut sections: Vec<AnyElement> = Vec::new();
             if settings.show_reviews && !data.snapshot.reviews.is_empty() {
-                body = body.child(reviews(&look, &data.snapshot.reviews, cx));
+                sections.push(reviews(&look, &data.snapshot.reviews, cx).into_any_element());
             }
             if settings.show_mine && !data.snapshot.mine.is_empty() {
-                body = body.child(mine(&look, &data.snapshot.mine, cx));
+                sections.push(mine(&look, &data.snapshot.mine, cx).into_any_element());
             }
             if settings.show_run
                 && let Some(run) = &data.run
             {
-                body = body.child(latest_run(&look, run, cx));
+                sections.push(latest_run(&look, run, cx).into_any_element());
             }
             if large
                 && settings.show_graph
                 && let Some(graph) = &data.extras.graph
             {
-                body = body.child(heatmap(&look, graph, settings, cx));
+                sections.push(heatmap(&look, graph, settings, cx).into_any_element());
             }
+            body = body.child(
+                ScrollArea::new("github-desktop-scroll").flex_1().min_h_0().ml(look.px(-4.0)).mr(look.px(-14.0)).child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .pl(look.px(4.0))
+                        .pr(look.px(16.0))
+                        .flex()
+                        .flex_col()
+                        .gap(look.px(14.0))
+                        .children(sections),
+                ),
+            );
         }
     }
-    netui::surface(&look, "github-desktop-card", 14.0, if large { 20.0 } else { 16.0 }, on_menu, body, window, cx)
+    netui::surface(&look, "github-desktop-card", 14.0, if large { 20.0 } else { 16.0 }, true, on_menu, body, window, cx)
 }
 
 fn problem_key(problem: &feed::Problem) -> &'static str {
@@ -94,6 +129,7 @@ fn header(look: &Look, data: Option<&Data>, cx: &App) -> Div {
         None => t(cx, "widgets.github.loading"),
     };
     div()
+        .flex_none()
         .flex()
         .items_center()
         .gap(look.px(12.0))
@@ -143,6 +179,7 @@ fn kpis(look: &Look, data: &Data, settings: &GithubSettings, cx: &App) -> Div {
             .child(look.clipped(t(cx, key), 11.0, look.tertiary()))
     };
     let mut row = div()
+        .flex_none()
         .flex()
         .gap(look.px(8.0))
         .child(tile("eye", look.info(), data.snapshot.reviews.len(), "widgets.github.kpi.review"))
@@ -179,8 +216,8 @@ fn reviews(look: &Look, prs: &[Pr], cx: &App) -> Div {
                 .flex()
                 .items_center()
                 .gap(look.px(10.0))
-                .mx(look.px(-6.0))
-                .px(look.px(6.0))
+                .mx(look.px(-4.0))
+                .px(look.px(4.0))
                 .py(look.px(2.0))
                 .rounded(look.theme.radius_control())
                 .pressable(&look.theme)
@@ -243,8 +280,8 @@ fn mine(look: &Look, prs: &[Pr], cx: &App) -> Div {
                 .flex()
                 .items_center()
                 .gap(look.px(10.0))
-                .mx(look.px(-6.0))
-                .px(look.px(6.0))
+                .mx(look.px(-4.0))
+                .px(look.px(4.0))
                 .py(look.px(2.0))
                 .rounded(look.theme.radius_control())
                 .pressable(&look.theme)

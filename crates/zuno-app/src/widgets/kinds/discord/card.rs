@@ -14,6 +14,7 @@ use zuno_shell::gpui::{
 use zuno_ui::{
     Theme,
     actions::{Activate, CONTEXT, ShowContextMenu},
+    components::ScrollArea,
     i18n::{plural, t},
     style::{Feedback as _, focus_handle, focus_ring, focus_visible},
     theme::hsla,
@@ -30,9 +31,8 @@ use crate::{
 
 /// Large draws the designed card this much bigger.
 const LARGE: f32 = 1.2;
-/// Conversations of the panel card and of the desktop card.
+/// Conversations of the panel card.
 const PANEL_PEOPLE: usize = 4;
-const CARD_PEOPLE: usize = 3;
 /// Newest messages a conversation shows on the desktop card.
 const CARD_MESSAGES: usize = 2;
 /// Server chips of the desktop header.
@@ -43,16 +43,21 @@ const SLOP: f32 = 5.0;
 pub fn own_card(place: CardPlace, on_menu: MenuAction, window: &mut Window, cx: &mut App) -> AnyElement {
     let data = feed::data(cx);
     match place {
-        CardPlace::Panel | CardPlace::Desktop(WidgetSize::Small) => {
+        CardPlace::Panel => {
             let paint = Paint::of(cx);
-            let content = compact(&paint, &data, cx);
-            shell("discord-panel-card", content, 8.0, &paint, &data, on_menu, window, cx)
+            let content = compact(&paint, &data, false, cx);
+            shell("discord-panel-card", content, 8.0, false, &paint, &data, on_menu, window, cx)
+        }
+        CardPlace::Desktop(WidgetSize::Small) => {
+            let paint = Paint::of(cx);
+            let content = compact(&paint, &data, true, cx);
+            shell("discord-panel-card", content, 8.0, true, &paint, &data, on_menu, window, cx)
         }
         CardPlace::Desktop(size) => {
             let k = if size == WidgetSize::Large { LARGE } else { 1.0 };
             let paint = Paint::new(Theme::of(cx).clone(), k);
             let content = full(&paint, &data, size, cx);
-            shell("discord-card", content, 14.0, &paint, &data, on_menu, window, cx)
+            shell("discord-card", content, 14.0, true, &paint, &data, on_menu, window, cx)
         }
     }
 }
@@ -63,6 +68,7 @@ fn shell(
     id: &'static str,
     content: Div,
     radius: f32,
+    fill_height: bool,
     paint: &Paint,
     data: &Data,
     on_menu: MenuAction,
@@ -103,6 +109,7 @@ fn shell(
         .when(ring, |el| el.child(focus_ring(theme, theme.px(theme.corners(radius)), 1.0)))
         .w_full()
         .min_w_0()
+        .when(fill_height, |el| el.h_full().min_h_0().overflow_hidden())
         .rounded(theme.px(theme.corners(radius)))
         .bg(theme.gradient(&theme.tokens().gradients.card))
         .shadow(shadows)
@@ -145,10 +152,23 @@ fn mark(paint: &Paint) -> AnyElement {
     paint.app_icon(28.0, Shape::Rounded(paint.corner(8.0)))
 }
 
-fn compact(paint: &Paint, data: &Data, cx: &App) -> Div {
-    let mut row = div().flex().items_center().gap(paint.px(12.0)).p(paint.px(12.0)).min_h(paint.px(56.0));
+fn compact(paint: &Paint, data: &Data, desktop: bool, cx: &App) -> Div {
+    let mut row = div().flex().items_center().gap(paint.px(12.0));
+    if desktop {
+        row = row.h_full().min_h_0().overflow_hidden().px(paint.px(12.0)).py(paint.px(8.0));
+    } else {
+        row = row.p(paint.px(12.0)).min_h(paint.px(56.0));
+    }
     if data.threads.is_empty() {
-        row = row.child(paint.text(status_line(data, cx), 11.0, paint.tertiary()).whitespace_normal().min_w_0());
+        let status = if desktop {
+            paint.line(status_line(data, cx), 11.0, paint.tertiary()).flex_1()
+        } else {
+            paint.text(status_line(data, cx), 11.0, paint.tertiary()).whitespace_normal().min_w_0()
+        };
+        row = row.child(status);
+        if !desktop {
+            row = row.child(div().flex_1());
+        }
     } else {
         for thread in data.threads.iter().take(PANEL_PEOPLE) {
             let badge = ui::thread_badge(paint, thread, paint.card(), 18.0);
@@ -160,24 +180,49 @@ fn compact(paint: &Paint, data: &Data, cx: &App) -> Div {
                     .child(badge.absolute().right(paint.px(-6.0)).bottom(paint.px(-4.0))),
             );
         }
+        row = row.child(div().flex_1());
     }
-    row.child(div().flex_1()).child(mark(paint))
+    row.child(mark(paint))
 }
 
 fn full(paint: &Paint, data: &Data, size: WidgetSize, cx: &App) -> Div {
-    let mut body = div().flex().flex_col().gap(paint.px(14.0)).p(paint.px(16.0));
-    if data.threads.is_empty() {
-        body = body.child(paint.text(status_line(data, cx), 12.0, paint.tertiary()).whitespace_normal());
-    }
-    // The bubble fits beside the 32 px circle inside the padding.
-    let width = size.width_for(zuno_core::widgets::WidgetKind::Discord)
-        / if size == WidgetSize::Large { LARGE } else { 1.0 }
-        - 32.0
-        - 42.0;
-    for (i, thread) in data.threads.iter().take(CARD_PEOPLE).enumerate() {
-        body = body.child(conversation(paint, data, thread, i, width, cx));
-    }
-    div().flex().flex_col().child(header(paint, data)).child(body)
+    let body = if data.threads.is_empty() {
+        div()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .p(paint.px(16.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(paint.text(status_line(data, cx), 12.0, paint.tertiary()).whitespace_normal().text_center())
+            .into_any_element()
+    } else {
+        // The bubble fits beside the 32 px circle inside the padding.
+        let width = size.width_for(zuno_core::widgets::WidgetKind::Discord)
+            / if size == WidgetSize::Large { LARGE } else { 1.0 }
+            - 32.0
+            - 42.0;
+        let items = data.threads.iter().enumerate().map(|(i, thread)| conversation(paint, data, thread, i, width, cx));
+        ScrollArea::new("discord-desktop-scroll")
+            .flex_1()
+            .min_h_0()
+            .mr(paint.theme.px(2.0))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .pl(paint.px(16.0))
+                    .pr(paint.px(14.0))
+                    .py(paint.px(16.0))
+                    .flex()
+                    .flex_col()
+                    .gap(paint.px(14.0))
+                    .children(items),
+            )
+            .into_any_element()
+    };
+    div().h_full().min_h_0().overflow_hidden().flex().flex_col().child(header(paint, data)).child(body)
 }
 
 fn header(paint: &Paint, data: &Data) -> Div {
@@ -214,6 +259,7 @@ fn header(paint: &Paint, data: &Data) -> Div {
             })
     });
     div()
+        .flex_none()
         .flex()
         .items_center()
         .gap(paint.px(6.0))

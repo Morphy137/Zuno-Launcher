@@ -12,6 +12,7 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     actions::{CONTEXT, ShowContextMenu},
+    components::ScrollArea,
     i18n::{plural, t, t_with},
     style::{Feedback as _, focus_handle, focus_ring, focus_visible},
     theme::hsla,
@@ -32,13 +33,14 @@ pub fn desktop_card(
     cx: &mut App,
 ) -> AnyElement {
     if size == WidgetSize::Small {
-        return panel::panel_card(on_menu, window, cx);
+        return panel::desktop_small_card(on_menu, window, cx);
     }
     let look = Look::new(cx);
     let overview = feed::overview(cx).unwrap_or_default();
     let theme = &look.theme;
     let c = &theme.tokens().colors;
     let large = size == WidgetSize::Large;
+    let gap = if large { 14.0 } else { 12.0 };
     let key = on_menu.clone();
 
     let services = overview.rows.iter().filter(|r| r.official).count() + overview.urls().count();
@@ -56,6 +58,7 @@ pub fn desktop_card(
     };
     let uptime = overview.uptime().map_or_else(|| "—".to_string(), |u| format!("{u:.1}%"));
     let head = div()
+        .flex_none()
         .flex()
         .items_start()
         .justify_between()
@@ -79,34 +82,49 @@ pub fn desktop_card(
                 )),
         );
 
-    let mut body = div().flex().flex_col().gap(look.px(if large { 14.0 } else { 12.0 })).child(head);
+    let mut body = div().w_full().flex_1().h_full().min_h_0().flex().flex_col().gap(look.px(gap)).child(head);
     if let Some(row) = overview.worst() {
         body = body.child(incident(&look, row, cx));
     }
-    let official: Vec<&Row> = overview.official().collect();
-    if !official.is_empty() {
-        body =
-            body.child(div().flex().flex_col().gap(look.px(9.0)).children(
+    if overview.rows.is_empty() {
+        body = body.child(div().w_full().flex_1().min_h_0().flex().items_center().justify_center().child(look.text(
+            t(cx, "widgets.serviceStatus.empty"),
+            11.0,
+            look.tertiary(),
+        )));
+    } else {
+        let mut rows_box =
+            div().w_full().min_w_0().pl(look.px(4.0)).pr(look.px(14.0)).flex().flex_col().gap(look.px(gap));
+        let official: Vec<&Row> = overview.official().collect();
+        if !official.is_empty() {
+            rows_box = rows_box.child(div().flex().flex_col().gap(look.px(9.0)).children(
                 official.iter().enumerate().map(|(i, r)| service_row(&look, r, ("status-official", i), true)),
             ));
-    }
-    let urls: Vec<&Row> = overview.urls().collect();
-    if !urls.is_empty() {
-        body = body.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(look.px(9.0))
-                .child(
-                    look.text(t(cx, "widgets.serviceStatus.yourUrls"), 9.0, look.tertiary()).font_weight(look.bold()),
-                )
-                .children(urls.iter().enumerate().map(|(i, r)| service_row(&look, r, ("status-url", i), false))),
-        );
-    }
-    if overview.rows.is_empty() {
-        body = body.child(look.text(t(cx, "widgets.serviceStatus.empty"), 11.0, look.tertiary()));
-    } else {
-        body = body.child(axis(&look, &overview, cx));
+        }
+        let urls: Vec<&Row> = overview.urls().collect();
+        if !urls.is_empty() {
+            rows_box = rows_box.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(look.px(9.0))
+                    .child(
+                        look.text(t(cx, "widgets.serviceStatus.yourUrls"), 9.0, look.tertiary())
+                            .font_weight(look.bold()),
+                    )
+                    .children(urls.iter().enumerate().map(|(i, r)| service_row(&look, r, ("status-url", i), false))),
+            );
+        }
+        body = body
+            .child(
+                ScrollArea::new("service-status-desktop-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .ml(look.px(-4.0))
+                    .mr(look.px(-14.0))
+                    .child(rows_box),
+            )
+            .child(axis(&look, &overview, cx));
     }
 
     let focus = focus_handle(&ElementId::from("status-desktop-card"), window, cx);
@@ -121,6 +139,11 @@ pub fn desktop_card(
         .key_context(CONTEXT)
         .w_full()
         .min_w_0()
+        .h_full()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
         .p(look.px(if large { 20.0 } else { 16.0 }))
         .rounded(corner)
         .bg(theme.gradient(&theme.tokens().gradients.card))
@@ -150,6 +173,7 @@ fn incident(look: &Look, row: &Row, cx: &App) -> Div {
     let link =
         row.incident.as_ref().map(|i| i.link.clone()).filter(|l| !l.is_empty()).unwrap_or_else(|| row.link.clone());
     div()
+        .flex_none()
         .flex()
         .items_center()
         .gap(look.px(10.0))
@@ -216,6 +240,7 @@ fn service_row(look: &Look, row: &Row, id: (&'static str, usize), official: bool
 
 fn axis(look: &Look, overview: &Overview, cx: &App) -> Div {
     div()
+        .flex_none()
         .flex()
         .justify_between()
         .pl(look.px(100.0))

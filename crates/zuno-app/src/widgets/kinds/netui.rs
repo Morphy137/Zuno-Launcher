@@ -415,6 +415,7 @@ pub fn surface(
     id: &'static str,
     radius: f32,
     pad: f32,
+    fill_height: bool,
     on_menu: OnMenu,
     body: impl IntoElement,
     window: &mut Window,
@@ -440,6 +441,7 @@ pub fn surface(
         .key_context(CONTEXT)
         .w_full()
         .min_w_0()
+        .when(fill_height, |el| el.h_full().min_h_0().flex().flex_col().overflow_hidden())
         .p(look.px(pad))
         .rounded(corner)
         .bg(theme.gradient(&theme.tokens().gradients.card))
