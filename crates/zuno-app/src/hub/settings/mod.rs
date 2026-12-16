@@ -327,7 +327,7 @@ impl Hub {
     pub(super) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reset_settings_view(cx);
         self.sync_open_apps(cx);
-        self.focus_search(window, cx);
+        window.focus(&self.root_focus, cx);
         cx.notify();
     }
 

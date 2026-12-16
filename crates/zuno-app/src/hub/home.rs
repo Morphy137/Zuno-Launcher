@@ -69,9 +69,11 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
     let searching = hub.searching();
 
     // ---- Search row ------------------------------------------------------------------------------
+    let root_focus = hub.root_focus.clone();
     let search = ui::measure(
         &"hub-search".into(),
-        SearchInput::new("hub-search-field", &hub.search, t(cx, "search.placeholder")),
+        SearchInput::new("hub-search-field", &hub.search, t(cx, "search.placeholder"))
+            .on_blur(move |window, cx| window.focus(&root_focus, cx)),
         window,
         cx,
     )

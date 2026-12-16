@@ -553,6 +553,7 @@ impl Hub {
         self.open_settings(window, cx);
     }
 
+    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
     fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
         let handle = self.search.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
@@ -964,7 +965,7 @@ impl Hub {
         self.set.renaming = false;
         self.pin_drag = None;
         self.swallow_click = false;
-        self.focus_search(window, cx);
+        window.focus(&self.root_focus, cx);
         cx.notify();
     }
 
@@ -1059,7 +1060,7 @@ impl Hub {
             // The menu held focus; without this the hub's keys (Esc, arrows) would go nowhere.
             match menu.return_to.take() {
                 Some(handle) => window.focus(&handle, cx),
-                None => self.focus_search(window, cx),
+                None => window.focus(&self.root_focus, cx),
             }
         }
         cx.notify();
@@ -1278,7 +1279,7 @@ impl Hub {
             }
         } else if self.settings.quick.open {
             self.settings.quick.close();
-            self.focus_search(window, cx);
+            window.focus(&self.root_focus, cx);
             cx.notify();
         } else if self.settings.open {
             self.settings_escape(window, cx);
