@@ -44,8 +44,6 @@ use crate::{
 
 /// Window changes come in bursts; the Running sets widget follows once they settle.
 const WINDOWS_SETTLE: Duration = Duration::from_millis(60);
-/// Card height assumed before a widget has measured itself, logical px.
-const GUESS_HEIGHT: f32 = 120.0;
 /// Gap kept from the screen edges and between widgets placed from the menu, logical px.
 const GAP: f32 = 12.0;
 
@@ -136,7 +134,7 @@ impl Desktop {
         for widget in config.desktop_widgets.iter().filter(|w| on_desktop.contains(&w.kind)) {
             if !self.windows.contains_key(&widget.kind) && !self.opening.contains(&widget.kind) {
                 let at = place_of(widget, &displays, cx);
-                self.open(widget.kind, at, false, cx);
+                self.open(widget.kind, widget.size, at, false, cx);
             }
         }
         self.push_views(cx);
@@ -243,13 +241,14 @@ impl Desktop {
 
     // ---- Windows --------------------------------------------------------------------------------
 
-    fn open(&mut self, kind: WidgetKind, at: (i32, i32), ghost: bool, cx: &mut Context<Self>) {
+    fn open(&mut self, kind: WidgetKind, widget_size: WidgetSize, at: (i32, i32), ghost: bool, cx: &mut Context<Self>) {
         self.opening.insert(kind);
         let zoom = Theme::of(cx).tokens().ui_scale;
+        let (w, h) = widget_size.size_for(kind);
         // GPUI wants logical bounds; the window places itself in physical px right away.
         let bounds = Bounds::new(
             point(px(at.0 as f32), px(at.1 as f32)),
-            size(px((WidgetSize::Medium.width_for(kind) + 32.0) * zoom), px((GUESS_HEIGHT + 36.0) * zoom)),
+            size(px((w + 32.0) * zoom), px((h + 36.0) * zoom)),
         );
         let actions = actions(cx);
         let task = Surface::open(cx, SurfaceOptions::new(SurfaceKind::Widget, bounds), move |surface, window, cx| {
@@ -325,7 +324,7 @@ impl Desktop {
                     }
                 });
             }
-            None if !self.opening.contains(&kind) => self.open(kind, at, true, cx),
+            None if !self.opening.contains(&kind) => self.open(kind, WidgetSize::default(), at, true, cx),
             None => {}
         }
     }
@@ -383,7 +382,10 @@ impl Desktop {
         let display = displays.first()?;
         let scale = display.dpi.max(1) as f32 / 96.0;
         let zoom = Theme::of(cx).tokens().ui_scale;
-        let width = (WidgetSize::default().width_for(kind) * zoom * scale).round() as i32;
+        let preset = WidgetSize::default();
+        let (card_w, card_h) = preset.size_for(kind);
+        let width = (card_w * zoom * scale).round() as i32;
+        let height = (card_h * zoom * scale).round() as i32;
         let gap = (GAP * zoom * scale).round() as i32;
         let x = display.work.x + display.work.width - gap - width;
         let mut y = display.work.y + gap;
@@ -392,8 +394,8 @@ impl Desktop {
                 y = y.max(rect.y + rect.height + gap);
             }
         }
-        let (display, x, y) = desktop::locate(Frame::new(x, y, width, gap), &displays)?;
-        Some(DesktopWidget { kind, display, x, y, size: WidgetSize::default(), locked: false })
+        let (display, x, y) = desktop::locate(Frame::new(x, y, width, height), &displays)?;
+        Some(DesktopWidget { kind, display, x, y, size: preset, locked: false })
     }
 
     /// Places `kind` on the desktop at the top-right stacked slot without changing panel or dock
@@ -438,10 +440,8 @@ fn place_of(widget: &DesktopWidget, displays: &[Display], cx: &App) -> (i32, i32
         .find(|d| d.id == widget.display)
         .or(displays.first())
         .map_or(1.0, |d| d.dpi.max(1) as f32 / 96.0);
-    let size = (
-        (widget.size.width_for(widget.kind) * zoom * scale).round() as i32,
-        (GUESS_HEIGHT * zoom * scale).round() as i32,
-    );
+    let (w, h) = widget.size.size_for(widget.kind);
+    let size = ((w * zoom * scale).round() as i32, (h * zoom * scale).round() as i32);
     desktop::resolve(widget, size, displays).map_or((0, 0), |(x, y, _)| (x, y))
 }
 

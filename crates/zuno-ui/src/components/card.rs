@@ -26,6 +26,7 @@ pub struct WidgetCard {
     on_menu: Option<ContextHandler>,
     radius: Option<f32>,
     bare: bool,
+    fill_height: bool,
 }
 
 impl WidgetCard {
@@ -39,6 +40,7 @@ impl WidgetCard {
             on_menu: None,
             radius: None,
             bare: false,
+            fill_height: false,
         }
     }
 
@@ -57,6 +59,12 @@ impl WidgetCard {
     /// The content draws its own padding: no padding or gap between children.
     pub fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+
+    /// Fills its parent's fixed height and clips overflow, for desktop widget windows.
+    pub fn fill_height(mut self) -> Self {
+        self.fill_height = true;
         self
     }
 
@@ -96,6 +104,7 @@ impl RenderOnce for WidgetCard {
             .relative()
             .w_full()
             .min_w_0()
+            .when(self.fill_height, |el| el.h_full().min_h_0().overflow_hidden())
             .flex()
             .flex_col()
             .gap(s(gap))

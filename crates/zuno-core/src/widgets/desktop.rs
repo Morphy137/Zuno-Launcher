@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use super::WidgetKind;
 use crate::placement::layout::{Display, Frame};
 
-/// Card width preset of a desktop widget.
+/// Card size preset of a desktop widget.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WidgetSize {
@@ -41,12 +41,61 @@ impl WidgetSize {
             (WidgetKind::Discord, WidgetSize::Small) => 240.0,
             (WidgetKind::Discord, WidgetSize::Medium) => 340.0,
             (WidgetKind::Discord, WidgetSize::Large) => 408.0,
+            (WidgetKind::Github, WidgetSize::Small) => 240.0,
             (WidgetKind::Github, WidgetSize::Medium) => 400.0,
             (WidgetKind::Github, WidgetSize::Large) => 520.0,
+            (WidgetKind::ServiceStatus, WidgetSize::Small) => 240.0,
             (WidgetKind::ServiceStatus, WidgetSize::Medium) => 340.0,
             (WidgetKind::ServiceStatus, WidgetSize::Large) => 400.0,
             _ => self.width(),
         }
+    }
+
+    /// Fixed card height of `kind` in logical px at 100 % interface size.
+    pub fn height_for(self, kind: WidgetKind) -> f32 {
+        match (kind, self) {
+            (WidgetKind::Media, WidgetSize::Small) => 260.0,
+            (WidgetKind::Media, WidgetSize::Medium) => 300.0,
+            (WidgetKind::Media, WidgetSize::Large) => 374.0,
+            (WidgetKind::RunningSets, WidgetSize::Small) => 116.0,
+            (WidgetKind::RunningSets, WidgetSize::Medium) => 168.0,
+            (WidgetKind::RunningSets, WidgetSize::Large) => 240.0,
+            (WidgetKind::Subscriptions, WidgetSize::Small) => 224.0,
+            (WidgetKind::Subscriptions, WidgetSize::Medium) => 480.0,
+            (WidgetKind::Subscriptions, WidgetSize::Large) => 576.0,
+            (WidgetKind::AgentUsage, WidgetSize::Small) => 224.0,
+            (WidgetKind::AgentUsage, WidgetSize::Medium) => 600.0,
+            (WidgetKind::AgentUsage, WidgetSize::Large) => 700.0,
+            (WidgetKind::OpenApps, WidgetSize::Small) => 160.0,
+            (WidgetKind::OpenApps, WidgetSize::Medium) => 196.0,
+            (WidgetKind::OpenApps, WidgetSize::Large) => 480.0,
+            (WidgetKind::Focus, WidgetSize::Small) => 168.0,
+            (WidgetKind::Focus, WidgetSize::Medium) => 190.0,
+            (WidgetKind::Focus, WidgetSize::Large) => 390.0,
+            (WidgetKind::GameReminders, WidgetSize::Small) => 88.0,
+            (WidgetKind::GameReminders, WidgetSize::Medium) => 204.0,
+            (WidgetKind::GameReminders, WidgetSize::Large) => 480.0,
+            (WidgetKind::ZunoActions, WidgetSize::Small) => 132.0,
+            (WidgetKind::ZunoActions, WidgetSize::Medium) => 148.0,
+            (WidgetKind::ZunoActions, WidgetSize::Large) => 232.0,
+            (WidgetKind::Agents, WidgetSize::Small) => 260.0,
+            (WidgetKind::Agents, WidgetSize::Medium) => 400.0,
+            (WidgetKind::Agents, WidgetSize::Large) => 560.0,
+            (WidgetKind::Discord, WidgetSize::Small) => 60.0,
+            (WidgetKind::Discord, WidgetSize::Medium) => 340.0,
+            (WidgetKind::Discord, WidgetSize::Large) => 408.0,
+            (WidgetKind::Github, WidgetSize::Small) => 176.0,
+            (WidgetKind::Github, WidgetSize::Medium) => 420.0,
+            (WidgetKind::Github, WidgetSize::Large) => 540.0,
+            (WidgetKind::ServiceStatus, WidgetSize::Small) => 128.0,
+            (WidgetKind::ServiceStatus, WidgetSize::Medium) => 300.0,
+            (WidgetKind::ServiceStatus, WidgetSize::Large) => 420.0,
+        }
+    }
+
+    /// Fixed card `(width, height)` of `kind` in logical px at 100 % interface size.
+    pub fn size_for(self, kind: WidgetKind) -> (f32, f32) {
+        (self.width_for(kind), self.height_for(kind))
     }
 
     /// Card width in logical px at 100 % interface size (Medium is the panel's card width).
@@ -238,5 +287,30 @@ mod tests {
         assert_eq!(holder.list.len(), 2);
         assert_eq!(holder.list[0].size, WidgetSize::Medium);
         assert!(holder.list[1].locked && holder.list[1].size == WidgetSize::Large);
+    }
+
+    #[test]
+    fn fixed_sizes_cover_every_kind_and_grow_monotonically() {
+        for kind in WidgetKind::ALL {
+            let small = WidgetSize::Small.size_for(kind);
+            let medium = WidgetSize::Medium.size_for(kind);
+            let large = WidgetSize::Large.size_for(kind);
+            for (size, (w, h)) in [(WidgetSize::Small, small), (WidgetSize::Medium, medium), (WidgetSize::Large, large)]
+            {
+                assert!(w > 0.0 && h > 0.0, "{kind:?}/{size:?} must have positive dimensions, got ({w}, {h})");
+                assert_eq!((w, h), (size.width_for(kind), size.height_for(kind)));
+            }
+            assert!(
+                small.0 < medium.0 && medium.0 < large.0,
+                "{kind:?} widths must grow: {small:?} {medium:?} {large:?}"
+            );
+            assert!(
+                small.1 < medium.1 && medium.1 < large.1,
+                "{kind:?} heights must grow: {small:?} {medium:?} {large:?}"
+            );
+        }
+        assert_eq!(WidgetSize::Small.size_for(WidgetKind::Github), (240.0, 176.0));
+        assert_eq!(WidgetSize::Small.size_for(WidgetKind::ServiceStatus), (240.0, 128.0));
+        assert_eq!(WidgetSize::Large.size_for(WidgetKind::GameReminders), (500.0, 480.0));
     }
 }

@@ -17,16 +17,16 @@ use zuno_shell::{
     Surface,
     dpi::to_physical,
     gpui::{
-        AnyElement, App, Bounds, Context, Entity, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-        MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, SharedString, Styled as _, Task,
-        Window, div, point, prelude::FluentBuilder as _, px,
+        AnyElement, App, Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+        MouseUpEvent, ParentElement as _, Pixels, Point, Render, SharedString, Styled as _, Task, Window, div, point,
+        prelude::FluentBuilder as _, px,
     },
 };
 use zuno_ui::{
     Theme,
     components::{ContextMenu, MenuEntry, WidgetCard},
     i18n::t,
-    style::{Numeric as _, bounds_state, measured},
+    style::Numeric as _,
     theme::{TextSize, hsla},
 };
 
@@ -52,8 +52,6 @@ const DRAG_THRESHOLD: f32 = 5.0;
 /// Snapping reach and the gap kept to screen edges and other widgets, logical px.
 const SNAP: f32 = 16.0;
 const GAP: f32 = 12.0;
-/// Card height until it is measured, logical px.
-const FIRST_HEIGHT: f32 = 120.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pad {
@@ -68,6 +66,12 @@ pub struct Pad {
 /// a resize on every frame.
 fn window_width(card_width: f32, pad: &Pad, scale: f32) -> i32 {
     to_physical(pad.left, scale) + to_physical(card_width + pad.right, scale)
+}
+
+/// Physical height of the window around a card `card_height` tall, rounded symmetrically with
+/// [`window_width`].
+fn window_height(card_height: f32, pad: &Pad, scale: f32) -> i32 {
+    to_physical(pad.top, scale) + to_physical(card_height + pad.bottom, scale)
 }
 
 /// Room around a `card` (w, h) so the shadow and an open menu (`x, y, w, h` from the card's
@@ -118,13 +122,10 @@ pub struct WidgetWindow {
     actions: Actions,
     /// The widget's place: the card's top-left on screen, physical px.
     card_at: (i32, i32),
-    /// Card height as last measured, logical px.
-    card_height: f32,
     /// Card inset inside the window as placed, logical px (physical offset / scale).
     inset: (f32, f32),
     /// Last `place` call (x, y, w, h) and the scale it used.
     placed: Option<((i32, i32, i32, i32), f32)>,
-    card_bounds: Option<Entity<Option<Bounds<Pixels>>>>,
     drag: Option<Move>,
     menu: Option<Menu>,
     menu_task: Option<Task<()>>,
@@ -165,10 +166,8 @@ impl WidgetWindow {
             art: Artwork::default(),
             actions,
             card_at,
-            card_height: FIRST_HEIGHT * Theme::of(cx).tokens().ui_scale,
             inset: (MARGIN.left, MARGIN.top),
             placed: None,
-            card_bounds: None,
             drag: None,
             menu: None,
             menu_task: None,
@@ -199,7 +198,7 @@ impl WidgetWindow {
     /// The card on screen, physical px.
     pub fn card_rect(&self, cx: &App) -> Frame {
         let scale = self.surface.scale();
-        let (w, h) = (self.card_width(cx), self.card_height);
+        let (w, h) = (self.card_width(cx), self.card_height(cx));
         Frame::new(self.card_at.0, self.card_at.1, to_physical(w, scale), to_physical(h, scale))
     }
 
@@ -226,6 +225,10 @@ impl WidgetWindow {
         self.size(cx).width_for(self.kind) * Theme::of(cx).tokens().ui_scale
     }
 
+    fn card_height(&self, cx: &App) -> f32 {
+        self.size(cx).height_for(self.kind) * Theme::of(cx).tokens().ui_scale
+    }
+
     fn moving(&self) -> bool {
         self.drag.as_ref().is_some_and(|d| d.active)
     }
@@ -237,7 +240,7 @@ impl WidgetWindow {
             return;
         }
         let zoom = Theme::of(cx).tokens().ui_scale;
-        let card = (self.card_width(cx), self.card_height);
+        let card = (self.card_width(cx), self.card_height(cx));
         let menu = self.menu.as_ref().map(|m| (m.at.0, m.at.1, m.size.0, m.size.1));
         let pad = pad(card, menu, zoom);
         let scale = self.surface.scale();
@@ -252,7 +255,7 @@ impl WidgetWindow {
             self.card_at.0 - left,
             self.card_at.1 - top,
             window_width(card.0, &pad, scale),
-            top + to_physical(card.1 + pad.bottom, scale),
+            window_height(card.1, &pad, scale),
         );
         self.inset = (left as f32 / scale, top as f32 / scale);
         if self.placed != Some((rect, scale)) {
@@ -284,18 +287,6 @@ impl WidgetWindow {
     pub fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.surface.show(window);
         self.track_open_apps(cx);
-    }
-
-    /// Fits the window to the card as it was just measured.
-    fn follow_card(&mut self, cx: &mut Context<Self>) {
-        if self.moving() {
-            return;
-        }
-        let measured = self.card_bounds.as_ref().and_then(|b| *b.read(cx)).map(|b| f32::from(b.size.height));
-        if let Some(height) = measured.filter(|h| (h - self.card_height).abs() > 0.5) {
-            self.card_height = height;
-            self.relayout(cx);
-        }
     }
 
     // ---- Menu -------------------------------------------------------------------------------------
@@ -513,16 +504,13 @@ impl Render for WidgetWindow {
         let c = &theme.tokens().colors;
         let zoom = theme.tokens().ui_scale;
         let card_width = self.card_width(cx);
+        let card_height = self.card_height(cx);
 
-        // Size, scale and content changes reach the window one frame later: the card is measured
-        // while it paints.
-        let card_bounds = bounds_state(&"desktop-card".into(), window, cx);
-        self.card_bounds = Some(card_bounds.clone());
-        cx.on_next_frame(window, |this, _, cx| this.follow_card(cx));
         let rescaled = self.placed.is_some_and(|(_, s)| (s - self.surface.scale()).abs() > f32::EPSILON);
-        let resized = self.placed.is_some_and(|((_, _, w, _), s)| {
-            let pad = pad((card_width, self.card_height), None, zoom);
-            self.menu.is_none() && w != window_width(card_width, &pad, s)
+        let resized = self.placed.is_some_and(|((_, _, w, h), s)| {
+            let pad = pad((card_width, card_height), None, zoom);
+            self.menu.is_none()
+                && (w != window_width(card_width, &pad, s) || h != window_height(card_height, &pad, s))
         });
         if rescaled || resized {
             cx.defer_in(window, |this, _, cx| this.relayout(cx));
@@ -547,6 +535,7 @@ impl Render for WidgetWindow {
         };
         let card = WidgetCard::new(SharedString::from(format!("desktop:{}", spec(self.kind).key)), label)
             .size(widget_size)
+            .fill_height()
             .on_menu(move |at, window, cx| on_menu(at, None, window, cx));
         let radius = match self.kind {
             // A kind that draws its own card rounds it itself.
@@ -565,10 +554,13 @@ impl Render for WidgetWindow {
         let card = own.unwrap_or_else(|| card.into_any_element());
         let shadow = theme.elevation(Elevation::DESKTOP, c.shadow_popup);
         let card = div()
+            .id("desktop-card")
             .absolute()
             .left(px(self.inset.0))
             .top(px(self.inset.1))
             .w(px(card_width))
+            .h(px(card_height))
+            .overflow_hidden()
             .rounded(theme.px(radius))
             // Card tints of dark themes are see-through: the desktop must not show through.
             .bg(hsla(c.card_solid))
@@ -582,7 +574,7 @@ impl Render for WidgetWindow {
                     this.open_menu(e.position, None, cx);
                 }),
             )
-            .child(measured(card, &card_bounds).id("desktop-card").w_full().min_w_0());
+            .child(card);
 
         let menu = self.menu.as_ref().map(|menu| {
             let at = point(px(self.inset.0 + menu.at.0), px(self.inset.1 + menu.at.1));
@@ -635,16 +627,17 @@ mod tests {
     }
 
     #[test]
-    fn the_window_width_is_rounded_the_same_way_wherever_it_is_asked() {
+    fn the_window_width_and_height_are_rounded_the_same_way_wherever_asked() {
         let mut differs = false;
         for scale in [1.0, 1.25, 1.35, 1.5, 1.75, 2.0] {
             for zoom in [0.9, 1.0, 1.1, 1.25, 1.4] {
-                for width in (200..700).map(|w| w as f32 * zoom) {
-                    let pad = pad((width, 100.0), None, zoom);
-                    let placed = window_width(width, &pad, scale);
-                    // What `render` compares against after `relayout` placed it.
-                    assert_eq!(window_width(width, &pad, scale), placed);
-                    differs |= placed != to_physical(width + pad.left + pad.right, scale);
+                for dim in (200..700).map(|d| d as f32 * zoom) {
+                    let pad = pad((dim, dim), None, zoom);
+                    let placed_w = window_width(dim, &pad, scale);
+                    let placed_h = window_height(dim, &pad, scale);
+                    assert_eq!(window_width(dim, &pad, scale), placed_w);
+                    assert_eq!(window_height(dim, &pad, scale), placed_h);
+                    differs |= placed_w != to_physical(dim + pad.left + pad.right, scale);
                 }
             }
         }
