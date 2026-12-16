@@ -382,18 +382,20 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     "Inactive · settings saved" note when retained with all surfaces off, and provides an explicit destructive
     **Delete data** action inside each widget's settings header to wipe its saved entry.
   - **Surface-scoped actions:** the hub `+` picker toggles the Panel surface non-destructively (showing active
-    Dock/Desktop or Saved tags), and right-click menus on Panel/rail cards, Dock wells, and Desktop windows toggle
-    the other two surfaces independently and remove only from the current surface. Redundant per-widget dock-off
-    controls (`Hidden` / `Never` / `dockTimer`) are removed from widget settings UI (serde variants stay
-    backwards-compatible).
+    Dock/Desktop or Saved tags). Only the Hub panel/rail right-click menu manages Dock and Desktop placement too
+    (alongside Settings and Remove from panel); Dock well and Desktop widget right-click menus stay strictly scoped
+    to their own surface (Dock: target edit, Settings, Remove from dock; Desktop: target edit, Settings, Lock /
+    Unlock position, the other two sizes, Remove from desktop). Redundant per-widget dock-off controls (`Hidden` /
+    `Never` / `dockTimer`) are removed from widget settings UI (serde variants stay backwards-compatible).
 - A desktop widget is its own window (≈1 MB, 0 ms idle): bottom of the z-order, owned by the desktop so
   Win+D / Show desktop keeps it, no taskbar or Alt+Tab entry, never activated by a click. It shows the same
   card and body as the panel (one module per kind in `crates/zuno-app/src/widgets/kinds`), with Small (208 px),
   Medium (240 px, also used in the hub panel), and Large (300 px) scaling density, typography, icons, and
   controls proportionally. Media buttons work in place without focus; a Running sets row opens the set and a
   Subscriptions row opens its editor in **Settings › Widgets › Subscriptions**, which shows the hub and takes focus
-  (text input needs an active window). The widget menu (right-click: Settings, Return to panel, Lock / Unlock position,
-  the two other sizes S 208 / M 240 / L 300 px, Remove) is the only thing that brings the widget window itself
+  (text input needs an active window). The widget menu (right-click: target edit if any, Settings, Lock / Unlock
+  position, the two other sizes S 208 / M 240 / L 300 px, Remove from desktop) is the only thing that brings the
+  widget window itself
   to the foreground, temporarily floating it above active windows (`HWND_TOPMOST`) until closed so it is never
   covered by the hub; it closes when the window loses focus. The window is the card plus room for its shadow
   (a few px around the card do not reach the desktop below) and grows while the menu is open.

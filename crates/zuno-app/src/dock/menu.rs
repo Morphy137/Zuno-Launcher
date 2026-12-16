@@ -1,7 +1,6 @@
-//! Context menu for dock widget wells (right-click): Widget settings, independent Panel and
-//! Desktop surface toggles, and Remove from dock. Drawn in the dock's overlay layer so
-//! `fit_window`, `SetWindowRgn`, and `pointer_over_dock` include it just like the hover previews
-//! and app card.
+//! Context menu for dock widget wells (right-click): target edit action (if any), Widget settings,
+//! and Remove from dock. Drawn in the dock's overlay layer so `fit_window`, `SetWindowRgn`, and
+//! `pointer_over_dock` include it just like the hover previews and app card.
 
 use zuno_core::widgets::WidgetKind;
 use zuno_shell::gpui::{
@@ -18,7 +17,6 @@ use super::{Control, Dock, Mode, flyout};
 use crate::{
     app::{HubRequest, Input, Inputs},
     state::Store,
-    widgets::Desktop,
 };
 
 const WIDTH: f32 = 204.0;
@@ -38,10 +36,6 @@ pub struct WellMenu {
 enum Action {
     EditTarget,
     Settings,
-    ShowInPanel,
-    RemoveFromPanel,
-    PlaceOnDesktop,
-    RemoveFromDesktop,
     RemoveFromDock,
 }
 
@@ -53,61 +47,23 @@ struct SpecEntry {
     action: Action,
 }
 
-fn build_entries(
-    target_label: Option<&'static str>,
-    has_settings: bool,
-    in_panel: bool,
-    on_desktop: bool,
-) -> Vec<SpecEntry> {
-    let mut entries = Vec::with_capacity(5);
-    let mut sep_next = false;
+fn build_entries(target_label: Option<&'static str>, has_settings: bool) -> Vec<SpecEntry> {
+    let mut entries = Vec::with_capacity(3);
     if let Some(label_key) = target_label {
         entries.push(SpecEntry { id: "dock-wmenu-target", label_key, separated: false, action: Action::EditTarget });
-        sep_next = true;
     }
     if has_settings {
         entries.push(SpecEntry {
             id: "dock-wmenu-settings",
             label_key: "widgets.settings",
-            separated: sep_next,
+            separated: !entries.is_empty(),
             action: Action::Settings,
         });
-        sep_next = false;
     }
-    entries.push(if in_panel {
-        SpecEntry {
-            id: "dock-wmenu-panel",
-            label_key: "widgets.menu.removeFromPanel",
-            separated: sep_next,
-            action: Action::RemoveFromPanel,
-        }
-    } else {
-        SpecEntry {
-            id: "dock-wmenu-panel",
-            label_key: "widgets.menu.showInPanel",
-            separated: sep_next,
-            action: Action::ShowInPanel,
-        }
-    });
-    entries.push(if on_desktop {
-        SpecEntry {
-            id: "dock-wmenu-desktop",
-            label_key: "widgets.menu.removeFromDesktop",
-            separated: false,
-            action: Action::RemoveFromDesktop,
-        }
-    } else {
-        SpecEntry {
-            id: "dock-wmenu-desktop",
-            label_key: "widgets.desktop.place",
-            separated: false,
-            action: Action::PlaceOnDesktop,
-        }
-    });
     entries.push(SpecEntry {
         id: "dock-wmenu-remove",
         label_key: "widgets.menu.removeFromDock",
-        separated: true,
+        separated: !entries.is_empty(),
         action: Action::RemoveFromDock,
     });
     entries
@@ -190,14 +146,8 @@ impl Dock {
             self.well_menu = None;
             return None;
         }
-        let in_panel = config.widget_in_panel(kind);
-        let on_desktop = config.widget_on_desktop(kind);
-        let entries = build_entries(
-            menu.target.as_ref().map(|target| target.label_key()),
-            crate::hub::has_settings(kind),
-            in_panel,
-            on_desktop,
-        );
+        let entries =
+            build_entries(menu.target.as_ref().map(|target| target.label_key()), crate::hub::has_settings(kind));
 
         let separators = entries.iter().filter(|e| e.separated).count();
         let height = 2.0 * PAD + entries.len() as f32 * ROW_H + separators as f32 * SEP_H;
@@ -244,18 +194,6 @@ impl Dock {
                                 }
                                 Action::Settings => {
                                     cx.global::<Inputs>().send(Input::Hub(HubRequest::WidgetSettings(kind)));
-                                }
-                                Action::ShowInPanel => {
-                                    crate::hub::edit(cx, |c| c.set_widget_panel(kind, true));
-                                }
-                                Action::RemoveFromPanel => {
-                                    crate::hub::edit(cx, |c| c.set_widget_panel(kind, false));
-                                }
-                                Action::PlaceOnDesktop => {
-                                    Desktop::add_to_desktop(kind, cx);
-                                }
-                                Action::RemoveFromDesktop => {
-                                    Desktop::remove_from_desktop(kind, cx);
                                 }
                                 Action::RemoveFromDock => {
                                     crate::hub::edit(cx, |c| c.set_widget_dock(kind, false));
@@ -317,27 +255,29 @@ mod tests {
     }
 
     #[test]
-    fn well_menu_entries_reflect_independent_surface_toggles() {
-        let entries = build_entries(None, true, true, false);
+    fn well_menu_entries_are_scoped_to_dock() {
+        let entries = build_entries(None, false);
         assert_eq!(
             entries.iter().map(|e| (e.action, e.separated)).collect::<Vec<_>>(),
-            vec![
-                (Action::Settings, false),
-                (Action::RemoveFromPanel, false),
-                (Action::PlaceOnDesktop, false),
-                (Action::RemoveFromDock, true),
-            ]
+            vec![(Action::RemoveFromDock, false)]
         );
 
-        let entries = build_entries(Some("widgets.zunoActions.editKey"), false, false, true);
+        let entries = build_entries(None, true);
         assert_eq!(
             entries.iter().map(|e| (e.action, e.separated)).collect::<Vec<_>>(),
-            vec![
-                (Action::EditTarget, false),
-                (Action::ShowInPanel, true),
-                (Action::RemoveFromDesktop, false),
-                (Action::RemoveFromDock, true),
-            ]
+            vec![(Action::Settings, false), (Action::RemoveFromDock, true)]
+        );
+
+        let entries = build_entries(Some("widgets.zunoActions.editKey"), false);
+        assert_eq!(
+            entries.iter().map(|e| (e.action, e.separated)).collect::<Vec<_>>(),
+            vec![(Action::EditTarget, false), (Action::RemoveFromDock, true)]
+        );
+
+        let entries = build_entries(Some("widgets.zunoActions.editKey"), true);
+        assert_eq!(
+            entries.iter().map(|e| (e.action, e.separated)).collect::<Vec<_>>(),
+            vec![(Action::EditTarget, false), (Action::Settings, true), (Action::RemoveFromDock, true)]
         );
     }
 
