@@ -7,12 +7,13 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     Theme,
+    components::ScrollArea,
     i18n::{plural, t, t_with},
     style::{Feedback as _, focus_ring},
     theme::{TextSize, hsla},
 };
 
-use super::super::{Actions, Spec};
+use super::super::{Actions, Host, Spec};
 use crate::hub::ui::{self, handler, interactive};
 
 pub const SPEC: Spec = Spec { key: "runningSets", label: "widgets.kind.runningSets", glyph: "layers" };
@@ -88,10 +89,12 @@ impl RunningMetrics {
 pub fn body(
     sets: &[RunningSetView],
     size: WidgetSize,
+    host: Host,
     actions: &Actions,
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
+    let desktop = matches!(host, Host::Desktop(_));
     let m = RunningMetrics::of(size);
     let theme = Theme::of(cx).clone();
     let c = &theme.tokens().colors;
@@ -111,6 +114,7 @@ pub fn body(
     if sets.is_empty() {
         return vec![
             div()
+                .when(desktop, |el| el.w_full().flex_1().h_full().min_h_0().justify_center())
                 .flex()
                 .flex_col()
                 .gap(s(m.row_gap))
@@ -119,7 +123,8 @@ pub fn body(
                 .into_any_element(),
         ];
     }
-    sets.iter()
+    let rows: Vec<AnyElement> = sets
+        .iter()
         .map(|set| {
             let id: ElementId = SharedString::from(format!("running:{}", set.set_id)).into();
             let set_id = set.set_id.clone();
@@ -143,7 +148,7 @@ pub fn body(
                 .flex()
                 .flex_col()
                 .gap(s(m.row_gap))
-                .mx(s(-m.pad_x))
+                .when(!desktop, |el| el.mx(s(-m.pad_x)))
                 .px(s(m.pad_x))
                 .py(s(m.pad_y))
                 .rounded(theme.radius_control())
@@ -153,5 +158,31 @@ pub fn body(
                 .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 0.0)));
             ui::measure(&id, el, window, cx).into_any_element()
         })
-        .collect()
+        .collect();
+    if !desktop {
+        return rows;
+    }
+    let (card_pad, card_gap) = match size {
+        WidgetSize::Small => (10.0, 6.0),
+        WidgetSize::Medium => (12.0, 8.0),
+        WidgetSize::Large => (16.0, 12.0),
+    };
+    vec![
+        div()
+            .w_full()
+            .flex_1()
+            .h_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(
+                ScrollArea::new("running-sets-desktop-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .ml(s(-m.pad_x))
+                    .mr(s(-(card_pad - 2.0)))
+                    .child(div().w_full().min_w_0().pr(s(14.0)).flex().flex_col().gap(s(card_gap)).children(rows)),
+            )
+            .into_any_element(),
+    ]
 }

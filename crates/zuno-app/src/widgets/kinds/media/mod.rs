@@ -230,7 +230,7 @@ pub fn card_radius(host: Host, info: Option<&MediaInfo>, cx: &App) -> f32 {
     }
 }
 
-fn idle(size: WidgetSize, cx: &App) -> AnyElement {
+fn idle(size: WidgetSize, desktop: bool, cx: &App) -> AnyElement {
     let theme = Theme::of(cx);
     let c = &theme.tokens().colors;
     let (pad, side, text) = match size {
@@ -239,6 +239,7 @@ fn idle(size: WidgetSize, cx: &App) -> AnyElement {
         WidgetSize::Large => (16.0, 36.0, TextSize::Control),
     };
     div()
+        .when(desktop, |el| el.w_full().flex_1().h_full().min_h_0().justify_center())
         .flex()
         .items_center()
         .gap(theme.px(10.0))
@@ -261,7 +262,8 @@ pub fn body(
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
-    let Some(info) = media else { return vec![idle(size, cx)] };
+    let desktop = matches!(host, Host::Desktop(_));
+    let Some(info) = media else { return vec![idle(size, desktop, cx)] };
     let theme = Theme::of(cx).clone();
     let now = Now::of(info, &theme, cx);
     vec![match host {

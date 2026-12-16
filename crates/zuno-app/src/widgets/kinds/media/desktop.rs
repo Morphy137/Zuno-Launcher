@@ -89,8 +89,7 @@ fn glow(
         .absolute()
         .left_0()
         .top_0()
-        .w(kit.px(w))
-        .h(kit.px(h))
+        .size_full()
         .object_fit(zuno_shell::gpui::ObjectFit::Fill)
         .rounded(kit.px(radius))
         .into_any_element()
@@ -213,10 +212,12 @@ fn round(kit: &Kit, now: &Now, art: &mut Artwork, step: u16, window: &mut Window
     div()
         .relative()
         .w_full()
+        .h_full()
         .flex()
         .flex_col()
         .items_center()
-        .gap(kit.px(14.0))
+        .justify_between()
+        .gap(kit.px(12.0))
         .p(kit.px(20.0))
         .child(behind)
         .child(div().w_full().h(kit.px(18.0)).flex().items_center().child(parts::source_icon(kit, now, 18.0)))
@@ -270,7 +271,7 @@ fn square(kit: &Kit, now: &Now, art: &mut Artwork, window: &mut Window, cx: &mut
         .text_color(hsla(Rgba { r: 0x14, g: 0x19, b: 0x22, a: 255 }))
         .child(parts::source_icon(kit, now, 12.0))
         .children(badge_name.map(|name| ui::ellipsis(name).max_w(kit.px(160.0))));
-    let picture = parts::picture(kit, now, art, "desktop-art", (258.0, 210.0), 10.0, 0, window)
+    let picture = parts::picture(kit, now, art, "desktop-art", (258.0, 174.0), 10.0, 0, window)
         .relative()
         .shadow(vec![kit.drop(10.0, 24.0, now.accent.with_opacity(0.35))])
         .child(badge);
@@ -283,9 +284,11 @@ fn square(kit: &Kit, now: &Now, art: &mut Artwork, window: &mut Window, cx: &mut
     let controls = controls(kit, now, window, cx);
     div()
         .w_full()
+        .h_full()
         .flex()
         .flex_col()
-        .gap(kit.px(12.0))
+        .justify_between()
+        .gap(kit.px(10.0))
         .p(kit.px(16.0))
         .rounded(kit.px(14.0))
         .bg(parts::tint(now.accent, 0.18, 0.6))
@@ -431,7 +434,7 @@ fn deck(
 fn turntable(kit: &Kit, now: &Now, art: &mut Artwork, step: u16, window: &mut Window, cx: &mut App) -> AnyElement {
     let c = &kit.theme.tokens().colors;
     let blobs = [Blob { x: -40.0, y: 120.0, w: 240.0, h: 180.0, blur: 60.0, opacity: 0.16 }];
-    let behind = glow(kit, now, art, (260.0, 261.0), 16.0, &blobs, window);
+    let behind = glow(kit, now, art, (260.0, 325.0), 16.0, &blobs, window);
     let deck = deck(kit, now, art, step, window, cx);
     let info = &now.info;
     let previous = parts::transport(
@@ -462,41 +465,49 @@ fn turntable(kit: &Kit, now: &Now, art: &mut Artwork, step: u16, window: &mut Wi
     div()
         .relative()
         .w_full()
+        .h_full()
         .flex()
         .flex_col()
         .items_center()
+        .justify_between()
         .gap(kit.px(10.0))
-        .p(kit.px(12.0))
+        .px(kit.px(12.0))
+        .py(kit.px(16.0))
         .child(behind)
         .child(deck)
         .child(
             div()
                 .w_full()
                 .flex()
-                .items_center()
+                .flex_col()
                 .gap(kit.px(10.0))
-                .px(kit.px(4.0))
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
+                        .w_full()
                         .flex()
-                        .flex_col()
-                        .gap(kit.px(1.0))
+                        .items_center()
+                        .gap(kit.px(10.0))
+                        .px(kit.px(4.0))
                         .child(
-                            line(kit, now.info.title.clone(), 14.0, 19.0)
-                                .font_weight(zuno_shell::gpui::FontWeight::BOLD),
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(kit.px(1.0))
+                                .child(
+                                    line(kit, now.info.title.clone(), 14.0, 19.0)
+                                        .font_weight(zuno_shell::gpui::FontWeight::BOLD),
+                                )
+                                .child(line(kit, now.artist(cx), 11.0, 15.0).text_color(hsla(c.text_secondary))),
                         )
-                        .child(line(kit, now.artist(cx), 11.0, 15.0).text_color(hsla(c.text_secondary))),
+                        .child(previous)
+                        .child(play)
+                        .child(next),
                 )
-                .child(previous)
-                .child(play)
-                .child(next),
-        )
-        .children(
-            now.progress().map(|p| {
-                div().w_full().px(kit.px(4.0)).child(parts::bar(kit.px(3.0), p, hsla(now.accent), hsla(c.track)))
-            }),
+                .children(now.progress().map(|p| {
+                    div().w_full().px(kit.px(4.0)).child(parts::bar(kit.px(3.0), p, hsla(now.accent), hsla(c.track)))
+                })),
         )
         .into_any_element()
 }

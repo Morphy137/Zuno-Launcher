@@ -14,7 +14,7 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     Theme,
-    components::Glyph,
+    components::{Glyph, ScrollArea},
     i18n::{plural, t, t_with},
     style::Feedback as _,
     style::focus_ring,
@@ -26,6 +26,7 @@ use crate::{
     app::{Input, Inputs},
     hub::ui::{self, handler, interactive},
     state::Store,
+    widgets::Host,
 };
 
 /// Widths of the large card's columns, design px.
@@ -42,13 +43,29 @@ struct Data {
     surface: &'static str,
 }
 
-pub fn body(size: WidgetSize, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+pub fn body(size: WidgetSize, host: Host, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+    let desktop = matches!(host, Host::Desktop(_));
     let theme = Theme::of(cx).clone();
     let options = Store::of(cx).config.open_apps();
     let Some(snapshot) = Monitor::snapshot(cx) else {
         let c = &theme.tokens().colors;
         let label = t(cx, "widgets.openApps.measuring");
-        return vec![parts::text(&theme, label, 10.0, c.text_tertiary, FontWeight::NORMAL).into_any_element()];
+        let text = parts::text(&theme, label, 10.0, c.text_tertiary, FontWeight::NORMAL);
+        if desktop {
+            return vec![
+                div()
+                    .w_full()
+                    .flex_1()
+                    .h_full()
+                    .min_h_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(text)
+                    .into_any_element(),
+            ];
+        }
+        return vec![text.into_any_element()];
     };
     let surface = match size {
         WidgetSize::Large => "apps-l",
@@ -58,7 +75,7 @@ pub fn body(size: WidgetSize, window: &mut Window, cx: &mut App) -> Vec<AnyEleme
     let data = Data { theme, options, snapshot, surface };
     let content = match size {
         WidgetSize::Large => large(&data, window, cx),
-        _ => compact(&data, size, window, cx),
+        _ => compact(&data, size, desktop, window, cx),
     };
     vec![content]
 }
@@ -69,7 +86,7 @@ fn separator(theme: &Theme) -> AnyElement {
 
 // ---- Compact ----------------------------------------------------------------------------------
 
-fn compact(data: &Data, size: WidgetSize, window: &mut Window, cx: &mut App) -> AnyElement {
+fn compact(data: &Data, size: WidgetSize, desktop: bool, window: &mut Window, cx: &mut App) -> AnyElement {
     let Data { theme, options, snapshot, surface } = data;
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
@@ -79,6 +96,7 @@ fn compact(data: &Data, size: WidgetSize, window: &mut Window, cx: &mut App) -> 
     let hidden = snapshot.apps.len().saturating_sub(selection.apps.len().min(rows));
 
     let head = div()
+        .flex_none()
         .flex()
         .gap(s(12.0))
         .when(options.cpu, |el| {
@@ -96,7 +114,12 @@ fn compact(data: &Data, size: WidgetSize, window: &mut Window, cx: &mut App) -> 
 
     let apps: Vec<AnyElement> =
         selection.apps.iter().take(rows).map(|usage| compact_row(data, usage, size, window, cx)).collect();
-    let list = parts::holding(format!("{surface}:list").into(), cx).flex().flex_col().gap(s(9.0)).children(apps);
+    let list = parts::holding(format!("{surface}:list").into(), cx)
+        .when(desktop, |el| el.flex_1().min_h_0().overflow_hidden())
+        .flex()
+        .flex_col()
+        .gap(s(9.0))
+        .children(apps);
 
     let mut footer = Vec::new();
     if hidden > 0 {
@@ -108,6 +131,7 @@ fn compact(data: &Data, size: WidgetSize, window: &mut Window, cx: &mut App) -> 
     }
     let footer = (!footer.is_empty()).then(|| {
         div()
+            .flex_none()
             .flex()
             .items_center()
             .gap(s(6.0))
@@ -116,6 +140,7 @@ fn compact(data: &Data, size: WidgetSize, window: &mut Window, cx: &mut App) -> 
     });
 
     div()
+        .when(desktop, |el| el.w_full().flex_1().h_full().min_h_0())
         .flex()
         .flex_col()
         .gap(s(9.0))
@@ -168,6 +193,7 @@ fn large(data: &Data, window: &mut Window, cx: &mut App) -> AnyElement {
 
     let head = |label: SharedString| parts::text(theme, label, 9.0, c.text_tertiary, FontWeight::BOLD);
     let table_head = div()
+        .flex_none()
         .flex()
         .items_center()
         .gap(s(8.0))
@@ -200,18 +226,32 @@ fn large(data: &Data, window: &mut Window, cx: &mut App) -> AnyElement {
             .child(parts::text(theme, label, 10.0, c.text_tertiary, FontWeight::BOLD))
             .child(div().flex_1().h(s(1.0)).bg(hsla(c.stroke)))
     });
+    let rows_scroll = ScrollArea::new("open-apps-desktop-scroll").flex_1().min_h_0().mr(s(-14.0)).child(
+        div()
+            .w_full()
+            .min_w_0()
+            .pr(s(14.0))
+            .flex()
+            .flex_col()
+            .gap(s(4.0))
+            .children(apps)
+            .children(background_head)
+            .children(background),
+    );
     let table = parts::holding(format!("{surface}:list").into(), cx)
+        .w_full()
+        .flex_1()
+        .min_h_0()
         .flex()
         .flex_col()
         .gap(s(4.0))
         .child(table_head)
         .child(separator(theme))
-        .children(apps)
-        .children(background_head)
-        .children(background);
+        .child(rows_scroll);
 
     let updates = t_with(cx, "widgets.openApps.updates", &[("seconds", &options.interval_seconds())]);
     let footer = div()
+        .flex_none()
         .flex()
         .items_center()
         .gap(s(6.0))
@@ -230,6 +270,11 @@ fn large(data: &Data, window: &mut Window, cx: &mut App) -> AnyElement {
         .shadow(vec![theme.shadow(&Shadow::new(0.0, 0.0, 64.0, c.accent_glow))]);
     div()
         .relative()
+        .w_full()
+        .flex_1()
+        .h_full()
+        .min_h_0()
+        .overflow_hidden()
         .flex()
         .flex_col()
         .gap(s(14.0))
@@ -325,6 +370,7 @@ fn large_header(data: &Data, selection: &Selection, window: &mut Window, cx: &mu
         segments.push(ui::measure(&id, el, window, cx));
     }
     div()
+        .flex_none()
         .flex()
         .items_center()
         .gap(s(10.0))
@@ -419,7 +465,7 @@ fn system_tiles(data: &Data, selection: &Selection, cx: &mut App) -> AnyElement 
         let chart = spark(&system.gpu_history, c.chart_gpu);
         tiles.push(tile(t(cx, "widgets.openApps.gpu"), value, chart, note));
     }
-    div().flex().gap(s(8.0)).children(tiles).into_any_element()
+    div().flex_none().flex().gap(s(8.0)).children(tiles).into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]

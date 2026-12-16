@@ -52,7 +52,17 @@ fn tile(look: &Look, row: &feed::Row) -> Div {
 
 /// The card of the panel: the incident line and a 2 × 3 grid of services.
 pub fn panel_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
-    let focus = focus_handle(&ElementId::from("status-panel-card"), window, cx);
+    card(false, on_menu, window, cx)
+}
+
+/// The Small desktop card: same compact layout inside a fixed desktop height.
+pub fn desktop_small_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
+    card(true, on_menu, window, cx)
+}
+
+fn card(desktop: bool, on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
+    let id = if desktop { "status-desktop-small-card" } else { "status-panel-card" };
+    let focus = focus_handle(&ElementId::from(id), window, cx);
     let ring = focus_visible(&focus, window);
     let look = Look::new(cx);
     let overview = feed::overview(cx).unwrap_or_default();
@@ -62,6 +72,7 @@ pub fn panel_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElem
     shadows.extend(theme.shadows(&theme.tokens().shadows.card_raised));
     let (text, health) = headline(&overview, cx);
     let header = div()
+        .flex_none()
         .flex()
         .items_center()
         .gap(look.px(6.0))
@@ -80,15 +91,30 @@ pub fn panel_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElem
         }
         row
     }));
+    let body = if desktop {
+        div()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .child(grid)
+            .into_any_element()
+    } else {
+        grid.into_any_element()
+    };
     let key = on_menu.clone();
     div()
-        .id("status-panel-card")
+        .id(id)
         .relative()
         .track_focus(&focus)
         .key_context(CONTEXT)
         .when(ring, |el| el.child(focus_ring(theme, look.px(theme.corners(8.0)), 1.0)))
         .w_full()
         .min_w_0()
+        .when(desktop, |el| el.h_full().min_h_0().overflow_hidden())
         .flex()
         .flex_col()
         .gap(look.px(12.0))
@@ -98,7 +124,7 @@ pub fn panel_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElem
         .shadow(shadows)
         .text_color(hsla(c.text_primary))
         .child(header)
-        .child(grid)
+        .child(body)
         .on_mouse_down(MouseButton::Right, move |e, window, cx| {
             cx.stop_propagation();
             on_menu(e.position, window, cx);

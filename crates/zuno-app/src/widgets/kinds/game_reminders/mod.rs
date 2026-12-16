@@ -33,7 +33,7 @@ use crate::{
     app::{HubRequest, Input, Inputs},
     hub::ui::{self, handler, interactive},
     state::Store,
-    widgets::{MenuTarget, TargetMenuAction},
+    widgets::{Host, MenuTarget, TargetMenuAction},
 };
 
 pub use time::system_clock as clock;
@@ -267,7 +267,7 @@ pub fn check(
     key: &str,
     entry: &Entry<'_>,
     size: f32,
-    width: f32,
+    hit: (f32, f32),
     prominent: bool,
     window: &mut Window,
     cx: &mut App,
@@ -294,19 +294,23 @@ pub fn check(
         zuno_ui::style::mix(hsla(c.text_tertiary), hsla(c.success), i.hover)
     };
     let glyph = if entry.done { "checkCircleFilled" } else { "checkCircleLine" };
+    let (hit_w, hit_h) = hit;
+    let ring_radius = theme.px(hit_h.min(hit_w) / 2.0);
     let el = el
         .flex_none()
-        .w(theme.px(width))
-        .h(theme.px(size))
+        .w(theme.px(hit_w))
+        .h(theme.px(hit_h))
         .flex()
         .items_center()
         .justify_center()
+        .rounded_full()
+        .bg(color.opacity(0.12 * i.hover))
         .cursor_pointer()
         .active(|s| s.opacity(PRESSED_OPACITY))
         // The press must not start a card or dock drag.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(Glyph::new(glyph).size(size * (1.0 + 0.1 * i.hover)).color(color))
-        .when(i.ring, |el| el.child(focus_ring(theme, theme.px(size / 2.0), 1.0)));
+        .when(i.ring, |el| el.child(focus_ring(theme, ring_radius, 1.0)));
     ui::measure(&id, el, window, cx).flex_none().into_any_element()
 }
 
@@ -447,7 +451,7 @@ pub fn row(
     cx: &mut App,
 ) -> AnyElement {
     let id = row_id("games-row", key, entry);
-    let check = check(theme, key, entry, 14.0, style.check, false, window, cx);
+    let check = check(theme, key, entry, 14.0, (style.check, 14.0), false, window, cx);
     let icon = game_icon(theme, entry.game, style.icon, style.icon * 0.28, cx);
     let time = time_text(cx, entry);
     let detail = detail(cx, entry).filter(|_| style.detail);
@@ -531,32 +535,67 @@ fn title(cx: &App) -> AnyElement {
 pub fn body(
     data: &GameReminders,
     size: WidgetSize,
-    place: &str,
+    host: Host,
     on_menu: &TargetMenuAction,
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
+    let place = host.key();
+    let desktop = matches!(host, Host::Desktop(_));
     let key = format!("{place}:{size:?}");
     let id: ElementId = SharedString::from(format!("games-card:{key}")).into();
     let hover = pointer(&id, window, cx);
     let hovered = hover.read(cx).hovered;
     let now = Now::of(data, &key, hovered, cx);
+    let mut center = false;
     let content: Vec<AnyElement> = if size == WidgetSize::Large && !now.entries.is_empty() {
         board::render(data, &now, &key, on_menu, window, cx)
     } else if let Some(current) = now.current() {
         let mut out = hero(&key, current, on_menu, window, cx);
         if size == WidgetSize::Medium {
-            out.extend(next_rows(&key, &now, on_menu, window, cx));
+            let next = next_rows(&key, &now, on_menu, window, cx);
+            if desktop && !next.is_empty() {
+                let theme = Theme::of(cx);
+                let s = |v: f32| theme.px(v);
+                out.push(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .mx(s(-4.0))
+                        .px(s(4.0))
+                        .overflow_hidden()
+                        .flex()
+                        .flex_col()
+                        .gap(s(10.0))
+                        .children(next)
+                        .into_any_element(),
+                );
+            } else {
+                out.extend(next);
+            }
+        }
+        if desktop && size == WidgetSize::Small {
+            center = true;
         }
         out
     } else if let Some(game) = now.resting {
+        center = desktop;
         vec![all_done(Theme::of(cx), game, 30.0, 14.0, cx)]
     } else {
+        center = desktop;
         vec![title(cx), empty(data, window, cx)]
     };
     let theme = Theme::of(cx);
     let gap = theme.px(if size == WidgetSize::Large { 14.0 } else { 10.0 });
-    let root = div().id(id).w_full().flex().flex_col().gap(gap).children(content);
+    let root = div()
+        .id(id)
+        .w_full()
+        .when(desktop, |el| el.flex_1().min_h_0().h_full())
+        .flex()
+        .flex_col()
+        .when(center, |el| el.justify_center())
+        .gap(gap)
+        .children(content);
     vec![track_pointer(root, &hover).into_any_element()]
 }
 
@@ -569,7 +608,7 @@ fn hero(
     cx: &mut App,
 ) -> Vec<AnyElement> {
     let theme = Theme::of(cx).clone();
-    let check = check(&theme, &format!("{key}:hero"), entry, 14.0, 18.0, entry.energy.is_some(), window, cx);
+    let check = check(&theme, &format!("{key}:hero"), entry, 14.0, (18.0, 14.0), entry.energy.is_some(), window, cx);
     let icon = game_icon(&theme, entry.game, 30.0, 8.0, cx);
     let sub: SharedString = detail(cx, entry).unwrap_or_else(|| entry.game.name.clone().into());
     let (big, small): (SharedString, SharedString) = match (entry.done, entry.energy) {
@@ -634,6 +673,7 @@ fn hero(
     // One block: right-click opens the widget menu with "Edit reminder" at the top.
     let hero = div()
         .id(row_id("games-hero", key, entry))
+        .flex_none()
         .flex()
         .flex_col()
         .gap(s(10.0))

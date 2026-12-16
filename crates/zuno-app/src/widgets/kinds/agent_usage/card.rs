@@ -16,6 +16,7 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     actions::{CONTEXT, ShowContextMenu},
+    components::ScrollArea,
     i18n::{plural, t, t_with},
     style::{Feedback as _, focus_handle, focus_ring, focus_visible},
     theme::hsla,
@@ -24,7 +25,7 @@ use zuno_ui::{
 use super::{
     feed,
     format::{self, delta, money},
-    panel::panel_card,
+    panel::desktop_small_card,
     ui::{self, Look, OnMenu},
 };
 
@@ -41,7 +42,7 @@ pub fn desktop_card(
     cx: &mut App,
 ) -> AnyElement {
     if size == WidgetSize::Small {
-        return panel_card(on_menu, window, cx);
+        return desktop_small_card(on_menu, window, cx);
     }
     let look = Look::scaled(cx, if size == WidgetSize::Large { LARGE } else { 1.0 });
     // The card's own range, until the default changes.
@@ -56,24 +57,38 @@ pub fn desktop_card(
 
     let theme = &look.theme;
     let c = &theme.tokens().colors;
-    let mut body = div().flex().flex_col().gap(look.px(16.0)).child(header(&look, data.as_deref(), range, choice, cx));
+    let mut body = div().w_full().flex_1().h_full().min_h_0().flex().flex_col().gap(look.px(16.0)).child(header(
+        &look,
+        data.as_deref(),
+        range,
+        choice,
+        cx,
+    ));
     match data.as_deref() {
-        None => body = body.child(look.text(t(cx, "widgets.agentUsage.loading"), 11.0, look.tertiary())),
+        None => {
+            body =
+                body.child(div().w_full().flex_1().min_h_0().flex().items_center().justify_center().child(look.text(
+                    t(cx, "widgets.agentUsage.loading"),
+                    11.0,
+                    look.tertiary(),
+                )));
+        }
         Some(data) => {
             let report = data.report(range);
             let mut halves: Vec<AnyElement> = Vec::new();
-            let flush = |halves: &mut Vec<AnyElement>, body: Div| {
+            let flush = |halves: &mut Vec<AnyElement>, sections: Div| {
                 if halves.is_empty() {
-                    return body;
+                    return sections;
                 }
                 let row = halves.drain(..).map(|half| div().w(look.px(220.0)).flex_none().child(half));
-                body.child(div().flex().gap(look.px(20.0)).children(row.collect::<Vec<_>>()))
+                sections.child(div().flex().gap(look.px(20.0)).children(row.collect::<Vec<_>>()))
             };
+            let mut sections = div().w_full().min_w_0().pr(look.px(14.0)).flex().flex_col().gap(look.px(16.0));
             for choice in settings.sections.iter().filter(|s| s.shown) {
                 let half = match choice.section {
                     Section::KeyNumbers | Section::DailyCost => {
-                        body = flush(&mut halves, body);
-                        body = body.child(if choice.section == Section::KeyNumbers {
+                        sections = flush(&mut halves, sections);
+                        sections = sections.child(if choice.section == Section::KeyNumbers {
                             key_numbers(&look, report, cx)
                         } else {
                             daily(&look, data, report, range, cx)
@@ -87,10 +102,13 @@ pub fn desktop_card(
                 };
                 halves.push(half.into_any_element());
                 if halves.len() == 2 {
-                    body = flush(&mut halves, body);
+                    sections = flush(&mut halves, sections);
                 }
             }
-            body = flush(&mut halves, body);
+            sections = flush(&mut halves, sections);
+            body = body.child(
+                ScrollArea::new("agent-usage-desktop-scroll").flex_1().min_h_0().mr(look.px(-14.0)).child(sections),
+            );
         }
     }
 
@@ -116,6 +134,10 @@ pub fn desktop_card(
         .key_context(CONTEXT)
         .overflow_hidden()
         .w_full()
+        .h_full()
+        .min_h_0()
+        .flex()
+        .flex_col()
         .p(look.px(20.0))
         .rounded(radius)
         .bg(theme.gradient(&theme.tokens().gradients.card))
@@ -175,6 +197,7 @@ fn header(look: &Look, data: Option<&Snapshot>, range: Range, choice: Entity<(Ra
             })
     });
     div()
+        .flex_none()
         .flex()
         .items_center()
         .gap(look.px(10.0))
