@@ -415,7 +415,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   widget window itself
   to the foreground, temporarily floating it above active windows (`HWND_TOPMOST`) until closed so it is never
   covered by the hub; it closes when the window loses focus. The window is the card plus room for its shadow
-  (a few px around the card do not reach the desktop below) and grows while the menu is open.
+  (a few px around the card do not reach the desktop below) and grows while the menu is open. Every desktop widget
+  uses a deterministic fixed `(width, height)` preset per `(WidgetKind, WidgetSize)` (`WidgetSize::size_for`, scaled
+  by interface size) and never resizes dynamically with live data, empty/loading transitions, or tab/game switches;
+  variable lists scroll inside an internal `ScrollArea` while hub panel cards retain auto-height.
 - Dragging a desktop widget moves it (5 px threshold, unless locked) with gentle snapping: within 16 px an
   edge lands 12 px inside the work area or 12 px beside another widget, or lines up with its edge. The card
   moves **frozen** (owner feedback, 2026-12-13: its content re-rendered on every step): only the window moves
@@ -580,7 +583,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - A held (hovered) rotation keeps its place, not its time: completing the shown reminder brings up the next.
   - The widget rotates through the reminders that are on, most urgent first or in the user's order; "Skip
     completed" and "Pause on hover" are options. Dock well and preview, rail ring, panel card, desktop S / M and
-    a 500 px Large board (spotlight, one energy tile per game, agenda by Today / This week / Later).
+    a 500 px Large board (spotlight, one energy tile per game, scrollable agenda by Today / This week / Later;
+    the desktop spotlight banner uses a bare centered check glyph with no white circular plate, and the all-done
+    banner shares the exact 112 px spotlight height).
   - Right-clicking anywhere on the card (or dock preview) opens the widget menu; on a specific reminder's hero,
     row, energy tile or agenda row, **Edit reminder** sits as the top entry before a separator.
   - Dock well: the value (`223/240`, a countdown, Done) starts at the name's x like every well that
@@ -766,10 +771,11 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Window radii follow Windows 11 (8 px window, 4 px controls); no exaggerated curves.
 - Each design iteration is a new page in `design/zuno-launcher.fig`; superseded versions are
   moved (never deleted) into a single **History** page, one labeled row per version.
-- **Fixed sizes, adaptive content** (owner rule, 2026-12-13; compacted 2026-12-15): no component resizes with live
-  text or ticking numbers. Every dock well, preview, rail tile, badge and widget card has a fixed size (per widget
-  size or per setting, never per text, value, track, name, or active item count) and its content adapts: text
-  truncates with an ellipsis, values sit in fixed columns (right-aligned where they line up: reminder times, prices,
+- **Fixed sizes, adaptive content** (owner rule, 2026-12-13; compacted 2026-12-15; desktop widgets 2026-12-16): no component resizes with live
+  text or ticking numbers. Every dock well, preview, rail tile, badge and desktop widget card has a deterministic
+  fixed size (`WidgetSize::size_for` for desktop widgets; per widget size or per setting, never per text, value,
+  track, name, tab/game filter, or active item count) and its content adapts: text truncates with an ellipsis,
+  variable desktop lists scroll inside an internal `ScrollArea`, values sit in fixed columns (right-aligned where they line up: reminder times, prices,
   the Game reminders value with its complete button), and multi-icon wells (Open apps, Agent usage) share a fixed
   42 px max-3 adaptive stack (`26 / 23 / 20 px` for `1 / 2 / 3` icons: Open apps routes catalog and extracted process
   icons through `picture::dressed` so filled app icons draw bare keeping their own edge while sparse bare-glyph
