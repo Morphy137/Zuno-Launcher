@@ -377,11 +377,10 @@ impl Desktop {
 
     // ---- Menu commands ------------------------------------------------------------------------
 
-    /// From the hub's widget menu: puts the widget at the top right of the primary display, under
-    /// the widgets already there.
-    pub fn place_from_panel(&mut self, kind: WidgetKind, cx: &mut Context<Self>) {
+    /// Top-right stacked placement on the primary display, under any desktop widgets already there.
+    fn default_placement(&self, kind: WidgetKind, cx: &App) -> Option<DesktopWidget> {
         let displays = native::displays();
-        let Some(display) = displays.first() else { return };
+        let display = displays.first()?;
         let scale = display.dpi.max(1) as f32 / 96.0;
         let zoom = Theme::of(cx).tokens().ui_scale;
         let width = (WidgetSize::default().width_for(kind) * zoom * scale).round() as i32;
@@ -393,10 +392,22 @@ impl Desktop {
                 y = y.max(rect.y + rect.height + gap);
             }
         }
-        let Some((display, x, y)) = desktop::locate(Frame::new(x, y, width, gap), &displays) else { return };
-        edit(cx, |c| {
-            c.move_widget_to_desktop(DesktopWidget { kind, display, x, y, size: WidgetSize::default(), locked: false })
-        });
+        let (display, x, y) = desktop::locate(Frame::new(x, y, width, gap), &displays)?;
+        Some(DesktopWidget { kind, display, x, y, size: WidgetSize::default(), locked: false })
+    }
+
+    /// Places `kind` on the desktop at the top-right stacked slot without changing panel or dock
+    /// flags.
+    pub fn add_to_desktop(kind: WidgetKind, cx: &mut App) {
+        let Some(desktop) = Self::get(cx) else { return };
+        if let Some(placement) = desktop.read(cx).default_placement(kind, cx) {
+            edit(cx, |c| c.set_widget_desktop(placement));
+        }
+    }
+
+    /// Removes `kind` from the desktop only, preserving its saved data, panel and dock state.
+    pub fn remove_from_desktop(kind: WidgetKind, cx: &mut App) {
+        edit(cx, |c| c.remove_desktop_widget(kind));
     }
 
     pub fn save_place(&mut self, kind: WidgetKind, rect: Frame, cx: &mut Context<Self>) {
@@ -410,20 +421,12 @@ impl Desktop {
         });
     }
 
-    pub fn return_to_panel(&mut self, kind: WidgetKind, cx: &mut Context<Self>) {
-        edit(cx, |c| c.return_to_panel(kind));
-    }
-
     pub fn toggle_lock(&mut self, kind: WidgetKind, cx: &mut Context<Self>) {
         edit(cx, |c| c.edit_desktop_widget(kind, |w| w.locked = !w.locked));
     }
 
     pub fn set_size(&mut self, kind: WidgetKind, size: WidgetSize, cx: &mut Context<Self>) {
         edit(cx, |c| c.edit_desktop_widget(kind, |w| w.size = size));
-    }
-
-    pub fn remove(&mut self, kind: WidgetKind, cx: &mut Context<Self>) {
-        edit(cx, |c| c.remove_widget(kind));
     }
 }
 

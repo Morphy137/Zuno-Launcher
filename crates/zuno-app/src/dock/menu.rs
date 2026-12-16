@@ -1,12 +1,12 @@
-//! Context menu for dock widget wells (right-click): Widget settings, Place on desktop / Return
-//! to panel, and Remove widget. Drawn in the dock's overlay layer so `fit_window`, `SetWindowRgn`,
-//! and `pointer_over_dock` include it just like the hover previews and app card.
+//! Context menu for dock widget wells (right-click): Widget settings, independent Panel and
+//! Desktop surface toggles, and Remove from dock. Drawn in the dock's overlay layer so
+//! `fit_window`, `SetWindowRgn`, and `pointer_over_dock` include it just like the hover previews
+//! and app card.
 
 use zuno_core::widgets::WidgetKind;
 use zuno_shell::gpui::{
     AnyElement, Bounds, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-    size,
+    Role, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px, size,
 };
 use zuno_ui::{
     Theme,
@@ -21,7 +21,7 @@ use crate::{
     widgets::Desktop,
 };
 
-const WIDTH: f32 = 196.0;
+const WIDTH: f32 = 204.0;
 const PAD: f32 = 4.0;
 const ROW_H: f32 = 28.0;
 const SEP_H: f32 = 9.0;
@@ -34,13 +34,83 @@ pub struct WellMenu {
     pub anchor_x: f32,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     EditTarget,
     Settings,
-    ReturnToPanel,
+    ShowInPanel,
+    RemoveFromPanel,
     PlaceOnDesktop,
-    Remove,
+    RemoveFromDesktop,
+    RemoveFromDock,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SpecEntry {
+    id: &'static str,
+    label_key: &'static str,
+    separated: bool,
+    action: Action,
+}
+
+fn build_entries(
+    target_label: Option<&'static str>,
+    has_settings: bool,
+    in_panel: bool,
+    on_desktop: bool,
+) -> Vec<SpecEntry> {
+    let mut entries = Vec::with_capacity(5);
+    let mut sep_next = false;
+    if let Some(label_key) = target_label {
+        entries.push(SpecEntry { id: "dock-wmenu-target", label_key, separated: false, action: Action::EditTarget });
+        sep_next = true;
+    }
+    if has_settings {
+        entries.push(SpecEntry {
+            id: "dock-wmenu-settings",
+            label_key: "widgets.settings",
+            separated: sep_next,
+            action: Action::Settings,
+        });
+        sep_next = false;
+    }
+    entries.push(if in_panel {
+        SpecEntry {
+            id: "dock-wmenu-panel",
+            label_key: "widgets.menu.removeFromPanel",
+            separated: sep_next,
+            action: Action::RemoveFromPanel,
+        }
+    } else {
+        SpecEntry {
+            id: "dock-wmenu-panel",
+            label_key: "widgets.menu.showInPanel",
+            separated: sep_next,
+            action: Action::ShowInPanel,
+        }
+    });
+    entries.push(if on_desktop {
+        SpecEntry {
+            id: "dock-wmenu-desktop",
+            label_key: "widgets.menu.removeFromDesktop",
+            separated: false,
+            action: Action::RemoveFromDesktop,
+        }
+    } else {
+        SpecEntry {
+            id: "dock-wmenu-desktop",
+            label_key: "widgets.desktop.place",
+            separated: false,
+            action: Action::PlaceOnDesktop,
+        }
+    });
+    entries.push(SpecEntry {
+        id: "dock-wmenu-remove",
+        label_key: "widgets.menu.removeFromDock",
+        separated: true,
+        action: Action::RemoveFromDock,
+    });
+    entries
 }
 
 /// Maps a dock control to its owning widget kind for the well context menu.
@@ -120,38 +190,16 @@ impl Dock {
             self.well_menu = None;
             return None;
         }
-        let on_desktop = config.desktop_widget(kind).is_some();
+        let in_panel = config.widget_in_panel(kind);
+        let on_desktop = config.widget_on_desktop(kind);
+        let entries = build_entries(
+            menu.target.as_ref().map(|target| target.label_key()),
+            crate::hub::has_settings(kind),
+            in_panel,
+            on_desktop,
+        );
 
-        let mut entries: Vec<(&'static str, SharedString, bool, bool, Action)> = Vec::with_capacity(4);
-        let mut sep_next = false;
-        if let Some(target) = &menu.target {
-            entries.push(("dock-wmenu-target", t(cx, target.label_key()), false, false, Action::EditTarget));
-            sep_next = true;
-        }
-        if crate::hub::has_settings(kind) {
-            entries.push(("dock-wmenu-settings", t(cx, "widgets.settings"), false, sep_next, Action::Settings));
-            sep_next = false;
-        }
-        if on_desktop {
-            entries.push((
-                "dock-wmenu-return",
-                t(cx, "widgets.desktop.returnToPanel"),
-                false,
-                sep_next,
-                Action::ReturnToPanel,
-            ));
-        } else {
-            entries.push((
-                "dock-wmenu-desktop",
-                t(cx, "widgets.desktop.place"),
-                false,
-                sep_next,
-                Action::PlaceOnDesktop,
-            ));
-        }
-        entries.push(("dock-wmenu-remove", t(cx, "widgets.remove"), true, true, Action::Remove));
-
-        let separators = entries.iter().filter(|e| e.3).count();
+        let separators = entries.iter().filter(|e| e.separated).count();
         let height = 2.0 * PAD + entries.len() as f32 * ROW_H + separators as f32 * SEP_H;
         let z = theme.tokens().ui_scale;
         let c = &theme.tokens().colors;
@@ -160,13 +208,15 @@ impl Dock {
         let bounds = Bounds::new(at, size(px(WIDTH * z), px(height * z)));
 
         let mut items: Vec<AnyElement> = Vec::with_capacity(entries.len() + separators);
-        for (id, label, danger, separated, action) in entries {
-            if separated {
+        for entry in entries {
+            let label = t(cx, entry.label_key);
+            if entry.separated {
                 items.push(div().my(s(4.0)).h(px(1.0)).bg(hsla(c.stroke)).into_any_element());
             }
+            let action = entry.action;
             items.push(
                 div()
-                    .id(id)
+                    .id(entry.id)
                     .role(Role::MenuItem)
                     .aria_label(label.clone())
                     .h(s(ROW_H))
@@ -177,7 +227,7 @@ impl Dock {
                     .cursor_pointer()
                     .hover(|st| st.bg(hsla(c.subtle_hover)))
                     .text_size(theme.text_size(TextSize::Caption))
-                    .text_color(hsla(if danger { c.danger } else { c.text_primary }))
+                    .text_color(hsla(c.text_primary))
                     .whitespace_nowrap()
                     .overflow_hidden()
                     .text_ellipsis()
@@ -195,19 +245,20 @@ impl Dock {
                                 Action::Settings => {
                                     cx.global::<Inputs>().send(Input::Hub(HubRequest::WidgetSettings(kind)));
                                 }
-                                Action::ReturnToPanel => {
-                                    crate::hub::edit(cx, |c| {
-                                        c.add_widget(kind);
-                                        c.return_to_panel(kind);
-                                    });
+                                Action::ShowInPanel => {
+                                    crate::hub::edit(cx, |c| c.set_widget_panel(kind, true));
+                                }
+                                Action::RemoveFromPanel => {
+                                    crate::hub::edit(cx, |c| c.set_widget_panel(kind, false));
                                 }
                                 Action::PlaceOnDesktop => {
-                                    if let Some(desktop) = Desktop::get(cx) {
-                                        desktop.update(cx, |d, cx| d.place_from_panel(kind, cx));
-                                    }
+                                    Desktop::add_to_desktop(kind, cx);
                                 }
-                                Action::Remove => {
-                                    crate::hub::edit(cx, |c| c.remove_widget(kind));
+                                Action::RemoveFromDesktop => {
+                                    Desktop::remove_from_desktop(kind, cx);
+                                }
+                                Action::RemoveFromDock => {
+                                    crate::hub::edit(cx, |c| c.set_widget_dock(kind, false));
                                 }
                             }
                             cx.notify();
@@ -263,5 +314,56 @@ mod tests {
         assert_eq!(widget_of(Control::Action(0)), Some(WidgetKind::ZunoActions));
         assert_eq!(widget_of(Control::Open), None);
         assert_eq!(widget_of(Control::Item(0)), None);
+    }
+
+    #[test]
+    fn well_menu_entries_reflect_independent_surface_toggles() {
+        let entries = build_entries(None, true, true, false);
+        assert_eq!(
+            entries.iter().map(|e| (e.action, e.separated)).collect::<Vec<_>>(),
+            vec![
+                (Action::Settings, false),
+                (Action::RemoveFromPanel, false),
+                (Action::PlaceOnDesktop, false),
+                (Action::RemoveFromDock, true),
+            ]
+        );
+
+        let entries = build_entries(Some("widgets.zunoActions.editKey"), false, false, true);
+        assert_eq!(
+            entries.iter().map(|e| (e.action, e.separated)).collect::<Vec<_>>(),
+            vec![
+                (Action::EditTarget, false),
+                (Action::ShowInPanel, true),
+                (Action::RemoveFromDesktop, false),
+                (Action::RemoveFromDock, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn removing_from_dock_is_non_destructive() {
+        use zuno_core::{
+            config::Config,
+            widgets::{DesktopWidget, WidgetSize},
+        };
+        let mut cfg = Config::default();
+        cfg.set_widget_desktop(DesktopWidget {
+            kind: WidgetKind::Subscriptions,
+            display: "d".into(),
+            x: 10.0,
+            y: 10.0,
+            size: WidgetSize::Medium,
+            locked: false,
+        });
+        assert!(cfg.widget_in_panel(WidgetKind::Subscriptions));
+        assert!(cfg.widget_in_dock(WidgetKind::Subscriptions));
+        assert!(cfg.widget_on_desktop(WidgetKind::Subscriptions));
+
+        assert!(cfg.set_widget_dock(WidgetKind::Subscriptions, false));
+        assert!(!cfg.widget_in_dock(WidgetKind::Subscriptions));
+        assert!(cfg.widget_in_panel(WidgetKind::Subscriptions), "panel stays on");
+        assert!(cfg.widget_on_desktop(WidgetKind::Subscriptions), "desktop stays on");
+        assert!(cfg.widget_entry(WidgetKind::Subscriptions), "saved data stays intact");
     }
 }
