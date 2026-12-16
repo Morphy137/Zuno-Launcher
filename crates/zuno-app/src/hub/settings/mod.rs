@@ -55,6 +55,7 @@ use crate::{
     app::{Input, Inputs},
     hotkeys::{HotkeyCommand, HotkeyFailure, HotkeyKind},
     state::Store,
+    widgets::Desktop,
 };
 
 const NAV_WIDTH: f32 = 196.0;
@@ -309,6 +310,11 @@ impl Hub {
     }
 
     pub(super) fn set_widget_page(&mut self, kind: Option<WidgetKind>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(kind) = kind
+            && !Store::of(cx).config.widget_entry(kind)
+        {
+            edit(cx, |c| c.ensure_widget_inactive(kind));
+        }
         self.settings.widget = kind;
         self.settings.subs.reset();
         if kind == Some(WidgetKind::Subscriptions) {
@@ -676,6 +682,103 @@ fn heading(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Div {
         .child(t(cx, here))
 }
 
+/// Three uniform toggle pills controlling Panel, Dock and Desktop surfaces independently.
+pub(super) fn surface_toggles(prefix: &str, kind: WidgetKind, theme: &Theme, cx: &App) -> Div {
+    let config = &Store::of(cx).config;
+    let in_panel = config.widget_in_panel(kind);
+    let in_dock = config.widget_in_dock(kind);
+    let on_desktop = config.widget_on_desktop(kind);
+    let c = &theme.tokens().colors;
+    let s = |v: f32| theme.px(v);
+    let radius = s(theme.corners(6.0));
+    let active_bg = hsla(c.accent).opacity(0.14);
+    let active_hover = hsla(c.accent).opacity(0.20);
+    let active_border = hsla(c.accent).opacity(0.45);
+    let active_text = hsla(c.accent_glyph);
+    let idle_bg = hsla(c.control);
+    let idle_hover = hsla(c.control_hover);
+    let idle_border = hsla(c.stroke);
+    let idle_text = hsla(c.text_secondary);
+
+    let pill = |suffix: &'static str,
+                label_key: &'static str,
+                active: bool,
+                on_toggle: Box<dyn Fn(&mut App)>| {
+        let label = t(cx, label_key);
+        let id = ElementId::from(SharedString::from(format!("{prefix}-{suffix}")));
+        div()
+            .id(id)
+            .role(Role::Switch)
+            .aria_label(label.clone())
+            .aria_toggled(if active { gpui::Toggled::True } else { gpui::Toggled::False })
+            .flex_none()
+            .h(s(24.0))
+            .px(s(8.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(radius)
+            .border_1()
+            .cursor_pointer()
+            .text_size(s(11.0))
+            .whitespace_nowrap()
+            .map(|el| {
+                if active {
+                    el.bg(active_bg)
+                        .border_color(active_border)
+                        .text_color(active_text)
+                        .font_weight(theme.semibold())
+                        .hover(move |st| st.bg(active_hover))
+                } else {
+                    el.bg(idle_bg)
+                        .border_color(idle_border)
+                        .text_color(idle_text)
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .hover(move |st| st.bg(idle_hover))
+                }
+            })
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, _, cx| on_toggle(cx))
+            .child(label)
+    };
+
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(s(4.0))
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(pill(
+            "panel",
+            "widgets.surface.panel",
+            in_panel,
+            Box::new(move |cx| {
+                edit(cx, |c| c.set_widget_panel(kind, !in_panel));
+            }),
+        ))
+        .child(pill(
+            "dock",
+            "widgets.surface.dock",
+            in_dock,
+            Box::new(move |cx| {
+                edit(cx, |c| c.set_widget_dock(kind, !in_dock));
+            }),
+        ))
+        .child(pill(
+            "desktop",
+            "widgets.surface.desktop",
+            on_desktop,
+            Box::new(move |cx| {
+                if on_desktop {
+                    Desktop::remove_from_desktop(kind, cx);
+                } else {
+                    Desktop::add_to_desktop(kind, cx);
+                }
+            }),
+        ))
+}
+
 /// The header every widget page opens with: breadcrumb back to the list, the widget's name, what
 /// the page is about and, on the right, the card of options that apply to the whole widget.
 #[cfg_attr(
@@ -699,9 +802,8 @@ fn widget_header(
     options: Option<AnyElement>,
     cx: &mut Context<Hub>,
 ) -> AnyElement {
-    let config = &Store::of(cx).config;
-    let added = config.widgets.iter().any(|w| w.kind() == kind);
-    let on_desktop = config.desktop_widget(kind).is_some();
+    let theme = Theme::of(cx).clone();
+    let has_entry = Store::of(cx).config.widget_entry(kind);
     let label = t(cx, crate::widgets::spec(kind).label);
     let mut header = PageHeader::new(
         "widget-crumb",
@@ -711,26 +813,23 @@ fn widget_header(
         t(cx, description),
     )
     .on_back(on_hub(cx, |hub, window, cx| hub.set_widget_page(None, window, cx)));
-    if added || on_desktop {
-        let gap_px = Theme::of(cx).px(8.0);
-        let mut actions = div().flex_none().flex().items_center().gap(gap_px);
-        if on_desktop {
-            actions = actions.child(action("widget-header-return", "widgets.desktop.returnToPanel", cx, move |_, _, cx| {
-                edit(cx, |c| {
-                    c.add_widget(kind);
-                    c.return_to_panel(kind);
-                });
-            }));
-        }
+    let gap_px = theme.px(8.0);
+    let mut actions = div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(gap_px)
+        .child(surface_toggles("widget-header-surface", kind, &theme, cx));
+    if has_entry {
         actions = actions.child(
-            action("widget-header-remove", "widgets.remove", cx, move |hub, window, cx| {
+            action("widget-header-delete", "widgets.deleteData", cx, move |hub, window, cx| {
                 edit(cx, |c| c.remove_widget(kind));
                 hub.set_widget_page(None, window, cx);
             })
             .danger(),
         );
-        header = header.actions(actions);
     }
+    header = header.actions(actions);
     match options {
         Some(options) => header.options(options),
         None => header,
@@ -811,7 +910,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
     let page = hub.settings.page;
     let sections = hub.settings.sections_open && page == Page::Dock;
     if let Some(kind) = hub.settings.widget
-        && !Store::of(cx).config.widgets.iter().any(|w| w.kind() == kind)
+        && !Store::of(cx).config.widget_entry(kind)
     {
         hub.settings.widget = None;
     }

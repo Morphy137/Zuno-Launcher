@@ -9,8 +9,8 @@ use zuno_core::{
 };
 use zuno_shell::{
     gpui::{
-        AnyElement, App, Context, ElementId, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-        Role, SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+        AnyElement, App, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+        SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
     },
     hotkey,
 };
@@ -46,84 +46,53 @@ fn card(id: &'static str, glyph: &'static str, title: &str, description: &str, c
     SettingCard::new(id, glyph, t(cx, title)).description(t(cx, description))
 }
 
-/// One row per available widget: added ones can be returned to the panel, removed, or drilled
-/// into when they have a settings page; unadded ones offer Add.
+/// One row per available widget with independent Panel / Dock / Desktop surface pills, and
+/// drill-in to its settings page when supported.
 pub fn widgets(cx: &mut Context<Hub>) -> Vec<AnyElement> {
     let config = Store::of(cx).config.clone();
     let theme = Theme::of(cx).clone();
     let chevron_color = hsla(theme.tokens().colors.text_secondary);
     let gap_px = theme.px(8.0);
+    let chevron_w = theme.px(14.0);
     WidgetKind::ALL
         .into_iter()
         .filter(|&kind| crate::widgets::available(kind))
         .map(|kind| {
             let spec = crate::widgets::spec(kind);
-            let added = config.widgets.iter().any(|w| w.kind() == kind);
-            let on_desktop = config.desktop_widget(kind).is_some();
-            let present = added || on_desktop;
+            let has_entry = config.widget_entry(kind);
+            let active = config.widget_active(kind);
             let has_settings = crate::hub::has_settings(kind);
-            let base_desc = if has_settings {
+            let description = if has_entry && !active {
+                t(cx, "settings.widgets.inactiveSaved")
+            } else if has_settings {
                 t(cx, &format!("settings.widgets.{}.desc", spec.key))
             } else {
                 t(cx, &format!("{}.desc", spec.label))
             };
-            let description = if on_desktop {
-                t_with(cx, "settings.widgets.onDesktop", &[("desc", &base_desc)])
-            } else if present {
-                base_desc
-            } else if has_settings {
-                t(cx, "settings.widgets.notAdded")
-            } else {
-                base_desc
-            };
             let id = SharedString::from(format!("settings-widget-{}", spec.key));
-            let row = SettingCard::new(id.clone(), spec.glyph, t(cx, spec.label)).description(description);
-            let row = if present {
-                let mut buttons = div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(gap_px)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-                if on_desktop {
-                    buttons = buttons.child(action(
-                        SharedString::from(format!("{id}-return")),
-                        "widgets.desktop.returnToPanel",
-                        cx,
-                        move |_, _, cx| {
-                            edit(cx, |c| {
-                                c.add_widget(kind);
-                                c.return_to_panel(kind);
-                            });
-                        },
-                    ));
-                }
-                buttons = buttons.child(
-                    action(SharedString::from(format!("{id}-remove")), "widgets.remove.short", cx, move |_, _, cx| {
-                        edit(cx, |c| c.remove_widget(kind));
-                    })
-                    .danger(),
-                );
-                let control = div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(gap_px)
-                    .child(buttons)
-                    .when(has_settings && added, |el| {
-                        el.child(Glyph::new("chevronRight").size(14.0).color(chevron_color))
-                    });
-                let row = row.control(control);
-                if has_settings && added {
-                    row.on_click(on_hub(cx, move |hub, window, cx| hub.set_widget_page(Some(kind), window, cx)))
-                } else {
-                    row
-                }
+            let trailing = if has_settings {
+                Glyph::new("chevronRight").size(14.0).color(chevron_color).into_any_element()
             } else {
-                row.control(action(SharedString::from(format!("{id}-add")), "widgets.add", cx, move |_, _, cx| {
-                    edit(cx, |c| c.add_widget(kind));
+                // Keep pill columns aligned for rows without a settings drill-in (e.g. Running sets).
+                div().flex_none().w(chevron_w).into_any_element()
+            };
+            let control = div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(gap_px)
+                .child(super::surface_toggles(&id, kind, &theme, cx))
+                .child(trailing);
+            let row = SettingCard::new(id, spec.glyph, t(cx, spec.label)).description(description).control(control);
+            let row = if has_settings {
+                row.on_click(on_hub(cx, move |hub, window, cx| {
+                    if !Store::of(cx).config.widget_entry(kind) {
+                        edit(cx, |c| c.ensure_widget_inactive(kind));
+                    }
+                    hub.set_widget_page(Some(kind), window, cx);
                 }))
+            } else {
+                row
             };
             row.into_any_element()
         })
