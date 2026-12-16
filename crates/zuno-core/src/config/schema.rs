@@ -8,11 +8,11 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _, se
 use super::lenient::{self, Unparsed};
 use crate::{
     i18n::LanguagePref,
-    widgets::{self, DesktopWidget, Widget, zuno_actions::Action},
+    widgets::{self, DesktopWidget, Widget, WidgetKind, WidgetSurfaces, zuno_actions::Action},
 };
 
 /// Bump when a change needs a migration step in [`super::migrate`].
-pub const CURRENT_VERSION: u32 = 9;
+pub const CURRENT_VERSION: u32 = 10;
 
 /// Reading is tolerant (see [`lenient`]): a section or list entry this build cannot use never makes
 /// the file unreadable. The entries it leaves out stay in [`Config::unparsed`] and are written back
@@ -37,6 +37,10 @@ pub struct Config {
     /// Widgets panel, in display order, each with its settings (v7).
     #[serde(deserialize_with = "widgets::lenient")]
     pub widgets: Vec<Widget>,
+    /// Portable surface toggles (`panel`, `dock`) per configured widget (v10). Omitted kinds
+    /// present in `widgets` default to both enabled.
+    #[serde(default, deserialize_with = "widgets::surfaces_lenient", skip_serializing_if = "BTreeMap::is_empty")]
+    pub widget_surfaces: BTreeMap<WidgetKind, WidgetSurfaces>,
     /// Widgets moved out of the panel onto the desktop, with their place (additive, no version
     /// bump: a build without desktop widgets ignores it and shows them in the panel). Local to
     /// this PC; never exported.
@@ -93,6 +97,7 @@ impl Default for Config {
             pinned: Vec::new(),
             sets: Vec::new(),
             widgets: widgets::defaults(),
+            widget_surfaces: BTreeMap::new(),
             desktop_widgets: Vec::new(),
             hidden_apps: Vec::new(),
             backup: BackupInfo::default(),

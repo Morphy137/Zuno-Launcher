@@ -8,7 +8,7 @@ use crate::{
     catalog::{CatalogApp, lookup::Lookup},
     config::{Config, Item, Pinned, Set, Target, TooltipStyle},
     dock::media::MediaInfo,
-    widgets::{self, Date, WidgetKind, games::GameReminders, subs, zuno_actions},
+    widgets::{Date, WidgetKind, games::GameReminders, subs, zuno_actions},
     window::{
         identity::{AppIdentity, app_for_source},
         tracker::Tracker,
@@ -144,7 +144,7 @@ pub fn active_set(config: &Config) -> Option<&Set> {
 /// config order. `None` when the hub has no Running sets widget. `open_in` counts a set's items
 /// with an open window.
 pub fn running_set(config: &Config, open_in: impl Fn(&Set) -> usize) -> Option<(Set, usize)> {
-    if !widgets::shows(&config.widgets, WidgetKind::RunningSets) {
+    if !config.widget_in_dock(WidgetKind::RunningSets) {
         return None;
     }
     let active_id = active_set(config).map(|s| s.id.as_str());
@@ -234,13 +234,19 @@ pub fn build(input: Inputs<'_>) -> DockView {
         subscriptions: subscriptions(config, apps, today),
         running_set,
         focus: None,
-        games: config.game_reminders().cloned(),
+        games: config.widget_in_dock(WidgetKind::GameReminders).then(|| config.game_reminders().cloned()).flatten(),
         animations,
         tooltip: config.dock.tooltip_style,
         rich_card: config.dock.rich_card,
         actions: config
-            .zuno_actions()
-            .map(|settings| zuno_actions::View { settings: settings.clone(), state: zuno_actions::State::of(config) }),
+            .widget_in_dock(WidgetKind::ZunoActions)
+            .then(|| {
+                config.zuno_actions().map(|settings| zuno_actions::View {
+                    settings: settings.clone(),
+                    state: zuno_actions::State::of(config),
+                })
+            })
+            .flatten(),
     }
 }
 
@@ -252,8 +258,11 @@ pub fn kind_of(item: &Item) -> &'static str {
     }
 }
 
-/// The subscriptions' data, when the widget is added.
+/// The subscriptions' data, when the widget is enabled in the dock.
 fn subscriptions(config: &Config, apps: &[CatalogApp], today: Date) -> Option<Box<subs::Data>> {
+    if !config.widget_in_dock(WidgetKind::Subscriptions) {
+        return None;
+    }
     let (entries, options) = config.subscriptions()?;
     Some(Box::new(subs::Data::build(entries, options, apps, today)))
 }
@@ -326,6 +335,11 @@ mod tests {
         let picked = running_set(&config, |_| 1).unwrap();
         assert_eq!(picked.0.id, "b");
         assert!(running_set(&config, |_| 0).is_none());
+        // Turning off the dock surface hides the well even while the entry remains.
+        config.set_widget_dock(WidgetKind::RunningSets, false);
+        assert!(running_set(&config, |_| 1).is_none());
+        config.set_widget_dock(WidgetKind::RunningSets, true);
+        assert!(running_set(&config, |_| 1).is_some());
         config.widgets.retain(|w| w.kind() != WidgetKind::RunningSets);
         assert!(running_set(&config, |_| 1).is_none());
     }
@@ -349,7 +363,28 @@ mod tests {
         let next = data.next().unwrap();
         assert_eq!((next.name.as_str(), next.days), ("near", 2));
         assert!((0.0..=1.0).contains(&next.progress));
+        config.set_widget_dock(WidgetKind::Subscriptions, false);
+        assert!(build(inputs(&config, &tracker)).subscriptions.is_none());
+        config.set_widget_dock(WidgetKind::Subscriptions, true);
+        assert!(build(inputs(&config, &tracker)).subscriptions.is_some());
         config.widgets.retain(|w| w.kind() != WidgetKind::Subscriptions);
         assert!(build(inputs(&config, &tracker)).subscriptions.is_none());
+    }
+
+    #[test]
+    fn games_and_actions_wells_follow_dock_surface_flag() {
+        let mut config = Config::default();
+        let tracker = Tracker::default();
+        config.set_widget_panel(WidgetKind::GameReminders, true);
+        config.set_widget_panel(WidgetKind::ZunoActions, true);
+        let view = build(inputs(&config, &tracker));
+        assert!(view.games.is_none());
+        assert!(view.actions.is_none());
+
+        config.set_widget_dock(WidgetKind::GameReminders, true);
+        config.set_widget_dock(WidgetKind::ZunoActions, true);
+        let view = build(inputs(&config, &tracker));
+        assert!(view.games.is_some());
+        assert!(view.actions.is_some());
     }
 }
