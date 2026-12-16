@@ -31,8 +31,8 @@ use zuno_ui::{
 };
 
 use super::{
-    Actions, Artwork, CardPlace, Host, Live, MenuAction, body, desktop::Desktop, kinds::media, kinds::open_apps,
-    own_card, spec,
+    Actions, Artwork, CardPlace, Host, Live, MenuTarget, TargetMenuAction, body, desktop::Desktop, kinds::media,
+    kinds::open_apps, own_card, spec,
 };
 use crate::{
     app::{HubRequest, Input, Inputs},
@@ -93,6 +93,7 @@ struct Menu {
     /// Top-left from the card's top-left, logical px.
     at: (f32, f32),
     size: (f32, f32),
+    target: Option<MenuTarget>,
 }
 
 struct Move {
@@ -299,7 +300,7 @@ impl WidgetWindow {
 
     // ---- Menu -------------------------------------------------------------------------------------
 
-    fn entries(&self, cx: &mut Context<Self>) -> Vec<MenuEntry> {
+    fn entries(&self, target: Option<MenuTarget>, cx: &mut Context<Self>) -> Vec<MenuEntry> {
         let kind = self.kind;
         let desktop = move |f: fn(&mut Desktop, WidgetKind, &mut Context<Desktop>)| {
             move |_: &mut Window, cx: &mut App| {
@@ -309,12 +310,20 @@ impl WidgetWindow {
             }
         };
         let mut entries = Vec::new();
-        if crate::hub::has_settings(kind) {
-            entries.push(MenuEntry::new(t(cx, "widgets.settings"), move |_, cx| {
-                cx.global::<Inputs>().send(Input::Hub(HubRequest::WidgetSettings(kind)));
-            }));
+        let mut sep_next = false;
+        if let Some(target) = target {
+            entries.push(MenuEntry::new(t(cx, target.label_key()), move |_, cx| target.clone().open(cx)));
+            sep_next = true;
         }
-        entries.push(MenuEntry::new(t(cx, "widgets.desktop.returnToPanel"), desktop(Desktop::return_to_panel)));
+        if crate::hub::has_settings(kind) {
+            let entry = MenuEntry::new(t(cx, "widgets.settings"), move |_, cx| {
+                cx.global::<Inputs>().send(Input::Hub(HubRequest::WidgetSettings(kind)));
+            });
+            entries.push(if sep_next { entry.separated() } else { entry });
+            sep_next = false;
+        }
+        let return_entry = MenuEntry::new(t(cx, "widgets.desktop.returnToPanel"), desktop(Desktop::return_to_panel));
+        entries.push(if sep_next { return_entry.separated() } else { return_entry });
         let locked = self.locked(cx);
         entries.push(MenuEntry::new(
             t(cx, if locked { "widgets.desktop.unlock" } else { "widgets.desktop.lock" }),
@@ -341,7 +350,7 @@ impl WidgetWindow {
     /// Opens the widget menu at `at` (window px): the window grows so the menu fits on the side of
     /// the card that has room on screen, and takes the foreground so keys and a click elsewhere
     /// reach the menu.
-    fn open_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+    fn open_menu(&mut self, at: Point<Pixels>, target: Option<MenuTarget>, cx: &mut Context<Self>) {
         // The right click that closes the menu must not open it again.
         if zuno_ui::components::just_dismissed(&"desktop-menu".into(), cx) {
             return;
@@ -350,9 +359,11 @@ impl WidgetWindow {
             return;
         }
         let zoom = Theme::of(cx).tokens().ui_scale;
-        // Return, lock, the two other sizes and Remove, with two separators.
-        let rows = if crate::hub::has_settings(self.kind) { 6.0 } else { 5.0 };
-        let size = (MENU_WIDTH * zoom, (MENU_CHROME + rows * MENU_ROW + 2.0 * MENU_SEPARATOR) * zoom);
+        // Return, lock, the two other sizes and Remove, with two separators (plus Settings / target).
+        let extra = if target.is_some() { 1.0 } else { 0.0 };
+        let rows = if crate::hub::has_settings(self.kind) { 6.0 } else { 5.0 } + extra;
+        let seps = 2.0 + extra;
+        let size = (MENU_WIDTH * zoom, (MENU_CHROME + rows * MENU_ROW + seps * MENU_SEPARATOR) * zoom);
         let mut x = f32::from(at.x) - self.inset.0;
         let mut y = f32::from(at.y) - self.inset.1;
         let scale = self.surface.scale();
@@ -364,7 +375,7 @@ impl WidgetWindow {
         if screen(y + size.1, self.card_at.1) > work.bottom {
             y -= size.1;
         }
-        self.menu = Some(Menu { open: true, at: (x, y), size });
+        self.menu = Some(Menu { open: true, at: (x, y), size, target });
         self.menu_task = None;
         self.relayout(cx);
         self.surface.set_floating(true);
@@ -523,22 +534,23 @@ impl Render for WidgetWindow {
         let label = t(cx, spec(self.kind).label);
         let widget_size = self.size(cx);
         let view = cx.entity().downgrade();
-        let on_menu: MenuAction = Rc::new(move |at, _, cx| {
-            let _ = view.update(cx, |this, cx| this.open_menu(at, cx));
+        let on_menu: TargetMenuAction = Rc::new(move |at, target, _, cx| {
+            let _ = view.update(cx, |this, cx| this.open_menu(at, target, cx));
         });
         let own =
             self.view.as_ref().and_then(|v| own_card(v, CardPlace::Desktop(widget_size), on_menu.clone(), window, cx));
         let body: Vec<AnyElement> = match &self.view {
             Some(view) if own.is_none() => {
                 let host = Host::Desktop(self.surface.raw_handle());
-                let live = Live { media: self.media.as_ref(), art: &mut self.art, host, actions: &self.actions };
+                let live =
+                    Live { media: self.media.as_ref(), art: &mut self.art, host, actions: &self.actions, on_menu: &on_menu };
                 body(view, widget_size, live, window, cx)
             }
             _ => Vec::new(),
         };
         let card = WidgetCard::new(SharedString::from(format!("desktop:{}", spec(self.kind).key)), label)
             .size(widget_size)
-            .on_menu(move |at, window, cx| on_menu(at, window, cx));
+            .on_menu(move |at, window, cx| on_menu(at, None, window, cx));
         let radius = match self.kind {
             // A kind that draws its own card rounds it itself.
             _ if own.is_some() => theme.corners(super::own_radius(self.kind, widget_size)),
@@ -570,7 +582,7 @@ impl Render for WidgetWindow {
                 MouseButton::Right,
                 cx.listener(|this, e: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    this.open_menu(e.position, cx);
+                    this.open_menu(e.position, None, cx);
                 }),
             )
             .child(measured(card, &card_bounds).id("desktop-card").w_full().min_w_0());
@@ -578,7 +590,7 @@ impl Render for WidgetWindow {
         let menu = self.menu.as_ref().map(|menu| {
             let at = point(px(self.inset.0 + menu.at.0), px(self.inset.1 + menu.at.1));
             let view = cx.entity().downgrade();
-            let entries = self.entries(cx);
+            let entries = self.entries(menu.target.clone(), cx);
             ContextMenu::new("desktop-menu", menu.open, at, entries, move |_, cx| {
                 let _ = view.update(cx, |this, cx| this.close_menu(cx));
             })

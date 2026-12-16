@@ -2,14 +2,19 @@
 //! (the dock hit-tests them); the preview is a small card under the well whose keys take their own
 //! clicks. One-shot timers on the notch open and close it; nothing runs otherwise.
 
+use std::rc::Rc;
+
 use zuno_core::tokens::sizes::WELL_HEIGHT;
 use zuno_core::{
     dock::view::DockView,
-    widgets::zuno_actions::{Command, Key, View},
+    widgets::{
+        WidgetKind,
+        zuno_actions::{Command, Key, View},
+    },
 };
 use zuno_shell::gpui::{
-    AnyElement, App, Bounds, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, point, px, size,
+    AnyElement, App, Bounds, Context, Div, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Pixels, Point, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, point, px, size,
 };
 use zuno_ui::{Theme, i18n::t, motion::animate, theme::hsla};
 
@@ -62,13 +67,8 @@ impl Dock {
         }
     }
 
-    pub(super) fn actions_right_click(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        if let Some(Control::Action(i)) = self.hit(at)
-            && let Some(id) = well_key(&self.view, i).map(|k| k.id.clone())
-        {
-            self.actions_close(cx);
-            kind::send(Command::Edit(Some(id)), cx);
-        }
+    pub(super) fn action_key_id(&self, i: usize) -> Option<String> {
+        well_key(&self.view, i).map(|k| k.id.clone())
     }
 
     /// Follows the pointer: opens on a well key, stays while it is on the well or the preview.
@@ -196,7 +196,7 @@ impl Dock {
         top: f32,
         theme: &Theme,
         window: &mut Window,
-        cx: &mut App,
+        cx: &mut Context<Self>,
     ) -> Option<Card> {
         let view: View = self.view.actions.clone()?;
         let id: zuno_shell::gpui::ElementId = "actions-preview".into();
@@ -210,7 +210,11 @@ impl Dock {
         let width = WIDTH * z;
         let at = flyout::slot(anchor, width, top, self.screen_width(window), z);
         let status = view.settings.status.then(|| kind::status(&view.state, Some(false), cx));
-        let keys = kind::grid("dock-key", &view, kind::Metrics::PREVIEW, &kind::press(), theme, window, cx);
+        let dock = cx.entity().downgrade();
+        let on_menu: crate::widgets::TargetMenuAction = Rc::new(move |_, target, _, cx| {
+            let _ = dock.update(cx, |dock, cx| dock.open_well_menu(WidgetKind::ZunoActions, target, anchor, cx));
+        });
+        let keys = kind::grid("dock-key", &view, kind::Metrics::PREVIEW, &kind::press(), &on_menu, theme, window, cx);
         let height = self
             .actions
             .height
@@ -241,7 +245,17 @@ impl Dock {
                     })),
             )
             .child(keys);
-        let element = div().id(id).w(px(width)).child(zuno_ui::style::measured(card, &height).w_full());
+        let element = div()
+            .id(id)
+            .w(px(width))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.open_well_menu(WidgetKind::ZunoActions, None, anchor, cx);
+                }),
+            )
+            .child(zuno_ui::style::measured(card, &height).w_full());
         let card = Bounds::new(at, size(px(width), px(measured)));
         self.actions.bounds = Some(Bounds::new(point(at.x, px(top)), size(px(width), card.bottom() - px(top))));
         Some(Card::new(element.into_any_element(), card, theme))

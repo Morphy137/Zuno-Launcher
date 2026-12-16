@@ -22,7 +22,9 @@ pub fn section_changed(_: &mut App) {}
 impl Dock {
     pub(super) fn actions_click(&self, _: usize, _: &mut App) {}
 
-    pub(super) fn actions_right_click(&mut self, _: Point<Pixels>, _: &mut Context<Self>) {}
+    pub(super) fn action_key_id(&self, _: usize) -> Option<String> {
+        None
+    }
 
     pub(super) fn actions_pointer(&mut self, _: Option<Control>, _: Point<Pixels>, _: &mut Context<Self>) {}
 
@@ -57,7 +59,7 @@ impl Dock {
         _: f32,
         _: &Theme,
         _: &mut Window,
-        _: &mut App,
+        _: &mut Context<Self>,
     ) -> Option<Card> {
         None
     }

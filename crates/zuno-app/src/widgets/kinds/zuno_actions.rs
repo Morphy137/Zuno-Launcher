@@ -14,9 +14,8 @@ use zuno_core::{
     },
 };
 use zuno_shell::gpui::{
-    AnyElement, App, ElementId, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels,
-    Point, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Svg, Window, div,
-    prelude::FluentBuilder as _, svg,
+    AnyElement, App, ElementId, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Svg, Window, div, prelude::FluentBuilder as _, svg,
 };
 use zuno_ui::{
     Theme,
@@ -28,7 +27,7 @@ use zuno_ui::{
     theme::hsla,
 };
 
-use super::super::Spec;
+use super::super::{MenuTarget, Spec, TargetMenuAction};
 use crate::{
     app::{Input, Inputs, Modules},
     hub,
@@ -148,7 +147,7 @@ pub fn press() -> Press {
     Rc::new(|id, _, cx| send(Command::Run(id), cx))
 }
 
-/// One bare key: icon, label and the "on" dot. Right-click edits it.
+/// One bare key: icon, label and the "on" dot. Right-click opens the widget menu with "Edit key" at the top.
 #[allow(clippy::too_many_arguments)]
 fn cell(
     id: ElementId,
@@ -156,6 +155,7 @@ fn cell(
     view: &View,
     metrics: Metrics,
     on_press: &Press,
+    on_menu: &TargetMenuAction,
     theme: &Theme,
     window: &mut Window,
     cx: &mut App,
@@ -181,8 +181,9 @@ fn cell(
     let size = metrics.icon * (1.0 + 0.1 * hover) * if p.pressed && available { 0.92 } else { 1.0 };
     let s = |v: f32| theme.px(v);
     let radius = theme.radius_control();
-    let (edit_id, run_id, key_id) = (key.id.clone(), key.id.clone(), key.id.clone());
+    let (edit_id, key_edit_id, run_id, key_id) = (key.id.clone(), key.id.clone(), key.id.clone(), key.id.clone());
     let (run, run_key) = (on_press.clone(), on_press.clone());
+    let (right_menu, key_menu) = (on_menu.clone(), on_menu.clone());
     let accessible = action_name(&key.action, cx);
     let mut el = div()
         .id(id)
@@ -195,9 +196,9 @@ fn cell(
         .gap(s(metrics.gap))
         .role(Role::Button)
         .aria_label(accessible)
-        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+        .on_mouse_down(MouseButton::Right, move |e, window, cx| {
             cx.stop_propagation();
-            send(Command::Edit(Some(edit_id.clone())), cx);
+            right_menu(e.position, Some(MenuTarget::ActionKey(edit_id.clone())), window, cx);
         })
         .child(div().flex_none().size(s(metrics.icon)).flex().items_center().justify_center().child(glyph(
             key.glyph(),
@@ -224,9 +225,12 @@ fn cell(
         el = track_pointer(el, &state)
             .cursor_pointer()
             .track_focus(&focus)
-            .key_context(zuno_ui::actions::CONTEXT)
+            .key_context(CONTEXT)
             .on_click(move |_, window, cx| run(run_id.clone(), window, cx))
             .on_action(move |_: &zuno_ui::actions::Activate, window, cx| run_key(key_id.clone(), window, cx))
+            .on_action(move |_: &ShowContextMenu, window, cx| {
+                key_menu(window.mouse_position(), Some(MenuTarget::ActionKey(key_edit_id.clone())), window, cx);
+            })
             .when(ring, |el| el.child(focus_ring(theme, radius, 1.0)));
     } else {
         // The dock cannot do this yet: the key stays in its place, dimmed.
@@ -236,11 +240,13 @@ fn cell(
 }
 
 /// The keys in rows of [`COLUMNS`].
+#[allow(clippy::too_many_arguments)]
 pub fn grid(
     prefix: &str,
     view: &View,
     metrics: Metrics,
     on_press: &Press,
+    on_menu: &TargetMenuAction,
     theme: &Theme,
     window: &mut Window,
     cx: &mut App,
@@ -259,7 +265,7 @@ pub fn grid(
             .iter()
             .map(|key| {
                 let id: ElementId = SharedString::from(format!("{prefix}:{}", key.id)).into();
-                cell(id, key, view, metrics, on_press, theme, window, cx)
+                cell(id, key, view, metrics, on_press, on_menu, theme, window, cx)
             })
             .collect();
         // Short last rows keep the column width.
@@ -279,8 +285,6 @@ pub fn radius(size: WidgetSize) -> f32 {
     }
 }
 
-type OnMenu = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
-
 /// The widget's own card: no title row of the shared card and no ⋯ button; right-click opens the
 /// widget menu.
 #[allow(clippy::too_many_arguments)]
@@ -290,7 +294,7 @@ pub fn card(
     size: WidgetSize,
     desktop: bool,
     on_press: Press,
-    on_menu: OnMenu,
+    on_menu: TargetMenuAction,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -325,7 +329,7 @@ pub fn card(
     } else {
         div().flex().items_baseline().gap(s(6.0)).child(title).children(line)
     };
-    let keys = grid(prefix, view, metrics, &on_press, &theme, window, cx);
+    let keys = grid(prefix, view, metrics, &on_press, &on_menu, &theme, window, cx);
     let mut shadows = vec![theme.ring(c.card_stroke)];
     shadows.extend(theme.shadows(&theme.tokens().shadows.card_raised));
     shadows.push(theme.shadow(&Shadow::inset(0.0, 1.0, 0.0, c.highlight)));
@@ -353,9 +357,9 @@ pub fn card(
         .aria_label(t(cx, SPEC.label))
         .on_mouse_down(MouseButton::Right, move |e, window, cx| {
             cx.stop_propagation();
-            on_menu(e.position, window, cx);
+            on_menu(e.position, None, window, cx);
         })
-        .on_action(move |_: &ShowContextMenu, window, cx| key_menu(window.mouse_position(), window, cx))
+        .on_action(move |_: &ShowContextMenu, window, cx| key_menu(window.mouse_position(), None, window, cx))
         .child(header)
         .child(keys)
         .when(ring, |el| el.child(focus_ring(&theme, corner, 1.0)))

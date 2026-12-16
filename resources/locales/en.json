@@ -674,6 +674,7 @@
 
   "widgets.gameReminders": "Game reminders",
   "widgets.gameReminders.desc": "Energy, daily and weekly resets and events of your games",
+  "widgets.gameReminders.menu.editReminder": "Edit reminder",
   "games.empty": "Add a game to track",
   "games.nothingOn": "Turn a reminder on",
   "games.newGame": "New game",
@@ -835,6 +836,7 @@
   "games.settings.editGame": "Edit name, server and resets",
   "widgets.kind.zunoActions": "Zuno actions",
   "widgets.kind.zunoActions.desc": "Quick keys for the dock and Zuno",
+  "widgets.zunoActions.menu.editKey": "Edit key",
   "widgets.zunoActions.title": "Dock",
   "widgets.zunoActions.set": "{name} set",
   "widgets.zunoActions.empty": "No keys yet",

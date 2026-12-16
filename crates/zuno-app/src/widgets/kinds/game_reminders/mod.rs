@@ -33,6 +33,7 @@ use crate::{
     app::{HubRequest, Input, Inputs},
     hub::ui::{self, handler, interactive},
     state::Store,
+    widgets::{MenuTarget, TargetMenuAction},
 };
 
 pub use time::system_clock as clock;
@@ -314,12 +315,17 @@ pub fn row_id(part: &str, key: &str, entry: &Entry<'_>) -> ElementId {
     SharedString::from(format!("{part}:{key}:{}:{}", entry.game.id, entry.reminder.id)).into()
 }
 
-/// Right-click on a reminder edits it (the editor also deletes it).
-pub fn edits_on_right_click<E: zuno_shell::gpui::InteractiveElement>(el: E, entry: &Entry<'_>) -> E {
-    let target = (entry.game.id.clone(), entry.reminder.id.clone());
-    el.on_mouse_down(MouseButton::Right, move |_, _, cx| {
+/// Right-click on a reminder opens the widget menu with "Edit reminder" at the top.
+pub fn menu_on_right_click<E: zuno_shell::gpui::InteractiveElement>(
+    el: E,
+    entry: &Entry<'_>,
+    on_menu: &TargetMenuAction,
+) -> E {
+    let target = MenuTarget::GameReminder { game: entry.game.id.clone(), reminder: entry.reminder.id.clone() };
+    let on_menu = on_menu.clone();
+    el.on_mouse_down(MouseButton::Right, move |e, window, cx| {
         cx.stop_propagation();
-        open_settings(cx, Some(target.clone()));
+        on_menu(e.position, Some(target.clone()), window, cx);
     })
 }
 
@@ -430,11 +436,13 @@ pub struct RowStyle {
     pub detail: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn row(
     theme: &Theme,
     key: &str,
     entry: &Entry<'_>,
     style: &RowStyle,
+    on_menu: &TargetMenuAction,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -488,7 +496,7 @@ pub fn row(
                 .child(div().min_w_0().truncate().numeric().child(time)),
         )
         .child(check);
-    edits_on_right_click(row, entry).into_any_element()
+    menu_on_right_click(row, entry, on_menu).into_any_element()
 }
 
 /// Nothing to show: a prompt that opens the settings.
@@ -520,18 +528,25 @@ fn title(cx: &App) -> AnyElement {
 
 /// The card body: the panel's and the desktop's. Small shows the current reminder, Medium adds
 /// what comes next, Large is the full board.
-pub fn body(data: &GameReminders, size: WidgetSize, place: &str, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+pub fn body(
+    data: &GameReminders,
+    size: WidgetSize,
+    place: &str,
+    on_menu: &TargetMenuAction,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<AnyElement> {
     let key = format!("{place}:{size:?}");
     let id: ElementId = SharedString::from(format!("games-card:{key}")).into();
     let hover = pointer(&id, window, cx);
     let hovered = hover.read(cx).hovered;
     let now = Now::of(data, &key, hovered, cx);
     let content: Vec<AnyElement> = if size == WidgetSize::Large && !now.entries.is_empty() {
-        board::render(data, &now, &key, window, cx)
+        board::render(data, &now, &key, on_menu, window, cx)
     } else if let Some(current) = now.current() {
-        let mut out = hero(&key, current, window, cx);
+        let mut out = hero(&key, current, on_menu, window, cx);
         if size == WidgetSize::Medium {
-            out.extend(next_rows(&key, &now, window, cx));
+            out.extend(next_rows(&key, &now, on_menu, window, cx));
         }
         out
     } else if let Some(game) = now.resting {
@@ -546,7 +561,13 @@ pub fn body(data: &GameReminders, size: WidgetSize, place: &str, window: &mut Wi
 }
 
 /// The current reminder: art, name, time left, bar and the complete button.
-fn hero(key: &str, entry: &Entry<'_>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+fn hero(
+    key: &str,
+    entry: &Entry<'_>,
+    on_menu: &TargetMenuAction,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<AnyElement> {
     let theme = Theme::of(cx).clone();
     let check = check(&theme, &format!("{key}:hero"), entry, 14.0, 18.0, entry.energy.is_some(), window, cx);
     let icon = game_icon(&theme, entry.game, 30.0, 8.0, cx);
@@ -610,7 +631,7 @@ fn hero(key: &str, entry: &Entry<'_>, window: &mut Window, cx: &mut App) -> Vec<
         .gap(s(8.0))
         .child(div().flex_1().child(bar(&theme, fraction(entry), 3.0, accent(entry.game, &theme))))
         .child(check);
-    // One block: the right click edits the reminder, so it answers the pointer as a whole.
+    // One block: right-click opens the widget menu with "Edit reminder" at the top.
     let hero = div()
         .id(row_id("games-hero", key, entry))
         .flex()
@@ -622,10 +643,16 @@ fn hero(key: &str, entry: &Entry<'_>, window: &mut Window, cx: &mut App) -> Vec<
         .reactive(&theme)
         .child(header)
         .child(progress);
-    vec![edits_on_right_click(hero, entry).into_any_element()]
+    vec![menu_on_right_click(hero, entry, on_menu).into_any_element()]
 }
 
-fn next_rows(key: &str, now: &Now<'_>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+fn next_rows(
+    key: &str,
+    now: &Now<'_>,
+    on_menu: &TargetMenuAction,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<AnyElement> {
     let next = now.next(3);
     if next.is_empty() {
         return Vec::new();
@@ -648,7 +675,7 @@ fn next_rows(key: &str, now: &Now<'_>, window: &mut Window, cx: &mut App) -> Vec
         .child(marks);
     let style = RowStyle { icon: 16.0, glyph: 11.0, text: 10.0, gap: 6.0, check: 18.0, detail: false };
     let mut out = vec![heading.into_any_element()];
-    out.extend(next.iter().map(|e| row(&theme, key, e, &style, window, cx)));
+    out.extend(next.iter().map(|e| row(&theme, key, e, &style, on_menu, window, cx)));
     out
 }
 

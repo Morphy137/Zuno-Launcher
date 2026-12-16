@@ -315,7 +315,9 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
                     .on_mouse_down(MouseButton::Left, start_drag(kind, index, cx))
                     .on_mouse_down(MouseButton::Right, move |e, _, cx| {
                         cx.stop_propagation();
-                        let _ = slot_menu.update(cx, |hub, cx| hub.open_menu(e.position, MenuSpec::Widget(kind), cx));
+                        let _ = slot_menu.update(cx, |hub, cx| {
+                            hub.open_menu(e.position, MenuSpec::Widget { kind, target: None }, cx)
+                        });
                     })
                     .child(card),
                 &slot_bounds,
@@ -360,9 +362,13 @@ fn actions(cx: &Context<Hub>) -> widgets::Actions {
 
 fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
     let kind = widget.kind();
+    let view = cx.entity().downgrade();
+    let on_menu: widgets::TargetMenuAction = Rc::new(move |at, target, _, cx| {
+        let _ = view.update(cx, |hub, cx| hub.open_menu(at, MenuSpec::Widget { kind, target }, cx));
+    });
     // Draws its own card: no shared title row, no menu button; right-click opens the menu.
     if let WidgetView::ZunoActions(view) = widget {
-        let (press, menu) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let press = cx.entity().downgrade();
         return zuno_actions::card(
             "panel-actions",
             view,
@@ -375,29 +381,23 @@ fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Contex
                     zuno_actions::send(Command::Run(id), cx);
                 }
             }),
-            Rc::new(move |at, _, cx| {
-                let _ = menu.update(cx, |hub, cx| hub.open_menu(at, MenuSpec::Widget(kind), cx));
-            }),
+            on_menu,
             window,
             cx,
         );
     }
     let label = t(cx, label_key(kind));
-    let view = cx.entity().downgrade();
-    let on_menu: widgets::MenuAction = Rc::new(move |at, _, cx| {
-        let _ = view.update(cx, |hub, cx| hub.open_menu(at, MenuSpec::Widget(kind), cx));
-    });
     if let Some(card) = widgets::own_card(widget, widgets::CardPlace::Panel, on_menu.clone(), window, cx) {
         return card;
     }
     let actions = actions(cx);
     let host = widgets::Host::Panel(hub.surface.raw_handle());
-    let live = widgets::Live { media: hub.media.as_ref(), art: &mut hub.art, host, actions: &actions };
+    let live = widgets::Live { media: hub.media.as_ref(), art: &mut hub.art, host, actions: &actions, on_menu: &on_menu };
     let size = WidgetSize::Medium;
     let body = widgets::body(widget, size, live, window, cx);
     let mut card = WidgetCard::new(SharedString::from(format!("wcard:{}", kind_key(kind))), label)
         .size(size)
-        .on_menu(move |at, window, cx| on_menu(at, window, cx));
+        .on_menu(move |at, window, cx| on_menu(at, None, window, cx));
     card = widgets::dress(card, kind, Theme::of(cx).card_radius());
     for child in body {
         card = card.child(child);
@@ -640,12 +640,16 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             .tooltip(Tooltip::text(tooltip))
             .on_mouse_down(MouseButton::Right, move |e, _, cx| {
                 cx.stop_propagation();
-                let _ = icon_menu.update(cx, |hub, cx| hub.open_menu(e.position, MenuSpec::Widget(kind), cx));
+                let _ = icon_menu.update(cx, |hub, cx| {
+                    hub.open_menu(e.position, MenuSpec::Widget { kind, target: None }, cx)
+                });
             })
             .on_action(move |_: &ShowContextMenu, window, cx| {
                 let at =
                     ui::anchor_bounds(&key_id, window, cx).map_or_else(|| window.mouse_position(), |b| b.bottom_left());
-                let _ = icon_key_menu.update(cx, |hub, cx| hub.open_menu(at, MenuSpec::Widget(kind), cx));
+                let _ = icon_key_menu.update(cx, |hub, cx| {
+                    hub.open_menu(at, MenuSpec::Widget { kind, target: None }, cx)
+                });
             })
             .children(content)
             .when(i.ring, |el| el.child(focus_ring(&theme, s(size / 2.0), 1.0)));
@@ -687,7 +691,9 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                     .on_mouse_down(MouseButton::Left, start_drag(kind, index, cx))
                     .on_mouse_down(MouseButton::Right, move |e, _, cx| {
                         cx.stop_propagation();
-                        let _ = menu_view.update(cx, |hub, cx| hub.open_menu(e.position, MenuSpec::Widget(kind), cx));
+                        let _ = menu_view.update(cx, |hub, cx| {
+                            hub.open_menu(e.position, MenuSpec::Widget { kind, target: None }, cx)
+                        });
                     })
                     .child(icon),
                 &slot_bounds,

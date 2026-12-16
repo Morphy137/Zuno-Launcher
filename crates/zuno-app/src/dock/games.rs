@@ -1,11 +1,15 @@
 //! The dock side of Game reminders: the well's content and the preview that opens under it while
 //! the pointer is on either. The look lives in `widgets::kinds::game_reminders::dock`.
 
-use std::time::{Duration, Instant};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
-use zuno_core::tokens::Motion;
+use zuno_core::{tokens::Motion, widgets::WidgetKind};
 use zuno_shell::gpui::{
-    App, Bounds, Context, IntoElement, ParentElement as _, Pixels, Point, Styled as _, Window, div, point, px, size,
+    App, Bounds, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point,
+    Styled as _, Window, div, point, px, size,
 };
 use zuno_ui::{
     Theme,
@@ -203,7 +207,11 @@ impl Dock {
         }
         let nav = cx.default_global::<NavTargets>().0.len();
         let data = self.view.games.as_ref()?;
-        let body = games::dock::preview(theme, data, window, cx);
+        let view = cx.entity().downgrade();
+        let on_menu: crate::widgets::TargetMenuAction = Rc::new(move |_, target, _, cx| {
+            let _ = view.update(cx, |dock, cx| dock.open_well_menu(WidgetKind::GameReminders, target, anchor_x, cx));
+        });
+        let body = games::dock::preview(theme, data, &on_menu, window, cx);
         cx.default_global::<NavTargets>().0.truncate(nav);
         let body = body?;
         let c = &theme.tokens().colors;
@@ -221,6 +229,13 @@ impl Dock {
             .p(theme.px(zuno_core::tokens::sizes::preview::PAD))
             .font_family(theme.font_family())
             .text_color(hsla(c.text_primary))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.open_well_menu(WidgetKind::GameReminders, None, anchor_x, cx);
+                }),
+            )
             .child(body);
         let bounds = Bounds::new(at, size(px(width), height));
         self.games.area = Some(Bounds::new(point(at.x, px(bottom)), size(px(width), bounds.bottom() - px(bottom))));

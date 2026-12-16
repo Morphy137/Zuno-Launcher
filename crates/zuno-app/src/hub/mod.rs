@@ -121,7 +121,10 @@ pub enum MenuSpec {
     SetMore {
         set_id: String,
     },
-    Widget(WidgetKind),
+    Widget {
+        kind: WidgetKind,
+        target: Option<crate::widgets::MenuTarget>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -1216,21 +1219,32 @@ impl Hub {
                     .danger(),
                 );
             }
-            MenuSpec::Widget(kind) => {
-                if has_settings(kind) {
+            MenuSpec::Widget { kind, target } => {
+                let mut sep_next = false;
+                if let Some(target) = target {
                     entries.push(MenuEntry::new(
+                        text(target.label_key()),
+                        on(Box::new(move |_, _, cx| target.clone().open(cx))),
+                    ));
+                    sep_next = true;
+                }
+                if has_settings(kind) {
+                    let entry = MenuEntry::new(
                         text("widgets.settings"),
                         on(Box::new(move |hub, window, cx| hub.open_widget_settings(kind, window, cx))),
-                    ));
+                    );
+                    entries.push(if sep_next { entry.separated() } else { entry });
+                    sep_next = false;
                 }
-                entries.push(MenuEntry::new(
+                let place = MenuEntry::new(
                     text("widgets.desktop.place"),
                     on(Box::new(move |_, _, cx| {
                         if let Some(desktop) = Desktop::get(cx) {
                             desktop.update(cx, |d, cx| d.place_from_panel(kind, cx));
                         }
                     })),
-                ));
+                );
+                entries.push(if sep_next { place.separated() } else { place });
                 entries.push(
                     MenuEntry::new(
                         text("widgets.remove"),
