@@ -916,8 +916,8 @@ impl Render for Dock {
             hits.push((Control::Agents, rect(x, well_y, w, u(WELL_HEIGHT))));
         }
         if let Some((x, w)) = x_of(PartKind::OpenApps, self) {
-            let base = well(x, w, &theme).child(carve());
-            parts.push(self.open_apps_well(base, &theme, cx));
+            let el = well(x, w, &theme).id("open-apps").role(Role::Group).aria_label(t(cx, "widgets.kind.openApps"));
+            parts.push(self.open_apps_well(el, &theme, cx).child(carve()).into_any_element());
             hits.push((Control::OpenApps, rect(x, well_y, w, u(WELL_HEIGHT))));
         }
         if let Some((x, w)) = x_of(PartKind::Discord, self) {
