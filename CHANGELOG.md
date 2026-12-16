@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.3.0] - 2026-12-16
+
+### Features
+- **Independent widget surfaces**: widgets now toggle independently per surface (`Panel`, `Dock`, `Desktop`) under config schema v10 (`widgetSurfaces`) with inactive data retention — turning off all three surfaces stops polling (`0%` idle CPU) while keeping widget data intact, an explicit **Delete data** action in Settings › Widgets clears stored data, and dock/desktop context menus are scoped to their own surface.
+- **Dock widget well drag-to-reorder**: drag widget wells directly inside the dock (`5 px` threshold) with spring FLIP reflow, edge auto-scroll, and independent `dock.widgetOrder` persistence.
+- **Dock screen-width cap & horizontal scroll**: clamps the dock to the monitor width (`SCREEN_MARGIN`) with chrome-free horizontal scrolling over overflowing apps and widget wells, keeping the left cluster pinned and routing mouse wheel and touchpad gestures cleanly.
+- **Open apps process icons & auto-plating**: Task Manager-style process icon extraction via a lazy STA worker cached in `%LOCALAPPDATA%\Zuno\process-icons` (covering apps and background processes), with automatic opaque rounded plating (`Shape::PlateRounded`) for bare silhouette icons in the dock.
+- **Game reminders transition**: smooth clipped slide-from-top and crossfade transition when rotating through reminders in the dock well.
+- **Dock well context menus & dev workflow**: right-click context menus on dock widget wells, plus a fast debug iteration setup (`scripts/dev-run.ps1`, `rust-lld` linker, and debug-only live theme/locale hot-reload).
+
+### Fixes
+- **Window backdrop & caption buttons**: fixed window backgrounds getting stuck in Acrylic (`patches/gpui-pre-windows-backdrop.patch` uses Windows 11 `DWMWA_SYSTEMBACKDROP_TYPE` and clears legacy `WCA_ACCENT_POLICY`), unified Hub DWM material setup, and removed duplicate Windows 11 caption buttons.
+- **Adaptive theme surfaces**: added `control` / `controlHover` tokens and a translucent `backdropTop` so dropdowns, buttons, inputs, and chips adapt cleanly to window material and transparency.
+- **Dropdowns & popups**: anchored dropdown menus below their trigger without selected-index jumps, replaced the left accent bar with a right-aligned checkmark, and hardened dropdown/slider dismissal on focus loss.
+- **Hub search & widgets panel**: refined search bar focus styling (soft blurred glow, neutral unfocused state, blur on outside click and overlay close) and removed the empty-state placeholder card from the widgets panel.
+- **Widgets & dock polish**: fixed widget right-click context menus over text, rows, and controls across all surfaces (integrating **Edit reminder** / **Edit key** at the top of widget menus), fixed collapsed rail scrolling and menus, added a widget picker scrollbar gutter, standardized fixed-width 3-icon adaptive stacks for Open apps and Agent usage, and added a `28 px` drag-out dead-zone.
+
 ## 0.2.1
 
 ### Fixes
