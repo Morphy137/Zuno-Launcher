@@ -4,7 +4,10 @@
 //! width (per its settings, never per what it shows: its text truncates), so a ticking countdown
 //! or a new track never moves the others; only the number of wells grows the row. Pure.
 
-use zuno_core::tokens::sizes::{WELL_GAP, WELL_PAD_COMPACT, WELL_PAD_X};
+use zuno_core::{
+    tokens::sizes::{WELL_GAP, WELL_PAD_COMPACT, WELL_PAD_X},
+    widgets::{WidgetKind, resolved_dock_order},
+};
 
 /// Row padding at both ends and gap between its parts.
 pub const PAD: f32 = 10.0;
@@ -57,6 +60,44 @@ pub enum PartKind {
     Actions,
 }
 
+impl PartKind {
+    /// Widget kind owned by this dock well, or `None` for non-well row parts.
+    pub fn widget_kind(self) -> Option<WidgetKind> {
+        match self {
+            Self::Renewal => Some(WidgetKind::Subscriptions),
+            Self::Running => Some(WidgetKind::RunningSets),
+            Self::Focus => Some(WidgetKind::Focus),
+            Self::Usage => Some(WidgetKind::AgentUsage),
+            Self::OpenApps => Some(WidgetKind::OpenApps),
+            Self::Discord => Some(WidgetKind::Discord),
+            Self::Games => Some(WidgetKind::GameReminders),
+            Self::Agents => Some(WidgetKind::Agents),
+            Self::Github => Some(WidgetKind::Github),
+            Self::Status => Some(WidgetKind::ServiceStatus),
+            Self::Media => Some(WidgetKind::Media),
+            Self::Actions => Some(WidgetKind::ZunoActions),
+            Self::Left | Self::Divider | Self::Apps | Self::WellsDivider => None,
+        }
+    }
+
+    pub fn from_widget_kind(kind: WidgetKind) -> Self {
+        match kind {
+            WidgetKind::Subscriptions => Self::Renewal,
+            WidgetKind::RunningSets => Self::Running,
+            WidgetKind::Focus => Self::Focus,
+            WidgetKind::AgentUsage => Self::Usage,
+            WidgetKind::OpenApps => Self::OpenApps,
+            WidgetKind::Discord => Self::Discord,
+            WidgetKind::GameReminders => Self::Games,
+            WidgetKind::Agents => Self::Agents,
+            WidgetKind::Github => Self::Github,
+            WidgetKind::ServiceStatus => Self::Status,
+            WidgetKind::Media => Self::Media,
+            WidgetKind::ZunoActions => Self::Actions,
+        }
+    }
+}
+
 /// What the row holds: which wells show and their fixed widths.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Content {
@@ -83,6 +124,28 @@ pub struct Content {
     pub media: Option<Media>,
     /// Keys in the Zuno actions well.
     pub actions: Option<usize>,
+    /// Display order of widget wells; missing kinds follow `DEFAULT_DOCK_ORDER`.
+    pub well_order: Vec<WidgetKind>,
+}
+
+impl Content {
+    /// Width of `kind`'s dock well when active, or `None` when absent.
+    pub fn well_width(&self, kind: WidgetKind) -> Option<f32> {
+        match kind {
+            WidgetKind::Subscriptions => self.renewal,
+            WidgetKind::RunningSets => self.running.then_some(RUNNING_W),
+            WidgetKind::Focus => self.focus.then_some(FOCUS_W),
+            WidgetKind::AgentUsage => self.usage,
+            WidgetKind::OpenApps => self.open_apps,
+            WidgetKind::Discord => self.discord,
+            WidgetKind::GameReminders => self.games,
+            WidgetKind::Agents => self.agents,
+            WidgetKind::Github => self.github,
+            WidgetKind::ServiceStatus => self.status,
+            WidgetKind::Media => self.media.as_ref().map(media_width),
+            WidgetKind::ZunoActions => self.actions.map(actions_width),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -154,56 +217,18 @@ pub fn row(content: &Content) -> Row {
     push(PartKind::Left, LEFT);
     push(PartKind::Divider, DIVIDER);
     push(PartKind::Apps, apps_width(content.apps));
-    let wells = [
-        content.renewal,
-        content.running.then_some(RUNNING_W),
-        content.focus.then_some(FOCUS_W),
-        content.usage,
-        content.open_apps,
-        content.discord,
-        content.games,
-        content.agents,
-        content.github,
-        content.status,
-    ];
-    if wells.iter().any(Option::is_some) || content.media.is_some() || content.actions.is_some() {
+    let active_wells: Vec<(PartKind, f32)> = resolved_dock_order(&content.well_order)
+        .into_iter()
+        .filter_map(|kind| {
+            let width = content.well_width(kind)?;
+            (width > 0.0).then_some((PartKind::from_widget_kind(kind), width))
+        })
+        .collect();
+    if !active_wells.is_empty() {
         push(PartKind::WellsDivider, DIVIDER);
-    }
-    if let Some(width) = content.renewal {
-        push(PartKind::Renewal, width);
-    }
-    if content.running {
-        push(PartKind::Running, RUNNING_W);
-    }
-    if content.focus {
-        push(PartKind::Focus, FOCUS_W);
-    }
-    if let Some(width) = content.usage {
-        push(PartKind::Usage, width);
-    }
-    if let Some(width) = content.open_apps {
-        push(PartKind::OpenApps, width);
-    }
-    if let Some(width) = content.discord {
-        push(PartKind::Discord, width);
-    }
-    if let Some(width) = content.games {
-        push(PartKind::Games, width);
-    }
-    if let Some(width) = content.agents {
-        push(PartKind::Agents, width);
-    }
-    if let Some(width) = content.github {
-        push(PartKind::Github, width);
-    }
-    if let Some(width) = content.status {
-        push(PartKind::Status, width);
-    }
-    if let Some(media) = &content.media {
-        push(PartKind::Media, media_width(media));
-    }
-    if let Some(keys) = content.actions {
-        push(PartKind::Actions, actions_width(keys));
+        for (kind, width) in active_wells {
+            push(kind, width);
+        }
     }
     Row { width: x + PAD, parts }
 }
@@ -211,6 +236,11 @@ pub fn row(content: &Content) -> Row {
 impl Row {
     pub fn part(&self, kind: PartKind) -> Option<Part> {
         self.parts.iter().copied().find(|p| p.kind == kind)
+    }
+
+    /// All active widget wells in their left-to-right display order.
+    pub fn wells(&self) -> impl Iterator<Item = (WidgetKind, Part)> + '_ {
+        self.parts.iter().filter_map(|&part| part.kind.widget_kind().map(|kind| (kind, part)))
     }
 
     /// Centre of app slot `i`, from the row's left edge.
@@ -305,5 +335,45 @@ mod tests {
         assert_eq!(even_width(101.0, 1.0), 102.0);
         assert_eq!(even_width(100.2, 1.25), 100.8);
         assert_eq!(centred_left(1920.0, 400.0, 1.0), 760.0);
+    }
+
+    #[test]
+    fn permuting_well_order_keeps_total_width_and_moves_wells() {
+        for kind in WidgetKind::ALL {
+            assert_eq!(PartKind::from_widget_kind(kind).widget_kind(), Some(kind));
+        }
+        assert_eq!(PartKind::Left.widget_kind(), None);
+        assert_eq!(PartKind::Apps.widget_kind(), None);
+
+        let base = Content {
+            apps: 2,
+            renewal: Some(91.0),
+            focus: true,
+            media: Some(Media { text: true, buttons: 3 }),
+            actions: Some(4),
+            ..Content::default()
+        };
+        let default_row = row(&base);
+        let reordered = Content {
+            well_order: vec![WidgetKind::Media, WidgetKind::ZunoActions, WidgetKind::Focus, WidgetKind::Subscriptions],
+            ..base
+        };
+        let custom_row = row(&reordered);
+        assert_eq!(custom_row.width, default_row.width);
+
+        let well_kinds: Vec<_> = custom_row.wells().map(|(k, _)| k).collect();
+        assert_eq!(
+            well_kinds,
+            [WidgetKind::Media, WidgetKind::ZunoActions, WidgetKind::Focus, WidgetKind::Subscriptions]
+        );
+        let first_x = default_row.part(PartKind::Renewal).unwrap().x;
+        let media = custom_row.part(PartKind::Media).unwrap();
+        let actions = custom_row.part(PartKind::Actions).unwrap();
+        let focus = custom_row.part(PartKind::Focus).unwrap();
+        let renewal = custom_row.part(PartKind::Renewal).unwrap();
+        assert_eq!(media.x, first_x);
+        assert_eq!(actions.x, media.x + media.width + GAP);
+        assert_eq!(focus.x, actions.x + actions.width + GAP);
+        assert_eq!(renewal.x, focus.x + focus.width + GAP);
     }
 }
