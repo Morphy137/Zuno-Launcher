@@ -18,6 +18,9 @@ pub const OPEN: f32 = 32.0;
 pub const DOTS_X: f32 = OPEN + 6.0;
 pub const LEFT: f32 = DOTS_X + DOTS_W + 2.0;
 pub const DIVIDER: f32 = 2.0;
+/// Left edge of the scrollable strip relative to `content_left`, CSS px:
+/// left padding + `Left` cluster + gap + `Divider`.
+pub const PINNED_W: f32 = PAD + LEFT + GAP + DIVIDER;
 pub const SLOT_W: f32 = 38.0;
 pub const SLOT_H: f32 = 40.0;
 pub const SLOT_GAP: f32 = 6.0;
@@ -61,6 +64,11 @@ pub enum PartKind {
 }
 
 impl PartKind {
+    /// Whether this part stays pinned at the left edge when the dock overflows horizontally.
+    pub fn is_pinned(self) -> bool {
+        matches!(self, Self::Left | Self::Divider)
+    }
+
     /// Widget kind owned by this dock well, or `None` for non-well row parts.
     pub fn widget_kind(self) -> Option<WidgetKind> {
         match self {
@@ -255,6 +263,11 @@ pub fn even_width(width: f32, dpr: f32) -> f32 {
     ((width * dpr / 2.0).ceil() * 2.0) / dpr
 }
 
+/// `width` rounded down to an even number of device pixels, staying `<= width`.
+pub fn floor_even(width: f32, dpr: f32) -> f32 {
+    ((width * dpr / 2.0).floor() * 2.0) / dpr
+}
+
 /// `v` rounded to whole device pixels.
 pub fn snap(v: f32, dpr: f32) -> f32 {
     (v * dpr).round() / dpr
@@ -334,7 +347,22 @@ mod tests {
     fn even_device_widths() {
         assert_eq!(even_width(101.0, 1.0), 102.0);
         assert_eq!(even_width(100.2, 1.25), 100.8);
+        assert_eq!(floor_even(101.0, 1.0), 100.0);
+        assert_eq!(floor_even(100.2, 1.25), 99.2);
+        assert_eq!(floor_even(1904.0, 1.0), 1904.0);
         assert_eq!(centred_left(1920.0, 400.0, 1.0), 760.0);
+    }
+
+    #[test]
+    fn pinned_parts_match_pinned_width() {
+        let row = row(&Content { apps: 2, running: true, ..Content::default() });
+        let divider = row.part(PartKind::Divider).unwrap();
+        assert_eq!(divider.x + divider.width, PINNED_W);
+        assert!(PartKind::Left.is_pinned());
+        assert!(PartKind::Divider.is_pinned());
+        assert!(!PartKind::Apps.is_pinned());
+        assert!(!PartKind::WellsDivider.is_pinned());
+        assert!(!PartKind::Running.is_pinned());
     }
 
     #[test]

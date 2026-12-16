@@ -172,6 +172,47 @@ fn contains(b: &Bounds<Pixels>, p: Point<Pixels>) -> bool {
     b.contains(&p)
 }
 
+/// Clips `b` horizontally to `[lo, hi]`, returning `None` if `<= 0.5` px remain visible.
+pub(super) fn clip_rect_x(b: Bounds<Pixels>, lo: f32, hi: f32) -> Option<Bounds<Pixels>> {
+    let x0 = f32::from(b.origin.x).max(lo);
+    let x1 = f32::from(b.origin.x + b.size.width).min(hi);
+    let w = x1 - x0;
+    (w > 0.5).then(|| Bounds::new(point(px(x0), b.origin.y), size(px(w), b.size.height)))
+}
+
+/// Clips every scrollable control hit rectangle to `[lo, hi]` and drops controls completely
+/// scrolled out of view. Pinned controls (`Open`, `Dot(_)`) remain untouched.
+pub(super) fn clip_hits(hits: &mut Vec<(Control, Bounds<Pixels>)>, lo: f32, hi: f32) {
+    hits.retain_mut(|(control, bounds)| {
+        if control.is_pinned() {
+            return true;
+        }
+        match clip_rect_x(*bounds, lo, hi) {
+            Some(clipped) => {
+                *bounds = clipped;
+                true
+            }
+            None => false,
+        }
+    });
+}
+
+fn part_of_flyout(kind: Kind) -> PartKind {
+    match kind {
+        Kind::OpenApps => PartKind::OpenApps,
+        Kind::Focus => PartKind::Focus,
+        Kind::Media => PartKind::Media,
+        Kind::Discord => PartKind::Discord,
+        Kind::Usage => PartKind::Usage,
+        Kind::Actions => PartKind::Actions,
+        Kind::Games => PartKind::Games,
+        Kind::Agents => PartKind::Agents,
+        Kind::Subs => PartKind::Renewal,
+        Kind::Net(Which::Github) => PartKind::Github,
+        Kind::Net(Which::Status) => PartKind::Status,
+    }
+}
+
 impl Dock {
     pub(super) fn hot(&self, control: Control) -> bool {
         self.pointer_on == Some(control) || self.hovered == Some(control)
@@ -255,23 +296,13 @@ impl Dock {
 impl Dock {
     /// Today's usage under the well while its preview shows, with the room it takes.
     #[cfg(feature = "agent-usage")]
-    fn usage_preview(
-        &mut self,
-        content_left: f32,
-        row: &layout::Row,
-        body_h: f32,
-        theme: &Theme,
-        window: &Window,
-        cx: &App,
-    ) -> Option<Card> {
+    fn usage_preview(&mut self, anchor: f32, body_h: f32, theme: &Theme, window: &Window, cx: &App) -> Option<Card> {
         use crate::widgets::kinds::agent_usage::dock as usage;
         if !self.flyouts.shows(Kind::Usage) {
             return None;
         }
-        let part = row.part(PartKind::Usage)?;
         let z = theme.tokens().ui_scale;
         let (width, height) = (usage::PREVIEW_WIDTH * z, usage::PREVIEW_HEIGHT * z);
-        let anchor = content_left + (part.x + part.width / 2.0) * z;
         let at = flyout::slot(anchor, width, body_h, self.screen_width(window), z);
         let bounds = Bounds::new(at, size(px(width), px(height)));
         self.usage.set_area(flyout::card_region(bounds, body_h, z));
@@ -279,8 +310,39 @@ impl Dock {
     }
 
     #[cfg(not(feature = "agent-usage"))]
-    fn usage_preview(&mut self, _: f32, _: &layout::Row, _: f32, _: &Theme, _: &Window, _: &App) -> Option<Card> {
+    fn usage_preview(&mut self, _: f32, _: f32, _: &Theme, _: &Window, _: &App) -> Option<Card> {
         None
+    }
+
+    fn close_flyout_kind(&mut self, kind: Kind, cx: &mut Context<Self>) {
+        match kind {
+            Kind::OpenApps => self.close_apps_preview(cx),
+            #[cfg(feature = "focus")]
+            Kind::Focus => {
+                self.focus_preview = None;
+                self.notch.kill_timer(super::TIMER_FOCUS_PREVIEW);
+            }
+            #[cfg(not(feature = "focus"))]
+            Kind::Focus => {}
+            Kind::Media => self.close_preview(),
+            Kind::Discord => {
+                self.discord.close(&self.notch, super::TIMER_DISCORD);
+            }
+            Kind::Usage => {
+                self.usage.close(&self.notch, super::TIMER_USAGE);
+            }
+            Kind::Actions => self.actions_close(cx),
+            #[cfg(feature = "game-reminders")]
+            Kind::Games => self.close_games(cx),
+            #[cfg(not(feature = "game-reminders"))]
+            Kind::Games => {}
+            #[cfg(feature = "agents")]
+            Kind::Agents => self.close_agents(cx),
+            #[cfg(not(feature = "agents"))]
+            Kind::Agents => {}
+            Kind::Subs => self.close_subs(cx),
+            Kind::Net(_) => self.close_net(cx),
+        }
     }
 }
 
@@ -336,9 +398,22 @@ impl Render for Dock {
         let theme = DockTheme::of(cx).clone();
         let tokens = theme.tokens();
         let (z, dpr) = (tokens.ui_scale, window.scale_factor());
-        let row_content = self.row_content(cx);
-        let row = layout::row(&row_content);
+        let screen_w = self.screen_width(window);
+        let mut row_content = self.row_content(cx);
+        let mut row = layout::row(&row_content);
         let full = self.full_outline(&row, window, cx);
+        let max_scroll = self.max_scroll(&row, &full, z);
+        self.clamp_scroll(max_scroll, now);
+        let content_left = full.left + full.shoulder;
+        let hit_lo = content_left + layout::PINNED_W * z;
+        let hit_hi = content_left + (full.width - 2.0 * full.shoulder).max(0.0);
+        let drag_auto_scrolling = self.step_drag_auto_scroll(hit_lo, hit_hi, max_scroll, z, now, window, cx);
+        if drag_auto_scrolling {
+            row_content = self.row_content(cx);
+            row = layout::row(&row_content);
+        }
+        let scroll_x = self.scroll_x.at(now);
+        let scroll_animating = self.scroll_x.running(now);
         self.prune_well_offsets(now);
         let wells_animating = self.well_offsets_running(now);
         let dragging_well = self.active_well_drag().map(|d| (d.kind, d.drag_x));
@@ -355,7 +430,7 @@ impl Render for Dock {
         if visible {
             self.arm_show(window, cx);
         }
-        let outline = self.morph.at(now);
+        let outline = self.morph.at(now).clamp_to_screen(screen_w);
         let finite = self.show.is_some()
             || self.morph.running(now)
             || self.content.running(now)
@@ -375,13 +450,13 @@ impl Render for Dock {
         }
         if !visible {
             self.hits.clear();
+            self.music.well = None;
             self.sync_natives(&full, None, None, true, window, cx);
             return div().id("dock").size_full().into_any_element();
         }
 
         let c = &tokens.colors;
         let look = &tokens.dock;
-        let content_left = full.left + full.shoulder;
         let body_h = full.height;
         let mut hits: Vec<(Control, Bounds<Pixels>)> = Vec::new();
         let mut children: Vec<AnyElement> = Vec::new();
@@ -425,6 +500,7 @@ impl Render for Dock {
         // ---- Content, clipped to the live body ----
         let (b0, b1) = outline.body();
         let u = move |v: f32| v * z;
+        let mut pinned_parts: Vec<AnyElement> = Vec::new();
         let mut parts: Vec<AnyElement> = Vec::new();
         let inline = self.inline_index();
         let hover = Transition::hover(cx);
@@ -437,13 +513,14 @@ impl Render for Dock {
             if let Some((active_kind, drag_x)) = dragging_well
                 && kind.widget_kind() == Some(active_kind)
             {
-                return Some((drag_x, u(p.width)));
+                return Some((drag_x - scroll_x, u(p.width)));
             }
             let well_dx = kind.widget_kind().map_or(0.0, |wk| this.well_offset(wk, now));
-            Some((content_left + u(p.x) + this.flip(kind, &theme, now) + well_dx, u(p.width)))
+            let scroll_dx = if kind.is_pinned() { 0.0 } else { -scroll_x };
+            Some((content_left + u(p.x) + scroll_dx + this.flip(kind, &theme, now) + well_dx, u(p.width)))
         };
 
-        // Open Zuno + section dots.
+        // Open Zuno + section dots (pinned on the left).
         if let Some((x0, _)) = x_of(PartKind::Left, self) {
             let hot = self.hot(Control::Open);
             let t_hover = animate("open-hover", f32::from(u8::from(hot)), hover, window, cx);
@@ -453,7 +530,7 @@ impl Render for Dock {
             let glow_size = u(36.0) * (1.0 + 0.08 * t_hover) * press;
             let glow = self.images.glow(glow_color, (u(36.0) * dpr).round() as u32, (u(36.0) * dpr).round() as u32);
             let side = u(32.0) * press;
-            parts.push(
+            pinned_parts.push(
                 div()
                     .id("open")
                     .role(Role::Button)
@@ -510,7 +587,7 @@ impl Render for Dock {
                 let side = u(d) * hs;
                 let center_y = y + u(d) / 2.0;
                 let name = self.view.sections[i].name.clone();
-                parts.push(
+                pinned_parts.push(
                     div()
                         .id(("dot", i))
                         .role(Role::Button)
@@ -531,10 +608,11 @@ impl Render for Dock {
             }
         }
 
-        // Engraved dividers.
+        // Engraved dividers: the left divider stays pinned, the wells divider scrolls with the strip.
         for kind in [PartKind::Divider, PartKind::WellsDivider] {
             if let Some((x, _)) = x_of(kind, self) {
-                parts.push(
+                let target = if kind.is_pinned() { &mut pinned_parts } else { &mut parts };
+                target.push(
                     div()
                         .absolute()
                         .left(px(x))
@@ -1042,9 +1120,13 @@ impl Render for Dock {
 
         let content_alpha = self.content.at(now);
         // The clip is a rectangle: while the shape is narrower than the dock it keeps clear of the
-        // round ends, so nothing ever shows outside the capsule.
+        // round ends, so nothing ever shows outside the capsule. Scrollable parts clip inside the
+        // region to the right of the pinned left divider.
         let inset = outline.corner.min((full.width - outline.width).max(0.0) / 2.0);
         let (b0, b1) = (b0 + inset, (b1 - inset).max(b0 + inset));
+        let scroll_clip_l = x_of(PartKind::Divider, self).map_or(hit_lo, |(x, w)| x + w);
+        let viewport_l = scroll_clip_l.clamp(b0, b1);
+        let viewport_r = b1;
         children.push(
             div()
                 .absolute()
@@ -1054,25 +1136,55 @@ impl Render for Dock {
                 .h(px(outline.height))
                 .overflow_hidden()
                 .opacity(content_alpha)
+                .child(div().absolute().left(px(-b0)).top_0().w(px(screen_w)).h(px(body_h)).children(pinned_parts))
                 .child(
                     div()
                         .absolute()
-                        .left(px(-b0))
+                        .left(px(viewport_l - b0))
                         .top_0()
-                        .w(px(self.screen_width(window)))
+                        .w(px((viewport_r - viewport_l).max(0.0)))
                         .h(px(body_h))
-                        .children(parts),
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(-viewport_l))
+                                .top_0()
+                                .w(px(screen_w))
+                                .h(px(body_h))
+                                .children(parts),
+                        ),
                 )
                 .into_any_element(),
         );
 
+        // Clip scrollable control hits and Music wheel rect to the visible scroll viewport so
+        // scrolled-out controls never steal hover, clicks or volume wheel events.
+        clip_hits(&mut hits, hit_lo, hit_hi);
+        self.music.well = self.music.well.and_then(|b| clip_rect_x(b, hit_lo, hit_hi));
+
         // ---- Previews under the wells, card or label ----
+        let is_visible_part = |kind: PartKind, this: &Self| -> bool {
+            let Some((x, w)) = x_of(kind, this) else { return false };
+            (x + w).min(hit_hi) - x.max(hit_lo) > 0.5
+        };
+        if let Some(kind) = self.well_menu.as_ref().map(|m| m.kind)
+            && !is_visible_part(PartKind::from_widget_kind(kind), self)
+        {
+            self.well_menu = None;
+        }
         let mut extra = None;
         // Where the overlays are heading: the window must hold it before they get there.
         let mut reach = None;
         let mut overlay_animating = false;
         if self.mode == Mode::Expanded {
-            let wanted = self.wanted_flyout();
+            let mut wanted = self.wanted_flyout();
+            if let Some(kind) = wanted
+                && !is_visible_part(part_of_flyout(kind), self)
+            {
+                self.close_flyout_kind(kind, cx);
+                wanted = None;
+            }
             self.flyouts.want(wanted, &m, now);
         } else if self.leaving {
             // The dock collapses: the card finishes its own fade out meanwhile (it is shorter
@@ -1081,10 +1193,11 @@ impl Render for Dock {
         } else {
             self.flyouts.clear();
         }
-        let anchor_of = |kind: PartKind| row.part(kind).map(|p| content_left + u(p.x + p.width / 2.0));
+        let anchor_of = |kind: PartKind| x_of(kind, self).map(|(x, w)| x + w / 2.0);
         let (apps_anchor, actions_anchor) = (anchor_of(PartKind::OpenApps), anchor_of(PartKind::Actions));
+        let (discord_anchor, usage_anchor) = (anchor_of(PartKind::Discord), anchor_of(PartKind::Usage));
         #[cfg(feature = "focus")]
-        let focus_anchor = x_of(PartKind::Focus, self).map(|(x, w)| x + w / 2.0);
+        let focus_anchor = anchor_of(PartKind::Focus);
         let bottom = full.bottom();
         let mut contents = Vec::new();
         // Newest first: the wanted preview's card is where the shared card heads.
@@ -1094,8 +1207,8 @@ impl Render for Dock {
                 #[cfg(feature = "focus")]
                 Kind::Focus => focus_anchor.and_then(|x| self.render_focus_preview(x, bottom, &theme, window, cx)),
                 Kind::Media => self.render_preview(bottom, &theme, window, cx),
-                Kind::Discord => self.discord_preview(content_left, &row, bottom, &theme, window, cx),
-                Kind::Usage => self.usage_preview(content_left, &row, bottom, &theme, window, cx),
+                Kind::Discord => discord_anchor.and_then(|x| self.discord_preview(x, bottom, &theme, window, cx)),
+                Kind::Usage => usage_anchor.and_then(|x| self.usage_preview(x, bottom, &theme, window, cx)),
                 Kind::Actions => {
                     actions_anchor.and_then(|x| self.render_actions_preview(x, bottom, &theme, window, cx))
                 }
@@ -1140,14 +1253,22 @@ impl Render for Dock {
         // vanishing; the app card only shows without a preview.
         let preview = self.flyouts.wanted().is_some();
         if !suppress_overlays && !preview && self.mode == Mode::Expanded && self.card.is_some() {
-            let anchor = match self.card_item() {
-                Some(i) => content_left + u(row.slot_center(i)),
-                None => content_left,
-            };
-            if let Some((el, bounds, animating)) = self.render_card(anchor, bottom, &theme, window, cx) {
-                children.push(el);
-                extra = Some(flyout::union(extra, bounds));
-                overlay_animating |= animating;
+            let card_visible = self.card_item().is_none_or(|i| {
+                let sx = content_left + u(row.slot_center(i) - layout::SLOT_W / 2.0) - scroll_x;
+                (sx + u(layout::SLOT_W)).min(hit_hi) - sx.max(hit_lo) > 0.5
+            });
+            if !card_visible {
+                self.close_card(cx);
+            } else {
+                let anchor = match self.card_item() {
+                    Some(i) => content_left + u(row.slot_center(i)) - scroll_x,
+                    None => content_left,
+                };
+                if let Some((el, bounds, animating)) = self.render_card(anchor, bottom, &theme, window, cx) {
+                    children.push(el);
+                    extra = Some(flyout::union(extra, bounds));
+                    overlay_animating |= animating;
+                }
             }
         } else if !suppress_overlays
             && let Some((el, bounds, animating)) = self.render_tip(&full, &theme, !preview, now, window, cx)
@@ -1164,9 +1285,21 @@ impl Render for Dock {
             for (_, bounds) in &mut hits {
                 bounds.origin.y += px(full.top);
             }
+            if let Some(well) = &mut self.music.well {
+                well.origin.y += px(full.top);
+            }
             self.hits = hits;
+            if (scroll_x - self.last_scroll_x).abs() > 0.01 {
+                self.last_scroll_x = scroll_x;
+                if self.gate == Gate::Open && !drag_active && self.window_hovered {
+                    let hit = self.hit(self.on_screen(window.mouse_position()));
+                    self.pointer_on = hit;
+                    self.hovered = hit;
+                }
+            }
         } else {
             self.hits = Vec::new();
+            self.music.well = None;
         }
         self.body = Some(rect(full.left, full.top, full.width, body_h));
         let reach = match (reach, extra) {
@@ -1176,7 +1309,8 @@ impl Render for Dock {
         self.sync_natives(&full, extra, reach, !(finite || overlay_animating || wells_animating), window, cx);
         // After `sync_natives`, which asks the window to grow for a card that just opened.
         self.flyouts.room(self.window_fits(window), &m, now);
-        if finite || overlay_animating || games_animating || wells_animating {
+        if finite || overlay_animating || games_animating || wells_animating || scroll_animating || drag_auto_scrolling
+        {
             window.request_animation_frame();
         }
 
@@ -1240,14 +1374,7 @@ impl Render for Dock {
                     }
                 }),
             )
-            .on_scroll(cx.listener(|this, e: &ScrollEvent, window, cx| {
-                if this.gate != Gate::Open || this.well_drag_active() || this.media_wheel(e, cx) {
-                    return;
-                }
-                if this.body.is_some_and(|b| contains(&b, this.on_screen(e.position))) {
-                    this.wheel(e, window, cx);
-                }
-            }))
+            .on_scroll(cx.listener(|this, e: &ScrollEvent, window, cx| this.handle_scroll(e, window, cx)))
             .child(self.on_window(window).children(children))
             .when(self.well_drag.is_some(), |el| {
                 el.child(crate::hub::ui::window_pointer(
@@ -1329,5 +1456,36 @@ mod tests {
             let total = active + (n - 1) as f32 * (inactive + gap);
             assert!(total <= DOTS_MAX_HEIGHT + 1e-4, "n={n} total={total}");
         }
+    }
+
+    #[test]
+    fn clip_hits_preserves_pinned_and_clips_or_drops_scrollable_controls() {
+        let (lo, hi) = (100.0, 500.0);
+        let mut hits = vec![
+            (Control::Open, rect(20.0, 8.0, 32.0, 32.0)),
+            (Control::Dot(0), rect(60.0, 12.0, 16.0, 12.0)),
+            // Scrolled completely behind the pinned left cluster: dropped.
+            (Control::Item(0), rect(40.0, 4.0, 38.0, 40.0)),
+            // Partially behind the left edge: clipped to [100, 118].
+            (Control::Item(1), rect(80.0, 4.0, 38.0, 40.0)),
+            // Fully inside: unchanged.
+            (Control::Item(2), rect(200.0, 4.0, 38.0, 40.0)),
+            // Partially past the right edge: clipped to [470, 500].
+            (Control::Media, rect(470.0, 7.0, 120.0, 34.0)),
+            // Completely past the right edge: dropped.
+            (Control::Discord, rect(500.0, 7.0, 114.0, 34.0)),
+            // Barely touching (0.3 px): dropped.
+            (Control::Running, rect(499.7, 7.0, 135.0, 34.0)),
+        ];
+        clip_hits(&mut hits, lo, hi);
+        let controls: Vec<Control> = hits.iter().map(|(c, _)| *c).collect();
+        assert_eq!(controls, vec![Control::Open, Control::Dot(0), Control::Item(1), Control::Item(2), Control::Media]);
+        // Pinned controls keep original bounds outside [lo, hi].
+        assert_eq!(hits[0].1, rect(20.0, 8.0, 32.0, 32.0));
+        assert_eq!(hits[1].1, rect(60.0, 12.0, 16.0, 12.0));
+        // Scrollable controls are strictly clipped to [lo, hi].
+        assert_eq!(hits[2].1, rect(100.0, 4.0, 18.0, 40.0));
+        assert_eq!(hits[3].1, rect(200.0, 4.0, 38.0, 40.0));
+        assert_eq!(hits[4].1, rect(470.0, 7.0, 30.0, 34.0));
     }
 }

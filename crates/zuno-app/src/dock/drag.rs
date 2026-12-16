@@ -19,26 +19,72 @@ pub const DRAG_THRESHOLD: f32 = 5.0;
 
 /// Sibling reflow spring: matches the dock's crisp tactile motion (no overshoot in reduced motion).
 const REORDER_SPRING: Spring = Spring::new(0.08, 0.5);
+/// Distance from the scrollable viewport edges (unscaled px) that triggers edge auto-scroll while dragging.
+const AUTO_SCROLL_ZONE: f32 = 28.0;
+/// Maximum edge auto-scroll speed right at the viewport edge (unscaled px/s).
+const AUTO_SCROLL_MAX_SPEED: f32 = 420.0;
+/// Cap per-frame delta time so a slow frame never jumps the strip.
+const AUTO_SCROLL_MAX_DT: f32 = 0.05;
 
 #[derive(Clone, Debug)]
 pub struct WellDrag {
     pub kind: WidgetKind,
     pub active: bool,
+    /// Pointer position at mouse-down in screen-canvas logical px (for drag threshold).
     pub start_x: f32,
     pub start_y: f32,
-    /// Offset from the well's left edge to the pointer X at mouse-down (screen-canvas logical px).
+    /// Latest pointer X in screen-canvas logical px (used by edge auto-scroll).
+    pub pointer_x: f32,
+    /// Offset from the well's content-space left edge to the pointer's content-space X at mouse-down.
     pub grab_x: f32,
-    /// Clamped live left edge of the dragged well (screen-canvas logical px).
+    /// Clamped live left edge of the dragged well in content-space logical px.
     pub drag_x: f32,
     /// Visible dock wells at mouse-down, before any provisional reordering.
     pub initial_order: Vec<WidgetKind>,
     /// Live provisional order of visible dock wells during the drag.
     pub order: Vec<WidgetKind>,
-    /// Screen-canvas X bounds of the entire widget wells strip.
+    /// Content-space X bounds of the entire widget wells strip.
     pub strip_lo: f32,
     pub strip_hi: f32,
-    /// Width of the dragged well (screen-canvas logical px).
+    /// Width of the dragged well (logical px).
     pub dragged_w: f32,
+    /// Last frame time an edge auto-scroll step ran (`None` when pointer is outside edge zones).
+    pub auto_scroll_at: Option<Instant>,
+}
+
+/// Converts a screen-canvas pointer X into content-space X given the current horizontal `scroll_x`.
+pub fn content_drag_x(pointer_x: f32, scroll_x: f32, grab_x: f32, strip_lo: f32, strip_hi: f32, dragged_w: f32) -> f32 {
+    let max_x = (strip_hi - dragged_w).max(strip_lo);
+    (pointer_x + scroll_x - grab_x).clamp(strip_lo, max_x)
+}
+
+/// Signed horizontal auto-scroll speed (logical px/s) while dragging near the left/right edges of
+/// the scrollable viewport `[viewport_l, viewport_r]`. Negative scrolls left, positive right.
+pub fn edge_auto_scroll_speed(
+    pointer_x: f32,
+    viewport_l: f32,
+    viewport_r: f32,
+    scroll_x: f32,
+    max_scroll: f32,
+    z: f32,
+) -> f32 {
+    if max_scroll <= 0.5 || viewport_r <= viewport_l {
+        return 0.0;
+    }
+    let zone = (AUTO_SCROLL_ZONE * z).min((viewport_r - viewport_l) * 0.45);
+    if zone <= 0.0 {
+        return 0.0;
+    }
+    let max_speed = AUTO_SCROLL_MAX_SPEED * z;
+    if pointer_x < viewport_l + zone && scroll_x > 0.01 {
+        let t = ((viewport_l + zone - pointer_x) / zone).clamp(0.0, 1.0);
+        -max_speed * t
+    } else if pointer_x > viewport_r - zone && scroll_x < max_scroll - 0.01 {
+        let t = ((pointer_x - (viewport_r - zone)) / zone).clamp(0.0, 1.0);
+        max_speed * t
+    } else {
+        0.0
+    }
 }
 
 /// Pure, strictly monotonic slot selection for heterogeneous-width wells.
@@ -113,11 +159,12 @@ impl Dock {
         let strip_lo = content_left + first.x * z;
         let strip_hi = content_left + (last.x + last.width) * z;
         let now = Instant::now();
+        let scroll_x = self.scroll_x.at(now);
         let well_x = content_left + part.x * z + self.well_offset(kind, now);
         let dragged_w = part.width * z;
         let start_x = f32::from(at.x);
         let start_y = f32::from(at.y);
-        let grab_x = start_x - well_x;
+        let grab_x = (start_x + scroll_x) - well_x;
         let initial_order: Vec<WidgetKind> = wells.into_iter().map(|(k, _)| k).collect();
         let max_x = (strip_hi - dragged_w).max(strip_lo);
         self.well_drag = Some(WellDrag {
@@ -125,6 +172,7 @@ impl Dock {
             active: false,
             start_x,
             start_y,
+            pointer_x: start_x,
             grab_x,
             drag_x: well_x.clamp(strip_lo, max_x),
             initial_order: initial_order.clone(),
@@ -132,6 +180,7 @@ impl Dock {
             strip_lo,
             strip_hi,
             dragged_w,
+            auto_scroll_at: None,
         });
     }
 
@@ -149,6 +198,7 @@ impl Dock {
         let now = Instant::now();
         let just_activated = {
             let Some(drag) = self.well_drag.as_mut() else { return };
+            drag.pointer_x = f32::from(at.x);
             if !drag.active {
                 let (dx, dy) = (f32::from(at.x) - drag.start_x, f32::from(at.y) - drag.start_y);
                 if dx.hypot(dy) < DRAG_THRESHOLD * z {
@@ -170,23 +220,70 @@ impl Dock {
             self.close_drag_overlays(cx);
         }
 
+        self.update_well_drag(now, window, cx);
+        cx.notify();
+    }
+
+    /// Advances smooth edge auto-scroll during an active well drag when the pointer rests near
+    /// either edge of `[viewport_l, viewport_r]`. Returns `true` only while actively scrolling so
+    /// idle frames are never requested.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn step_drag_auto_scroll(
+        &mut self,
+        viewport_l: f32,
+        viewport_r: f32,
+        max_scroll: f32,
+        z: f32,
+        now: Instant,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((pointer_x, prev_at)) = self.active_well_drag().map(|d| (d.pointer_x, d.auto_scroll_at)) else {
+            return false;
+        };
+        let cur_scroll = self.scroll_x.at(now);
+        let speed = edge_auto_scroll_speed(pointer_x, viewport_l, viewport_r, cur_scroll, max_scroll, z);
+        if speed == 0.0 {
+            if let Some(drag) = self.well_drag.as_mut() {
+                drag.auto_scroll_at = None;
+            }
+            return false;
+        }
+        if let Some(prev) = prev_at {
+            let dt = now.saturating_duration_since(prev).as_secs_f32().min(AUTO_SCROLL_MAX_DT);
+            if dt > 0.0 {
+                let next_scroll = (cur_scroll + speed * dt).clamp(0.0, max_scroll);
+                self.scroll_x.set(next_scroll);
+                self.update_well_drag(now, window, cx);
+            }
+        }
+        if let Some(drag) = self.well_drag.as_mut() {
+            drag.auto_scroll_at = Some(now);
+        }
+        true
+    }
+
+    /// Recomputes `drag.drag_x` in content-space and reflows sibling wells whenever the target slot
+    /// changes.
+    fn update_well_drag(&mut self, now: Instant, window: &Window, cx: &mut Context<Self>) {
+        let z = self.zoom(cx);
+        let scroll_x = self.scroll_x.at(now);
         let old_row = self.row(cx);
         let old_wells: Vec<(WidgetKind, layout::Part)> = old_row.wells().collect();
-        let (kind, drag_x, current_slot, widths, strip_lo) = {
+        let (kind, drag_x, current_slot, widths, strip_lo, dragged_w) = {
             let Some(drag) = self.well_drag.as_mut() else { return };
             if old_wells.len() != drag.order.len() || !old_wells.iter().any(|(k, _)| *k == drag.kind) {
                 // Visible wells changed externally mid-drag (e.g. a timer finished): cancel cleanly.
                 self.cancel_well_drag(window, cx);
                 return;
             }
-            let max_x = (drag.strip_hi - drag.dragged_w).max(drag.strip_lo);
-            drag.drag_x = (f32::from(at.x) - drag.grab_x).clamp(drag.strip_lo, max_x);
+            drag.drag_x =
+                content_drag_x(drag.pointer_x, scroll_x, drag.grab_x, drag.strip_lo, drag.strip_hi, drag.dragged_w);
             let widths: Vec<(WidgetKind, f32)> = old_wells.iter().map(|(k, p)| (*k, p.width * z)).collect();
             let current = drag.order.iter().position(|k| *k == drag.kind).unwrap_or(0);
-            (drag.kind, drag.drag_x, current, widths, drag.strip_lo)
+            (drag.kind, drag.drag_x, current, widths, drag.strip_lo, drag.dragged_w)
         };
 
-        let dragged_w = self.well_drag.as_ref().map_or(0.0, |d| d.dragged_w);
         let new_slot = target_slot(drag_x + dragged_w / 2.0, strip_lo, layout::GAP * z, kind, &widths);
         if new_slot != current_slot {
             let old_full = self.full_outline(&old_row, window, cx);
@@ -216,7 +313,6 @@ impl Dock {
                 }
             }
         }
-        cx.notify();
     }
 
     /// Capture-phase left release handler: swallows the click when a drag was active.
@@ -263,7 +359,7 @@ impl Dock {
     }
 
     /// Cancels an active well drag, animating all wells smoothly back to their saved order.
-    pub(super) fn cancel_well_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn cancel_well_drag(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(drag) = self.well_drag.take() else { return };
         if !drag.active {
             return;
@@ -383,5 +479,50 @@ mod tests {
         assert_eq!(target_slot(459.0, strip_lo, gap, Media, &order_b), 1);
         assert_eq!(target_slot(460.0, strip_lo, gap, Media, &order_b), 2);
         assert_eq!(target_slot(460.0, strip_lo, gap, Media, &order_c), 2);
+    }
+
+    #[test]
+    fn content_space_drag_matches_unscrolled_slot_selection_at_nonzero_scroll() {
+        let gap = 5.0;
+        let strip_lo = 600.0;
+        let widths = [(Media, 206.0), (Subscriptions, 90.0), (ZunoActions, 118.0)];
+        let strip_hi = strip_lo + 206.0 + gap + 90.0 + gap + 118.0;
+        let dragged_w = 206.0;
+        let grab_offset = 40.0;
+
+        for scroll_x in [0.0_f32, 175.0, 420.0] {
+            // Grab Media at `strip_lo + grab_offset` in content-space (visual screen X = strip_lo + grab_offset - scroll_x).
+            let start_screen_x = strip_lo + grab_offset - scroll_x;
+            let grab_x = (start_screen_x + scroll_x) - strip_lo;
+            assert!((grab_x - grab_offset).abs() < 1e-4);
+
+            // Drag right by 160 px on screen (or scroll further while holding): slot must match across scroll offsets.
+            let moved_screen_x = start_screen_x + 160.0;
+            let drag_x = content_drag_x(moved_screen_x, scroll_x, grab_x, strip_lo, strip_hi, dragged_w);
+            assert!((drag_x - (strip_lo + 160.0)).abs() < 1e-4);
+            assert!(((drag_x - scroll_x) - (strip_lo + 160.0 - scroll_x)).abs() < 1e-4);
+            assert_eq!(target_slot(drag_x + dragged_w / 2.0, strip_lo, gap, Media, &widths), 2);
+        }
+    }
+
+    #[test]
+    fn edge_auto_scroll_speed_only_fires_in_edge_zones_with_remaining_travel() {
+        let (vl, vr, max_scroll) = (80.0, 1800.0, 500.0);
+        // Middle of viewport: zero speed.
+        assert_eq!(edge_auto_scroll_speed(900.0, vl, vr, 200.0, max_scroll, 1.0), 0.0);
+        // No overflow: always zero.
+        assert_eq!(edge_auto_scroll_speed(vr, vl, vr, 0.0, 0.0, 1.0), 0.0);
+        // Left edge when already at 0: zero.
+        assert_eq!(edge_auto_scroll_speed(vl, vl, vr, 0.0, max_scroll, 1.0), 0.0);
+        // Left edge when scrolled right: negative speed proportional to proximity.
+        let left_half = edge_auto_scroll_speed(vl + AUTO_SCROLL_ZONE / 2.0, vl, vr, 100.0, max_scroll, 1.0);
+        let left_full = edge_auto_scroll_speed(vl, vl, vr, 100.0, max_scroll, 1.0);
+        assert!((left_half + AUTO_SCROLL_MAX_SPEED / 2.0).abs() < 1e-3);
+        assert!((left_full + AUTO_SCROLL_MAX_SPEED).abs() < 1e-3);
+        // Right edge when at max_scroll: zero.
+        assert_eq!(edge_auto_scroll_speed(vr, vl, vr, max_scroll, max_scroll, 1.0), 0.0);
+        // Right edge with room left: positive speed up to max_speed.
+        let right_full = edge_auto_scroll_speed(vr + 10.0, vl, vr, 100.0, max_scroll, 1.0);
+        assert!((right_full - AUTO_SCROLL_MAX_SPEED).abs() < 1e-3);
     }
 }

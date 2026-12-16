@@ -245,6 +245,16 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   for mixed well widths), right-click cancels smoothly back, and drop settles into the final slot and saves to
   `dock.widgetOrder` (additive, leniently deserialized, portable, independent of `config.widgets` panel order; hidden
   or toggled-off dock widgets keep their relative slots).
+- **Screen-width cap & chrome-free horizontal scroll** (2026-12-16): the dock outline is capped to the monitor width
+  minus `SCREEN_MARGIN` (`8 px` scaled) on each edge, snapped to even device pixels, and reveal spring overshoot is
+  clamped to `[0, screen_w]` so shoulders never clip off-screen. When content fits, behaviour is unchanged. When
+  content overflows, the left cluster (`Open Zuno` + pagination dots + left divider) stays pinned while `[Apps + Wells]`
+  scrolls horizontally inside a chrome-free clipped viewport (no scrollbar or fade chrome, 0 % idle CPU); hit targets,
+  Music wheel bounds, and preview/card anchors clip cleanly to the visible viewport and close if scrolled out of view.
+  While overflowing, horizontal wheel/touchpad/Shift+Wheel always scrolls the strip (touchpad pixels directly, discrete
+  wheel notches eased over `faster`), vertical wheel switches sections over the pinned left cluster, adjusts volume over
+  the visible Music well, and scrolls horizontally over the rest of the strip. Well drag-to-reorder operates in
+  content-space and smoothly edge auto-scrolls when dragging within `28 px` scaled of either viewport edge.
 
 ## App window
 - v6 window design (V1–V4) approved as is.

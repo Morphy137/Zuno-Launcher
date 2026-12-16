@@ -66,6 +66,18 @@ impl Outline {
         (self.left + self.shoulder, self.right() - self.shoulder)
     }
 
+    /// Keeps the outline inside `[0.0, screen_w]` centred on the same axis so reveal spring
+    /// overshoot never clips shoulders outside the monitor.
+    pub fn clamp_to_screen(self, screen_w: f32) -> Self {
+        if screen_w <= 0.0 {
+            return self;
+        }
+        let width = self.width.min(screen_w);
+        let center = self.left + self.width / 2.0;
+        let left = (center - width / 2.0).clamp(0.0, (screen_w - width).max(0.0));
+        Self { left, width, ..self }
+    }
+
     /// Closed outline, clockwise from the top-left end of the left shoulder.
     pub fn points(&self) -> Vec<(f32, f32)> {
         let (s, h) = (self.shoulder, self.height);
@@ -272,5 +284,17 @@ mod tests {
         let full = sheen(s, 48.0, 48.0).unwrap();
         assert_eq!(full.from, (Rgba::new(255, 255, 255, 0), 0.4));
         assert_eq!(full.to, (s, 1.0));
+    }
+
+    #[test]
+    fn clamp_to_screen_keeps_overshoot_within_monitor_bounds() {
+        let overshot = Outline { left: -18.0, width: 1956.0, ..dock() };
+        let clamped = overshot.clamp_to_screen(1920.0);
+        assert_eq!(clamped.left, 0.0);
+        assert_eq!(clamped.width, 1920.0);
+        assert_eq!(clamped.right(), 1920.0);
+
+        let fitting = Outline { left: 260.0, width: 1400.0, ..dock() };
+        assert_eq!(fitting.clamp_to_screen(1920.0), fitting);
     }
 }

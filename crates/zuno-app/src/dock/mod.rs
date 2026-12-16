@@ -65,8 +65,8 @@ use zuno_core::{
 use zuno_shell::{
     Region, Shape, Surface, SurfaceKind, SurfaceOptions,
     gpui::{
-        App, BorrowAppContext as _, Bounds, Context, Global, Pixels, Point, ScrollEvent, Task, Window, WindowHandle,
-        px, size,
+        App, BorrowAppContext as _, Bounds, Context, Global, Pixels, Point, ScrollDelta, ScrollEvent, Task, TouchPhase,
+        Window, WindowHandle, px, size,
     },
 };
 use zuno_ui::{Theme, i18n::t};
@@ -122,6 +122,8 @@ const TIP_ROOM: f32 = 48.0;
 const REGION_MARGIN: f32 = 2.0;
 /// Pointer slack around the drawn shape before it counts as having left.
 const POINTER_SLACK: f64 = 4.0;
+/// Logical px scrolled per wheel line when the dock overflows horizontally (3 lines ≈ 84 px).
+const SCROLL_PX_PER_LINE: f32 = 28.0;
 
 const TIMER_LEAVE: usize = 1;
 const TIMER_IDLE_FADE: usize = 2;
@@ -203,8 +205,13 @@ pub enum Control {
     AgentsDeny,
 }
 
-#[cfg(feature = "focus")]
 impl Control {
+    /// Whether this control belongs to the pinned left cluster (never scrolled horizontally).
+    pub(super) fn is_pinned(self) -> bool {
+        matches!(self, Self::Open | Self::Dot(_))
+    }
+
+    #[cfg(feature = "focus")]
     pub(super) fn is_focus(self) -> bool {
         matches!(self, Self::Focus | Self::FocusToggle | Self::FocusStop)
     }
@@ -264,6 +271,10 @@ pub struct Dock {
     union_width: Option<f32>,
     /// Wheel and pan input turned into section steps.
     wheel: wheel::WheelSteps,
+    /// Horizontal scroll position of the `[Apps + Wells]` strip when the dock overflows the monitor.
+    scroll_x: motion::Value,
+    /// Last rendered `scroll_x`, used to re-evaluate hover when content scrolls under a still cursor.
+    last_scroll_x: f32,
     gate: Gate,
     tip: TipState,
     #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
@@ -379,6 +390,8 @@ impl Dock {
             settled: false,
             union_width: None,
             wheel: wheel::WheelSteps::default(),
+            scroll_x: motion::Value::fixed(0.0),
+            last_scroll_x: 0.0,
             gate: Gate::Open,
             tip: TipState::default(),
             actions: Default::default(),
@@ -548,18 +561,24 @@ impl Dock {
         layout::row(&self.row_content(cx))
     }
 
-    /// The expanded outline in logical px, centred on whole device pixels.
+    /// The expanded outline in logical px, centred on whole device pixels and capped to the monitor
+    /// width minus `SCREEN_MARGIN` on both sides.
     fn full_outline(&self, row: &Row, window: &Window, cx: &App) -> Outline {
         let z = self.zoom(cx);
         let dpr = window.scale_factor();
         let look = &self.theme(cx).tokens().dock;
-        let shoulder = layout::snap(look.shoulder * z, dpr);
-        let corner = layout::snap(look.corner * z, dpr);
-        let top = layout::snap(look.top_gap * z, dpr);
-        let top_corner = layout::snap(look.top_corner * z, dpr);
-        let width = layout::even_width(row.width * z, dpr) + 2.0 * shoulder;
-        let left = layout::centred_left(self.screen_width(window), width, dpr);
-        Outline { left, width, height: self.body_height * z, shoulder, corner, top, top_corner }
+        clamped_outline(row, self.screen_width(window), self.body_height, look, z, dpr)
+    }
+
+    /// Horizontal overflow of `row` beyond `full`'s body width in window logical px (`0.0` when it fits).
+    pub(super) fn max_scroll(&self, row: &Row, full: &Outline, z: f32) -> f32 {
+        max_scroll_for(row, full, z)
+    }
+
+    /// Keeps `scroll_x` (live value and target) within `0.0..=max_scroll`, snapping to `0.0` when
+    /// the dock fits without scrolling.
+    pub(super) fn clamp_scroll(&mut self, max_scroll: f32, now: Instant) {
+        clamp_scroll_value(&mut self.scroll_x, max_scroll, now);
     }
 
     fn notch_outline(&self, window: &Window, cx: &App) -> Outline {
@@ -666,9 +685,14 @@ impl Dock {
     ) {
         let visible = self.mode == Mode::Expanded || self.leaving;
         let z = f64::from(self.zoom(cx));
-        // The show's spring passes the full width: the region holds the widest it gets.
-        let width = self.union_width.map_or(full.width, |w| w.max(full.width)).max(self.morph.widest(Instant::now()));
-        let left = layout::centred_left(self.screen_width(window), width, window.scale_factor());
+        let screen_w = self.screen_width(window);
+        // The show's spring passes the full width: the region holds the widest it gets, capped to the monitor.
+        let width = self
+            .union_width
+            .map_or(full.width, |w| w.max(full.width))
+            .max(self.morph.widest(Instant::now()))
+            .min(screen_w);
+        let left = layout::centred_left(screen_w, width, window.scale_factor()).clamp(0.0, (screen_w - width).max(0.0));
         self.fit_window(left, width, full.bottom(), reach, visible, settled, window, cx);
         // Regions are in window px.
         let offset = self.offset;
@@ -1007,6 +1031,8 @@ impl Dock {
         self.switch = None;
         self.well_drag = None;
         self.well_offsets.clear();
+        self.scroll_x.set(0.0);
+        self.last_scroll_x = 0.0;
         self.union_width = None;
         self.settled = false;
         self.gate = Gate::Closed;
@@ -1128,6 +1154,8 @@ impl Dock {
         self.switch = None;
         self.well_drag = None;
         self.well_offsets.clear();
+        self.scroll_x.set(0.0);
+        self.last_scroll_x = 0.0;
         self.union_width = None;
         self.tip = TipState::default();
         #[cfg(feature = "game-reminders")]
@@ -1385,6 +1413,9 @@ impl Dock {
         let full = self.full_outline(&row, window, cx);
         let m = self.theme(cx).tokens().motion.clone();
         let now = Instant::now();
+        let old_scroll = self.scroll_x.at(now);
+        self.scroll_x.set(0.0);
+        self.last_scroll_x = 0.0;
         self.morph.retarget(full, motion::Curve::new(Duration::ZERO, m.duration_fast(), m.enter), now);
         let fast = m.duration_fast();
         if fast.is_zero() {
@@ -1396,7 +1427,8 @@ impl Dock {
             .iter()
             .filter_map(|&kind| {
                 let (a, b) = (old_row.part(kind)?, row.part(kind)?);
-                let dx = (content_left(&old_full) + a.x * z) - (content_left(&full) + b.x * z);
+                let scroll_dx = if kind.is_pinned() { 0.0 } else { old_scroll };
+                let dx = (content_left(&old_full) + a.x * z - scroll_dx) - (content_left(&full) + b.x * z);
                 (dx.abs() > 0.01).then_some((kind, dx))
             })
             .collect();
@@ -1445,6 +1477,73 @@ impl Dock {
         let last = self.view.sections.len().saturating_sub(1);
         let next = if step > 0 { (self.view.active + 1).min(last) } else { self.view.active.saturating_sub(1) };
         self.switch_to(next, window, cx);
+    }
+
+    /// Routes scroll input: when the dock fits on screen, preserves existing volume + section-switch
+    /// behaviour; when overflowing, horizontal input always scrolls the strip and vertical input
+    /// switches sections over the pinned left cluster, adjusts volume over the visible Music well,
+    /// and scrolls the strip horizontally everywhere else.
+    pub(super) fn handle_scroll(&mut self, e: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.gate != Gate::Open || self.well_drag_active() {
+            return;
+        }
+        let z = self.zoom(cx);
+        let row = self.row(cx);
+        let full = self.full_outline(&row, window, cx);
+        let max_scroll = self.max_scroll(&row, &full, z);
+        if max_scroll <= 0.5 {
+            if self.media_wheel(e, cx) {
+                return;
+            }
+            if self.body.is_some_and(|b| b.contains(&self.on_screen(e.position))) {
+                self.wheel(e, window, cx);
+            }
+            return;
+        }
+        let at = self.on_screen(e.position);
+        if !self.body.is_some_and(|b| b.contains(&at)) {
+            return;
+        }
+        let (px_x, px_y, direct) = match e.delta {
+            ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y), true),
+            ScrollDelta::Lines(l) => (l.x * SCROLL_PX_PER_LINE * z, l.y * SCROLL_PX_PER_LINE * z, false),
+        };
+        let viewport_l = full.left + full.shoulder + layout::PINNED_W * z;
+        if px_x.abs() > px_y.abs() {
+            self.scroll_dock_by(px_x, direct, max_scroll, cx);
+        } else if f32::from(at.x) < viewport_l {
+            self.wheel(e, window, cx);
+        } else if !self.media_wheel(e, cx)
+            && !(e.touch_phase == TouchPhase::Ended && px_x == 0.0 && px_y == 0.0)
+            && px_y != 0.0
+        {
+            self.scroll_dock_by(px_y, direct, max_scroll, cx);
+        }
+    }
+
+    fn scroll_dock_by(&mut self, delta: f32, direct: bool, max_scroll: f32, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        self.clamp_scroll(max_scroll, now);
+        let target = (self.scroll_x.target() - delta).clamp(0.0, max_scroll);
+        let changed = if direct {
+            let cur = self.scroll_x.at(now);
+            let moved = (target - cur).abs() > 0.01 || self.scroll_x.running(now);
+            self.scroll_x = motion::Value::fixed(target);
+            moved
+        } else {
+            let moved = (target - self.scroll_x.target()).abs() > 0.01;
+            if moved {
+                let m = self.theme(cx).tokens().motion.clone();
+                let curve = motion::Curve::new(Duration::ZERO, m.duration_faster(), m.enter);
+                self.scroll_x.go(target, curve, now);
+            }
+            moved
+        };
+        if changed {
+            self.close_well_menu(cx);
+            self.dismiss_tooltip();
+            cx.notify();
+        }
     }
 
     /// Launches an item, or focuses its window when it is already running (minimizes it when it
@@ -1547,6 +1646,46 @@ impl Dock {
             | Control::Agents => {}
         }
         cx.notify();
+    }
+}
+
+/// Computes the expanded dock outline snapped to even device pixels and clamped to
+/// `screen_w - 2 * SCREEN_MARGIN * z` (respecting a minimum outline wide enough for shoulders and
+/// the pinned left cluster on tiny viewports).
+pub(super) fn clamped_outline(
+    row: &Row,
+    screen_w: f32,
+    body_height: f32,
+    look: &zuno_core::tokens::DockLook,
+    z: f32,
+    dpr: f32,
+) -> Outline {
+    let shoulder = layout::snap(look.shoulder * z, dpr);
+    let corner = layout::snap(look.corner * z, dpr);
+    let top = layout::snap(look.top_gap * z, dpr);
+    let top_corner = layout::snap(look.top_corner * z, dpr);
+    let margin = zuno_core::tokens::sizes::SCREEN_MARGIN * z;
+    let min_outline_w = layout::even_width((layout::PINNED_W + layout::PAD) * z, dpr) + 2.0 * shoulder;
+    let max_outline_w = layout::floor_even((screen_w - 2.0 * margin).max(min_outline_w), dpr);
+    let raw_width = layout::even_width(row.width * z, dpr) + 2.0 * shoulder;
+    let width = raw_width.min(max_outline_w);
+    let left = layout::centred_left(screen_w, width, dpr);
+    Outline { left, width, height: body_height * z, shoulder, corner, top, top_corner }
+}
+
+/// Maximum horizontal scroll distance in window logical px (`0.0` when the row fits).
+pub(super) fn max_scroll_for(row: &Row, full: &Outline, z: f32) -> f32 {
+    let body_w = (full.width - 2.0 * full.shoulder).max(0.0);
+    (row.width * z - body_w).max(0.0)
+}
+
+pub(super) fn clamp_scroll_value(scroll_x: &mut motion::Value, max_scroll: f32, now: Instant) {
+    if max_scroll <= 0.5 {
+        if scroll_x.target() != 0.0 || scroll_x.at(now) != 0.0 || scroll_x.running(now) {
+            scroll_x.set(0.0);
+        }
+    } else {
+        scroll_x.clamp(0.0, max_scroll, now);
     }
 }
 
@@ -1667,5 +1806,106 @@ mod tests {
         );
         assert!((0..=50).all(|i| morph.at(now + length * i / 50).width <= full.width + 0.01));
         assert!(show_length(&motion(MotionPref::Off)).is_zero());
+    }
+
+    fn dock_look() -> zuno_core::tokens::DockLook {
+        ResolvedTheme::resolve(&Palette::resolve("frost"), &Appearance::default(), true).dock
+    }
+
+    fn overcrowded_row() -> Row {
+        layout::row(&layout::Content {
+            apps: 20,
+            renewal: Some(110.0),
+            running: true,
+            focus: true,
+            usage: Some(120.0),
+            open_apps: Some(150.0),
+            discord: Some(114.0),
+            games: Some(140.0),
+            agents: Some(140.0),
+            github: Some(120.0),
+            status: Some(120.0),
+            media: Some(layout::Media { text: true, buttons: 5 }),
+            actions: Some(6),
+            well_order: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn full_outline_never_exceeds_screen_minus_margin_even_with_all_wells_and_20_apps() {
+        let look = dock_look();
+        let crowded = overcrowded_row();
+        for (screen_w, z, dpr) in [(1920.0, 1.0, 1.0), (1536.0, 1.0, 1.25), (1280.0, 1.2, 1.5), (1365.0, 1.0, 1.0)] {
+            let margin = zuno_core::tokens::sizes::SCREEN_MARGIN * z;
+            let o = clamped_outline(&crowded, screen_w, 48.0, &look, z, dpr);
+            assert!(o.width <= screen_w - 2.0 * margin + 1e-3, "w={} screen={screen_w}", o.width);
+            assert!(o.left >= margin - 1e-3, "left={} margin={margin}", o.left);
+            assert!(o.right() <= screen_w - margin + 1e-3, "right={} screen={screen_w}", o.right());
+            let device_w = (o.width * dpr).round() as i32;
+            assert_eq!(device_w % 2, 0, "device width must stay even: {device_w}");
+        }
+
+        // Tiny test viewports keep room for shoulders + pinned left cluster without underflow.
+        let tiny = clamped_outline(&crowded, 60.0, 48.0, &look, 1.0, 1.0);
+        assert!(tiny.width >= layout::PINNED_W + layout::PAD + 2.0 * tiny.shoulder);
+    }
+
+    #[test]
+    fn max_scroll_is_zero_when_content_fits_and_exact_when_overflowing() {
+        let look = dock_look();
+        let small = layout::row(&layout::Content { apps: 4, running: true, ..layout::Content::default() });
+        let fit = clamped_outline(&small, 1920.0, 48.0, &look, 1.0, 1.0);
+        assert_eq!(max_scroll_for(&small, &fit, 1.0), 0.0);
+
+        let crowded = overcrowded_row();
+        let capped = clamped_outline(&crowded, 1920.0, 48.0, &look, 1.0, 1.0);
+        let expected = crowded.width - (capped.width - 2.0 * capped.shoulder);
+        assert!(expected > 100.0);
+        assert!((max_scroll_for(&crowded, &capped, 1.0) - expected).abs() < 1e-3);
+    }
+
+    #[test]
+    fn scroll_x_clamps_cleanly_and_resets_when_overflow_disappears() {
+        let now = Instant::now();
+        let mut scroll_x = motion::Value::fixed(0.0);
+        let curve =
+            motion::Curve::new(Duration::ZERO, Duration::from_millis(120), zuno_core::tokens::CubicBezier::LINEAR);
+        scroll_x.go(400.0, curve, now);
+        clamp_scroll_value(&mut scroll_x, 500.0, now + Duration::from_millis(60));
+        assert!((scroll_x.at(now + Duration::from_millis(60)) - 200.0).abs() < 1.0);
+        assert_eq!(scroll_x.target(), 400.0);
+
+        // Shrink max_scroll below target while easing.
+        clamp_scroll_value(&mut scroll_x, 250.0, now + Duration::from_millis(60));
+        assert_eq!(scroll_x.target(), 250.0);
+        assert_eq!(scroll_x.at(now + Duration::from_millis(120)), 250.0);
+
+        // Shrink below 0.5 px overflow: resets immediately to 0.0 and stops animating.
+        clamp_scroll_value(&mut scroll_x, 0.25, now + Duration::from_millis(60));
+        assert_eq!(scroll_x.at(now + Duration::from_millis(60)), 0.0);
+        assert_eq!(scroll_x.target(), 0.0);
+        assert!(!scroll_x.running(now + Duration::from_millis(60)));
+    }
+
+    #[test]
+    fn clamped_show_spring_overshoot_never_exits_monitor() {
+        let look = dock_look();
+        let m = motion(MotionPref::Full);
+        let crowded = overcrowded_row();
+        let screen_w = 1920.0;
+        let full = clamped_outline(&crowded, screen_w, 48.0, &look, 1.0, 1.0);
+        let now = Instant::now();
+        let length = show_length(&m);
+        let mut morph = Morph::default();
+        morph.start(
+            capsule(&full),
+            full,
+            motion::Curve::new(Duration::ZERO, length, m.spring(tokens::show::SPRING)),
+            now,
+        );
+        for i in 0..=100 {
+            let live = morph.at(now + length * i / 100).clamp_to_screen(screen_w);
+            assert!(live.left >= 0.0 && live.right() <= screen_w + 1e-3, "{live:?}");
+        }
     }
 }
