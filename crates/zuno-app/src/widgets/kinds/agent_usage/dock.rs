@@ -2,8 +2,11 @@
 //! while the pointer rests on it. The dock places both.
 
 use zuno_core::{
-    agent_usage::report::{ModelUse, Snapshot},
-    tokens::sizes,
+    agent_usage::{
+        Agent,
+        report::{ModelUse, Snapshot},
+    },
+    tokens::{Rgba, sizes},
     widgets::agent_usage::DockShows,
 };
 use zuno_shell::gpui::{App, Div, Hsla, ParentElement as _, SharedString, Styled as _, div, rgb};
@@ -20,13 +23,12 @@ use super::{
     format::{self, money},
     ui::{self, Look},
 };
-use crate::state::Store;
+use crate::{picture::Shape, state::Store};
 
 const PAD_LEFT: f32 = sizes::WELL_PAD_X;
 const PAD_RIGHT: f32 = sizes::WELL_PAD_X;
 const GAP: f32 = sizes::WELL_GAP;
-const CIRCLE: f32 = 22.0;
-const OFFSET: f32 = 12.0;
+const STACK_W: f32 = sizes::well_stack::WIDTH;
 const CELL: f32 = 7.0;
 const CELL_GAP: f32 = 2.0;
 const GRID: f32 = 12.0 * CELL + 11.0 * CELL_GAP;
@@ -58,25 +60,47 @@ pub fn lines(cx: &App) -> Option<(SharedString, SharedString)> {
     })
 }
 
-/// Width of the overlapping agent icon stack for `count` shown sources (1..=4).
-fn stack_width(count: usize) -> f32 {
-    let n = count.clamp(1, 4);
-    CIRCLE + OFFSET * (n - 1) as f32
-}
-
-/// Width of the well for `shows` and `shown_count` active sources.
-fn width_for(shows: DockShows, shown_count: usize) -> f32 {
+/// Fixed width of the well for `shows`, independent of how many sources are active.
+fn width_for(shows: DockShows) -> f32 {
     let grid = if shows == DockShows::Cost { 0.0 } else { GAP + 1.0 + GAP + GRID };
-    PAD_LEFT + stack_width(shown_count) + GAP + TEXT_W + grid + PAD_RIGHT
+    PAD_LEFT + STACK_W + GAP + TEXT_W + grid + PAD_RIGHT
 }
 
-/// The well's width for its settings and shown sources, whatever today's numbers are; `None` when
+/// The well's width for its settings, whatever today's numbers or source count are; `None` when
 /// hidden.
 pub fn width(cx: &App) -> Option<f32> {
-    let shows = shows(cx)?;
-    let data = feed::data(cx);
-    let shown = ui::shown_agents(data.as_deref(), cx);
-    Some(width_for(shows, shown.len()))
+    shows(cx).map(width_for)
+}
+
+/// Up to three active agent icons in a fixed 42 px slot with adaptive circular sizes and an opaque
+/// cutout ring matching the well fill when stacked.
+fn dock_agents(look: &Look, agents: &[Agent]) -> Div {
+    let shown = &agents[..agents.len().min(sizes::well_stack::MAX)];
+    let layout = sizes::well_stack::layout(shown.len());
+    let stacked = shown.len() >= 2;
+    let ring = hsla(Rgba { a: 255, ..look.theme.tokens().colors.well });
+    let pad = sizes::well_stack::RING;
+    let mut out = div().flex_none().relative().w(look.px(STACK_W)).h(look.px(layout.icon));
+    for (i, &agent) in shown.iter().enumerate().rev() {
+        let x = layout.start_x + layout.step * i as f32;
+        let icon = ui::agent_icon(look, agent, layout.icon, Shape::Circle);
+        out = out.child(if stacked {
+            div()
+                .absolute()
+                .left(look.px(x - pad))
+                .top(look.px(-pad))
+                .size(look.px(layout.icon + 2.0 * pad))
+                .rounded_full()
+                .bg(ring)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon)
+        } else {
+            div().absolute().left(look.px(x)).top_0().size(look.px(layout.icon)).child(icon)
+        });
+    }
+    out
 }
 
 /// The inside of the well, `height` tall.
@@ -85,9 +109,7 @@ pub fn well(theme: Theme, height: f32, cx: &App) -> Div {
     let Some(shows) = shows(cx) else { return div() };
     let Some((big, small)) = lines(cx) else { return div() };
     let data = feed::data(cx);
-    let shown = ui::shown_agents(data.as_deref(), cx);
-    let ring: Hsla =
-        if look.theme.is_dark() { hsla(look.theme.tokens().colors.surface_solid) } else { rgb(0xE0E5EC).into() };
+    let shown: Vec<Agent> = ui::shown_agents(data.as_deref(), cx).into_iter().take(sizes::well_stack::MAX).collect();
     let ramp = Store::of(cx).config.agent_usage().map(|s| s.activity_colors.ramp()).unwrap_or_default();
     let mut row = div()
         .absolute()
@@ -98,12 +120,7 @@ pub fn well(theme: Theme, height: f32, cx: &App) -> Div {
         .items_center()
         .gap(look.px(GAP))
         .pl(look.px(PAD_LEFT))
-        .child(
-            div()
-                .flex_none()
-                .w(look.px(stack_width(shown.len())))
-                .child(ui::agents(&look, &shown, CIRCLE, OFFSET, ring)),
-        )
+        .child(dock_agents(&look, &shown))
         .child(
             div()
                 .flex_none()
@@ -268,13 +285,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn compact_well_widths_follow_shown_sources() {
-        assert_eq!(stack_width(1), 22.0);
-        assert_eq!(stack_width(2), 34.0);
-        assert_eq!(stack_width(3), 46.0);
-        assert_eq!(stack_width(4), 58.0);
-        assert_eq!(width_for(DockShows::CostActivity, 2), 232.0);
-        assert_eq!(width_for(DockShows::TokensActivity, 2), 232.0);
-        assert_eq!(width_for(DockShows::Cost, 2), 111.0);
+    fn well_width_is_fixed_and_icon_size_adapts_by_source_count() {
+        assert_eq!(width_for(DockShows::Cost), 119.0);
+        assert_eq!(width_for(DockShows::CostActivity), 240.0);
+        assert_eq!(width_for(DockShows::TokensActivity), 240.0);
+
+        let one = sizes::well_stack::layout(1);
+        let two = sizes::well_stack::layout(2);
+        let three = sizes::well_stack::layout(3);
+        let four = sizes::well_stack::layout(4);
+        assert!(one.icon > two.icon && two.icon > three.icon);
+        assert_eq!(four, three);
+        assert_eq!((one.icon, one.start_x), (26.0, 8.0));
+        assert_eq!((two.icon, two.step, two.start_x), (23.0, 13.0, 3.0));
+        assert_eq!((three.icon, three.step, three.start_x), (20.0, 11.0, 0.0));
     }
 }
