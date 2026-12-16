@@ -224,32 +224,7 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
     let s = |v: f32| theme.px(v);
     let items = shown(hub);
     if items.is_empty() {
-        let id: ElementId = "widgets-placeholder".into();
-        let (el, i) = interactive(
-            id.clone(),
-            t(cx, "widgets.none"),
-            Some(handler(on_hub(cx, |hub, _, cx| {
-                hub.picker_open = true;
-                cx.notify();
-            }))),
-            window,
-            cx,
-        );
-        let el = el
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(s(8.0))
-            .py(s(20.0))
-            .px(s(12.0))
-            .rounded(s(theme.card_radius()))
-            .shadow(vec![theme.ring(c.stroke_strong)])
-            .bg(hsla(c.subtle_hover).opacity(i.hover))
-            .text_size(theme.text_size(TextSize::Caption))
-            .text_color(hsla(c.text_secondary))
-            .child(Glyph::new("plus").size(24.0).color(hsla(c.glyph)))
-            .child(t(cx, "widgets.none"));
-        return ui::measure(&id, el, window, cx).into_any_element();
+        return div().flex_1().into_any_element();
     }
     let offsets = layout_slots(hub, &items, window, cx);
     let lifted = lifted_top(hub, window, cx);
