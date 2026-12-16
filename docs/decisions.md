@@ -553,6 +553,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     complete button after it never moves and the well keeps its width. The well carries **no rotation
     marks or divider** (owner, 2026-12-14, design variant A): it is icon, name over value and the check,
     still rotating through the reminders; the marks stay in the preview, the card and the desktop sizes.
+    When the shown reminder or resting game swaps while expanded, the well runs a clipped vertical
+    slide-from-top + crossfade (`durationNormal`, `enter` easing, no overshoot; respects Reduced motion
+    and Motion Off; zero frames at rest and reset on collapse).
   - **Game art:** a game shows the image the user picks, drops or pastes (copied to `%APPDATA%\Zuno\games`),
     else the installed app's icon, else its initials. The accent comes from the banner. **Presets ship their
     own icon and banner** (owner, 2026-12-12; this replaces "no third-party game art in the repository"):
@@ -728,12 +731,13 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   moved (never deleted) into a single **History** page, one labeled row per version.
 - **Fixed sizes, adaptive content** (owner rule, 2026-12-13; compacted 2026-12-15): no component resizes with live
   text or ticking numbers. Every dock well, preview, rail tile, badge and widget card has a fixed size (per widget
-  size or per setting/active-source slot count, never per text, value, track or name) and its content adapts: text
+  size or per setting, never per text, value, track, name, or active item count) and its content adapts: text
   truncates with an ellipsis, values sit in fixed columns (right-aligned where they line up: reminder times, prices,
-  the Game reminders value with its complete button). Only the dock bar grows, with the number of wells. Well widths
-  (unscaled px): Subscriptions 195, Running sets 135, Focus 126, Agent usage 111 (cost) / 232 (with the hours) for
-  two shown sources (12 more per further shown source, 1–4), Open apps 163 / 172 / 181 for 1 / 2 / 3 shown apps,
-  Discord 114 (room for three people, centering 1–2), Game reminders 115, Agents 135 (diff off) / 185 (diff on; the
+  the Game reminders value with its complete button), and multi-icon wells (Open apps, Agent usage) share a fixed
+  42 px max-3 adaptive stack (`26 / 23 / 20 px` for `1 / 2 / 3` icons, `100 %` opaque plates with a `2 px` opaque
+  well cutout ring when stacked). Only the dock bar grows, with the number of wells. Well widths
+  (unscaled px): Subscriptions 195, Running sets 135, Focus 126, Agent usage 119 (cost) / 240 (with the hours),
+  Open apps 183, Discord 114 (room for three people, centering 1–2), Game reminders 115, Agents 135 (diff off) / 185 (diff on; the
   request pill flexes with Allow and Deny inside the same width), GitHub by what it shows (Reviews 152, CI 86
   passing / 112 failing with re-run button, Both 239), Service status 155, Music by its settings (text column 98 and
   the chosen buttons, e.g. 206 with 3 buttons; nothing playing spans the same width), Zuno actions by key count (118
@@ -744,7 +748,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   desktop widget roots, and on the well columns that tick), so a value keeps its width as it changes. The
   dock measures labels with the same weight and features it draws them with (`view::text_width`).
 - **Shared layout tokens** are defined once: `zuno_core::tokens::sizes` (well height 34, well spacing `WELL_PAD_X` 8,
-  `WELL_PAD_COMPACT` 7, `WELL_GAP` 7, `WELL_GAP_TIGHT` 6, rail tile 48,
+  `WELL_PAD_COMPACT` 7, `WELL_GAP` 7, `WELL_GAP_TIGHT` 6, `well_stack` fixed 42 px / max 3 / 2 px cutout ring /
+  26-23-20 px adaptive icons, rail tile 48,
   preview widths narrow 260 / regular 300, preview padding 12 and radius 10, popup gap 8, screen margin 8,
   the badge's 16 px height, 16–30 px width and `99+` cap, the Agent usage preview's fixed 205 px height
   (its legend lists the four costliest families in two rows), and the elevations preview 0 10 28, app card
