@@ -37,7 +37,13 @@ pub enum Fit {
 #[derive(Clone, Copy, Debug, PartialEq)]
 // Each variant is drawn by some of the widgets' features.
 #[cfg_attr(
-    not(all(feature = "agent-usage", feature = "agents", feature = "discord", feature = "service-status")),
+    not(all(
+        feature = "agent-usage",
+        feature = "agents",
+        feature = "discord",
+        feature = "open-apps",
+        feature = "service-status"
+    )),
     allow(dead_code)
 )]
 pub enum Shape {
@@ -46,6 +52,9 @@ pub enum Shape {
     Circle,
     /// A rounded square with this corner radius, in logical px.
     Rounded(Pixels),
+    /// Keeps a filled picture's own edge; cuts only the opaque plate of a bare glyph to a rounded
+    /// square with this corner radius, in logical px.
+    PlateRounded(Pixels),
 }
 
 /// A picture's shape, and the opaque colour (`0xRRGGBB`) under it when it is a bare glyph.
@@ -65,6 +74,7 @@ enum Cut {
     Plain,
     Circle,
     Rounded(u32),
+    PlateRounded(u32),
 }
 
 #[derive(Clone)]
@@ -111,9 +121,14 @@ pub fn file(path: &Path, size: Size<Pixels>, fit: Fit) -> ImageSource {
 
 /// A picture file cut to `shape` (circle or rounded square), for a box of `size` logical px.
 pub fn file_shaped(path: &Path, size: Size<Pixels>, fit: Fit, shape: Shape) -> ImageSource {
+    file_dressed(path, size, fit, Dress { shape, plate: None })
+}
+
+/// A picture file dressed with `dress` (shape and optional bare-glyph plate), for a box of `size`
+/// logical px.
+pub fn file_dressed(path: &Path, size: Size<Pixels>, fit: Fit, dress: Dress) -> ImageSource {
     let id: SharedString = path.to_string_lossy().into_owned().into();
     let bytes = Bytes::Files(Arc::new([path.to_path_buf()]));
-    let dress = Dress { shape, plate: None };
     ImageSource::Custom(Arc::new(move |window, cx| load(&id, &bytes, size, fit, dress, window, cx)))
 }
 
@@ -138,6 +153,7 @@ pub fn load(
         Shape::Plain => Cut::Plain,
         Shape::Circle => Cut::Circle,
         Shape::Rounded(radius) => Cut::Rounded((f32::from(radius) * scale).round().max(0.0) as u32),
+        Shape::PlateRounded(radius) => Cut::PlateRounded((f32::from(radius) * scale).round().max(0.0) as u32),
     };
     let key =
         Key { id: id.clone(), width: device(size.width), height: device(size.height), fit, cut, plate: dress.plate };
@@ -234,7 +250,12 @@ fn dressed(image: &RenderImage, (width, height): (u32, u32), cut: Cut, plate: Op
         Cut::Plain => 0.0,
         Cut::Circle => width.min(height) as f32 / 2.0,
         Cut::Rounded(r) => (r as f32).min(width.min(height) as f32 / 2.0),
+        Cut::PlateRounded(r) if plate.is_some() => (r as f32).min(width.min(height) as f32 / 2.0),
+        Cut::PlateRounded(_) => 0.0,
     };
+    if plate.is_none() && radius == 0.0 && (iw, ih) == (width, height) {
+        return Some(Arc::new(RenderImage::new([Frame::new(source)])));
+    }
     // BGRA, like the picture.
     let plate = plate.map(|c| [c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF].map(|v| v as f32));
     let pixels = RgbaImage::from_fn(width, height, |x, y| {
@@ -398,6 +419,50 @@ mod tests {
         let pixel = |x: usize, y: usize| &bytes[(y * 40 + x) * 4..][..4];
         assert_eq!(pixel(3, 3)[3], 0, "the corner stays transparent");
         assert_eq!(pixel(20, 20), &[255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn plate_rounded_keeps_filled_icons_borderless_and_uncut() {
+        // A filled square (like Windows Terminal) keeps its crisp corners with no plate.
+        let square = RgbaImage::from_pixel(20, 20, Rgba([10, 20, 30, 255]));
+        let image =
+            dressed(&RenderImage::new([Frame::new(square)]), (20, 20), Cut::PlateRounded(5), Some(0xFFFFFF)).unwrap();
+        let bytes = image.as_bytes(0).unwrap();
+        let pixel = |x: usize, y: usize| &bytes[(y * 20 + x) * 4..][..4];
+        assert_eq!(pixel(0, 0), &[10, 20, 30, 255], "filled square corners stay intact");
+        assert_eq!(pixel(19, 19), &[10, 20, 30, 255]);
+
+        // A filled disc (~79 % fill) keeps its own transparency with no plate behind it.
+        let disc = RgbaImage::from_fn(40, 40, |x, y| {
+            let d = ((x as f32 - 19.5).powi(2) + (y as f32 - 19.5).powi(2)).sqrt();
+            if d < 20.0 { Rgba([200, 100, 50, 255]) } else { Rgba([0; 4]) }
+        });
+        let image =
+            dressed(&RenderImage::new([Frame::new(disc)]), (40, 40), Cut::PlateRounded(8), Some(0xFFFFFF)).unwrap();
+        let bytes = image.as_bytes(0).unwrap();
+        let pixel = |x: usize, y: usize| &bytes[(y * 40 + x) * 4..][..4];
+        assert_eq!(pixel(3, 3)[3], 0, "filled disc corners stay transparent");
+        assert_eq!(pixel(20, 20), &[200, 100, 50, 255]);
+    }
+
+    #[test]
+    fn plate_rounded_gives_sparse_silhouette_an_opaque_rounded_plate() {
+        // A sparse silhouette (< 60 % fill): a thin vertical bar down the middle.
+        let glyph =
+            RgbaImage::from_fn(20, 20, |x, _| if (9..=10).contains(&x) { Rgba([0, 0, 0, 255]) } else { Rgba([0; 4]) });
+        let image =
+            dressed(&RenderImage::new([Frame::new(glyph)]), (20, 20), Cut::PlateRounded(5), Some(0x1A2B3C)).unwrap();
+        let bytes = image.as_bytes(0).unwrap();
+        let pixel = |x: usize, y: usize| &bytes[(y * 20 + x) * 4..][..4];
+        // Plate is opaque BGRA (0x3C, 0x2B, 0x1A, 255) on straight sides and background interior.
+        assert_eq!(pixel(10, 0), &[0x3C, 0x2B, 0x1A, 255], "glyph scaled inside opaque plate");
+        assert_eq!(pixel(4, 10), &[0x3C, 0x2B, 0x1A, 255]);
+        // Rounded corners are cut out with a soft antialiased edge.
+        assert_eq!(pixel(0, 0)[3], 0, "plate corner is rounded off");
+        let corner_alphas: Vec<u8> = (0..6).map(|x| pixel(x, 1)[3]).collect();
+        assert!(corner_alphas.iter().any(|&a| a > 0 && a < 255), "{corner_alphas:?}");
+        // Center holds the glyph over the plate.
+        assert!(pixel(10, 10)[0] < 0x3C && pixel(10, 10)[3] == 255);
     }
 
     #[test]

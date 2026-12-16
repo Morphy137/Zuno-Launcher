@@ -1,14 +1,17 @@
 //! Pieces shared by the widget's surfaces (cards, rail, dock preview). They take the theme so the
 //! dock can draw them with its own.
 
+use std::{path::PathBuf, sync::Arc};
+
 use zuno_core::{
+    catalog::cache::IconScheme,
     open_apps::{MemoryAs, Options, Usage, format_bytes, percent},
     tokens::Rgba,
 };
 use zuno_shell::gpui::{
-    AnyElement, App, Div, FontWeight, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, prelude::FluentBuilder as _,
-    relative, size as gpui_size,
+    AnyElement, App, Div, FontWeight, ImageSource, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img,
+    prelude::FluentBuilder as _, relative, size as gpui_size,
 };
 use zuno_ui::{
     Theme,
@@ -21,7 +24,8 @@ use zuno_ui::{
 use super::monitor::Monitor;
 use crate::{
     hub::ui::{self, handler, interactive},
-    picture::{self, Fit, Shape},
+    picture::{self, Bytes, Dress, Fit, Shape},
+    state::Store,
 };
 
 /// One line of text at `size` design px.
@@ -176,25 +180,39 @@ pub fn tile(theme: &Theme, usage: &Usage, size: f32, background: bool) -> AnyEle
     tile_with(theme, usage, size, background, false)
 }
 
-/// The bare borderless app icon at full `size`, with no plate, border or shadow.
-pub fn bare_icon(theme: &Theme, usage: &Usage, size: f32) -> AnyElement {
-    let base = div().flex_none().size(theme.px(size)).flex().items_center().justify_center();
-    if let Some(stem) = &usage.icon {
-        return base.child(AppIcon::new(ItemKind::App, Some(stem.clone().into())).size(size)).into_any_element();
-    }
-    if let Some(path) = &usage.icon_path {
-        let side = theme.px(size);
-        let source = picture::file_shaped(path, gpui_size(side, side), Fit::Contain, Shape::Plain);
-        return base
-            .child(
-                img(source)
-                    .size(side)
-                    .object_fit(ObjectFit::Contain)
-                    .with_fallback(move || AppIcon::new(ItemKind::App, None).size(size).into_any_element()),
-            )
-            .into_any_element();
-    }
-    base.child(AppIcon::new(ItemKind::App, None).size(size)).into_any_element()
+/// An app's icon for the dock well: filled icons draw bare at full `size` keeping their own
+/// edge, while sparse bare-glyph silhouettes get an opaque rounded `cardSolid` backing plate.
+pub fn dock_icon(theme: &Theme, usage: &Usage, size: f32) -> AnyElement {
+    let side = theme.px(size);
+    let c = theme.tokens().colors.card_solid;
+    let plate = (u32::from(c.r) << 16) | (u32::from(c.g) << 8) | u32::from(c.b);
+    let radius = theme.px(theme.corners((size / 4.0).round()));
+    let dress = Dress { shape: Shape::PlateRounded(radius), plate: Some(plate) };
+    let source = if let Some(stem) = &usage.icon {
+        let dark = theme.is_dark();
+        let stem = stem.clone();
+        let id: SharedString = format!("catalog:{stem}:{dark}").into();
+        Some(ImageSource::Custom(Arc::new(move |window, cx| {
+            let cache = Store::of(cx).cache();
+            let order =
+                if dark { [IconScheme::Dark, IconScheme::Light] } else { [IconScheme::Light, IconScheme::Dark] };
+            let files: Arc<[PathBuf]> = Arc::new(order.map(|scheme| cache.icon_path(&stem, 64, scheme)));
+            picture::load(&id, &Bytes::Files(files), gpui_size(side, side), Fit::Contain, dress, window, cx)
+        })))
+    } else {
+        usage.icon_path.as_deref().map(|path| picture::file_dressed(path, gpui_size(side, side), Fit::Contain, dress))
+    };
+    let base = div().flex_none().size(side).flex().items_center().justify_center();
+    let Some(source) = source else {
+        return base.child(AppIcon::new(ItemKind::App, None).size(size)).into_any_element();
+    };
+    base.child(
+        img(source)
+            .size(side)
+            .object_fit(ObjectFit::Contain)
+            .with_fallback(move || AppIcon::new(ItemKind::App, None).size(size).into_any_element()),
+    )
+    .into_any_element()
 }
 
 /// The circular tile with an app's icon for the compact widget rail.
