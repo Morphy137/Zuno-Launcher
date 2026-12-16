@@ -17,6 +17,7 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     Theme,
+    actions::ShowContextMenu,
     components::{Badge, Glyph, ScrollArea, Tooltip, WidgetCard},
     i18n::{t, t_with},
     motion::{Transition, animate, child_id},
@@ -300,6 +301,7 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
             continue;
         }
         let focus = widget_focus(kind, window, cx);
+        let slot_menu = cx.entity().downgrade();
         slots.push(
             measured(
                 div()
@@ -311,6 +313,10 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
                     .id(SharedString::from(format!("widget-slot:{}", kind_key(kind))))
                     .role(Role::ListItem)
                     .on_mouse_down(MouseButton::Left, start_drag(kind, index, cx))
+                    .on_mouse_down(MouseButton::Right, move |e, _, cx| {
+                        cx.stop_propagation();
+                        let _ = slot_menu.update(cx, |hub, cx| hub.open_menu(e.position, MenuSpec::Widget(kind), cx));
+                    })
                     .child(card),
                 &slot_bounds,
             )
@@ -617,6 +623,9 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             shadows.push(theme.ring(c.card_stroke));
             shadows.extend(theme.shadows(&theme.tokens().shadows.card));
         }
+        let icon_menu = cx.entity().downgrade();
+        let icon_key_menu = cx.entity().downgrade();
+        let key_id = id.clone();
         let icon = el
             .flex_none()
             .size(s(size))
@@ -629,6 +638,15 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             .when(is_lifted && !live_icon, |el| el.bg(hsla(c.card_solid)))
             .shadow(shadows)
             .tooltip(Tooltip::text(tooltip))
+            .on_mouse_down(MouseButton::Right, move |e, _, cx| {
+                cx.stop_propagation();
+                let _ = icon_menu.update(cx, |hub, cx| hub.open_menu(e.position, MenuSpec::Widget(kind), cx));
+            })
+            .on_action(move |_: &ShowContextMenu, window, cx| {
+                let at =
+                    ui::anchor_bounds(&key_id, window, cx).map_or_else(|| window.mouse_position(), |b| b.bottom_left());
+                let _ = icon_key_menu.update(cx, |hub, cx| hub.open_menu(at, MenuSpec::Widget(kind), cx));
+            })
             .children(content)
             .when(i.ring, |el| el.child(focus_ring(&theme, s(size / 2.0), 1.0)));
         let icon = ui::measure(&id, icon, window, cx);

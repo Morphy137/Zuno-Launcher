@@ -20,10 +20,11 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     Theme,
+    actions::{CONTEXT, ShowContextMenu},
     components::Tooltip,
     i18n::{t, t_with},
     motion::{Transition, animate},
-    style::{focus_ring, pointer, track_pointer},
+    style::{focus_handle, focus_ring, focus_visible, pointer, track_pointer},
     theme::hsla,
 };
 
@@ -328,23 +329,36 @@ pub fn card(
     let mut shadows = vec![theme.ring(c.card_stroke)];
     shadows.extend(theme.shadows(&theme.tokens().shadows.card_raised));
     shadows.push(theme.shadow(&Shadow::inset(0.0, 1.0, 0.0, c.highlight)));
+    let id: ElementId = SharedString::from(format!("{prefix}:card")).into();
+    let focus = focus_handle(&id, window, cx);
+    let ring = focus_visible(&focus, window);
+    let corner = s(theme.corners(radius(size)));
+    let key_menu = on_menu.clone();
     div()
-        .id(SharedString::from(format!("{prefix}:card")))
+        .id(id)
+        .relative()
+        .track_focus(&focus)
+        .key_context(CONTEXT)
         .w_full()
         .min_w_0()
         .flex()
         .flex_col()
         .gap(s(gap))
         .p(s(pad))
-        .rounded(s(theme.corners(radius(size))))
+        .rounded(corner)
         .bg(theme.gradient(&theme.tokens().gradients.card))
         .shadow(shadows)
         .text_color(hsla(c.text_primary))
         .role(Role::Group)
         .aria_label(t(cx, SPEC.label))
-        .on_mouse_down(MouseButton::Right, move |e, window, cx| on_menu(e.position, window, cx))
+        .on_mouse_down(MouseButton::Right, move |e, window, cx| {
+            cx.stop_propagation();
+            on_menu(e.position, window, cx);
+        })
+        .on_action(move |_: &ShowContextMenu, window, cx| key_menu(window.mouse_position(), window, cx))
         .child(header)
         .child(keys)
+        .when(ring, |el| el.child(focus_ring(&theme, corner, 1.0)))
         .into_any_element()
 }
 

@@ -119,7 +119,10 @@ fn shell(
             }
         })
         .on_action(move |_: &Activate, _, cx| act(cx))
-        .on_mouse_down(MouseButton::Right, move |e, window, cx| menu(e.position, window, cx))
+        .on_mouse_down(MouseButton::Right, move |e, window, cx| {
+            cx.stop_propagation();
+            menu(e.position, window, cx);
+        })
         .on_action(move |_: &ShowContextMenu, window, cx| menu_key(window.mouse_position(), window, cx))
         .veiled(id, theme.px(radius), theme)
         .into_any_element()

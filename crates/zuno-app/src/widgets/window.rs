@@ -566,6 +566,13 @@ impl Render for WidgetWindow {
             .shadow(vec![shadow])
             .when(self.ghost, |el| el.opacity(0.9))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.open_menu(e.position, cx);
+                }),
+            )
             .child(measured(card, &card_bounds).id("desktop-card").w_full().min_w_0());
 
         let menu = self.menu.as_ref().map(|menu| {

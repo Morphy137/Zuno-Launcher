@@ -99,7 +99,10 @@ pub fn panel_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElem
         .text_color(hsla(c.text_primary))
         .child(header)
         .child(grid)
-        .on_mouse_down(MouseButton::Right, move |e, window, cx| on_menu(e.position, window, cx))
+        .on_mouse_down(MouseButton::Right, move |e, window, cx| {
+            cx.stop_propagation();
+            on_menu(e.position, window, cx);
+        })
         .on_action(move |_: &ShowContextMenu, window, cx| key(window.mouse_position(), window, cx))
         .into_any_element()
 }

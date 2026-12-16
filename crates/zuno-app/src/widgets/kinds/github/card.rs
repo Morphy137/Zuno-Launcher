@@ -65,7 +65,7 @@ pub fn desktop_card(
             }
         }
     }
-    netui::surface(&look, "github-desktop-card", 14.0, if large { 20.0 } else { 16.0 }, on_menu, body)
+    netui::surface(&look, "github-desktop-card", 14.0, if large { 20.0 } else { 16.0 }, on_menu, body, window, cx)
 }
 
 fn problem_key(problem: &feed::Problem) -> &'static str {

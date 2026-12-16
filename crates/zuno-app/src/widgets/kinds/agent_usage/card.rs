@@ -14,10 +14,10 @@ use zuno_shell::gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, point,
     prelude::FluentBuilder as _, px, relative, rgb,
 };
-use zuno_ui::style::Feedback as _;
 use zuno_ui::{
-    actions::ShowContextMenu,
+    actions::{CONTEXT, ShowContextMenu},
     i18n::{plural, t, t_with},
+    style::{Feedback as _, focus_handle, focus_ring, focus_visible},
     theme::hsla,
 };
 
@@ -105,21 +105,30 @@ pub fn desktop_card(
                 inset: false,
             },
         ]);
+    let focus = focus_handle(&ElementId::from("usage-card"), window, cx);
+    let ring = focus_visible(&focus, window);
+    let radius = look.px(look.theme.corners(14.0));
     let key = on_menu.clone();
     div()
         .id("usage-card")
         .relative()
+        .track_focus(&focus)
+        .key_context(CONTEXT)
         .overflow_hidden()
         .w_full()
         .p(look.px(20.0))
-        .rounded(look.px(look.theme.corners(14.0)))
+        .rounded(radius)
         .bg(theme.gradient(&theme.tokens().gradients.card))
         .shadow(vec![theme.ring(c.card_stroke)])
         .text_color(hsla(c.text_primary))
-        .on_mouse_down(MouseButton::Right, move |e, window, cx| on_menu(e.position, window, cx))
+        .on_mouse_down(MouseButton::Right, move |e, window, cx| {
+            cx.stop_propagation();
+            on_menu(e.position, window, cx);
+        })
         .on_action(move |_: &ShowContextMenu, window, cx| key(window.mouse_position(), window, cx))
         .child(glow)
         .child(body)
+        .when(ring, |el| el.child(focus_ring(theme, radius, 1.0)))
         .into_any_element()
 }
 
