@@ -23,7 +23,7 @@ use zuno_core::{
         http::{self, Error},
         time::unix_now,
     },
-    widgets::{GithubSettings, github::Auth, quiet::local_minute},
+    widgets::{GithubSettings, WidgetKind, github::Auth, quiet::local_minute},
 };
 use zuno_shell::gpui::{App, AppContext as _, Global, Task};
 use zuno_ui::i18n::t_with;
@@ -153,7 +153,8 @@ fn query_of(settings: &GithubSettings) -> GithubSettings {
 
 /// Follows the config: the widget placed, removed or its settings changed.
 pub fn sync(cx: &mut App) {
-    let settings = Store::of(cx).config.github().cloned();
+    let config = &Store::of(cx).config;
+    let settings = config.widget_active(WidgetKind::Github).then(|| config.github().cloned()).flatten();
     let feed = cx.default_global::<Feed>();
     if feed.settings == settings {
         return;

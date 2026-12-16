@@ -1220,6 +1220,9 @@ impl Hub {
                 );
             }
             MenuSpec::Widget { kind, target } => {
+                let config = &Store::of(cx).config;
+                let in_dock = config.widget_in_dock(kind);
+                let on_desktop = config.widget_on_desktop(kind);
                 let mut sep_next = false;
                 if let Some(target) = target {
                     entries.push(MenuEntry::new(
@@ -1236,23 +1239,31 @@ impl Hub {
                     entries.push(if sep_next { entry.separated() } else { entry });
                     sep_next = false;
                 }
-                let place = MenuEntry::new(
-                    text("widgets.desktop.place"),
+                let dock_entry = MenuEntry::new(
+                    text(if in_dock { "widgets.menu.removeFromDock" } else { "widgets.menu.showInDock" }),
                     on(Box::new(move |_, _, cx| {
-                        if let Some(desktop) = Desktop::get(cx) {
-                            desktop.update(cx, |d, cx| d.place_from_panel(kind, cx));
-                        }
+                        edit(cx, |c| c.set_widget_dock(kind, !in_dock));
                     })),
                 );
-                entries.push(if sep_next { place.separated() } else { place });
+                entries.push(if sep_next { dock_entry.separated() } else { dock_entry });
+                entries.push(MenuEntry::new(
+                    text(if on_desktop { "widgets.menu.removeFromDesktop" } else { "widgets.desktop.place" }),
+                    on(Box::new(move |_, _, cx| {
+                        if on_desktop {
+                            Desktop::remove_from_desktop(kind, cx);
+                        } else {
+                            Desktop::add_to_desktop(kind, cx);
+                        }
+                    })),
+                ));
                 entries.push(
                     MenuEntry::new(
-                        text("widgets.remove"),
+                        text("widgets.menu.removeFromPanel"),
                         on(Box::new(move |_, _, cx| {
-                            edit(cx, |c| c.remove_widget(kind));
+                            edit(cx, |c| c.set_widget_panel(kind, false));
                         })),
                     )
-                    .danger(),
+                    .separated(),
                 );
             }
         }
@@ -1460,6 +1471,10 @@ impl Hub {
         let Some(kind) = self.widgets.iter().map(|w| w.kind()).find(|k| panel::kind_key(*k) == drag.key) else {
             return false;
         };
+        // Already on the desktop: stay inside panel reorder so dragging never hijacks that window.
+        if Store::of(cx).config.widget_on_desktop(kind) {
+            return false;
+        }
         let Some(desktop) = Desktop::get(cx) else { return false };
         let viewport = window.viewport_size();
         let margin = Theme::of(cx).px(DETACH_MARGIN);
@@ -1526,9 +1541,9 @@ impl Hub {
 /// A deferred hub command (menu entries).
 type HubAction = Box<dyn Fn(&mut Hub, &mut Window, &mut Context<Hub>)>;
 
-/// The Running sets widget is in the hub panel: a desktop one scans for itself, so the hub does not.
+/// The Running sets widget is shown in the hub panel.
 fn panel_shows_running_sets(config: &Config) -> bool {
-    model::shows_running_sets(config) && config.desktop_widget(WidgetKind::RunningSets).is_none()
+    config.widget_in_panel(WidgetKind::RunningSets)
 }
 
 /// Whether the kind has a page under Settings › Widgets.

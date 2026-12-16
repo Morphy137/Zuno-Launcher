@@ -5,7 +5,7 @@ use zuno_core::{
     github::model::{CheckState, Ci, Pr, Review},
     net::time::unix_now,
     tokens::sizes,
-    widgets::github::DockShows,
+    widgets::{WidgetKind, github::DockShows},
 };
 use zuno_shell::gpui::{
     AnyElement, App, Div, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, SharedString,
@@ -55,9 +55,9 @@ pub fn width(dock: DockShows, has_failing: bool) -> f32 {
 /// Rows a preview section shows at most.
 const ROWS: usize = 3;
 
-/// The well exists as long as the widget is placed.
+/// The well exists while the widget is enabled in the dock.
 pub fn shows(cx: &App) -> bool {
-    Store::of(cx).config.github().is_some()
+    Store::of(cx).config.widget_in_dock(WidgetKind::Github)
 }
 
 /// What the well says, computed once so that measuring and drawing agree.

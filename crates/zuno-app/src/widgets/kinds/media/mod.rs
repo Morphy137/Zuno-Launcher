@@ -17,7 +17,7 @@ use zuno_core::{
     dock::media::{self, MediaCommand, MediaInfo},
     tokens::Rgba,
     widgets::{
-        MediaSettings, Widget, WidgetSize,
+        MediaSettings, Widget, WidgetKind, WidgetSize,
         media::{ArtworkLook, Player, Timeline, classify, clock},
     },
     window::{
@@ -65,11 +65,12 @@ pub fn settings(cx: &App) -> MediaSettings {
     added(&Store::of(cx).config).cloned().unwrap_or_default()
 }
 
-/// Watches the media sessions while the widget is added, with its player choices; stops
-/// otherwise. Called at start and after every config change.
+/// Watches the media sessions while the widget is active on any surface, with its player
+/// choices; stops otherwise. Called at start and after every config change.
 pub fn sync_source(cx: &App) {
     let inputs = cx.global::<Inputs>().clone();
-    match added(&Store::of(cx).config) {
+    let config = &Store::of(cx).config;
+    match config.widget_active(WidgetKind::Media).then(|| added(config)).flatten() {
         Some(settings) => media::start(settings.clone(), move |info| inputs.send(Input::Media(info))),
         None if media::is_watching() => {
             media::stop();

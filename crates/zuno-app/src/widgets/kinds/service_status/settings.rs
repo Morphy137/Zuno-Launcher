@@ -57,7 +57,7 @@ fn options(look: &Look, settings: &ServiceStatusSettings, cx: &App) -> Div {
     let dock = t(cx, "widgets.serviceStatus.settings.dockShows");
     let range = t(cx, "widgets.serviceStatus.settings.range");
     let checks = ServiceStatusSettings::CHECK_SECS.map(|s| (s, minutes(cx, s))).to_vec();
-    let docks = [(DockShows::Incidents, "incidents"), (DockShows::Always, "always"), (DockShows::Never, "never")]
+    let docks = [(DockShows::Incidents, "incidents"), (DockShows::Always, "always")]
         .map(|(v, k)| (v, t(cx, &format!("widgets.serviceStatus.settings.dockShows.{k}"))))
         .to_vec();
     let ranges = ServiceStatusSettings::RANGE_DAYS

@@ -1,7 +1,12 @@
 //! The dock well (the service with a problem, or a summary) and the preview that opens under it.
 //! The dock places both (`dock::netflyout`).
 
-use zuno_core::{net::time::local_clock, service_status::Health, tokens::sizes, widgets::service_status::DockShows};
+use zuno_core::{
+    net::time::local_clock,
+    service_status::Health,
+    tokens::sizes,
+    widgets::{WidgetKind, service_status::DockShows},
+};
 use zuno_shell::gpui::{
     AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, rgb,
@@ -31,9 +36,13 @@ const TEXT_W: f32 = 84.0;
 /// The well's one width, whatever it says (its lines truncate).
 pub const WIDTH: f32 = PAD_LEFT + 18.0 + GAP + MARK + 4.0 + GAP + TEXT_W + PAD_RIGHT;
 
-/// The picture to draw a well for, when the widget is placed and the settings want it shown now.
+/// The picture to draw a well for, when the widget is enabled in the dock and settings want it shown now.
 pub fn shows(cx: &App) -> Option<Overview> {
-    let settings = Store::of(cx).config.service_status()?;
+    let config = &Store::of(cx).config;
+    if !config.widget_in_dock(WidgetKind::ServiceStatus) {
+        return None;
+    }
+    let settings = config.service_status()?;
     let overview = feed::overview(cx)?;
     match settings.dock {
         DockShows::Never => None,

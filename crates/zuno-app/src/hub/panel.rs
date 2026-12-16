@@ -699,16 +699,14 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
         .into_any_element()
 }
 
-/// The add-widget picker: a flyout under the + button listing the registry.
+/// The add-widget picker: a flyout under the + button toggling widgets in the hub panel.
 fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<AnyElement> {
     let id: ElementId = "widgets-picker".into();
     let t_open = presence(&id, hub.picker_open, window, cx)?;
     let theme = Theme::of(cx).clone();
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
-    let config = &crate::state::Store::of(cx).config;
-    let added: Vec<WidgetKind> = config.widgets.iter().map(|w| w.kind()).collect();
-    let on_desktop: Vec<WidgetKind> = config.desktop_widgets.iter().map(|w| w.kind).collect();
+    let config = crate::state::Store::of(cx).config.clone();
     let heading = div()
         .flex_none()
         .px(s(8.0))
@@ -721,47 +719,39 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
     let mut rows: Vec<AnyElement> = Vec::new();
     for kind in WidgetKind::ALL.into_iter().filter(|k| widgets::available(*k)) {
         let glyph = widgets::spec(kind).glyph;
-        let is_added = added.contains(&kind);
-        let is_desktop = on_desktop.contains(&kind);
-        let in_panel = is_added && !is_desktop;
-        let present = is_added || is_desktop;
+        let in_panel = config.widget_in_panel(kind);
+        let in_dock = config.widget_in_dock(kind);
+        let on_desktop = config.widget_on_desktop(kind);
+        let has_entry = config.widget_entry(kind);
         let row_id: ElementId = SharedString::from(format!("pick-widget:{}", kind_key(kind))).into();
-        let run = if !present {
-            Some(handler(on_hub(cx, move |hub, _, cx| {
-                hub.picker_open = false;
-                edit(cx, |c| c.add_widget(kind));
-            })))
-        } else if is_desktop {
-            Some(handler(on_hub(cx, move |hub, _, cx| {
-                hub.picker_open = false;
-                edit(cx, |c| {
-                    c.add_widget(kind);
-                    c.return_to_panel(kind);
-                });
-            })))
-        } else {
-            None
-        };
-        let aria = if is_desktop {
-            SharedString::from(format!("{}: {}", t(cx, label_key(kind)), t(cx, "widgets.desktop.returnToPanel")))
-        } else {
-            t(cx, label_key(kind))
-        };
+        let run = Some(handler(on_hub(cx, move |_, _, cx| {
+            edit(cx, |c| c.set_widget_panel(kind, !in_panel));
+        })));
+        let aria = SharedString::from(format!(
+            "{}: {}",
+            t(cx, label_key(kind)),
+            t(cx, if in_panel { "widgets.menu.removeFromPanel" } else { "widgets.menu.showInPanel" })
+        ));
         let (el, i) = interactive(row_id.clone(), aria, run, window, cx);
-        let subtitle = if is_desktop {
-            t(cx, "widgets.picker.onDesktop")
-        } else {
-            t(cx, &format!("{}.desc", label_key(kind)))
+        let base = t(cx, &format!("{}.desc", label_key(kind)));
+        let tag = match (in_dock, on_desktop) {
+            (true, true) => Some(format!("{}, {}", t(cx, "widgets.surface.dock"), t(cx, "widgets.surface.desktop"))),
+            (true, false) => Some(t(cx, "widgets.surface.dock").to_string()),
+            (false, true) => Some(t(cx, "widgets.surface.desktop").to_string()),
+            (false, false) if !in_panel && has_entry => Some(t(cx, "widgets.picker.saved").to_string()),
+            (false, false) => None,
         };
-        let trailing = if !present {
-            Glyph::new("plus").size(14.0).color(mix(hsla(c.text_tertiary), hsla(c.text_primary), i.hover))
-        } else if is_desktop {
-            Glyph::new("panel").size(14.0).color(mix(hsla(c.accent_glyph), hsla(c.text_primary), i.hover))
+        let subtitle = match tag {
+            Some(tag) => t_with(cx, "widgets.picker.withTag", &[("desc", &base), ("tag", &tag)]),
+            None => base,
+        };
+        let trailing = if in_panel {
+            Glyph::new("check").size(14.0).color(hsla(c.accent_glyph))
         } else {
-            Glyph::new("check").size(14.0).color(hsla(c.text_tertiary))
+            Glyph::new("plus").size(14.0).color(mix(hsla(c.text_tertiary), hsla(c.text_primary), i.hover))
         };
         let main = el
-            .flex_1()
+            .w_full()
             .min_w_0()
             .flex()
             .items_center()
@@ -769,7 +759,6 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
             .p(s(8.0))
             .rounded(theme.radius_control())
             .bg(hsla(c.subtle_hover).opacity(i.hover))
-            .when(is_desktop, |el| el.tooltip(Tooltip::text(t(cx, "widgets.desktop.returnToPanel"))))
             .child(
                 div()
                     .flex_none()
@@ -780,8 +769,7 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
                     .rounded(theme.radius_control())
                     .bg(hsla(c.card))
                     .shadow(vec![theme.ring(c.stroke)])
-                    .when(in_panel, |el| el.opacity(0.55))
-                    .child(Glyph::new(glyph).size(18.0).on(!in_panel).color(hsla(c.glyph))),
+                    .child(Glyph::new(glyph).size(18.0).on(in_panel).color(hsla(c.glyph))),
             )
             .child(
                 div()
@@ -790,7 +778,6 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
                     .flex()
                     .flex_col()
                     .gap(s(1.0))
-                    .when(in_panel, |el| el.opacity(0.55))
                     .child(
                         div()
                             .text_size(theme.text_size(TextSize::Caption))
@@ -800,45 +787,13 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
                     .child(
                         div()
                             .text_size(theme.text_size(TextSize::Small))
-                            .text_color(hsla(if is_desktop { c.accent_glyph } else { c.text_secondary }))
+                            .text_color(hsla(c.text_secondary))
                             .child(subtitle),
                     ),
             )
             .child(trailing)
             .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 1.0)));
-        let remove = present.then(|| {
-            let remove_id: ElementId = SharedString::from(format!("pick-widget-remove:{}", kind_key(kind))).into();
-            let (rm, ri) = interactive(
-                remove_id.clone(),
-                t(cx, "widgets.remove"),
-                Some(handler(on_hub(cx, move |_, _, cx| {
-                    edit(cx, |c| c.remove_widget(kind));
-                }))),
-                window,
-                cx,
-            );
-            let rm = rm
-                .flex_none()
-                .size(s(26.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(theme.radius_control())
-                .cursor_pointer()
-                .bg(hsla(c.subtle_hover).opacity(ri.hover))
-                .tooltip(Tooltip::text(t(cx, "widgets.remove")))
-                .child(Glyph::new("trash").size(13.0).color(mix(hsla(c.text_tertiary), hsla(c.danger), ri.hover)))
-                .when(ri.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 1.0)));
-            ui::measure(&remove_id, rm, window, cx)
-        });
-        let row = div()
-            .w_full()
-            .flex()
-            .items_center()
-            .gap(s(2.0))
-            .child(ui::measure(&row_id, main, window, cx).flex_1().min_w_0())
-            .children(remove);
-        rows.push(row.into_any_element());
+        rows.push(ui::measure(&row_id, main, window, cx).w_full().min_w_0().into_any_element());
     }
     let mut shadows = vec![theme.ring(c.window_stroke)];
     shadows.push(theme.shadow(&zuno_core::tokens::Shadow::inset(0.0, 1.0, 0.0, c.highlight)));

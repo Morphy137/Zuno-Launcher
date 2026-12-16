@@ -186,13 +186,9 @@ pub fn run(
             Err(e) => eprintln!("hub not opened: {e:?}"),
         }
         modules.desktop = Some(cx.update(Desktop::start));
-        #[cfg(feature = "focus")]
-        cx.update(crate::widgets::kinds::focus::sync);
         cx.update(|cx| {
+            sync_widget_services(cx);
             catalog::start(cx);
-            #[cfg(feature = "game-reminders")]
-            crate::widgets::kinds::game_reminders::alerts::sync(cx);
-            crate::widgets::kinds::subscriptions::alerts::sync(cx);
             if Store::of(cx).first_run {
                 // Saved once, so the hub opens by itself only on the very first start.
                 cx.update_global(|store: &mut Store, _| store.edit(|_| ()));
@@ -380,26 +376,38 @@ fn apply(modules: &Modules, service: &Option<ShellService>, changes: Changes, cx
             }
         }
     }
-    #[cfg(feature = "game-reminders")]
-    if changes.config {
-        crate::widgets::kinds::game_reminders::alerts::sync(cx);
-    }
-    if changes.config {
-        crate::widgets::kinds::subscriptions::alerts::sync(cx);
-    }
     if changes.themes {
         apply_themes(modules, cx);
     }
     if changes.config {
-        media::sync_source(cx);
-        #[cfg(feature = "focus")]
-        crate::widgets::kinds::focus::sync(cx);
+        sync_widget_services(cx);
     }
     modules.dock(cx, |d, w, cx| d.store_changed(changes, w, cx));
     modules.hub(cx, |h, w, cx| h.store_changed(changes, w, cx));
     if changes.config || changes.catalog {
         modules.desktop(cx, |d, cx| d.sync(cx));
     }
+}
+
+/// Syncs every widget background service with the current config. Services stop completely when
+/// their widget has no active surface (`!config.widget_active(kind)`).
+fn sync_widget_services(cx: &mut App) {
+    media::sync_source(cx);
+    #[cfg(feature = "focus")]
+    crate::widgets::kinds::focus::sync(cx);
+    #[cfg(feature = "game-reminders")]
+    crate::widgets::kinds::game_reminders::alerts::sync(cx);
+    crate::widgets::kinds::subscriptions::alerts::sync(cx);
+    #[cfg(feature = "agent-usage")]
+    crate::widgets::kinds::agent_usage::feed::sync(cx);
+    #[cfg(feature = "agents")]
+    crate::widgets::kinds::agents::feed::sync(cx);
+    #[cfg(feature = "discord")]
+    crate::widgets::kinds::discord::feed::sync(cx);
+    #[cfg(feature = "github")]
+    crate::widgets::kinds::github::feed::sync(cx);
+    #[cfg(feature = "service-status")]
+    crate::widgets::kinds::service_status::feed::sync(cx);
 }
 
 /// Re-resolves both themes (theme, personalization, Windows light/dark mode and animation

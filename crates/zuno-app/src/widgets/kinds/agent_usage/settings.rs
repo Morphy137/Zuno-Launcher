@@ -148,7 +148,6 @@ fn appearance(look: &Look, settings: &AgentUsageSettings, cx: &App) -> Div {
         (DockShows::CostActivity, "costActivity"),
         (DockShows::TokensActivity, "tokensActivity"),
         (DockShows::Cost, "cost"),
-        (DockShows::Hidden, "hidden"),
     ]
     .map(|(v, k)| (v, t(cx, &format!("widgets.agentUsage.settings.dockShows.{k}"))));
     let rail_options = [

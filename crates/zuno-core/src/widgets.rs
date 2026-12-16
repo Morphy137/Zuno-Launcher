@@ -65,7 +65,7 @@ pub enum Widget {
     ServiceStatus(ServiceStatusSettings),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WidgetKind {
     Media,
@@ -136,6 +136,45 @@ impl Widget {
             Widget::ServiceStatus(_) => WidgetKind::ServiceStatus,
         }
     }
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Which portable surfaces (hub panel, dock) show a configured widget.
+/// Desktop placement stays PC-local in `Config::desktop_widgets`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WidgetSurfaces {
+    #[serde(default = "yes")]
+    pub panel: bool,
+    #[serde(default = "yes")]
+    pub dock: bool,
+}
+
+impl Default for WidgetSurfaces {
+    fn default() -> Self {
+        Self { panel: true, dock: true }
+    }
+}
+
+/// Reads the surface map leaving out unknown widget kinds and malformed entries.
+pub(crate) fn surfaces_lenient<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<std::collections::BTreeMap<WidgetKind, WidgetSurfaces>, D::Error> {
+    let raw = serde_json::Value::deserialize(deserializer)?;
+    let mut out = std::collections::BTreeMap::new();
+    if let Some(map) = raw.as_object() {
+        for (key, value) in map {
+            if let Ok(kind) = serde_json::from_value::<WidgetKind>(serde_json::Value::String(key.clone()))
+                && let Some(surfaces) = crate::config::lenient::repair::<WidgetSurfaces>(value, &[])
+            {
+                out.insert(kind, surfaces);
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The panel shows a widget of `kind` (surfaces like the dock mirror only the widgets it shows).
@@ -320,5 +359,27 @@ mod tests {
         assert_eq!(holder.widgets.len(), 2);
         let Widget::Subscriptions { entries, .. } = &holder.widgets[1] else { panic!("subscriptions") };
         assert_eq!(entries[0].repeat, Repeat::Monthly);
+    }
+
+    #[test]
+    fn surfaces_lenient_skips_unknown_kinds_and_repairs_bad_fields() {
+        #[derive(Deserialize)]
+        struct Holder {
+            #[serde(default, deserialize_with = "surfaces_lenient")]
+            surfaces: std::collections::BTreeMap<WidgetKind, WidgetSurfaces>,
+        }
+        let json = r#"{ "surfaces": {
+            "media": { "panel": false, "dock": true },
+            "weather": { "panel": true, "dock": false },
+            "focus": { "panel": "nope", "dock": false },
+            "github": "broken"
+        } }"#;
+        let holder: Holder = serde_json::from_str(json).unwrap();
+        assert_eq!(holder.surfaces.len(), 2);
+        assert_eq!(holder.surfaces[&WidgetKind::Media], WidgetSurfaces { panel: false, dock: true });
+        assert_eq!(holder.surfaces[&WidgetKind::Focus], WidgetSurfaces { panel: true, dock: false });
+
+        let broken: Holder = serde_json::from_str(r#"{ "surfaces": "not-an-object" }"#).unwrap();
+        assert!(broken.surfaces.is_empty());
     }
 }

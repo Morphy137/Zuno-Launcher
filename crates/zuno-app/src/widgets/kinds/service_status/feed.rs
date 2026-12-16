@@ -24,7 +24,7 @@ use zuno_core::{
         probe, statuspage,
     },
     widgets::{
-        QuietHours, ServiceStatusSettings,
+        QuietHours, ServiceStatusSettings, WidgetKind,
         quiet::local_minute,
         service_status::{Official, UrlCheck},
     },
@@ -200,7 +200,8 @@ pub fn overview(cx: &App) -> Option<Overview> {
 
 /// Follows the config: the widget placed, removed or its settings changed.
 pub fn sync(cx: &mut App) {
-    let settings = Store::of(cx).config.service_status().cloned();
+    let config = &Store::of(cx).config;
+    let settings = config.widget_active(WidgetKind::ServiceStatus).then(|| config.service_status().cloned()).flatten();
     let feed = cx.default_global::<Feed>();
     if feed.settings == settings {
         return;

@@ -3,7 +3,7 @@
 //! refuses is unavailable, and either way the old one stays. Zuno actions keys add their own,
 //! only while that widget is added; they never take a chord already in use.
 
-use zuno_core::config::Config;
+use zuno_core::{config::Config, widgets::WidgetKind};
 use zuno_shell::{
     Accelerator, ShellService,
     gpui::{App, BorrowAppContext as _},
@@ -96,7 +96,12 @@ pub struct Hotkeys {
 
 /// The action key shortcuts the config asks for, without clashes.
 fn wanted_keys(config: &Config) -> Vec<(String, Accelerator)> {
-    let Some(settings) = config.zuno_actions().filter(|_| cfg!(feature = "zuno-actions")) else {
+    let Some(settings) = config
+        .widget_active(WidgetKind::ZunoActions)
+        .then(|| config.zuno_actions())
+        .flatten()
+        .filter(|_| cfg!(feature = "zuno-actions"))
+    else {
         return Vec::new();
     };
     let mut taken: Vec<Accelerator> = HotkeyKind::ALL.iter().filter_map(|k| k.saved(config).parse().ok()).collect();
@@ -235,5 +240,30 @@ impl Hotkeys {
         let (_, changes) = cx.update_global(|store: &mut Store, _| store.edit(|c| kind.save(c, value)));
         cx.global::<Inputs>().send(Input::StoreEdited(changes));
         Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "zuno-actions"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn action_hotkeys_unregister_when_widget_is_inactive() {
+        let mut config = Config::default();
+        config.set_widget_panel(WidgetKind::ZunoActions, true);
+        config.edit_zuno_actions(|s| {
+            if let Some(first) = s.keys.first_mut() {
+                first.hotkey = Some("ctrl+alt+1".into());
+            }
+        });
+        assert_eq!(wanted_keys(&config).len(), 1);
+        // Turning off all surfaces drops global hotkeys while keeping saved keys intact.
+        config.set_widget_panel(WidgetKind::ZunoActions, false);
+        assert!(config.widget_entry(WidgetKind::ZunoActions));
+        assert!(!config.widget_active(WidgetKind::ZunoActions));
+        assert!(wanted_keys(&config).is_empty());
+        // Re-enabling dock restores the hotkey without reconfiguring.
+        config.set_widget_dock(WidgetKind::ZunoActions, true);
+        assert_eq!(wanted_keys(&config).len(), 1);
     }
 }

@@ -55,7 +55,7 @@ use zuno_core::{
     placement,
     platform::{self, Monitor},
     tokens::{ResolvedTheme, Rgba},
-    widgets,
+    widgets::{self, WidgetKind},
     window::{desktop, identity::AppIdentity, tracker::Tracker},
 };
 use zuno_shell::{
@@ -879,10 +879,12 @@ impl Dock {
         };
         let active_open = model::active_set(&store.config).map_or(0, open_in);
         let running = model::running_set(&store.config, open_in);
-        // Added but silent: an idle well, unless it hides then.
-        let idle = crate::widgets::kinds::media::added(&store.config)
-            .is_some_and(|s| !s.hide_when_idle)
-            .then(MediaInfo::default);
+        let media_in_dock = store.config.widget_in_dock(WidgetKind::Media);
+        // Added in dock but silent: an idle well, unless it hides then.
+        let idle = (media_in_dock
+            && crate::widgets::kinds::media::added(&store.config).is_some_and(|s| !s.hide_when_idle))
+        .then(MediaInfo::default);
+        let media = media_in_dock.then(|| self.media.as_ref().or(idle.as_ref())).flatten();
         #[cfg_attr(not(feature = "focus"), allow(unused_mut))]
         let mut view = model::build(ViewInputs {
             config: &store.config,
@@ -890,7 +892,7 @@ impl Dock {
             pinned_name: &pinned_name,
             tracker: &self.tracker,
             foreground: winevents::foreground(),
-            media: self.media.as_ref().or(idle.as_ref()),
+            media,
             animations,
             active_open,
             running,
@@ -1283,7 +1285,7 @@ impl Dock {
         #[cfg(feature = "discord")]
         {
             use crate::widgets::kinds::discord::feed;
-            let shown = self.mode != Mode::Hidden && Store::of(cx).config.discord().is_some();
+            let shown = self.mode != Mode::Hidden && Store::of(cx).config.widget_in_dock(WidgetKind::Discord);
             feed::set_visible(feed::Place::Dock, shown, cx);
         }
         #[cfg(feature = "agent-usage")]

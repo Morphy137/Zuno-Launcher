@@ -6,7 +6,7 @@ use std::time::Instant;
 use zuno_core::{
     open_apps::{Options, Snapshot, Usage, format_bytes},
     tokens::sizes,
-    widgets::{self, WidgetKind},
+    widgets::WidgetKind,
 };
 use zuno_shell::gpui::{
     AnyElement, App, Bounds, Context, Div, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
@@ -57,7 +57,7 @@ pub struct Preview {
 }
 
 fn placed(cx: &App) -> bool {
-    widgets::shows(&Store::of(cx).config.widgets, WidgetKind::OpenApps)
+    Store::of(cx).config.widget_in_dock(WidgetKind::OpenApps)
 }
 
 /// Preview options: the widget's, with the app count a dock flyout can hold.

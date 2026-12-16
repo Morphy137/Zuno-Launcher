@@ -99,6 +99,9 @@ fn migrate(mut value: serde_json::Value) -> Result<serde_json::Value, ConfigErro
     }
     // v9 adds the personalization options to `appearance`; their defaults are the v8 look, so a v8
     // file needs no rewrite.
+    if found < 10 {
+        migrate_v9_to_v10(&mut value);
+    }
     // Future steps go here as `if found < N { ... }`, each rewriting `value` from N-1 to N.
     if let Some(obj) = value.as_object_mut() {
         obj.insert("version".into(), CURRENT_VERSION.into());
@@ -176,6 +179,56 @@ fn migrate_v7_to_v8(value: &mut serde_json::Value) {
         let hidden = widgets.remove("visible").and_then(|v| v.as_bool()) == Some(false);
         let collapsed = widgets.get("collapsed").and_then(|v| v.as_bool()).unwrap_or(false);
         widgets.insert("collapsed".into(), (hidden || collapsed).into());
+    }
+}
+
+/// v10 decouples the panel, dock and desktop surfaces: desktop widgets stay out of the panel via
+/// `widgetSurfaces`, and legacy per-widget dock-off options move into `widgetSurfaces.<kind>.dock`.
+fn migrate_v9_to_v10(value: &mut serde_json::Value) {
+    let Some(root) = value.as_object_mut() else { return };
+    let mut surfaces: std::collections::BTreeMap<String, (bool, bool)> = std::collections::BTreeMap::new();
+
+    if let Some(desktop) = root.get("desktopWidgets").and_then(serde_json::Value::as_array) {
+        for entry in desktop {
+            if let Some(kind) = entry.get("kind").and_then(serde_json::Value::as_str) {
+                surfaces.entry(kind.to_string()).or_insert((true, true)).0 = false;
+            }
+        }
+    }
+
+    if let Some(widgets) = root.get_mut("widgets").and_then(serde_json::Value::as_array_mut) {
+        for widget in widgets.iter_mut().filter_map(serde_json::Value::as_object_mut) {
+            let kind = widget.get("kind").and_then(serde_json::Value::as_str).map(str::to_string);
+            let dock_off = match kind.as_deref() {
+                Some("agentUsage" | "agents")
+                    if widget.get("dock").and_then(serde_json::Value::as_str) == Some("hidden") =>
+                {
+                    widget.remove("dock");
+                    true
+                }
+                Some("serviceStatus") if widget.get("dock").and_then(serde_json::Value::as_str) == Some("never") => {
+                    widget.remove("dock");
+                    true
+                }
+                Some("focus") if widget.get("dockTimer").and_then(serde_json::Value::as_bool) == Some(false) => {
+                    widget.remove("dockTimer");
+                    true
+                }
+                _ => false,
+            };
+            if dock_off && let Some(kind) = kind {
+                surfaces.entry(kind).or_insert((true, true)).1 = false;
+            }
+        }
+    }
+
+    if !surfaces.is_empty() {
+        let map = root.entry("widgetSurfaces").or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+        if let Some(obj) = map.as_object_mut() {
+            for (kind, (panel, dock)) in surfaces {
+                obj.insert(kind, serde_json::json!({ "panel": panel, "dock": dock }));
+            }
+        }
     }
 }
 
@@ -642,5 +695,77 @@ mod tests {
         // Store apps travel by AUMID, untouched.
         assert_eq!(imported.pinned[1], sample().pinned[1]);
         assert_eq!(imported.sets[0].items[0].target, Target::Folder { path: r"E:\Home\bob\Documents".into() });
+    }
+
+    #[test]
+    fn migrates_v9_desktop_widgets_and_legacy_dock_off_flags() {
+        use crate::widgets::{
+            WidgetKind, WidgetSurfaces, agent_usage::DockShows as UsageDock, agents::DockShows as AgentsDock,
+            service_status::DockShows as StatusDock,
+        };
+        let v9 = r#"{
+            "version": 9,
+            "widgets": [
+                { "kind": "media" },
+                { "kind": "agentUsage", "dock": "hidden" },
+                { "kind": "agents", "dock": "hidden" },
+                { "kind": "serviceStatus", "dock": "never" },
+                { "kind": "focus", "dockTimer": false },
+                { "kind": "subscriptions", "entries": [] }
+            ],
+            "desktopWidgets": [
+                { "kind": "media", "display": "d1", "x": 10.0, "y": 20.0 },
+                { "kind": "focus", "display": "d1", "x": 30.0, "y": 40.0 }
+            ]
+        }"#;
+        let cfg = parse(v9).unwrap();
+        assert_eq!(cfg.version, CURRENT_VERSION);
+        // Desktop-only media keeps dock on, panel off.
+        assert!(!cfg.widget_in_panel(WidgetKind::Media));
+        assert!(cfg.widget_in_dock(WidgetKind::Media));
+        assert!(cfg.widget_on_desktop(WidgetKind::Media));
+        // Desktop focus + dockTimer:false has panel off, dock off, desktop on, and dockTimer reset.
+        assert!(!cfg.widget_in_panel(WidgetKind::Focus));
+        assert!(!cfg.widget_in_dock(WidgetKind::Focus));
+        assert!(cfg.widget_on_desktop(WidgetKind::Focus));
+        assert!(cfg.focus_settings().unwrap().dock_timer);
+        // Legacy dock-off flags moved into widget_surfaces and per-widget dock reset to default.
+        assert!(cfg.widget_in_panel(WidgetKind::AgentUsage) && !cfg.widget_in_dock(WidgetKind::AgentUsage));
+        assert_eq!(cfg.agent_usage().unwrap().dock, UsageDock::CostActivity);
+        assert!(cfg.widget_in_panel(WidgetKind::Agents) && !cfg.widget_in_dock(WidgetKind::Agents));
+        assert_eq!(cfg.agents().unwrap().dock, AgentsDock::MostUrgent);
+        assert!(cfg.widget_in_panel(WidgetKind::ServiceStatus) && !cfg.widget_in_dock(WidgetKind::ServiceStatus));
+        assert_eq!(cfg.service_status().unwrap().dock, StatusDock::Incidents);
+        // Untouched widget stays panel=true, dock=true.
+        assert_eq!(cfg.widget_surfaces(WidgetKind::Subscriptions), WidgetSurfaces::default());
+        // Portable export preserves widget_surfaces while clearing desktop_widgets.
+        let portable = cfg.to_portable(&PathEnv::default());
+        assert!(portable.desktop_widgets.is_empty());
+        assert_eq!(portable.widget_surfaces, cfg.widget_surfaces);
+        // Stable round-trip.
+        assert_eq!(parse(&serde_json::to_string(&cfg).unwrap()).unwrap(), cfg);
+    }
+
+    #[test]
+    fn migrates_v9_keeps_non_hidden_dock_settings_unchanged() {
+        use crate::widgets::{
+            WidgetKind, agent_usage::DockShows as UsageDock, service_status::DockShows as StatusDock,
+        };
+        let v9 = r#"{
+            "version": 9,
+            "widgets": [
+                { "kind": "agentUsage", "dock": "cost" },
+                { "kind": "serviceStatus", "dock": "always" },
+                { "kind": "focus", "dockTimer": true }
+            ]
+        }"#;
+        let cfg = parse(v9).unwrap();
+        assert!(cfg.widget_surfaces.is_empty());
+        assert!(cfg.widget_in_dock(WidgetKind::AgentUsage));
+        assert_eq!(cfg.agent_usage().unwrap().dock, UsageDock::Cost);
+        assert!(cfg.widget_in_dock(WidgetKind::ServiceStatus));
+        assert_eq!(cfg.service_status().unwrap().dock, StatusDock::Always);
+        assert!(cfg.widget_in_dock(WidgetKind::Focus));
+        assert!(cfg.focus_settings().unwrap().dock_timer);
     }
 }

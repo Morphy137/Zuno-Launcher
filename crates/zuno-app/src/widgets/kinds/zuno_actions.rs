@@ -445,7 +445,11 @@ fn run(modules: &Modules, action: &Action, cx: &mut App) {
 pub fn handle(modules: &Modules, command: Command, cx: &mut App) {
     match command {
         Command::Run(id) => {
-            let key = Store::of(cx).config.zuno_actions().and_then(|s| s.key(&id)).map(|k| k.action.clone());
+            let config = &Store::of(cx).config;
+            if !config.widget_active(WidgetKind::ZunoActions) {
+                return;
+            }
+            let key = config.zuno_actions().and_then(|s| s.key(&id)).map(|k| k.action.clone());
             if let Some(action) = key {
                 run(modules, &action, cx);
             }

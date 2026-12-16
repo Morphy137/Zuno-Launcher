@@ -476,14 +476,6 @@ impl Page<'_> {
                 self.settings.lower_music,
                 |s, v| s.lower_music = v,
             ))
-            .child(switch_row(
-                theme,
-                "focus-dock-timer",
-                Some(("dock", false)),
-                t(cx, "settings.focus.dockTimer"),
-                self.settings.dock_timer,
-                |s, v| s.dock_timer = v,
-            ))
     }
 
     /// Scene, end sound and what starts on its own.

@@ -55,7 +55,8 @@ fn well_key(view: &DockView, i: usize) -> Option<&Key> {
 
 /// The dock switched sets: the widget elsewhere shows the new one.
 pub fn section_changed(cx: &mut App) {
-    if Store::of(cx).config.zuno_actions().is_some() {
+    let config = &Store::of(cx).config;
+    if config.widget_in_panel(WidgetKind::ZunoActions) || config.widget_on_desktop(WidgetKind::ZunoActions) {
         kind::send(Command::Refresh, cx);
     }
 }
@@ -302,10 +303,7 @@ mod tests {
         assert_eq!(hit_at(&hits, 201.0, 20.0).and_then(widget_of), Some(WidgetKind::ZunoActions));
         // Every pixel across the full well resolves to WidgetKind::ZunoActions.
         for dx in 0..w as usize {
-            assert_eq!(
-                hit_at(&hits, 200.0 + dx as f32 + 0.5, 20.0).and_then(widget_of),
-                Some(WidgetKind::ZunoActions)
-            );
+            assert_eq!(hit_at(&hits, 200.0 + dx as f32 + 0.5, 20.0).and_then(widget_of), Some(WidgetKind::ZunoActions));
         }
     }
 }

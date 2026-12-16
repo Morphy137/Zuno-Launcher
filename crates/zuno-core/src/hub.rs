@@ -11,7 +11,7 @@ use crate::{
     placement::layout::Display,
     recent::RecentList,
     widgets::{
-        self, AgentUsageSettings, Date, DiscordSettings, GithubSettings, ServiceStatusSettings, Widget, WidgetKind,
+        AgentUsageSettings, Date, DiscordSettings, GithubSettings, ServiceStatusSettings, Widget, WidgetKind,
         games::GameReminders, subs, zuno_actions,
     },
 };
@@ -451,7 +451,7 @@ pub fn widget_views(config: &Config, apps: &[CatalogApp], running: &[RunningSetV
     config
         .widgets
         .iter()
-        .filter(|w| config.desktop_widget(w.kind()).is_none())
+        .filter(|w| config.widget_in_panel(w.kind()))
         .map(|widget| view_of(config, widget, apps, running, today))
         .collect()
 }
@@ -506,7 +506,7 @@ pub fn renewal_label(days: i64) -> (&'static str, u64) {
 
 /// Running sets only matter while the panel shows their widget.
 pub fn shows_running_sets(config: &Config) -> bool {
-    widgets::shows(&config.widgets, WidgetKind::RunningSets)
+    config.widget_in_panel(WidgetKind::RunningSets)
 }
 
 #[cfg(test)]
@@ -583,7 +583,13 @@ mod tests {
         let today = Date::new(2026, 12, 9).unwrap();
         let kinds: Vec<WidgetKind> = widget_views(&cfg, &[], &[], today).iter().map(WidgetView::kind).collect();
         assert_eq!(kinds, [WidgetKind::Media, WidgetKind::Subscriptions]);
+        assert!(!shows_running_sets(&cfg));
         assert!(widget_view(&cfg, WidgetKind::RunningSets, &[], &[], today).is_some());
+        // Turning panel back on shows the widget in both panel and desktop.
+        assert!(cfg.set_widget_panel(WidgetKind::RunningSets, true));
+        assert!(shows_running_sets(&cfg));
+        let kinds: Vec<WidgetKind> = widget_views(&cfg, &[], &[], today).iter().map(WidgetView::kind).collect();
+        assert_eq!(kinds, [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions]);
     }
 
     #[test]

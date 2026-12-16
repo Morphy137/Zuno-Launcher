@@ -7,8 +7,8 @@ use crate::{
     catalog::model::{AppKind, CatalogApp},
     focus::FocusSettings,
     widgets::{
-        AgentUsageSettings, AgentsSettings, DesktopWidget, DiscordSettings, GithubSettings, ServiceStatusSettings,
-        Subscription, Widget, WidgetKind, subs::Options as SubscriptionOptions,
+        self, AgentUsageSettings, AgentsSettings, DesktopWidget, DiscordSettings, GithubSettings,
+        ServiceStatusSettings, Subscription, Widget, WidgetKind, WidgetSurfaces, subs::Options as SubscriptionOptions,
     },
 };
 
@@ -86,33 +86,109 @@ impl Config {
         true
     }
 
-    /// Adds a widget at the end of the panel. False when the panel already has one of that kind.
-    pub fn add_widget(&mut self, kind: WidgetKind) -> bool {
-        if self.widgets.iter().any(|w| w.kind() == kind) {
+    /// Whether a widget entry (its saved settings and data) exists in [`Config::widgets`].
+    pub fn widget_entry(&self, kind: WidgetKind) -> bool {
+        widgets::shows(&self.widgets, kind)
+    }
+
+    /// Portable surface flags (`panel`, `dock`) for `kind`. Configured widgets without an explicit
+    /// entry default to both enabled; unconfigured widgets have both off.
+    pub fn widget_surfaces(&self, kind: WidgetKind) -> WidgetSurfaces {
+        if !self.widget_entry(kind) {
+            return WidgetSurfaces { panel: false, dock: false };
+        }
+        self.widget_surfaces.get(&kind).copied().unwrap_or_default()
+    }
+
+    pub fn widget_in_panel(&self, kind: WidgetKind) -> bool {
+        self.widget_entry(kind) && self.widget_surfaces(kind).panel
+    }
+
+    pub fn widget_in_dock(&self, kind: WidgetKind) -> bool {
+        self.widget_entry(kind) && self.widget_surfaces(kind).dock
+    }
+
+    pub fn widget_on_desktop(&self, kind: WidgetKind) -> bool {
+        self.widget_entry(kind) && self.desktop_widget(kind).is_some()
+    }
+
+    /// Whether any surface (panel, dock or desktop) currently shows `kind`.
+    pub fn widget_active(&self, kind: WidgetKind) -> bool {
+        self.widget_in_panel(kind) || self.widget_in_dock(kind) || self.widget_on_desktop(kind)
+    }
+
+    fn set_surface_flags(&mut self, kind: WidgetKind, surfaces: WidgetSurfaces) {
+        if surfaces == WidgetSurfaces::default() {
+            self.widget_surfaces.remove(&kind);
+        } else {
+            self.widget_surfaces.insert(kind, surfaces);
+        }
+    }
+
+    /// Adds `kind` with default settings and all surfaces off when it has no entry yet.
+    pub fn ensure_widget_inactive(&mut self, kind: WidgetKind) -> bool {
+        if self.widget_entry(kind) {
             return false;
         }
         self.widgets.push(kind.create());
+        self.widget_surfaces.insert(kind, WidgetSurfaces { panel: false, dock: false });
         true
     }
 
-    /// Removes a widget with its settings, from the panel or the desktop.
-    pub fn remove_widget(&mut self, kind: WidgetKind) -> bool {
-        let before = self.widgets.len();
-        let desktop_before = self.desktop_widgets.len();
-        self.widgets.retain(|w| w.kind() != kind);
-        self.desktop_widgets.retain(|w| w.kind != kind);
-        self.widgets.len() != before || self.desktop_widgets.len() != desktop_before
+    /// Shows or hides `kind` in the hub panel, preserving its saved data, dock and desktop state.
+    pub fn set_widget_panel(&mut self, kind: WidgetKind, on: bool) -> bool {
+        if on {
+            let added = self.ensure_widget_inactive(kind);
+            let mut surfaces = self.widget_surfaces(kind);
+            if surfaces.panel {
+                return added;
+            }
+            surfaces.panel = true;
+            self.set_surface_flags(kind, surfaces);
+            true
+        } else {
+            if !self.widget_entry(kind) {
+                return false;
+            }
+            let mut surfaces = self.widget_surfaces(kind);
+            if !surfaces.panel {
+                return false;
+            }
+            surfaces.panel = false;
+            self.set_surface_flags(kind, surfaces);
+            true
+        }
     }
 
-    /// The widget of `kind` is on the desktop.
-    pub fn desktop_widget(&self, kind: WidgetKind) -> Option<&DesktopWidget> {
-        self.desktop_widgets.iter().find(|w| w.kind == kind)
+    /// Shows or hides `kind` in the dock, preserving its saved data, panel and desktop state.
+    pub fn set_widget_dock(&mut self, kind: WidgetKind, on: bool) -> bool {
+        if on {
+            let added = self.ensure_widget_inactive(kind);
+            let mut surfaces = self.widget_surfaces(kind);
+            if surfaces.dock {
+                return added;
+            }
+            surfaces.dock = true;
+            self.set_surface_flags(kind, surfaces);
+            true
+        } else {
+            if !self.widget_entry(kind) {
+                return false;
+            }
+            let mut surfaces = self.widget_surfaces(kind);
+            if !surfaces.dock {
+                return false;
+            }
+            surfaces.dock = false;
+            self.set_surface_flags(kind, surfaces);
+            true
+        }
     }
 
-    /// Puts a widget on the desktop (or moves it there), adding it when it is not in the config
-    /// yet; its settings stay in [`Config::widgets`]. False when nothing changes.
-    pub fn place_on_desktop(&mut self, placement: DesktopWidget) -> bool {
-        let added = self.add_widget(placement.kind);
+    /// Places or updates `placement` on the desktop without changing panel or dock flags.
+    /// For a brand-new widget, only the desktop surface is turned on.
+    pub fn set_widget_desktop(&mut self, placement: DesktopWidget) -> bool {
+        let added = self.ensure_widget_inactive(placement.kind);
         match self.desktop_widgets.iter_mut().find(|w| w.kind == placement.kind) {
             Some(existing) if *existing == placement => added,
             Some(existing) => {
@@ -126,6 +202,51 @@ impl Config {
         }
     }
 
+    /// Moves a widget from the panel onto the desktop: turns panel off, preserves its dock flag,
+    /// and upserts the desktop placement.
+    pub fn move_widget_to_desktop(&mut self, placement: DesktopWidget) -> bool {
+        let kind = placement.kind;
+        let placed = self.set_widget_desktop(placement);
+        let left_panel = self.set_widget_panel(kind, false);
+        placed || left_panel
+    }
+
+    /// Removes `kind` from the desktop only, preserving its saved data, panel and dock state.
+    pub fn remove_desktop_widget(&mut self, kind: WidgetKind) -> bool {
+        let before = self.desktop_widgets.len();
+        self.desktop_widgets.retain(|w| w.kind != kind);
+        self.desktop_widgets.len() != before
+    }
+
+    /// Adds a widget at the end of the panel. False when the panel already has one of that kind.
+    pub fn add_widget(&mut self, kind: WidgetKind) -> bool {
+        if self.widgets.iter().any(|w| w.kind() == kind) {
+            return false;
+        }
+        self.widgets.push(kind.create());
+        true
+    }
+
+    /// Removes a widget with its settings and surface flags everywhere.
+    pub fn remove_widget(&mut self, kind: WidgetKind) -> bool {
+        let before = self.widgets.len();
+        let desktop_before = self.desktop_widgets.len();
+        let surface_removed = self.widget_surfaces.remove(&kind).is_some();
+        self.widgets.retain(|w| w.kind() != kind);
+        self.desktop_widgets.retain(|w| w.kind != kind);
+        self.widgets.len() != before || self.desktop_widgets.len() != desktop_before || surface_removed
+    }
+
+    /// The widget of `kind` is on the desktop.
+    pub fn desktop_widget(&self, kind: WidgetKind) -> Option<&DesktopWidget> {
+        self.desktop_widgets.iter().find(|w| w.kind == kind)
+    }
+
+    /// Puts a widget on the desktop (or moves it there), turning panel off while preserving dock.
+    pub fn place_on_desktop(&mut self, placement: DesktopWidget) -> bool {
+        self.move_widget_to_desktop(placement)
+    }
+
     /// Changes a desktop widget in place (size, lock). False when it is not on the desktop or
     /// nothing changes.
     pub fn edit_desktop_widget(&mut self, kind: WidgetKind, f: impl FnOnce(&mut DesktopWidget)) -> bool {
@@ -137,9 +258,13 @@ impl Config {
 
     /// Brings a desktop widget back into the panel, where it keeps its place in the order.
     pub fn return_to_panel(&mut self, kind: WidgetKind) -> bool {
-        let before = self.desktop_widgets.len();
-        self.desktop_widgets.retain(|w| w.kind != kind);
-        self.desktop_widgets.len() != before
+        if !self.remove_desktop_widget(kind) {
+            return false;
+        }
+        if self.widget_entry(kind) {
+            self.set_widget_panel(kind, true);
+        }
+        true
     }
 
     /// Moves a widget to `to` (its index once moved, clamped to the end). False when nothing moves.
@@ -656,5 +781,79 @@ mod tests {
         cfg.remove_from_set(&id, r"folder:c:\a");
         assert!(cfg.set(&id).unwrap().layout.is_empty());
         assert!(!cfg.clear_layout(&id, None));
+    }
+
+    #[test]
+    fn independent_widget_surfaces_and_inactive_retention() {
+        use crate::widgets::{Date, WidgetSize};
+        let mut cfg = Config::default();
+        let desktop_at = |kind: WidgetKind, x: f32| DesktopWidget {
+            kind,
+            display: "d".into(),
+            x,
+            y: 10.0,
+            size: WidgetSize::Medium,
+            locked: false,
+        };
+
+        // Default widgets start with panel + dock enabled and desktop off.
+        assert!(cfg.widget_entry(WidgetKind::Subscriptions));
+        assert!(cfg.widget_in_panel(WidgetKind::Subscriptions));
+        assert!(cfg.widget_in_dock(WidgetKind::Subscriptions));
+        assert!(!cfg.widget_on_desktop(WidgetKind::Subscriptions));
+        assert!(cfg.widget_active(WidgetKind::Subscriptions));
+
+        // Brand-new widget: enabling one surface never enables the others.
+        assert!(!cfg.widget_entry(WidgetKind::Focus));
+        assert!(!cfg.widget_active(WidgetKind::Focus));
+        assert!(cfg.set_widget_panel(WidgetKind::Focus, true));
+        assert!(cfg.widget_in_panel(WidgetKind::Focus));
+        assert!(!cfg.widget_in_dock(WidgetKind::Focus));
+        assert!(!cfg.widget_on_desktop(WidgetKind::Focus));
+        assert!(!cfg.set_widget_panel(WidgetKind::Focus, true));
+
+        assert!(cfg.set_widget_dock(WidgetKind::Github, true));
+        assert!(!cfg.widget_in_panel(WidgetKind::Github));
+        assert!(cfg.widget_in_dock(WidgetKind::Github));
+        assert!(!cfg.widget_on_desktop(WidgetKind::Github));
+
+        assert!(cfg.set_widget_desktop(desktop_at(WidgetKind::Discord, 50.0)));
+        assert!(!cfg.widget_in_panel(WidgetKind::Discord));
+        assert!(!cfg.widget_in_dock(WidgetKind::Discord));
+        assert!(cfg.widget_on_desktop(WidgetKind::Discord));
+
+        // Option A: turning all surfaces off retains saved data while widget_active becomes false.
+        let sub = Subscription {
+            id: String::new(),
+            name: "Spotify".into(),
+            ..Subscription::blank(Date::new(2026, 12, 20).unwrap())
+        };
+        assert!(cfg.save_subscription(sub).is_some());
+        assert!(cfg.set_widget_panel(WidgetKind::Subscriptions, false));
+        assert!(cfg.set_widget_dock(WidgetKind::Subscriptions, false));
+        assert!(cfg.widget_entry(WidgetKind::Subscriptions));
+        assert!(!cfg.widget_active(WidgetKind::Subscriptions));
+        assert_eq!(cfg.subscriptions().unwrap().0.len(), 1);
+
+        // Panel + desktop simultaneously, then remove_desktop_widget keeps panel & dock.
+        assert!(cfg.set_widget_panel(WidgetKind::Subscriptions, true));
+        assert!(cfg.set_widget_desktop(desktop_at(WidgetKind::Subscriptions, 20.0)));
+        assert!(cfg.widget_in_panel(WidgetKind::Subscriptions) && cfg.widget_on_desktop(WidgetKind::Subscriptions));
+        assert!(cfg.remove_desktop_widget(WidgetKind::Subscriptions));
+        assert!(cfg.widget_in_panel(WidgetKind::Subscriptions) && !cfg.widget_on_desktop(WidgetKind::Subscriptions));
+
+        // move_widget_to_desktop turns panel off while preserving dock.
+        assert!(cfg.widget_in_dock(WidgetKind::Media));
+        assert!(cfg.move_widget_to_desktop(desktop_at(WidgetKind::Media, 100.0)));
+        assert!(!cfg.widget_in_panel(WidgetKind::Media));
+        assert!(cfg.widget_in_dock(WidgetKind::Media));
+        assert!(cfg.widget_on_desktop(WidgetKind::Media));
+
+        // Explicit remove_widget deletes entry, desktop placement, and surface flags.
+        assert!(cfg.remove_widget(WidgetKind::Media));
+        assert!(!cfg.widget_entry(WidgetKind::Media));
+        assert!(!cfg.widget_active(WidgetKind::Media));
+        assert!(!cfg.widget_surfaces.contains_key(&WidgetKind::Media));
+        assert!(cfg.desktop_widget(WidgetKind::Media).is_none());
     }
 }

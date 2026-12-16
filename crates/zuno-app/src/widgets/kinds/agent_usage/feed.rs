@@ -17,7 +17,7 @@ use zuno_core::{
         report::{self, Snapshot},
         store::{Roots, Store as Logs, local_seconds, unix_now},
     },
-    widgets::AgentUsageSettings,
+    widgets::{AgentUsageSettings, WidgetKind},
 };
 use zuno_shell::gpui::{App, AppContext as _, Global, Task};
 use zuno_ui::i18n::t_with;
@@ -81,7 +81,8 @@ pub fn set_visible(place: Place, visible: bool, cx: &mut App) {
 
 /// Follows the config: the widget placed, removed or its settings changed.
 pub fn sync(cx: &mut App) {
-    let settings = Store::of(cx).config.agent_usage().cloned();
+    let config = &Store::of(cx).config;
+    let settings = config.widget_active(WidgetKind::AgentUsage).then(|| config.agent_usage().cloned()).flatten();
     let feed = cx.default_global::<Feed>();
     if feed.settings == settings {
         return;

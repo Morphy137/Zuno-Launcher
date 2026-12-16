@@ -128,7 +128,6 @@ fn options(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
     let dock_options = vec![
         (DockShows::MostUrgent, t(cx, "widgets.agents.settings.dock.urgent")),
         (DockShows::Latest, t(cx, "widgets.agents.settings.dock.latest")),
-        (DockShows::Hidden, t(cx, "widgets.agents.settings.dock.hidden")),
     ];
     let switch = |id: &'static str, key: &str, on: bool, apply: fn(&mut AgentsSettings, bool)| {
         let title = t(cx, key);

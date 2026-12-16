@@ -2,7 +2,7 @@
 //! preview shown while the pointer is on the well or the preview. A click on the well opens Discord.
 
 use zuno_core::tokens::sizes::WELL_HEIGHT;
-use zuno_core::{discord::Place, tokens::sizes};
+use zuno_core::{discord::Place, tokens::sizes, widgets::WidgetKind};
 use zuno_shell::gpui::{
     App, Bounds, Div, FontWeight, IntoElement as _, ParentElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px, size,
@@ -43,7 +43,7 @@ const ROW: f32 = 46.0;
 const ROW_GAP: f32 = 10.0;
 
 fn placed(cx: &App) -> bool {
-    Store::of(cx).config.discord().is_some()
+    Store::of(cx).config.widget_in_dock(WidgetKind::Discord)
 }
 
 /// Page-px width of the well, `None` when the widget is not added.
