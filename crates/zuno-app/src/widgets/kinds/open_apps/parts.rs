@@ -133,7 +133,7 @@ fn fallback_glyph(usage: &Usage, size: f32, background: bool, theme: &Theme) -> 
     }
 }
 
-fn tile_with(theme: &Theme, usage: &Usage, size: f32, background: bool, circular: bool, solid: bool) -> AnyElement {
+fn tile_with(theme: &Theme, usage: &Usage, size: f32, background: bool, circular: bool) -> AnyElement {
     let c = &theme.tokens().colors;
     let base = div()
         .flex_none()
@@ -144,13 +144,7 @@ fn tile_with(theme: &Theme, usage: &Usage, size: f32, background: bool, circular
         .map(|el| if circular { el.rounded_full() } else { el.rounded(theme.px((size / 4.0).round())) })
         .shadow(vec![theme.ring(c.stroke)]);
     let icon_size = (size * 0.78).round();
-    let plate = hsla(if background {
-        c.subtle
-    } else if solid {
-        Rgba { a: 255, ..c.card_solid }
-    } else {
-        c.field_focus
-    });
+    let plate = hsla(if background { c.subtle } else { c.field_focus });
     if let Some(stem) = &usage.icon {
         return base
             .bg(plate)
@@ -179,17 +173,33 @@ fn tile_with(theme: &Theme, usage: &Usage, size: f32, background: bool, circular
 
 /// The square tile with an app's icon, or a glyph for background programs.
 pub fn tile(theme: &Theme, usage: &Usage, size: f32, background: bool) -> AnyElement {
-    tile_with(theme, usage, size, background, false, false)
+    tile_with(theme, usage, size, background, false)
 }
 
-/// A 100% opaque square tile for overlapping dock stacks, unaffected by theme transparency.
-pub fn solid_tile(theme: &Theme, usage: &Usage, size: f32) -> AnyElement {
-    tile_with(theme, usage, size, false, false, true)
+/// The bare borderless app icon at full `size`, with no plate, border or shadow.
+pub fn bare_icon(theme: &Theme, usage: &Usage, size: f32) -> AnyElement {
+    let base = div().flex_none().size(theme.px(size)).flex().items_center().justify_center();
+    if let Some(stem) = &usage.icon {
+        return base.child(AppIcon::new(ItemKind::App, Some(stem.clone().into())).size(size)).into_any_element();
+    }
+    if let Some(path) = &usage.icon_path {
+        let side = theme.px(size);
+        let source = picture::file_shaped(path, gpui_size(side, side), Fit::Contain, Shape::Plain);
+        return base
+            .child(
+                img(source)
+                    .size(side)
+                    .object_fit(ObjectFit::Contain)
+                    .with_fallback(move || AppIcon::new(ItemKind::App, None).size(size).into_any_element()),
+            )
+            .into_any_element();
+    }
+    base.child(AppIcon::new(ItemKind::App, None).size(size)).into_any_element()
 }
 
 /// The circular tile with an app's icon for the compact widget rail.
 pub fn circular_tile(theme: &Theme, usage: &Usage, size: f32, background: bool) -> AnyElement {
-    tile_with(theme, usage, size, background, true, false)
+    tile_with(theme, usage, size, background, true)
 }
 
 fn element_id(surface: &str, part: &str, key: &str) -> SharedString {

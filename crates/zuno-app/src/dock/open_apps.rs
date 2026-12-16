@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use zuno_core::{
     open_apps::{Options, Snapshot, Usage, format_bytes},
-    tokens::{Rgba, Shadow, sizes},
+    tokens::sizes,
     widgets::{self, WidgetKind},
 };
 use zuno_shell::gpui::{
@@ -136,35 +136,10 @@ impl Dock {
         let snapshot = Monitor::snapshot(cx);
         let top = top_apps(cx);
         let layout = sizes::well_stack::layout(top.len());
-        let stacked = top.len() >= 2;
-        let ring = sizes::well_stack::RING;
-        let well_bg = hsla(Rgba { a: 255, ..c.well });
-        let tile_radius = (layout.icon / 4.0).round();
         // The heaviest sits on top, at the left.
         let icons = top.iter().enumerate().rev().map(|(i, usage)| {
             let x = layout.start_x + i as f32 * layout.step;
-            let tile = parts::solid_tile(theme, usage, layout.icon);
-            if stacked {
-                div()
-                    .absolute()
-                    .left(s(x - ring))
-                    .top(s(-ring))
-                    .size(s(layout.icon + 2.0 * ring))
-                    .rounded(s(tile_radius + ring))
-                    .bg(well_bg)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(tile)
-            } else {
-                div()
-                    .absolute()
-                    .left(s(x))
-                    .top_0()
-                    .rounded(s(tile_radius))
-                    .shadow(vec![theme.shadow(&Shadow::new(0.0, 1.0, 2.0, c.shadow_popup))])
-                    .child(tile)
-            }
+            div().absolute().left(s(x)).top_0().child(parts::bare_icon(theme, usage, layout.icon))
         });
         let column = |label: SharedString, value: SharedString, fraction: f32, color, width: f32| {
             div()
