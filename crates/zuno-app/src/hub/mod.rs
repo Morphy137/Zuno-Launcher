@@ -647,13 +647,12 @@ impl Hub {
         }
     }
 
-    /// DWM side of the theme: system backdrop, sheet-of-glass margins, dark frame tint, corner
-    /// rounding and (for Solid windows) caption row colour.
+    /// DWM side of the theme: system backdrop, dark frame tint, corner rounding and (for Solid
+    /// windows) caption row colour.
     pub fn apply_material(&self, window: &mut Window, cx: &App) {
         let tokens = Theme::of(cx).tokens();
         let translucent = tokens.materials.window != Material::Solid;
         window.set_background_appearance(self.background(cx));
-        self.surface.set_backdrop_margins(translucent);
         platform::set_dark_frame(self.hwnd, tokens.scheme.is_dark());
         platform::hide_accent_border(self.hwnd);
         platform::set_rounded_corners(self.hwnd, tokens.rounded_window);

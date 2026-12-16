@@ -34,8 +34,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   `[patch.crates-io]`; `scripts/vendor-gpui.ps1` rebuilds it from the crates.io source + patches and `-Check`
   verifies the committed copy. Offer `frame_waker` upstream; re-check the patch on every GPUI upgrade.
 - **Backdrop patch** (`patches/gpui-pre-windows-backdrop.patch`): clears legacy `WCA_ACCENT_POLICY` and uses
-  Win11 `DWMWA_SYSTEMBACKDROP_TYPE` (including `DWMSBT_TRANSIENTWINDOW` for Acrylic), paired with sheet-of-glass
-  `DwmExtendFrameIntoClientArea(-1)` margins on translucent hub windows.
+  Win11 `DWMWA_SYSTEMBACKDROP_TYPE` (including `DWMSBT_TRANSIENTWINDOW` for Acrylic). GPUI's
+  `WS_EX_NOREDIRECTIONBITMAP` composites the backdrop with the hub's 1 px bottom frame margin (`cyTopHeight = 0`),
+  so DWM never paints native caption buttons behind the custom titlebar.
 - **Strangler migration** (`docs/migration-gpui.md`): `crates/zuno-shell` owns GPUI and all Win32 glue behind a
   Zuno API (window kinds, regions, hotkeys, tray, single instance) so GPUI churn stays in one crate;
   `zuno-core` stays UI-agnostic. The Tauri app kept shipping until phase 8 removed it.
