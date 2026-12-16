@@ -15,6 +15,7 @@ mod bake;
 mod card;
 #[cfg_attr(not(feature = "discord"), path = "discord_off.rs")]
 mod discord;
+mod drag;
 mod feedback;
 mod flyout;
 #[cfg(feature = "focus")]
@@ -39,7 +40,10 @@ mod wheel;
 #[cfg_attr(not(feature = "zuno-actions"), path = "zuno_actions_off.rs")]
 mod zuno_actions;
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use zuno_core::{
     catalog::lookup::Lookup,
@@ -285,6 +289,10 @@ pub struct Dock {
     flyouts: flyout::Flyouts,
     /// Context menu opened by right-clicking a dock widget well.
     well_menu: Option<menu::WellMenu>,
+    /// Active or armed drag-to-reorder of a dock widget well.
+    well_drag: Option<drag::WellDrag>,
+    /// Per-well horizontal FLIP / drop-settle offsets (screen-canvas logical px).
+    well_offsets: HashMap<WidgetKind, motion::Value>,
     card: Option<card::Card>,
     #[cfg_attr(not(feature = "open-apps"), allow(dead_code))]
     apps_preview: open_apps::Preview,
@@ -389,6 +397,8 @@ impl Dock {
             usage: Default::default(),
             flyouts: Default::default(),
             well_menu: None,
+            well_drag: None,
+            well_offsets: HashMap::new(),
             card: None,
             apps_preview: Default::default(),
             focus_preview: None,
@@ -524,9 +534,18 @@ impl Dock {
         Some(Rect { left: origin.x, top: origin.y, right: origin.x + size.right, bottom: origin.y + size.bottom })
     }
 
+    /// Content of the expanded row, using the live provisional order while dragging a well.
+    pub(super) fn row_content(&self, cx: &App) -> layout::Content {
+        let mut content = view::content(&self.view, cx);
+        if let Some(drag) = self.active_well_drag() {
+            content.well_order = drag.order.clone();
+        }
+        content
+    }
+
     /// The expanded row for the current view.
     fn row(&self, cx: &App) -> Row {
-        layout::row(&view::content(&self.view, cx))
+        layout::row(&self.row_content(cx))
     }
 
     /// The expanded outline in logical px, centred on whole device pixels.
@@ -986,6 +1005,8 @@ impl Dock {
         self.surface.show(window);
         let now = Instant::now();
         self.switch = None;
+        self.well_drag = None;
+        self.well_offsets.clear();
         self.union_width = None;
         self.settled = false;
         self.gate = Gate::Closed;
@@ -1062,6 +1083,8 @@ impl Dock {
         let animate = animate && self.animations(cx);
         self.gate = Gate::Closed;
         self.well_menu = None;
+        self.well_drag = None;
+        self.well_offsets.clear();
         self.close_card(cx);
         self.close_apps_preview(cx);
         self.sync_open_apps(cx);
@@ -1103,6 +1126,8 @@ impl Dock {
         self.morph.settle_at(self.notch_outline(window, cx));
         self.hide_shadow();
         self.switch = None;
+        self.well_drag = None;
+        self.well_offsets.clear();
         self.union_width = None;
         self.tip = TipState::default();
         #[cfg(feature = "game-reminders")]
@@ -1124,6 +1149,9 @@ impl Dock {
                 self.reveal(false, window, cx);
             }
         } else {
+            if self.well_drag.is_some() {
+                return;
+            }
             self.pointer_on = None;
             self.actions_leave(cx);
             self.reset_hover(cx);
@@ -1163,7 +1191,7 @@ impl Dock {
                 }
             }
             NotchEvent::Timer(TIMER_LEAVE) => {
-                if self.auto_hide(cx) && !self.pointer_over_dock() && !self.sticky {
+                if self.auto_hide(cx) && !self.pointer_over_dock() && !self.sticky && self.well_drag.is_none() {
                     self.collapse(true, window, cx);
                 }
             }
@@ -1313,7 +1341,12 @@ impl Dock {
         }
         if !self.auto_hide(cx) && self.mode == Mode::Hidden {
             self.reveal(true, window, cx);
-        } else if self.auto_hide(cx) && self.mode != Mode::Hidden && !self.pointer_over_dock() {
+        } else if self.auto_hide(cx)
+            && self.mode != Mode::Hidden
+            && !self.pointer_over_dock()
+            && self.well_drag.is_none()
+            && !self.well_offsets_running(Instant::now())
+        {
             self.collapse(true, window, cx);
         }
     }
@@ -1340,6 +1373,7 @@ impl Dock {
             return;
         }
         let id = target.id.clone();
+        self.well_drag = None;
         self.close_card(cx);
         let old_row = self.row(cx);
         let old_full = self.full_outline(&old_row, window, cx);

@@ -5,14 +5,20 @@
 //! grace work exactly like the Tauri dock.
 
 use std::time::{Duration, Instant};
-use zuno_core::tokens::sizes::{WELL_HEIGHT, WELL_PAD_X};
 
-use zuno_core::dock::view::DockView;
+use zuno_core::{
+    dock::view::DockView,
+    tokens::{
+        Shadow,
+        sizes::{WELL_HEIGHT, WELL_PAD_X},
+    },
+    widgets::WidgetKind,
+};
 use zuno_shell::gpui::{
     AnyElement, App, Bounds, Context, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder, Pixels, Point, Render, Role,
     ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _, TextRun, Window, canvas, div, img,
-    linear_color_stop, linear_gradient, point, px, size,
+    linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px, size,
 };
 use zuno_ui::{
     Theme,
@@ -31,6 +37,7 @@ use super::{
     netflyout::Which,
     shape::{self, Stops},
 };
+use crate::state::Store;
 
 /// Parts that slide to their new place when the section changes (the apps fade in instead).
 pub const FLIP_PARTS: [PartKind; 15] = [
@@ -132,6 +139,7 @@ pub fn content(view: &DockView, cx: &App) -> Content {
         discord: super::discord::well_width(cx),
         media: super::media::measure(view.media.as_ref(), cx),
         actions: super::zuno_actions::count(view),
+        well_order: Store::of(cx).config.dock.widget_order.clone(),
     }
 }
 
@@ -181,6 +189,9 @@ impl Dock {
     }
 
     fn pointer_moved(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.well_drag_active() {
+            return;
+        }
         match self.gate {
             Gate::Closed => return,
             Gate::Armed(previous) => {
@@ -280,7 +291,7 @@ impl Dock {
     /// The preview that should show now: the one of the well under the pointer when it is open,
     /// else the first open one. An open app card leaves room only for the Open apps and Focus ones.
     fn wanted_flyout(&self) -> Option<Kind> {
-        if self.well_menu.is_some() {
+        if self.well_menu.is_some() || self.well_drag_active() {
             return None;
         }
         let mut open = Vec::with_capacity(2);
@@ -328,8 +339,14 @@ impl Render for Dock {
         let theme = DockTheme::of(cx).clone();
         let tokens = theme.tokens();
         let (z, dpr) = (tokens.ui_scale, window.scale_factor());
-        let row = self.row(cx);
+        let row_content = self.row_content(cx);
+        let row = layout::row(&row_content);
         let full = self.full_outline(&row, window, cx);
+        self.prune_well_offsets(now);
+        let wells_animating = self.well_offsets_running(now);
+        let dragging_well = self.active_well_drag().map(|d| (d.kind, d.drag_x));
+        let drag_kind = dragging_well.map(|(k, _)| k);
+        let drag_active = drag_kind.is_some();
         let m = tokens.motion.clone();
         // Not while a show waits for its first frame: it starts from the capsule.
         if self.mode == Mode::Expanded && self.show.is_none() && self.morph.target() != full {
@@ -420,7 +437,13 @@ impl Render for Dock {
         let glow_color = c.accent_glow;
         let x_of = |kind: PartKind, this: &Self| -> Option<(f32, f32)> {
             let p = row.part(kind)?;
-            Some((content_left + u(p.x) + this.flip(kind, &theme, now), u(p.width)))
+            if let Some((active_kind, drag_x)) = dragging_well
+                && kind.widget_kind() == Some(active_kind)
+            {
+                return Some((drag_x, u(p.width)));
+            }
+            let well_dx = kind.widget_kind().map_or(0.0, |wk| this.well_offset(wk, now));
+            Some((content_left + u(p.x) + this.flip(kind, &theme, now) + well_dx, u(p.width)))
         };
 
         // Open Zuno + section dots.
@@ -741,10 +764,11 @@ impl Render for Dock {
             }
         }
 
-        // Wells: carved into the slab.
+        // Wells: carved into the slab (the actively dragged well lifts on top of its siblings).
         let well_y = body_h / 2.0 - u(WELL_HEIGHT / 2.0);
-        let well = |x: f32, w: f32, theme: &Theme| {
-            div()
+        let is_lifted = |kind: WidgetKind| drag_kind == Some(kind);
+        let well = |x: f32, w: f32, lifted: bool, theme: &Theme| {
+            let mut el = div()
                 .absolute()
                 .left(px(x))
                 .top(px(well_y))
@@ -753,18 +777,27 @@ impl Render for Dock {
                 .rounded(px(u(look.well_radius)))
                 .overflow_hidden()
                 .bg(hsla(look.well))
-                .text_color(hsla(theme.tokens().colors.text_primary))
+                .text_color(hsla(theme.tokens().colors.text_primary));
+            if lifted {
+                el = el.shadow(vec![theme.shadow(&Shadow::new(0.0, 2.0, 8.0, c.shadow_popup))]);
+            }
+            el
         };
-        // Above the artwork glow: soft shadow along the top, a light lip along the bottom.
-        let carve = || {
-            div()
-                .absolute()
-                .left_0()
-                .top_0()
-                .size_full()
-                .rounded(px(u(look.well_radius)))
-                .shadow(theme.shadows(&look.well_shadows))
+        // Above the artwork glow: soft shadow along the top, a light lip along the bottom (or crisp
+        // accent + highlight rim while lifted during drag).
+        let carve = |lifted: bool| {
+            let mut el = div().absolute().left_0().top_0().size_full().rounded(px(u(look.well_radius)));
+            if lifted {
+                el = el.shadow(vec![
+                    theme.ring(c.accent.with_opacity(0.65)),
+                    theme.shadow(&Shadow::inset(0.0, 1.0, 0.0, c.highlight)),
+                ]);
+            } else {
+                el = el.shadow(theme.shadows(&look.well_shadows));
+            }
+            el
         };
+        let mut dragged_el: Option<AnyElement> = None;
         let lines = |title: SharedString, sub: Div, width: f32| {
             div()
                 .absolute()
@@ -793,13 +826,18 @@ impl Render for Dock {
             && let Some(inner) = self.subs_well(&theme, cx)
         {
             subs_anchor = x + w / 2.0;
-            parts.push(
-                well(x, w, &theme)
+            let lifted = is_lifted(WidgetKind::Subscriptions);
+            push_well(
+                &mut parts,
+                &mut dragged_el,
+                drag_kind,
+                WidgetKind::Subscriptions,
+                well(x, w, lifted, &theme)
                     .id("renewal")
                     .role(Role::Group)
                     .aria_label(inner.label)
                     .child(inner.content)
-                    .child(carve())
+                    .child(carve(lifted))
                     .into_any_element(),
             );
             hits.push((Control::Renewal, rect(x, well_y, w, u(WELL_HEIGHT))));
@@ -815,8 +853,13 @@ impl Render for Dock {
                     .top(px(u(3.0 + row_i * 11.0)))
                     .child(AppIcon::new(item_kind(g.kind), g.icon.clone().map(Into::into)).size(9.0))
             });
-            parts.push(
-                well(x, w, &theme)
+            let lifted = is_lifted(WidgetKind::RunningSets);
+            push_well(
+                &mut parts,
+                &mut dragged_el,
+                drag_kind,
+                WidgetKind::RunningSets,
+                well(x, w, lifted, &theme)
                     .id("running")
                     .role(Role::Group)
                     .aria_label(SharedString::from(r.name.clone()))
@@ -839,7 +882,7 @@ impl Render for Dock {
                         )
                         .left(px(u(layout::RUNNING_TEXT_X))),
                     )
-                    .child(carve())
+                    .child(carve(lifted))
                     .into_any_element(),
             );
             hits.push((Control::Running, rect(x, well_y, w, u(WELL_HEIGHT))));
@@ -847,12 +890,19 @@ impl Render for Dock {
         self.music.well = None;
         #[cfg(feature = "focus")]
         if let (Some(data), Some((x, w))) = (self.view.focus.clone(), x_of(PartKind::Focus, self)) {
-            let el = well(x, w, &theme).id("focus").role(Role::Group);
+            let lifted = is_lifted(WidgetKind::Focus);
+            let el = well(x, w, lifted, &theme).id("focus").role(Role::Group);
             let (el, targets) = self.focus_well(el, &data, &theme, window, cx);
             for (control, bx, by, bw, bh) in targets {
                 hits.push((control, rect(x + bx, well_y + by, bw, bh)));
             }
-            parts.push(el.child(carve()).into_any_element());
+            push_well(
+                &mut parts,
+                &mut dragged_el,
+                drag_kind,
+                WidgetKind::Focus,
+                el.child(carve(lifted)).into_any_element(),
+            );
         }
         #[cfg(feature = "game-reminders")]
         let mut games_anchor = 0.0;
@@ -866,13 +916,18 @@ impl Render for Dock {
         {
             games_anchor = x + w / 2.0;
             games_animating = self.games.transition_running(now);
-            parts.push(
-                well(x, w, &theme)
+            let lifted = is_lifted(WidgetKind::GameReminders);
+            push_well(
+                &mut parts,
+                &mut dragged_el,
+                drag_kind,
+                WidgetKind::GameReminders,
+                well(x, w, lifted, &theme)
                     .id("games")
                     .role(Role::Group)
                     .aria_label(inner.label)
                     .child(inner.content)
-                    .child(carve())
+                    .child(carve(lifted))
                     .into_any_element(),
             );
             // The button first: the first hit wins.
@@ -886,13 +941,18 @@ impl Render for Dock {
         #[cfg(feature = "agent-usage")]
         if let Some((x, w)) = x_of(PartKind::Usage, self) {
             let inside = crate::widgets::kinds::agent_usage::dock::well(theme.clone(), WELL_HEIGHT, cx);
-            parts.push(
-                well(x, w, &theme)
+            let lifted = is_lifted(WidgetKind::AgentUsage);
+            push_well(
+                &mut parts,
+                &mut dragged_el,
+                drag_kind,
+                WidgetKind::AgentUsage,
+                well(x, w, lifted, &theme)
                     .id("usage")
                     .role(Role::Group)
                     .aria_label(t(cx, "widgets.kind.agentUsage"))
                     .child(inside)
-                    .child(carve())
+                    .child(carve(lifted))
                     .into_any_element(),
             );
             hits.push((Control::Usage, rect(x, well_y, w, u(WELL_HEIGHT))));
@@ -904,13 +964,18 @@ impl Render for Dock {
             && let Some((inside, label, buttons)) = self.agents_well(&theme, WELL_HEIGHT, cx)
         {
             agents_anchor = x + w / 2.0;
-            parts.push(
-                well(x, w, &theme)
+            let lifted = is_lifted(WidgetKind::Agents);
+            push_well(
+                &mut parts,
+                &mut dragged_el,
+                drag_kind,
+                WidgetKind::Agents,
+                well(x, w, lifted, &theme)
                     .id("agents")
                     .role(Role::Group)
                     .aria_label(label)
                     .child(inside)
-                    .child(carve())
+                    .child(carve(lifted))
                     .into_any_element(),
             );
             // The buttons first: the first hit wins.
@@ -923,38 +988,56 @@ impl Render for Dock {
             hits.push((Control::Agents, rect(x, well_y, w, u(WELL_HEIGHT))));
         }
         if let Some((x, w)) = x_of(PartKind::OpenApps, self) {
-            let el = well(x, w, &theme).id("open-apps").role(Role::Group).aria_label(t(cx, "widgets.kind.openApps"));
-            parts.push(self.open_apps_well(el, &theme, cx).child(carve()).into_any_element());
+            let lifted = is_lifted(WidgetKind::OpenApps);
+            let el =
+                well(x, w, lifted, &theme).id("open-apps").role(Role::Group).aria_label(t(cx, "widgets.kind.openApps"));
+            push_well(
+                &mut parts,
+                &mut dragged_el,
+                drag_kind,
+                WidgetKind::OpenApps,
+                self.open_apps_well(el, &theme, cx).child(carve(lifted)).into_any_element(),
+            );
             hits.push((Control::OpenApps, rect(x, well_y, w, u(WELL_HEIGHT))));
         }
         if let Some((x, w)) = x_of(PartKind::Discord, self) {
-            parts.push(
-                well(x, w, &theme)
+            let lifted = is_lifted(WidgetKind::Discord);
+            push_well(
+                &mut parts,
+                &mut dragged_el,
+                drag_kind,
+                WidgetKind::Discord,
+                well(x, w, lifted, &theme)
                     .id("discord")
                     .role(Role::Group)
                     .aria_label(t(cx, "widgets.kind.discord"))
                     .child(self.discord_well(&theme, cx))
-                    .child(carve())
+                    .child(carve(lifted))
                     .into_any_element(),
             );
             hits.push((Control::Discord, rect(x, well_y, w, u(WELL_HEIGHT))));
         }
         let mut net_anchors = [0.0f32; 2];
-        for (i, which, kind, control) in [
-            (0, Which::Github, PartKind::Github, Control::Github),
-            (1, Which::Status, PartKind::Status, Control::Status),
+        for (i, which, kind, widget_kind, control) in [
+            (0, Which::Github, PartKind::Github, WidgetKind::Github, Control::Github),
+            (1, Which::Status, PartKind::Status, WidgetKind::ServiceStatus, Control::Status),
         ] {
             if let Some((x, w)) = x_of(kind, self)
                 && let Some(inner) = self.net_well(which, &theme, window, cx)
             {
                 net_anchors[i] = x + w / 2.0;
-                parts.push(
-                    well(x, w, &theme)
+                let lifted = is_lifted(widget_kind);
+                push_well(
+                    &mut parts,
+                    &mut dragged_el,
+                    drag_kind,
+                    widget_kind,
+                    well(x, w, lifted, &theme)
                         .id(("net-well", i))
                         .role(Role::Group)
                         .aria_label(inner.label)
                         .child(inner.content)
-                        .child(carve())
+                        .child(carve(lifted))
                         .into_any_element(),
                 );
                 // The button first: the first hit wins.
@@ -965,16 +1048,43 @@ impl Render for Dock {
             }
         }
         if let (Some(media), Some((x, w))) = (self.view.media.clone(), x_of(PartKind::Media, self))
-            && let Some(content_media) = content(&self.view, cx).media
+            && let Some(content_media) = row_content.media
         {
-            let el =
-                well(x, w, &theme).id("media").role(Role::Group).aria_label(SharedString::from(media.title.clone()));
+            let lifted = is_lifted(WidgetKind::Media);
+            let el = well(x, w, lifted, &theme)
+                .id("media")
+                .role(Role::Group)
+                .aria_label(SharedString::from(media.title.clone()));
             let el = self.media_well(el, &content_media, (x, well_y, w), &theme, &mut hits, window, cx);
-            parts.push(el.child(carve()).into_any_element());
+            push_well(
+                &mut parts,
+                &mut dragged_el,
+                drag_kind,
+                WidgetKind::Media,
+                el.child(carve(lifted)).into_any_element(),
+            );
         }
-        parts.extend(self.well_feedback(&hits, &theme, look.well, look.well_radius * z));
+        if !drag_active {
+            parts.extend(self.well_feedback(&hits, &theme, look.well, look.well_radius * z));
+        }
         if let Some((x, w)) = x_of(PartKind::Actions, self) {
-            parts.extend(self.actions_well(well(x, w, &theme), carve(), x, well_y, w, &theme, &mut hits, window, cx));
+            let lifted = is_lifted(WidgetKind::ZunoActions);
+            if let Some(el) = self.actions_well(
+                well(x, w, lifted, &theme),
+                carve(lifted),
+                x,
+                well_y,
+                w,
+                &theme,
+                &mut hits,
+                window,
+                cx,
+            ) {
+                push_well(&mut parts, &mut dragged_el, drag_kind, WidgetKind::ZunoActions, el);
+            }
+        }
+        if let Some(el) = dragged_el {
+            parts.push(el);
         }
 
         let content_alpha = self.content.at(now);
@@ -1067,7 +1177,7 @@ impl Render for Dock {
         }
         overlay_animating |= self.flyouts.running(now);
         self.flyouts.prune(now);
-        let menu_open = self.well_menu.is_some();
+        let suppress_overlays = self.well_menu.is_some() || drag_active;
         if let Some((el, bounds)) = self.render_well_menu(bottom, &theme, window, cx) {
             children.push(el);
             extra = Some(flyout::union(extra, bounds));
@@ -1076,7 +1186,7 @@ impl Render for Dock {
         // A wanted preview takes over from the label, which slides away under it instead of
         // vanishing; the app card only shows without a preview.
         let preview = self.flyouts.wanted().is_some();
-        if !menu_open && !preview && self.mode == Mode::Expanded && self.card.is_some() {
+        if !suppress_overlays && !preview && self.mode == Mode::Expanded && self.card.is_some() {
             let anchor = match self.card_item() {
                 Some(i) => content_left + u(row.slot_center(i)),
                 None => content_left,
@@ -1086,7 +1196,7 @@ impl Render for Dock {
                 extra = Some(flyout::union(extra, bounds));
                 overlay_animating |= animating;
             }
-        } else if !menu_open
+        } else if !suppress_overlays
             && let Some((el, bounds, animating)) = self.render_tip(&full, &theme, !preview, now, window, cx)
         {
             children.push(el);
@@ -1110,20 +1220,21 @@ impl Render for Dock {
             (Some(reach), Some(extra)) => Some(reach.union(&extra)),
             (reach, extra) => reach.or(extra),
         };
-        self.sync_natives(&full, extra, reach, !(finite || overlay_animating), window, cx);
+        self.sync_natives(&full, extra, reach, !(finite || overlay_animating || wells_animating), window, cx);
         // After `sync_natives`, which asks the window to grow for a card that just opened.
         self.flyouts.room(self.window_fits(window), &m, now);
-        if finite || overlay_animating || games_animating {
+        if finite || overlay_animating || games_animating || wells_animating {
             window.request_animation_frame();
         }
 
-        let hand = self.pointer_on.is_some_and(|control| self.clickable(control, cx));
+        let hand = !drag_active && self.pointer_on.is_some_and(|control| self.clickable(control, cx));
         div()
             .id("dock")
             .role(Role::Group)
             .aria_label(t(cx, "dock.label"))
             .size_full()
             .relative()
+            .when_active(drag_active, |el| el.cursor_grabbing())
             .when_active(hand, |el| el.cursor_pointer())
             .font_family(theme.font_family())
             // Live numbers in the wells and previews keep their width while they tick.
@@ -1133,10 +1244,15 @@ impl Render for Dock {
             )
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                cx.listener(|this, e: &MouseDownEvent, window, cx| {
                     this.close_well_menu(cx);
                     if this.gate == Gate::Open {
-                        this.pressed = this.hit(this.on_screen(e.position));
+                        let at = this.on_screen(e.position);
+                        let hit = this.hit(at);
+                        this.pressed = hit;
+                        if let Some(kind) = hit.and_then(super::menu::widget_of) {
+                            this.arm_well_drag(kind, at, window, cx);
+                        }
                         cx.notify();
                     }
                 }),
@@ -1144,6 +1260,14 @@ impl Render for Dock {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseUpEvent, window, cx| {
+                    if this.well_drag.is_some() {
+                        let was_active = this.well_drag_active();
+                        this.finish_well_drag(window, cx);
+                        if was_active {
+                            this.pressed = None;
+                            return;
+                        }
+                    }
                     let pressed = this.pressed.take();
                     if pressed.is_some() && pressed == this.hit(this.on_screen(e.position)) {
                         this.click(pressed.unwrap_or(Control::Open), window, cx);
@@ -1153,14 +1277,18 @@ impl Render for Dock {
             )
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    if this.well_drag_active() {
+                        this.cancel_well_drag(window, cx);
+                        return;
+                    }
                     if this.gate != Gate::Closed {
                         this.well_right_click(this.on_screen(e.position), cx);
                     }
                 }),
             )
             .on_scroll(cx.listener(|this, e: &ScrollEvent, window, cx| {
-                if this.gate != Gate::Open || this.media_wheel(e, cx) {
+                if this.gate != Gate::Open || this.well_drag_active() || this.media_wheel(e, cx) {
                     return;
                 }
                 if this.body.is_some_and(|b| contains(&b, this.on_screen(e.position))) {
@@ -1168,7 +1296,29 @@ impl Render for Dock {
                 }
             }))
             .child(self.on_window(window).children(children))
+            .when(self.well_drag.is_some(), |el| {
+                el.child(crate::hub::ui::window_pointer(
+                    cx.entity().downgrade(),
+                    Self::well_drag_move,
+                    Some(Self::well_drag_up),
+                ))
+            })
             .into_any_element()
+    }
+}
+
+/// Places a well element into `parts`, or reserves it in `dragged` so it paints last (on top).
+fn push_well(
+    parts: &mut Vec<AnyElement>,
+    dragged: &mut Option<AnyElement>,
+    dragging: Option<WidgetKind>,
+    kind: WidgetKind,
+    el: AnyElement,
+) {
+    if dragging == Some(kind) {
+        *dragged = Some(el);
+    } else {
+        parts.push(el);
     }
 }
 
