@@ -14,7 +14,7 @@ use zuno_core::{
         source::{Sample, Source, SourceError, WindowsNotifications, unix_now},
     },
     focus, launch,
-    widgets::DiscordSettings,
+    widgets::{DiscordSettings, WidgetKind},
 };
 use zuno_shell::gpui::{App, AppContext as _, Global, Task};
 
@@ -132,7 +132,8 @@ pub fn set_visible(place: Place, visible: bool, cx: &mut App) {
 
 /// Follows the config: the widget placed, removed or its settings changed.
 pub fn sync(cx: &mut App) {
-    let settings = Store::of(cx).config.discord().cloned();
+    let config = &Store::of(cx).config;
+    let settings = config.widget_active(WidgetKind::Discord).then(|| config.discord().cloned()).flatten();
     let feed = cx.default_global::<Feed>();
     if feed.settings == settings {
         return;

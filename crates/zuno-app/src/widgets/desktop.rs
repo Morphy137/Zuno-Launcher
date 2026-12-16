@@ -104,30 +104,23 @@ impl Desktop {
             .desktop_widgets
             .iter()
             .map(|w| w.kind)
-            .filter(|k| widgets::shows(&config.widgets, *k) && super::available(*k))
+            .filter(|k| config.widget_on_desktop(*k) && super::available(*k))
             .collect();
         #[cfg(feature = "agent-usage")]
         {
             use super::kinds::agent_usage::feed;
-            feed::sync(cx);
             feed::set_visible(feed::Place::Desktop, on_desktop.contains(&WidgetKind::AgentUsage), cx);
         }
         #[cfg(feature = "agents")]
         {
             use super::kinds::agents::feed;
-            feed::sync(cx);
             feed::set_visible(feed::Place::Desktop, on_desktop.contains(&WidgetKind::Agents), cx);
         }
         #[cfg(feature = "discord")]
         {
             use super::kinds::discord::feed;
-            feed::sync(cx);
             feed::set_visible(feed::Place::Desktop, on_desktop.contains(&WidgetKind::Discord), cx);
         }
-        #[cfg(feature = "github")]
-        super::kinds::github::feed::sync(cx);
-        #[cfg(feature = "service-status")]
-        super::kinds::service_status::feed::sync(cx);
         let ghost = self.ghost.as_ref().map(|g| g.kind);
         let gone: Vec<WidgetKind> =
             self.windows.keys().filter(|k| !on_desktop.contains(k) && Some(**k) != ghost).copied().collect();
@@ -278,7 +271,7 @@ impl Desktop {
                 return;
             }
         };
-        let wanted = Store::of(cx).config.desktop_widget(kind).is_some();
+        let wanted = Store::of(cx).config.widget_on_desktop(kind);
         let ghost = self.ghost.as_ref().filter(|g| g.kind == kind).map(|g| (g.at, g.shown, g.dropped));
         if !wanted && ghost.is_none() {
             let _ = handle.update(cx, |_, window, _| window.remove_window());
@@ -313,6 +306,9 @@ impl Desktop {
     /// The hub's drag left its window: a live ghost of the card follows the pointer, its card
     /// top-left at `at` (physical px).
     pub fn drag_out(&mut self, kind: WidgetKind, at: (i32, i32), cx: &mut Context<Self>) {
+        if Store::of(cx).config.widget_on_desktop(kind) {
+            return;
+        }
         match &mut self.ghost {
             Some(ghost) if ghost.kind == kind => {
                 ghost.at = at;
@@ -355,7 +351,7 @@ impl Desktop {
     /// The drag ended over the hub or was abandoned: the ghost goes away.
     pub fn cancel_ghost(&mut self, cx: &mut Context<Self>) {
         let Some(ghost) = self.ghost.take() else { return };
-        if Store::of(cx).config.desktop_widget(ghost.kind).is_none()
+        if !Store::of(cx).config.widget_on_desktop(ghost.kind)
             && let Some(handle) = self.windows.remove(&ghost.kind)
         {
             let _ = handle.update(cx, |_, window, _| window.remove_window());
@@ -375,7 +371,7 @@ impl Desktop {
         let Some((display, x, y)) = desktop::locate(rect, &native::displays()) else { return };
         let kind = ghost.kind;
         edit(cx, |c| {
-            c.place_on_desktop(DesktopWidget { kind, display, x, y, size: WidgetSize::default(), locked: false })
+            c.move_widget_to_desktop(DesktopWidget { kind, display, x, y, size: WidgetSize::default(), locked: false })
         });
     }
 
@@ -399,7 +395,7 @@ impl Desktop {
         }
         let Some((display, x, y)) = desktop::locate(Frame::new(x, y, width, gap), &displays) else { return };
         edit(cx, |c| {
-            c.place_on_desktop(DesktopWidget { kind, display, x, y, size: WidgetSize::default(), locked: false })
+            c.move_widget_to_desktop(DesktopWidget { kind, display, x, y, size: WidgetSize::default(), locked: false })
         });
     }
 

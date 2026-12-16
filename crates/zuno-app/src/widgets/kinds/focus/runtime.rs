@@ -10,7 +10,7 @@ use zuno_core::{
         native::{self, Ducker},
         sun,
     },
-    widgets::{self, Date},
+    widgets::{self, Date, WidgetKind},
 };
 use zuno_shell::gpui::{App, BorrowAppContext as _, Global, Task};
 
@@ -77,7 +77,12 @@ impl Snapshot {
 
 /// Follows the config: creates, updates or drops the runtime.
 pub fn sync(cx: &mut App) {
-    let Some(settings) = Store::of(cx).config.focus_settings().cloned().map(FocusSettings::normalized) else {
+    let config = &Store::of(cx).config;
+    let Some(settings) = config
+        .widget_active(WidgetKind::Focus)
+        .then(|| config.focus_settings().cloned().map(FocusSettings::normalized))
+        .flatten()
+    else {
         shutdown(cx);
         return;
     };
@@ -156,7 +161,8 @@ pub fn snapshot(cx: &App) -> Snapshot {
 /// The session the dock shows, if there is one to show.
 pub fn session(cx: &App) -> Option<Snapshot> {
     let runtime = cx.try_global::<Runtime>()?;
-    (runtime.timer.in_session() && runtime.settings.dock_timer).then(|| snapshot(cx))
+    let in_dock = Store::of(cx).config.widget_in_dock(WidgetKind::Focus);
+    (in_dock && runtime.timer.in_session() && runtime.settings.dock_timer).then(|| snapshot(cx))
 }
 
 /// The scene boundaries in force: from the sun when asked and known, else the typed ones.

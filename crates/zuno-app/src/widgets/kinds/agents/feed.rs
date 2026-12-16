@@ -17,7 +17,10 @@ use zuno_core::{
         sessions::{Change, Session, Sessions, transcript_tokens},
         unix_now,
     },
-    widgets::agents::{AgentsSettings, Then},
+    widgets::{
+        WidgetKind,
+        agents::{AgentsSettings, Then},
+    },
 };
 use zuno_shell::gpui::{App, AppContext as _, Global, Task};
 use zuno_ui::i18n::{t, t_with};
@@ -90,7 +93,8 @@ pub fn set_visible(place: Place, visible: bool, cx: &mut App) {
 
 /// Follows the config: the widget placed, removed or its settings changed.
 pub fn sync(cx: &mut App) {
-    let settings = Store::of(cx).config.agents().cloned();
+    let config = &Store::of(cx).config;
+    let settings = config.widget_active(WidgetKind::Agents).then(|| config.agents().cloned()).flatten();
     let feed = cx.default_global::<Feed>();
     if feed.settings == settings {
         return;

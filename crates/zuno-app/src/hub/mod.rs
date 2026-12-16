@@ -1460,6 +1460,10 @@ impl Hub {
         let Some(kind) = self.widgets.iter().map(|w| w.kind()).find(|k| panel::kind_key(*k) == drag.key) else {
             return false;
         };
+        // Already on the desktop: stay inside panel reorder so dragging never hijacks that window.
+        if Store::of(cx).config.widget_on_desktop(kind) {
+            return false;
+        }
         let Some(desktop) = Desktop::get(cx) else { return false };
         let viewport = window.viewport_size();
         let margin = Theme::of(cx).px(DETACH_MARGIN);
@@ -1526,9 +1530,9 @@ impl Hub {
 /// A deferred hub command (menu entries).
 type HubAction = Box<dyn Fn(&mut Hub, &mut Window, &mut Context<Hub>)>;
 
-/// The Running sets widget is in the hub panel: a desktop one scans for itself, so the hub does not.
+/// The Running sets widget is shown in the hub panel.
 fn panel_shows_running_sets(config: &Config) -> bool {
-    model::shows_running_sets(config) && config.desktop_widget(WidgetKind::RunningSets).is_none()
+    config.widget_in_panel(WidgetKind::RunningSets)
 }
 
 /// Whether the kind has a page under Settings › Widgets.

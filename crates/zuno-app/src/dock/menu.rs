@@ -115,7 +115,7 @@ impl Dock {
         let menu = self.well_menu.clone()?;
         let kind = menu.kind;
         let config = &Store::of(cx).config;
-        let present = config.widgets.iter().any(|w| w.kind() == kind) || config.desktop_widget(kind).is_some();
+        let present = config.widget_in_dock(kind);
         if !present {
             self.well_menu = None;
             return None;

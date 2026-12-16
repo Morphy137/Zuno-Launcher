@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use zuno_core::widgets::games::engine;
+use zuno_core::widgets::{WidgetKind, games::engine};
 use zuno_shell::gpui::{App, Global, Task};
 use zuno_ui::i18n::{t, t_with};
 
@@ -24,7 +24,12 @@ const LONGEST_WAIT: i64 = 15 * 60;
 /// Called at start and after every config change.
 pub fn sync(cx: &mut App) {
     let clock = clock();
-    let Some((due, next)) = Store::of(cx).config.game_reminders().map(|data| engine::alerts(data, &clock)) else {
+    let config = &Store::of(cx).config;
+    let Some((due, next)) = config
+        .widget_active(WidgetKind::GameReminders)
+        .then(|| config.game_reminders().map(|data| engine::alerts(data, &clock)))
+        .flatten()
+    else {
         cx.default_global::<Alerts>().next = None;
         return;
     };

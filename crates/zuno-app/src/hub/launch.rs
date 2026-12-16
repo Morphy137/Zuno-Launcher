@@ -15,6 +15,7 @@ use zuno_core::{
         native,
         session::{self, Failure, Outcome, Progress, Report, Request, Stage},
     },
+    widgets::WidgetKind,
     window::{desktop, tracker::Tracker},
 };
 
@@ -65,7 +66,7 @@ impl SetRuntime {
 
     /// Sets with at least one open window (only worth computing while their widget shows).
     pub fn running(&mut self, config: &Config, apps: &[CatalogApp]) -> Vec<RunningSetView> {
-        if !zuno_core::hub::shows_running_sets(config) {
+        if !(config.widget_in_panel(WidgetKind::RunningSets) || config.widget_on_desktop(WidgetKind::RunningSets)) {
             return Vec::new();
         }
         let displays = native::displays();

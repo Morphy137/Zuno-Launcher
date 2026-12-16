@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use zuno_core::widgets::{
-    self,
+    self, WidgetKind,
     subs::{money, remind},
 };
 use zuno_shell::gpui::{App, Global, Task};
@@ -35,7 +35,12 @@ fn wait(into_day: u64) -> Duration {
 
 /// Called at start and after every config change.
 pub fn sync(cx: &mut App) {
-    let entries = Store::of(cx).config.subscriptions().map(|(e, _)| e.to_vec()).unwrap_or_default();
+    let config = &Store::of(cx).config;
+    let entries = config
+        .widget_active(WidgetKind::Subscriptions)
+        .then(|| config.subscriptions().map(|(e, _)| e.to_vec()))
+        .flatten()
+        .unwrap_or_default();
     if !entries.iter().any(|e| e.active() && e.remind.is_some()) {
         cx.default_global::<Alerts>().next = None;
         return;

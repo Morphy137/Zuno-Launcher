@@ -7,7 +7,7 @@ use zuno_core::{
         report::{ModelUse, Snapshot},
     },
     tokens::{Rgba, sizes},
-    widgets::agent_usage::DockShows,
+    widgets::{WidgetKind, agent_usage::DockShows},
 };
 use zuno_shell::gpui::{App, Div, Hsla, ParentElement as _, SharedString, Styled as _, div, rgb};
 use zuno_ui::{
@@ -40,9 +40,13 @@ const TEXT_W: f32 = 54.0;
 pub const PREVIEW_WIDTH: f32 = sizes::preview::REGULAR;
 pub const PREVIEW_HEIGHT: f32 = sizes::preview::USAGE_HEIGHT;
 
-/// What the well shows, when the widget is placed and the well is not turned off.
+/// What the well shows, when the widget is enabled in the dock.
 pub fn shows(cx: &App) -> Option<DockShows> {
-    Store::of(cx).config.agent_usage().map(|s| s.dock).filter(|s| *s != DockShows::Hidden)
+    let config = &Store::of(cx).config;
+    config
+        .widget_in_dock(WidgetKind::AgentUsage)
+        .then(|| config.agent_usage().map(|s| s.dock).filter(|s| *s != DockShows::Hidden))
+        .flatten()
 }
 
 /// The big and small lines of the well.

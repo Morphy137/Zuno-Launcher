@@ -4,7 +4,7 @@
 use zuno_core::{
     agents::sessions::{Session, State},
     tokens::sizes,
-    widgets::agents::DockShows,
+    widgets::{WidgetKind, agents::DockShows},
 };
 use zuno_shell::gpui::{
     App, Div, Hsla, ParentElement as _, SharedString, Styled as _, div, prelude::FluentBuilder as _, rgb,
@@ -53,9 +53,13 @@ pub const LIST_WIDTH: f32 = sizes::preview::REGULAR;
 /// Sessions the list preview shows.
 const LIST_MAX: usize = 5;
 
-/// The session the well follows, when the widget is placed and the well is not turned off.
+/// The session the well follows, when the widget is shown in the dock.
 pub fn followed(cx: &App) -> Option<Session> {
-    let settings = Store::of(cx).config.agents()?;
+    let config = &Store::of(cx).config;
+    if !config.widget_in_dock(WidgetKind::Agents) {
+        return None;
+    }
+    let settings = config.agents()?;
     let sessions = feed::sessions(cx)?;
     let session = match settings.dock {
         DockShows::Hidden => return None,
@@ -68,7 +72,8 @@ pub fn followed(cx: &App) -> Option<Session> {
 
 /// Whether the dock may show the well at all (it then needs a taller window for its preview).
 pub fn enabled(cx: &App) -> bool {
-    Store::of(cx).config.agents().is_some_and(|s| s.dock != DockShows::Hidden)
+    let config = &Store::of(cx).config;
+    config.widget_in_dock(WidgetKind::Agents) && config.agents().is_some_and(|s| s.dock != DockShows::Hidden)
 }
 
 /// Empty when the diff is hidden or nothing changed.
