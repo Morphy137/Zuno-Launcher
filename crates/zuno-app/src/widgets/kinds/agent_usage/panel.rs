@@ -10,6 +10,7 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     actions::{CONTEXT, ShowContextMenu},
+    components::ScrollArea,
     i18n::{t, t_with},
     style::{focus_handle, focus_ring, focus_visible},
     theme::hsla,
@@ -23,7 +24,17 @@ use super::{
 
 /// The card of the panel: the last 7 days.
 pub fn panel_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
-    let focus = focus_handle(&ElementId::from("usage-panel-card"), window, cx);
+    card(false, on_menu, window, cx)
+}
+
+/// The Small desktop card: same 7-day layout inside a fixed desktop height.
+pub fn desktop_small_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
+    card(true, on_menu, window, cx)
+}
+
+fn card(desktop: bool, on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
+    let id = if desktop { "usage-small-card" } else { "usage-panel-card" };
+    let focus = focus_handle(&ElementId::from(id), window, cx);
     let ring = focus_visible(&focus, window);
     let look = Look::new(cx);
     let data = feed::data(cx);
@@ -32,18 +43,19 @@ pub fn panel_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElem
     let mut shadows = vec![theme.ring(c.card_stroke)];
     shadows.extend(theme.shadows(&theme.tokens().shadows.card_raised));
     let content = match data.as_deref() {
-        Some(data) => week(&look, data, cx),
-        None => loading(&look, cx),
+        Some(data) => week(&look, data, desktop, cx),
+        None => loading(&look, desktop, cx),
     };
     let key = on_menu.clone();
     content
-        .id("usage-panel-card")
+        .id(id)
         .relative()
         .track_focus(&focus)
         .key_context(CONTEXT)
         .when(ring, |el| el.child(focus_ring(theme, look.px(theme.corners(8.0)), 1.0)))
         .w_full()
         .min_w_0()
+        .when(desktop, |el| el.h_full().min_h_0().overflow_hidden())
         .p(look.px(12.0))
         .rounded(look.px(look.theme.corners(8.0)))
         .bg(theme.gradient(&theme.tokens().gradients.card))
@@ -57,18 +69,20 @@ pub fn panel_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElem
         .into_any_element()
 }
 
-fn loading(look: &Look, cx: &App) -> Div {
+fn loading(look: &Look, desktop: bool, cx: &App) -> Div {
     div()
         .flex()
         .flex_col()
+        .when(desktop, |el| el.items_center().justify_center())
         .gap(look.px(8.0))
         .child(ui::agents(look, &ui::shown_agents(None, cx), 22.0, 14.0, look.ink(0.08)))
         .child(look.text(t(cx, "widgets.agentUsage.loading"), 11.0, look.tertiary()))
 }
 
-fn week(look: &Look, data: &Snapshot, cx: &App) -> Div {
+fn week(look: &Look, data: &Snapshot, desktop: bool, cx: &App) -> Div {
     let report = data.report(Range::Week);
     let header = div()
+        .flex_none()
         .flex()
         .items_end()
         .gap(look.px(6.0))
@@ -80,7 +94,7 @@ fn week(look: &Look, data: &Snapshot, cx: &App) -> Div {
     let max = report.days.iter().map(|d| d.total()).fold(0.0, f64::max);
     let weekdays = t(cx, "widgets.agentUsage.weekdays");
     let weekdays: Vec<&str> = weekdays.split(' ').collect();
-    let bars = div().flex().children(report.days.iter().map(|day| {
+    let bars = div().flex_none().flex().children(report.days.iter().map(|day| {
         let today = day.ordinal == data.ordinal;
         let label: SharedString = if today {
             t(cx, "widgets.agentUsage.today")
@@ -111,16 +125,28 @@ fn week(look: &Look, data: &Snapshot, cx: &App) -> Div {
             .child(look.text(value, 13.0, look.primary()).font_weight(look.bold()))
             .child(look.text(t(cx, key), 9.0, look.tertiary()))
     };
+    let models = ui::model_grid(look, &report.models, |m| money(m.cost), 10.0, cx);
+    let models = if desktop {
+        ScrollArea::new("agent-usage-small-desktop-scroll")
+            .flex_1()
+            .min_h_0()
+            .mr(look.px(-10.0))
+            .child(div().w_full().min_w_0().pr(look.px(12.0)).child(models))
+            .into_any_element()
+    } else {
+        models.into_any_element()
+    };
     div()
         .flex()
         .flex_col()
         .gap(look.px(10.0))
         .child(header)
         .child(bars)
-        .child(ui::model_grid(look, &report.models, |m| money(m.cost), 10.0, cx))
-        .child(div().h(look.px(1.0)).bg(look.ink(0.06)))
+        .child(models)
+        .child(div().flex_none().h(look.px(1.0)).bg(look.ink(0.06)))
         .child(
             div()
+                .flex_none()
                 .flex()
                 .child(stat(format::tokens(report.totals.tokens), "widgets.agentUsage.stat.tokens"))
                 .child(stat(report.totals.sessions.to_string(), "widgets.agentUsage.stat.sessions"))

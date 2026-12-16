@@ -14,6 +14,7 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     actions::{CONTEXT, ShowContextMenu},
+    components::ScrollArea,
     i18n::{plural, t},
     style::{Feedback as _, focus_handle, focus_ring, focus_visible},
     theme::hsla,
@@ -26,14 +27,6 @@ use super::{
 
 /// Width the card is designed at.
 const DESIGN_WIDTH: f32 = 364.0;
-
-fn shown(size: WidgetSize) -> usize {
-    match size {
-        WidgetSize::Small => 3,
-        WidgetSize::Medium => 4,
-        WidgetSize::Large => 6,
-    }
-}
 
 /// Allow, deny, allow for the session and open, as bare coloured icons.
 pub fn actions(look: &Look, session: &Session, id: &str, big: bool, gap: f32, cx: &App) -> Div {
@@ -184,6 +177,7 @@ fn header(look: &Look, cx: &App) -> Div {
             )
         };
     div()
+        .flex_none()
         .flex()
         .items_center()
         .gap(look.px(10.0))
@@ -217,7 +211,7 @@ pub fn desktop_card(
     let theme = &look.theme;
     let c = &theme.tokens().colors;
     let list: Vec<Session> = feed::sessions(cx)
-        .map(|s| ui::listed(s, settings.group_by_project).into_iter().take(shown(size)).cloned().collect())
+        .map(|s| ui::listed(s, settings.group_by_project).into_iter().cloned().collect())
         .unwrap_or_default();
     let mut card = div()
         .id("agents-desktop-card")
@@ -226,6 +220,9 @@ pub fn desktop_card(
         .key_context(CONTEXT)
         .when(ring, |el| el.child(focus_ring(theme, look.px(14.0), 1.0)))
         .w_full()
+        .h_full()
+        .min_h_0()
+        .overflow_hidden()
         .flex()
         .flex_col()
         .gap(look.px(9.0))
@@ -233,20 +230,30 @@ pub fn desktop_card(
         .text_color(hsla(c.text_primary))
         .child(header(&look, cx));
     if list.is_empty() {
-        card = card.child(div().py(look.px(10.0)).flex().justify_center().child(look.text(
+        card = card.child(div().w_full().flex_1().min_h_0().flex().items_center().justify_center().child(look.text(
             t(cx, "widgets.agents.empty"),
             11.0,
             look.tertiary(),
         )));
-    }
-    for (i, session) in list.iter().enumerate() {
-        card = card.child(session_card(&look, session, settings, i, cx));
+    } else {
+        let (mr, pr) = match size {
+            WidgetSize::Small => (-8.0, 12.0),
+            WidgetSize::Medium => (-12.0, 12.0),
+            WidgetSize::Large => (-14.0, 14.0),
+        };
+        let rows = list.iter().enumerate().map(|(i, session)| session_card(&look, session, settings, i, cx));
+        card =
+            card.child(
+                ScrollArea::new("agents-desktop-scroll").flex_1().min_h_0().mr(theme.px(mr)).child(
+                    div().w_full().min_w_0().pr(theme.px(pr)).flex().flex_col().gap(look.px(9.0)).children(rows),
+                ),
+            );
     }
     let key = on_menu.clone();
     card.on_mouse_down(MouseButton::Right, move |e, window, cx| {
         cx.stop_propagation();
         on_menu(e.position, window, cx);
     })
-        .on_action(move |_: &ShowContextMenu, window, cx| key(window.mouse_position(), window, cx))
-        .into_any_element()
+    .on_action(move |_: &ShowContextMenu, window, cx| key(window.mouse_position(), window, cx))
+    .into_any_element()
 }

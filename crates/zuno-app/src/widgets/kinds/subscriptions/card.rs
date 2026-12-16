@@ -11,7 +11,7 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     Theme,
-    components::Glyph,
+    components::{Glyph, ScrollArea},
     i18n::{plural, t, t_with},
     style::Feedback as _,
     theme::hsla,
@@ -28,7 +28,6 @@ const LARGE: f32 = 1.2;
 /// Left edge of the Due and Price columns inside the card's 420 px of content.
 const DUE_X: f32 = 282.0;
 const PRICE_X: f32 = 364.0;
-const UPCOMING: usize = 4;
 
 struct Look<'a> {
     theme: &'a Theme,
@@ -89,7 +88,7 @@ fn header(look: &Look, data: &Data, cx: &App) -> Div {
                 .child(look.text(t(cx, per_month), 10.0, hsla(c.text_tertiary))),
         )
         .child(look.text(year, 10.0, hsla(c.text_tertiary)));
-    div().flex().items_start().child(left).child(right)
+    div().flex_none().flex().items_start().child(left).child(right)
 }
 
 fn next_block(look: &Look, data: &Data, row: &Row, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -157,7 +156,14 @@ fn next_block(look: &Look, data: &Data, row: &Row, window: &mut Window, cx: &mut
         .flex()
         .child(div().h_full().w(relative(row.progress.clamp(0.0, 1.0))).bg(Hsla { a: 0.3, ..accent }))
         .child(div().h_full().flex_1().bg(accent));
-    div().flex().flex_col().gap(look.s(8.0)).child(ui::measure(&id, row_el, window, cx)).child(bar).into_any_element()
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(look.s(8.0))
+        .child(ui::measure(&id, row_el, window, cx))
+        .child(bar)
+        .into_any_element()
 }
 
 /// The next 30 days: each charge's logo above its day on a line.
@@ -227,13 +233,13 @@ fn upcoming(look: &Look, data: &Data, window: &mut Window, cx: &mut App) -> Div 
     let c = &theme.tokens().colors;
     let tertiary = hsla(c.text_tertiary);
     let heading = |text: SharedString| look.text(text, 10.5, tertiary).font_weight(theme.semibold()).into_any_element();
-    let mut list = div().flex().flex_col().child(
-        columns(look, heading(t(cx, "subs.upcoming")), heading(t(cx, "subs.due")), heading(t(cx, "subs.price")))
-            .pb(look.s(6.0))
-            .border_b_1()
-            .border_color(hsla(c.stroke)),
-    );
-    for row in data.rows.iter().skip(1).take(UPCOMING) {
+    let head = columns(look, heading(t(cx, "subs.upcoming")), heading(t(cx, "subs.due")), heading(t(cx, "subs.price")))
+        .flex_none()
+        .pb(look.s(6.0))
+        .border_b_1()
+        .border_color(hsla(c.stroke));
+    let mut rows = Vec::new();
+    for row in data.rows.iter().skip(1) {
         let id: ElementId = SharedString::from(format!("subs-up:{}", row.id)).into();
         let target = row.id.clone();
         let (el, _) = interactive(
@@ -273,9 +279,15 @@ fn upcoming(look: &Look, data: &Data, window: &mut Window, cx: &mut App) -> Div 
         let amount = look.text(price(row), 12.0, hsla(c.text_primary)).font_weight(FontWeight::BOLD).into_any_element();
         let line =
             el.rounded(theme.radius_control()).pressable(theme).py(look.s(5.0)).child(columns(look, name, due, amount));
-        list = list.child(ui::measure(&id, line, window, cx));
+        rows.push(ui::measure(&id, line, window, cx).into_any_element());
     }
-    list
+    div().w_full().flex_1().min_h_0().flex().flex_col().child(head).child(
+        ScrollArea::new("subscriptions-desktop-scroll")
+            .flex_1()
+            .min_h_0()
+            .mr(look.s(-14.0))
+            .child(div().w_full().min_w_0().pr(look.s(14.0)).flex().flex_col().children(rows)),
+    )
 }
 
 fn footer(look: &Look, data: &Data, cx: &App) -> Div {
@@ -305,7 +317,11 @@ fn footer(look: &Look, data: &Data, cx: &App) -> Div {
     } else {
         columns(look, div().into_any_element(), left_label, left_amount)
     };
-    div().flex().flex_col().gap(look.s(6.0)).child(line).child(super::paid_bar(theme, data, 2.0 * look.scale))
+    div().flex_none().flex().flex_col().gap(look.s(6.0)).child(line).child(super::paid_bar(
+        theme,
+        data,
+        2.0 * look.scale,
+    ))
 }
 
 fn glow(theme: &Theme, look: &Look) -> Div {
@@ -321,14 +337,14 @@ fn glow(theme: &Theme, look: &Look) -> Div {
 
 pub fn desktop_card(data: &Data, size: WidgetSize, on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
     if size == WidgetSize::Small {
-        return panel::panel_card(data, on_menu, window, cx);
+        return panel::desktop_small_card(data, on_menu, window, cx);
     }
     let scale = if size == WidgetSize::Large { LARGE } else { 1.0 };
     let theme = Theme::of(cx).clone();
     let look = Look { theme: &theme, scale };
     let c = &theme.tokens().colors;
     let Some(next) = data.next() else {
-        return panel::empty("subs-card", 14.0, 20.0, scale, on_menu, window, cx);
+        return panel::empty("subs-card", 14.0, 20.0, scale, true, on_menu, window, cx);
     };
     let content = div()
         .overflow_hidden()
@@ -340,6 +356,7 @@ pub fn desktop_card(data: &Data, size: WidgetSize, on_menu: OnMenu, window: &mut
         .child(next_block(&look, data, next, window, cx))
         .child(
             div()
+                .flex_none()
                 .flex()
                 .flex_col()
                 .gap(look.s(6.0))
@@ -357,5 +374,5 @@ pub fn desktop_card(data: &Data, size: WidgetSize, on_menu: OnMenu, window: &mut
         )
         .child(upcoming(&look, data, window, cx))
         .child(footer(&look, data, cx));
-    panel::frame("subs-card", content, 14.0, 20.0, scale, on_menu, window, cx)
+    panel::frame("subs-card", content, 14.0, 20.0, scale, true, on_menu, window, cx)
 }
