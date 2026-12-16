@@ -139,7 +139,7 @@ impl Dock {
         // The heaviest sits on top, at the left.
         let icons = top.iter().enumerate().rev().map(|(i, usage)| {
             let x = layout.start_x + i as f32 * layout.step;
-            div().absolute().left(s(x)).top_0().child(parts::bare_icon(theme, usage, layout.icon))
+            div().absolute().left(s(x)).top_0().child(parts::dock_icon(theme, usage, layout.icon))
         });
         let column = |label: SharedString, value: SharedString, fraction: f32, color, width: f32| {
             div()

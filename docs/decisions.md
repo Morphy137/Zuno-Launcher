@@ -734,8 +734,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   size or per setting, never per text, value, track, name, or active item count) and its content adapts: text
   truncates with an ellipsis, values sit in fixed columns (right-aligned where they line up: reminder times, prices,
   the Game reminders value with its complete button), and multi-icon wells (Open apps, Agent usage) share a fixed
-  42 px max-3 adaptive stack (`26 / 23 / 20 px` for `1 / 2 / 3` icons: Open apps draws bare borderless app icons
-  directly, while Agent usage keeps circular icons with a `2 px` opaque well cutout ring when stacked). Only the dock bar grows, with the number of wells. Well widths
+  42 px max-3 adaptive stack (`26 / 23 / 20 px` for `1 / 2 / 3` icons: Open apps routes catalog and extracted process
+  icons through `picture::dressed` so filled app icons draw bare keeping their own edge while sparse bare-glyph
+  silhouettes under 60 % fill automatically get an opaque rounded `cardSolid` backing plate, and Agent usage keeps
+  circular icons with a `2 px` opaque well cutout ring when stacked). Only the dock bar grows, with the number of wells. Well widths
   (unscaled px): Subscriptions 195, Running sets 135, Focus 126, Agent usage 119 (cost) / 240 (with the hours),
   Open apps 183, Discord 114 (room for three people, centering 1–2), Game reminders 115, Agents 135 (diff off) / 185 (diff on; the
   request pill flexes with Allow and Deny inside the same width), GitHub by what it shows (Reviews 152, CI 86
