@@ -149,6 +149,10 @@ impl Value {
         Self { from: value, to: value, start: Instant::now(), curve: Curve::INSTANT }
     }
 
+    pub fn fixed(value: f32) -> Self {
+        Self::new(value)
+    }
+
     pub fn target(&self) -> f32 {
         self.to
     }
@@ -156,6 +160,21 @@ impl Value {
     /// Jumps to `value`.
     pub fn set(&mut self, value: f32) {
         *self = Self::new(value);
+    }
+
+    /// Clamps both the live position and target into `min..=max`, settling immediately if no
+    /// travel remains.
+    pub fn clamp(&mut self, min: f32, max: f32, now: Instant) {
+        let cur = self.at(now).clamp(min, max);
+        let target = self.to.clamp(min, max);
+        if !self.running(now) || (cur - target).abs() <= 0.01 {
+            self.set(target);
+            return;
+        }
+        if self.from < min || self.from > max || self.to < min || self.to > max {
+            self.from = self.from.clamp(min, max);
+            self.to = target;
+        }
     }
 
     /// Heads for `target` from wherever it is now (an interrupted move never jumps).
@@ -283,5 +302,27 @@ mod tests {
         let spring = Spring::new(0.0, 0.55);
         assert!((0..=100).map(|i| spring.ease(i as f32 / 100.0)).all(|v| v <= 1.0));
         assert!(spring.ease(0.55) > 0.97);
+    }
+
+    #[test]
+    fn value_clamp_bounds_running_and_settled_values() {
+        let now = Instant::now();
+        let mut v = Value::fixed(250.0);
+        v.clamp(0.0, 120.0, now);
+        assert_eq!(v.at(now), 120.0);
+        assert!(!v.running(now));
+
+        let mut easing = Value::fixed(100.0);
+        easing.go(300.0, Curve::new(Duration::ZERO, MS(100), CubicBezier::LINEAR), now);
+        easing.clamp(0.0, 150.0, now + MS(50));
+        assert_eq!(easing.target(), 150.0);
+        assert!(easing.at(now + MS(50)) <= 150.0);
+        assert_eq!(easing.at(now + MS(100)), 150.0);
+
+        let mut beyond = Value::fixed(200.0);
+        beyond.go(300.0, Curve::new(Duration::ZERO, MS(100), CubicBezier::LINEAR), now);
+        beyond.clamp(0.0, 150.0, now + MS(20));
+        assert_eq!(beyond.at(now + MS(20)), 150.0);
+        assert!(!beyond.running(now + MS(20)));
     }
 }

@@ -3,7 +3,7 @@
 use zuno_shell::gpui::{App, Div, Window, div};
 use zuno_ui::Theme;
 
-use super::{Dock, flyout::Card, layout};
+use super::{Dock, flyout::Card};
 
 pub(super) fn well_width(_: &App) -> Option<f32> {
     None
@@ -14,15 +14,7 @@ impl Dock {
         div()
     }
 
-    pub(super) fn discord_preview(
-        &mut self,
-        _: f32,
-        _: &layout::Row,
-        _: f32,
-        _: &Theme,
-        _: &Window,
-        _: &App,
-    ) -> Option<Card> {
+    pub(super) fn discord_preview(&mut self, _: f32, _: f32, _: &Theme, _: &Window, _: &App) -> Option<Card> {
         None
     }
 }

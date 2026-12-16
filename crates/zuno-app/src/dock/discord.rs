@@ -12,7 +12,6 @@ use zuno_ui::{Theme, theme::hsla};
 use super::{
     Dock,
     flyout::{self, Card, Kind},
-    layout,
 };
 use crate::{
     picture::Shape,
@@ -108,8 +107,7 @@ impl Dock {
     /// The newest messages under the well while its preview shows, with the room it takes.
     pub(super) fn discord_preview(
         &mut self,
-        content_left: f32,
-        row: &layout::Row,
+        anchor: f32,
         body_h: f32,
         theme: &Theme,
         window: &Window,
@@ -118,11 +116,9 @@ impl Dock {
         if !self.flyouts.shows(Kind::Discord) {
             return None;
         }
-        let part = row.part(layout::PartKind::Discord)?;
         let data = feed::data(cx);
         let z = theme.tokens().ui_scale;
         let (width, height) = (PREVIEW_WIDTH * z, preview_height(&data) * z);
-        let anchor = content_left + (part.x + part.width / 2.0) * z;
         let at = flyout::slot(anchor, width, body_h, self.screen_width(window), z);
         let bounds = Bounds::new(at, size(px(width), px(height)));
         self.discord.set_area(flyout::card_region(bounds, body_h, z));

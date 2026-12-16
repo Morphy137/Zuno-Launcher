@@ -489,6 +489,13 @@ impl Dock {
         self.notch.set_timer(TIMER_GRACE, ms);
     }
 
+    pub(super) fn dismiss_tooltip(&mut self) {
+        self.notch.kill_timer(TIMER_TIP);
+        self.notch.kill_timer(TIMER_GRACE);
+        self.tip.visible = false;
+        self.tip.tip = None;
+    }
+
     pub(super) fn hide_tooltip(&mut self, cx: &mut Context<Self>) {
         self.notch.kill_timer(TIMER_TIP);
         self.notch.kill_timer(TIMER_CARD);
