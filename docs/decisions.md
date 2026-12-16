@@ -240,7 +240,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   auto-hide off shows the expanded dock at once, also when a fullscreen app closes.
 - **Drag-to-reorder dock widget wells** (2026-12-16): widget wells reorder directly inside the dock via left-drag
   (`5 px` scaled threshold, preserving normal clicks on well buttons/controls and suppressing auto-hide, previews,
-  tooltips and wheel switching while active). The dragged well lifts on top with a subtle drop shadow and accent rim,
+  tooltips and wheel switching while active). The dragged well paints above its siblings with its normal well styling,
   sibling wells reflow smoothly with a spring FLIP offset using a strictly monotonic slot-center rule (zero ping-pong
   for mixed well widths), right-click cancels smoothly back, and drop settles into the final slot and saves to
   `dock.widgetOrder` (additive, leniently deserialized, portable, independent of `config.widgets` panel order; hidden
