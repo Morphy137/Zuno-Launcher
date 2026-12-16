@@ -5,12 +5,12 @@ use std::time::Instant;
 
 use zuno_core::{
     open_apps::{Options, Snapshot, Usage, format_bytes},
-    tokens::{Shadow, sizes},
+    tokens::{Rgba, Shadow, sizes},
     widgets::{self, WidgetKind},
 };
 use zuno_shell::gpui::{
     AnyElement, App, Bounds, Context, Div, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px, size,
+    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px, size,
 };
 use zuno_ui::{Theme, i18n::t, style::Numeric as _, theme::hsla};
 
@@ -36,26 +36,17 @@ const MAX_APPS: u32 = 8;
 const PAD_LEFT: f32 = sizes::WELL_PAD_COMPACT;
 const PAD_RIGHT: f32 = sizes::WELL_PAD_X;
 const GAP: f32 = sizes::WELL_GAP;
-const ICON: f32 = 22.0;
-const ICON_STEP: f32 = 9.0;
+const STACK_W: f32 = sizes::well_stack::WIDTH;
 /// The CPU and RAM columns: label and value (`100%`, `1023 MB` in tabular digits).
 const CPU_W: f32 = 48.0;
 const RAM_W: f32 = 64.0;
-
-fn icons_width(count: usize) -> f32 {
-    let n = count.clamp(1, 3);
-    ICON + ICON_STEP * (n - 1) as f32
-}
-
-fn well_width_for(count: usize) -> f32 {
-    PAD_LEFT + icons_width(count) + GAP + CPU_W + GAP + RAM_W + PAD_RIGHT
-}
+const WELL_W: f32 = PAD_LEFT + STACK_W + GAP + CPU_W + GAP + RAM_W + PAD_RIGHT;
 
 fn top_apps(cx: &App) -> Vec<Usage> {
     let options = options(cx);
     let Some(monitor) = Monitor::read(cx) else { return Vec::new() };
     let Some(snapshot) = Monitor::snapshot(cx) else { return Vec::new() };
-    monitor.selection(&snapshot, &options).apps.iter().take(3).map(|u| (*u).clone()).collect()
+    monitor.selection(&snapshot, &options).apps.iter().take(sizes::well_stack::MAX).map(|u| (*u).clone()).collect()
 }
 
 #[derive(Default)]
@@ -78,7 +69,7 @@ fn options(cx: &App) -> Options {
 
 /// Page-px width of the well, `None` when the widget is not added.
 pub(super) fn well_width(cx: &App) -> Option<f32> {
-    placed(cx).then(|| well_width_for(top_apps(cx).len()))
+    placed(cx).then_some(WELL_W)
 }
 
 fn preview_height(options: &Options) -> f32 {
@@ -138,22 +129,42 @@ impl Dock {
         }
     }
 
-    /// The well's content: the three heaviest apps, CPU and RAM.
-    pub(super) fn open_apps_well(&self, well: Div, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    /// The well's content: up to three heaviest apps in a fixed adaptive stack, CPU and RAM.
+    pub(super) fn open_apps_well(&self, well: Stateful<Div>, theme: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
         let snapshot = Monitor::snapshot(cx);
         let top = top_apps(cx);
-        let icons_w = icons_width(top.len());
+        let layout = sizes::well_stack::layout(top.len());
+        let stacked = top.len() >= 2;
+        let ring = sizes::well_stack::RING;
+        let well_bg = hsla(Rgba { a: 255, ..c.well });
+        let tile_radius = (layout.icon / 4.0).round();
         // The heaviest sits on top, at the left.
         let icons = top.iter().enumerate().rev().map(|(i, usage)| {
-            div()
-                .absolute()
-                .left(s(i as f32 * ICON_STEP))
-                .top_0()
-                .rounded(s(6.0))
-                .shadow(vec![theme.shadow(&Shadow::new(0.0, 1.0, 2.0, c.shadow_popup))])
-                .child(parts::tile(theme, usage, ICON, false))
+            let x = layout.start_x + i as f32 * layout.step;
+            let tile = parts::solid_tile(theme, usage, layout.icon);
+            if stacked {
+                div()
+                    .absolute()
+                    .left(s(x - ring))
+                    .top(s(-ring))
+                    .size(s(layout.icon + 2.0 * ring))
+                    .rounded(s(tile_radius + ring))
+                    .bg(well_bg)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(tile)
+            } else {
+                div()
+                    .absolute()
+                    .left(s(x))
+                    .top_0()
+                    .rounded(s(tile_radius))
+                    .shadow(vec![theme.shadow(&Shadow::new(0.0, 1.0, 2.0, c.shadow_popup))])
+                    .child(tile)
+            }
         });
         let column = |label: SharedString, value: SharedString, fraction: f32, color, width: f32| {
             div()
@@ -196,23 +207,19 @@ impl Dock {
             c.chart_memory,
             RAM_W,
         );
-        well.id("open-apps")
-            .role(Role::Group)
-            .aria_label(t(cx, "widgets.kind.openApps"))
-            .child(
-                div()
-                    .absolute()
-                    .left(s(PAD_LEFT))
-                    .top_0()
-                    .bottom_0()
-                    .flex()
-                    .items_center()
-                    .gap(s(GAP))
-                    .child(div().flex_none().relative().w(s(icons_w)).h(s(ICON)).children(icons))
-                    .child(cpu)
-                    .child(ram),
-            )
-            .into_any_element()
+        well.child(
+            div()
+                .absolute()
+                .left(s(PAD_LEFT))
+                .top_0()
+                .bottom_0()
+                .flex()
+                .items_center()
+                .gap(s(GAP))
+                .child(div().flex_none().relative().w(s(STACK_W)).h(s(layout.icon)).children(icons))
+                .child(cpu)
+                .child(ram),
+        )
     }
 
     /// The preview under the well and the region it needs; `None` while closed.
@@ -380,11 +387,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn compact_well_widths_match_shown_apps_count() {
-        assert_eq!(well_width_for(0), 163.0);
-        assert_eq!(well_width_for(1), 163.0);
-        assert_eq!(well_width_for(2), 172.0);
-        assert_eq!(well_width_for(3), 181.0);
-        assert_eq!(well_width_for(5), 181.0);
+    fn well_width_is_constant_and_icon_size_adapts_by_count() {
+        for count in [0, 1, 2, 3, 5] {
+            let layout = sizes::well_stack::layout(count);
+            let width = PAD_LEFT + STACK_W + GAP + CPU_W + GAP + RAM_W + PAD_RIGHT;
+            assert_eq!(WELL_W, 183.0, "count={count}");
+            assert_eq!(width, WELL_W, "count={count}");
+            let shown = count.min(sizes::well_stack::MAX);
+            if shown > 0 {
+                let end = layout.start_x + (shown - 1) as f32 * layout.step + layout.icon;
+                assert!(end <= STACK_W, "count={count} end={end}");
+            }
+        }
+        let one = sizes::well_stack::layout(1);
+        let two = sizes::well_stack::layout(2);
+        let three = sizes::well_stack::layout(3);
+        assert!(one.icon > two.icon && two.icon > three.icon);
+        assert_eq!(sizes::well_stack::layout(0), one);
+        assert_eq!(sizes::well_stack::layout(5), three);
     }
 }

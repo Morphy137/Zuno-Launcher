@@ -133,7 +133,7 @@ fn fallback_glyph(usage: &Usage, size: f32, background: bool, theme: &Theme) -> 
     }
 }
 
-fn tile_with(theme: &Theme, usage: &Usage, size: f32, background: bool, circular: bool) -> AnyElement {
+fn tile_with(theme: &Theme, usage: &Usage, size: f32, background: bool, circular: bool, solid: bool) -> AnyElement {
     let c = &theme.tokens().colors;
     let base = div()
         .flex_none()
@@ -144,7 +144,13 @@ fn tile_with(theme: &Theme, usage: &Usage, size: f32, background: bool, circular
         .map(|el| if circular { el.rounded_full() } else { el.rounded(theme.px((size / 4.0).round())) })
         .shadow(vec![theme.ring(c.stroke)]);
     let icon_size = (size * 0.78).round();
-    let plate = hsla(if background { c.subtle } else { c.field_focus });
+    let plate = hsla(if background {
+        c.subtle
+    } else if solid {
+        Rgba { a: 255, ..c.card_solid }
+    } else {
+        c.field_focus
+    });
     if let Some(stem) = &usage.icon {
         return base
             .bg(plate)
@@ -173,12 +179,17 @@ fn tile_with(theme: &Theme, usage: &Usage, size: f32, background: bool, circular
 
 /// The square tile with an app's icon, or a glyph for background programs.
 pub fn tile(theme: &Theme, usage: &Usage, size: f32, background: bool) -> AnyElement {
-    tile_with(theme, usage, size, background, false)
+    tile_with(theme, usage, size, background, false, false)
+}
+
+/// A 100% opaque square tile for overlapping dock stacks, unaffected by theme transparency.
+pub fn solid_tile(theme: &Theme, usage: &Usage, size: f32) -> AnyElement {
+    tile_with(theme, usage, size, false, false, true)
 }
 
 /// The circular tile with an app's icon for the compact widget rail.
 pub fn circular_tile(theme: &Theme, usage: &Usage, size: f32, background: bool) -> AnyElement {
-    tile_with(theme, usage, size, background, true)
+    tile_with(theme, usage, size, background, true, false)
 }
 
 fn element_id(surface: &str, part: &str, key: &str) -> SharedString {

@@ -1059,6 +1059,8 @@ impl Dock {
         self.close_apps_preview(cx);
         self.sync_open_apps(cx);
         self.actions_close(cx);
+        #[cfg(feature = "game-reminders")]
+        self.games.reset_transition();
         self.reset_hover(cx);
         self.pressed = None;
         let m = self.theme(cx).tokens().motion.clone();
@@ -1096,6 +1098,8 @@ impl Dock {
         self.switch = None;
         self.union_width = None;
         self.tip = TipState::default();
+        #[cfg(feature = "game-reminders")]
+        self.games.reset_transition();
         winevents::watch_windows(Watcher::Dock, false);
         self.watch_usage(cx);
         self.show_notch(cx);

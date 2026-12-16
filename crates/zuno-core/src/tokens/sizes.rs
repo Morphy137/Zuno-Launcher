@@ -17,6 +17,31 @@ pub const WELL_GAP: f32 = 7.0;
 /// Tight horizontal gap between sections inside a dock well.
 pub const WELL_GAP_TIGHT: f32 = 6.0;
 
+/// Fixed icon-stack slot shared by multi-icon dock wells (Open apps, Agent usage): constant
+/// 42 px width holding up to 3 icons whose size adapts to the count (1 → 26 px, 2 → 23 px,
+/// 3 → 20 px) with an opaque cutout ring when overlapping.
+pub mod well_stack {
+    pub const WIDTH: f32 = 42.0;
+    pub const MAX: usize = 3;
+    pub const RING: f32 = 2.0;
+
+    /// Icon side length, horizontal step between icons, and left inset inside [`WIDTH`].
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Layout {
+        pub icon: f32,
+        pub step: f32,
+        pub start_x: f32,
+    }
+
+    pub const fn layout(count: usize) -> Layout {
+        match count {
+            0 | 1 => Layout { icon: 26.0, step: 0.0, start_x: (WIDTH - 26.0) / 2.0 },
+            2 => Layout { icon: 23.0, step: 13.0, start_x: (WIDTH - (23.0 + 13.0)) / 2.0 },
+            _ => Layout { icon: 20.0, step: 11.0, start_x: 0.0 },
+        }
+    }
+}
+
 /// A tile of the folded widgets panel (the rail): every tile is this square.
 pub const RAIL_TILE: f32 = 48.0;
 
@@ -94,5 +119,20 @@ mod tests {
     fn elevations_are_plain_drop_shadows() {
         let s = Elevation::PREVIEW.shadow(Rgba::TRANSPARENT);
         assert_eq!((s.x, s.y, s.blur, s.spread, s.inset), (0.0, 10.0, 28.0, 0.0, false));
+    }
+
+    #[test]
+    fn well_stack_layout_adapts_within_fixed_width() {
+        let one = well_stack::layout(1);
+        let two = well_stack::layout(2);
+        let three = well_stack::layout(3);
+        assert_eq!(well_stack::layout(0), one);
+        assert_eq!(well_stack::layout(5), three);
+        assert!(one.icon > two.icon && two.icon > three.icon);
+        assert_eq!((one.icon, one.start_x), (26.0, 8.0));
+        assert_eq!((two.icon, two.step, two.start_x), (23.0, 13.0, 3.0));
+        assert_eq!((three.icon, three.step, three.start_x), (20.0, 11.0, 0.0));
+        assert_eq!(two.start_x * 2.0 + two.icon + two.step, well_stack::WIDTH);
+        assert_eq!(three.icon + 2.0 * three.step, well_stack::WIDTH);
     }
 }

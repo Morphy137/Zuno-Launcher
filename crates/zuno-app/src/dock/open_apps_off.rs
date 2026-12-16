@@ -1,6 +1,6 @@
 //! Open apps left out of the build: no well and no preview.
 
-use zuno_shell::gpui::{AnyElement, App, Context, Div, IntoElement as _, Window};
+use zuno_shell::gpui::{App, Context, Div, Stateful, Window};
 use zuno_ui::Theme;
 
 use super::{Control, Dock, flyout::Card};
@@ -29,8 +29,8 @@ impl Dock {
 
     pub(super) fn close_apps_preview(&mut self, _: &mut Context<Self>) {}
 
-    pub(super) fn open_apps_well(&self, well: Div, _: &Theme, _: &mut Context<Self>) -> AnyElement {
-        well.into_any_element()
+    pub(super) fn open_apps_well(&self, well: Stateful<Div>, _: &Theme, _: &mut Context<Self>) -> Stateful<Div> {
+        well
     }
 
     pub(super) fn render_apps_preview(
