@@ -184,7 +184,7 @@ fn hero(
 ) -> AnyElement {
     let theme = Theme::of(cx).clone();
     let id = super::row_id("games-spotlight", key, entry);
-    let done = check(&theme, &format!("{key}:hero"), entry, 20.0, 28.0, true, window, cx);
+    let done = check(&theme, &format!("{key}:hero"), entry, 20.0, (28.0, 28.0), true, window, cx);
     let icon = game_icon(&theme, entry.game, 40.0, 10.0, cx);
     let kind = SharedString::from(format!("{} · {}", entry.game.name, t(cx, type_key(&entry.reminder.schedule))));
     let c = &theme.tokens().colors;
@@ -326,17 +326,7 @@ fn hero(
         .child(div().absolute().top(s(14.0)).right(s(14.0)).child(marks))
         // Drawn over the picture so the outline closes all around.
         .child(div().absolute().top_0().left_0().size_full().rounded(s(10.0)).border_1().border_color(hsla(stroke)))
-        .child(
-            div()
-                .absolute()
-                .top(s(42.0))
-                .right(s(14.0))
-                .size(s(28.0))
-                .rounded_full()
-                .bg(hsla(c.card_solid).opacity(0.9))
-                .shadow(theme.shadows(&theme.tokens().shadows.card))
-                .child(done),
-        )
+        .child(div().absolute().top(s(42.0)).right(s(14.0)).child(done))
         .veiled(SharedString::from(format!("games-spotlight:{key}")), s(10.0), &theme);
     menu_on_right_click(hero, entry, on_menu).into_any_element()
 }
@@ -491,7 +481,7 @@ fn agenda_row(
     cx: &mut App,
 ) -> AnyElement {
     let theme = Theme::of(cx).clone();
-    let done = check(&theme, &format!("{key}:agenda"), entry, 16.0, 16.0, false, window, cx);
+    let done = check(&theme, &format!("{key}:agenda"), entry, 16.0, (16.0, 16.0), false, window, cx);
     let icon = game_icon(&theme, entry.game, 20.0, 6.0, cx);
     let line = schedule_line(cx, entry, now);
     let progress = detail(cx, entry);

@@ -267,7 +267,7 @@ pub fn check(
     key: &str,
     entry: &Entry<'_>,
     size: f32,
-    width: f32,
+    hit: (f32, f32),
     prominent: bool,
     window: &mut Window,
     cx: &mut App,
@@ -294,19 +294,23 @@ pub fn check(
         zuno_ui::style::mix(hsla(c.text_tertiary), hsla(c.success), i.hover)
     };
     let glyph = if entry.done { "checkCircleFilled" } else { "checkCircleLine" };
+    let (hit_w, hit_h) = hit;
+    let ring_radius = theme.px(hit_h.min(hit_w) / 2.0);
     let el = el
         .flex_none()
-        .w(theme.px(width))
-        .h(theme.px(size))
+        .w(theme.px(hit_w))
+        .h(theme.px(hit_h))
         .flex()
         .items_center()
         .justify_center()
+        .rounded_full()
+        .bg(color.opacity(0.12 * i.hover))
         .cursor_pointer()
         .active(|s| s.opacity(PRESSED_OPACITY))
         // The press must not start a card or dock drag.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(Glyph::new(glyph).size(size * (1.0 + 0.1 * i.hover)).color(color))
-        .when(i.ring, |el| el.child(focus_ring(theme, theme.px(size / 2.0), 1.0)));
+        .when(i.ring, |el| el.child(focus_ring(theme, ring_radius, 1.0)));
     ui::measure(&id, el, window, cx).flex_none().into_any_element()
 }
 
@@ -447,7 +451,7 @@ pub fn row(
     cx: &mut App,
 ) -> AnyElement {
     let id = row_id("games-row", key, entry);
-    let check = check(theme, key, entry, 14.0, style.check, false, window, cx);
+    let check = check(theme, key, entry, 14.0, (style.check, 14.0), false, window, cx);
     let icon = game_icon(theme, entry.game, style.icon, style.icon * 0.28, cx);
     let time = time_text(cx, entry);
     let detail = detail(cx, entry).filter(|_| style.detail);
@@ -569,7 +573,7 @@ fn hero(
     cx: &mut App,
 ) -> Vec<AnyElement> {
     let theme = Theme::of(cx).clone();
-    let check = check(&theme, &format!("{key}:hero"), entry, 14.0, 18.0, entry.energy.is_some(), window, cx);
+    let check = check(&theme, &format!("{key}:hero"), entry, 14.0, (18.0, 14.0), entry.energy.is_some(), window, cx);
     let icon = game_icon(&theme, entry.game, 30.0, 8.0, cx);
     let sub: SharedString = detail(cx, entry).unwrap_or_else(|| entry.game.name.clone().into());
     let (big, small): (SharedString, SharedString) = match (entry.done, entry.energy) {

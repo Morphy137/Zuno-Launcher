@@ -333,7 +333,7 @@ pub fn preview(
     let Some(entry) = now.current().copied() else {
         return now.resting.map(|game| all_done(theme, game, 34.0, 16.0, cx));
     };
-    let done = check(theme, "dock-preview", &entry, 20.0, 20.0, entry.energy.is_some(), window, cx);
+    let done = check(theme, "dock-preview", &entry, 20.0, (20.0, 20.0), entry.energy.is_some(), window, cx);
     let icon = game_icon(theme, entry.game, 34.0, 10.0, cx);
     let (value, sub): (SharedString, Option<SharedString>) = match entry.energy.filter(|_| !entry.done) {
         Some(e) => (
