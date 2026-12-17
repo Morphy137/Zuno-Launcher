@@ -408,6 +408,8 @@ fn sync_widget_services(cx: &mut App) {
     crate::widgets::kinds::github::feed::sync(cx);
     #[cfg(feature = "service-status")]
     crate::widgets::kinds::service_status::feed::sync(cx);
+    #[cfg(feature = "open-apps")]
+    crate::widgets::kinds::open_apps::sync(cx);
 }
 
 /// Re-resolves both themes (theme, personalization, Windows light/dark mode and animation

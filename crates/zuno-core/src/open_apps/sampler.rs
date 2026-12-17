@@ -24,7 +24,7 @@ use super::{
     Options, ProcessRef, SYSTEM_HISTORY, Snapshot, System, Usage,
     gpu::Gpu,
     group,
-    icons::{IconCache, IconRequest},
+    icons::{IconCache, IconRequest, SharedIconCache},
     is_protected, score, sys,
 };
 use crate::{
@@ -201,7 +201,7 @@ impl Sampler {
     /// Needs COM on the calling thread (window identities). `gpu`: read GPU counters, the most
     /// expensive part of a sample.
     pub fn new(apps: Vec<CatalogApp>, gpu: bool) -> Self {
-        Self::with_icons(apps, gpu, IconCache::new(IconCache::default_dir(), Arc::new(|| {})))
+        Self::with_icons(apps, gpu, IconCache::new(IconCache::default_dir(), SharedIconCache::new(), Arc::new(|| {})))
     }
 
     fn with_icons(apps: Vec<CatalogApp>, gpu: bool, icons: IconCache) -> Self {
@@ -685,6 +685,7 @@ fn pace(
 pub fn spawn(
     apps: Vec<CatalogApp>,
     options: &Options,
+    icon_cache: SharedIconCache,
     emit_prime: bool,
     wanted: impl Fn() -> bool + Send + 'static,
     emit: impl Fn(Snapshot) -> bool + Send + 'static,
@@ -703,7 +704,7 @@ pub fn spawn(
             pace(&woken, (WARM_UP, interval, IDLE_POLL), wanted, |step| {
                 let sampler = sampler.get_or_insert_with(|| {
                     let wake = icon_wake.clone();
-                    let icons = IconCache::new(IconCache::default_dir(), Arc::new(move || {
+                    let icons = IconCache::new(IconCache::default_dir(), icon_cache.clone(), Arc::new(move || {
                         let _ = wake.send(Wake::IconsReady);
                     }));
                     Sampler::with_icons(apps.take().unwrap_or_default(), gpu, icons)
@@ -820,7 +821,8 @@ mod tests {
             mk("Shared A", r"C:\Apps\Runner\runner.exe", Some("--a"), "a-stem"),
             mk("Shared B", r"C:\Apps\Runner\runner.exe", Some("--b"), "b-stem"),
         ];
-        let mut sampler = Sampler::with_icons(apps, false, IconCache::new(None, Arc::new(|| {})));
+        let mut sampler =
+            Sampler::with_icons(apps, false, IconCache::new(None, SharedIconCache::new(), Arc::new(|| {})));
 
         // Background process matching catalog gets friendly name + catalog icon.
         let (key, name, icon) = sampler.background_identity("Spotify.exe", r"c:\apps\spotify\spotify.exe", None);

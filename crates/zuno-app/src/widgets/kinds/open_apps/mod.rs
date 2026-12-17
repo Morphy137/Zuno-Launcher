@@ -46,6 +46,16 @@ fn set(slot: Slot, place: Option<Place>, cx: &mut App) {
     Monitor::get(cx).update(cx, |m, cx| m.set(slot, place, cx));
 }
 
+/// Stops the monitor and clears cached data when Open apps has no active surface.
+pub fn sync(cx: &mut App) {
+    if Monitor::read(cx).is_none() {
+        return;
+    }
+    Monitor::get(cx).update(cx, |m, cx| {
+        m.reconcile(cx);
+    });
+}
+
 /// The hub shows the widget in its panel or rail (`Some(window handle)`), or stopped showing it.
 pub fn in_hub(hwnd: Option<isize>, cx: &mut App) {
     set(Slot::Hub, hwnd.map(Place::Hub), cx);
