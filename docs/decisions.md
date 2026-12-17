@@ -544,13 +544,20 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     Antimalware Service and Zuno by default).
   - **Icons:** running apps and background processes resolve icons via a lazy STA worker cached in
     `%LOCALAPPDATA%\Zuno\process-icons` (250-file cap): catalog → packaged AUMID → embedded exe icon (guarded by
-    `ExtractIconExW(-1) > 0`) → bounded 50 ms window `HICON` fallback → glyph.
+    `ExtractIconExW(-1) > 0`) → bounded 50 ms window `HICON` fallback → glyph. Resolved paths persist in a
+    lightweight in-memory map on `Monitor` across sampler restarts (cleared only when Open apps has no active
+    surface) so re-revealing the dock never flashes generic icons or spawns the STA worker on cache hits.
   - **End task** asks in the row itself (no dialog), sends `WM_CLOSE`, waits 3 s and only then terminates; both
     steps can be turned off. It is hidden for the system's own processes and Zuno, never ends a reused process id,
     and "Open Task Manager" is there for the rest.
   - **Cost:** one thread samples every 2 s (1/2/5/10) only while the widget can be seen: hub shown with its panel
-    or rail, dock expanded, or a desktop card that no app window covers. Otherwise the thread is gone. Measured
-    (debug build): 0 ms of CPU in 45 s hidden, 0.4 % of one core while sampling.
+    or rail, dock expanded, or a desktop card that no app window covers. On cold start (no cached snapshot yet),
+    the prime sample emits immediately with apps, icons and RAM (`cpu: None`) while `Gpu::open()` initializes
+    lazily during the `220 ms` warm-up window; subsequent reveals keep the last snapshot until the first live
+    sample arrives. When the last visible surface hides, a `3 s` teardown grace avoids cold starts on quick
+    re-reveals before dropping the thread to zero background threads and 0 % idle CPU (deactivating all surfaces
+    shuts down immediately and clears cached state). Measured (debug build): 0 ms of CPU in 45 s hidden, 0.4 %
+    of one core while sampling.
   - **Surfaces:** dock well and hover preview (up to 8 apps), rail icon (48 px CPU ring, heaviest app, app
     count), panel card and desktop S/M (compact list), desktop L (500 px: totals, table, sort switch). Its card
     has no ⋯ button: right click opens the menu, which also leads to **Settings › Widgets › Open apps**.
