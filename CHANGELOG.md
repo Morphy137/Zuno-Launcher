@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.1] - 2026-12-17
+
+### Features
+- **Fixed desktop widget dimensions**: enforced deterministic fixed `(width, height)` sizes across `Small`, `Medium`, and `Large` for all 12 desktop widgets (`WidgetSize::size_for`), eliminating dynamic window resizing when switching games, tabs, or item counts, with centered empty/loading states and internal `ScrollArea` scrolling for variable lists (Hub panel auto-height unchanged).
+
+### Fixes
+- **Open apps instant dock reveal**: emit the prime snapshot immediately on cold start (showing RAM, apps, and icons within ~20–50 ms), defer `Gpu::open()` until after priming so it overlaps a shorter `220 ms` warm-up, persist resolved process icon paths across sampler restarts (no generic-icon flicker), fix the initial `Wake::Refresh` race, and add a `3 s` teardown grace period before dropping the sampler thread (still `0%` idle CPU when hidden).
+- **Game reminders spotlight banner**: removed the white circular plate behind the Large desktop spotlight banner check button and centered the bare `20 px` check glyph cleanly inside a `28×28` hit box.
+
 ## [0.3.0] - 2026-12-16
 
 ### Features
