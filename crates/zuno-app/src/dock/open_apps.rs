@@ -168,10 +168,11 @@ impl Dock {
                 .child(parts::bar(theme, fraction, color))
         };
         let system = snapshot.as_ref().map(|s| &s.system);
+        let cpu_pct = system.and_then(|s| s.cpu);
         let cpu = column(
             t(cx, "widgets.openApps.cpu"),
-            system.map_or_else(|| "—".into(), |s| parts::whole_percent(s.cpu)),
-            system.map_or(0.0, |s| s.cpu / 100.0),
+            cpu_pct.map_or_else(|| "—".into(), parts::whole_percent),
+            cpu_pct.unwrap_or(0.0) / 100.0,
             c.accent,
             CPU_W,
         );
@@ -256,8 +257,9 @@ fn preview(snapshot: &Snapshot, options: &Options, theme: &Theme, window: &mut W
 
     let mut head = div().flex().gap(s(12.0));
     if options.cpu {
-        let value = parts::whole_percent(system.cpu);
-        head = head.child(parts::stat(theme, t(cx, "widgets.openApps.cpu"), value, system.cpu / 100.0, c.accent, 11.0));
+        let value = system.cpu.map_or_else(|| "—".into(), parts::whole_percent);
+        let fraction = system.cpu.unwrap_or(0.0) / 100.0;
+        head = head.child(parts::stat(theme, t(cx, "widgets.openApps.cpu"), value, fraction, c.accent, 11.0));
     }
     if options.memory {
         let used = format_bytes(system.memory_used);
@@ -332,6 +334,11 @@ fn row(
     }
     let mut row = row;
     if options.cpu {
+        let (value, fraction) = if snapshot.system.cpu.is_some() {
+            (parts::percent_text(usage.cpu), usage.cpu / peak)
+        } else {
+            ("—".into(), 0.0)
+        };
         row = row.child(
             div()
                 .flex_none()
@@ -340,8 +347,8 @@ fn row(
                 .flex_col()
                 .items_end()
                 .gap(s(2.0))
-                .child(parts::text(theme, parts::percent_text(usage.cpu), 10.0, c.text_primary, FontWeight::BOLD))
-                .child(parts::bar(theme, usage.cpu / peak, c.accent)),
+                .child(parts::text(theme, value, 10.0, c.text_primary, FontWeight::BOLD))
+                .child(parts::bar(theme, fraction, c.accent)),
         );
     }
     if options.memory {

@@ -36,8 +36,8 @@ use crate::{
     },
 };
 
-/// Gap between the first two samples: CPU and GPU are rates, so the first one shows nothing.
-const WARM_UP: Duration = Duration::from_millis(600);
+/// Gap between the first two samples: CPU and GPU are rates, so the first one primes them.
+const WARM_UP: Duration = Duration::from_millis(220);
 
 /// Hosts whose children are programs of their own.
 const BARRIERS: [&str; 8] = [
@@ -148,6 +148,32 @@ struct Totals {
     protected: bool,
 }
 
+enum GpuSlot {
+    Disabled,
+    /// Deferred until after the prime sample so PDH/DXGI setup never blocks the initial reveal.
+    Pending,
+    Ready(Option<Gpu>),
+}
+
+impl GpuSlot {
+    fn new(enabled: bool) -> Self {
+        if enabled { Self::Pending } else { Self::Disabled }
+    }
+
+    fn open(&mut self) {
+        if matches!(self, Self::Pending) {
+            *self = Self::Ready(Gpu::open());
+        }
+    }
+
+    fn read(&mut self) -> Option<super::gpu::Reading> {
+        match self {
+            Self::Ready(Some(gpu)) => gpu.read(),
+            Self::Disabled | Self::Pending | Self::Ready(None) => None,
+        }
+    }
+}
+
 pub struct Sampler {
     catalog: Catalog,
     icons: IconCache,
@@ -161,7 +187,7 @@ pub struct Sampler {
     /// Per window handle: owner PID, the PID that runs the app, and its identity.
     windows: HashMap<isize, (u32, Option<u32>, WindowIdentity)>,
     descriptions: HashMap<String, Option<String>>,
-    gpu: Option<Gpu>,
+    gpu: GpuSlot,
     history: HashMap<String, VecDeque<f32>>,
     scores: HashMap<String, f32>,
     cpu_history: VecDeque<f32>,
@@ -189,7 +215,7 @@ impl Sampler {
             facts: HashMap::new(),
             windows: HashMap::new(),
             descriptions: HashMap::new(),
-            gpu: gpu.then(Gpu::open).flatten(),
+            gpu: GpuSlot::new(gpu),
             history: HashMap::new(),
             scores: HashMap::new(),
             cpu_history: VecDeque::new(),
@@ -198,6 +224,10 @@ impl Sampler {
             cores: sys::physical_cores(),
             base_mhz: sys::base_mhz(),
         }
+    }
+
+    fn open_gpu(&mut self) {
+        self.gpu.open();
     }
 
     /// Patches `icon_path` on a previously emitted snapshot once async icon extraction completes.
@@ -220,7 +250,12 @@ impl Sampler {
         let processes = sys::processes(&mut self.buffer);
         let now = Instant::now();
         let elapsed = self.at.replace(now).map(|at| now.duration_since(at).as_secs_f64()).filter(|s| *s > 0.0);
-        let gpu = self.gpu.as_mut().and_then(Gpu::read);
+        let gpu = if elapsed.is_some() {
+            self.gpu.open();
+            self.gpu.read()
+        } else {
+            None
+        };
         let (memory_used, memory_total) = sys::memory();
         let ticks = elapsed.map(|s| s * 1e7 * f64::from(self.processors));
 
@@ -333,16 +368,19 @@ impl Sampler {
             totals.disk += disk;
         }
 
-        let cpu = if elapsed.is_some() { (100.0 - idle).clamp(0.0, 100.0) } else { 0.0 };
-        push(&mut self.cpu_history, cpu, SYSTEM_HISTORY);
+        let has_rates = elapsed.is_some();
+        let cpu = has_rates.then(|| (100.0 - idle).clamp(0.0, 100.0));
+        if let Some(cpu) = cpu {
+            push(&mut self.cpu_history, cpu, SYSTEM_HISTORY);
+        }
         if let Some(gpu) = &gpu {
             push(&mut self.gpu_history, gpu.total, SYSTEM_HISTORY);
         }
         self.history.retain(|key, _| apps.contains_key(key) || background.contains_key(key));
         self.scores.retain(|key, _| apps.contains_key(key) || background.contains_key(key));
         self.icon_keys.retain(|key, _| apps.contains_key(key) || background.contains_key(key));
-        let apps = self.finish(apps, memory_total, history_len);
-        let background = self.finish(background, memory_total, history_len);
+        let apps = self.finish(apps, memory_total, history_len, has_rates);
+        let background = self.finish(background, memory_total, history_len, has_rates);
         Snapshot {
             system: System {
                 cpu,
@@ -429,17 +467,34 @@ impl Sampler {
         (key, name, None)
     }
 
-    fn finish(&mut self, totals: HashMap<String, Totals>, memory_total: u64, history_len: usize) -> Vec<Usage> {
+    fn finish(
+        &mut self,
+        totals: HashMap<String, Totals>,
+        memory_total: u64,
+        history_len: usize,
+        has_rates: bool,
+    ) -> Vec<Usage> {
         totals
             .into_iter()
             .map(|(key, t)| {
                 let gpu = t.gpu.min(100.0);
-                let history = self.history.entry(key.clone()).or_default();
-                push(history, t.cpu, history_len);
+                let history = if has_rates {
+                    let history = self.history.entry(key.clone()).or_default();
+                    push(history, t.cpu, history_len);
+                    history.iter().copied().collect()
+                } else {
+                    self.history.get(&key).map(|h| h.iter().copied().collect()).unwrap_or_default()
+                };
                 let now = score(t.cpu, t.memory, gpu, memory_total);
-                // Smoothed, so rows do not trade places on every sample.
-                let smoothed = self.scores.get(&key).map_or(now, |last| last * 0.6 + now * 0.4);
-                self.scores.insert(key.clone(), smoothed);
+                // Smoothed, so rows do not trade places on every sample; skip prime so 0-CPU
+                // baseline readings never dampen the first real sample.
+                let smoothed = if has_rates {
+                    let smoothed = self.scores.get(&key).map_or(now, |last| last * 0.6 + now * 0.4);
+                    self.scores.insert(key.clone(), smoothed);
+                    smoothed
+                } else {
+                    now
+                };
                 let icon_path = if t.icon.is_some() {
                     None
                 } else {
@@ -454,7 +509,7 @@ impl Sampler {
                     })
                 };
                 Usage {
-                    history: history.iter().copied().collect(),
+                    history,
                     key,
                     name: t.name,
                     exe: t.exe,
@@ -624,10 +679,13 @@ fn pace(
 }
 
 /// Samples every `options.interval` while `wanted` says so, sending each result to `emit` until
-/// it returns false or the handle is dropped.
+/// it returns false or the handle is dropped. When `emit_prime` is true, the initial baseline
+/// sample (apps, icons and memory, with `system.cpu == None`) is emitted immediately before GPU
+/// initialization and `WARM_UP`.
 pub fn spawn(
     apps: Vec<CatalogApp>,
     options: &Options,
+    emit_prime: bool,
     wanted: impl Fn() -> bool + Send + 'static,
     emit: impl Fn(Snapshot) -> bool + Send + 'static,
 ) -> Handle {
@@ -652,7 +710,15 @@ pub fn spawn(
                 });
                 match step {
                     Step::Prime => {
-                        let _ = sampler.sample(history_len);
+                        let snapshot = sampler.sample(history_len);
+                        if emit_prime {
+                            last_snapshot = Some(snapshot.clone());
+                            if !emit(snapshot) {
+                                return false;
+                            }
+                        }
+                        // Open PDH/DXGI after emitting prime so its cost overlaps with WARM_UP.
+                        sampler.open_gpu();
                         true
                     }
                     Step::Sample => {
@@ -777,9 +843,35 @@ mod tests {
     }
 
     #[test]
+    fn prime_sample_exposes_apps_and_memory_without_polluting_cpu_history() {
+        let mut sampler = Sampler::new(Vec::new(), true);
+        assert!(matches!(sampler.gpu, GpuSlot::Pending), "GPU must not open before prime");
+        let prime = sampler.sample(15);
+        assert_eq!(prime.system.cpu, None);
+        assert!(prime.system.cpu_history.is_empty());
+        assert_eq!(prime.system.gpu, None);
+        assert!(prime.system.gpu_history.is_empty());
+        assert!(prime.system.memory_total > prime.system.memory_used);
+        assert!(prime.system.cores > 0);
+        let own = std::process::id();
+        let usage = prime
+            .apps
+            .iter()
+            .chain(&prime.background)
+            .find(|u| u.processes.iter().any(|p| p.pid == own))
+            .expect("this process is listed on prime");
+        assert!(usage.memory > 0);
+        assert!(usage.history.is_empty(), "prime must not push fake 0.0 into per-app history");
+        assert!(sampler.scores.is_empty(), "prime must not seed smoothed scores with 0 CPU");
+        assert!(matches!(sampler.gpu, GpuSlot::Pending), "prime must not block on GPU open");
+    }
+
+    #[test]
     fn a_sample_sees_this_process_and_the_machine() {
         let mut sampler = Sampler::new(Vec::new(), true);
-        sampler.sample(15);
+        let prime = sampler.sample(15);
+        assert_eq!(prime.system.cpu, None);
+        sampler.open_gpu();
         let started = Instant::now();
         while started.elapsed() < Duration::from_millis(200) {
             std::hint::spin_loop();
@@ -792,6 +884,9 @@ mod tests {
             .chain(&snapshot.background)
             .find(|u| u.processes.iter().any(|p| p.pid == own))
             .expect("this process is listed");
+        assert!(snapshot.system.cpu.is_some());
+        assert_eq!(snapshot.system.cpu_history.len(), 1);
+        assert_eq!(usage.history.len(), 1);
         assert!(usage.cpu > 0.0 && usage.memory > 0, "{usage:?}");
         assert!(usage.protected, "the running Zuno cannot be ended");
         assert!(snapshot.system.memory_total > snapshot.system.memory_used);

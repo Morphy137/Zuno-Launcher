@@ -100,8 +100,9 @@ fn compact(data: &Data, size: WidgetSize, desktop: bool, window: &mut Window, cx
         .flex()
         .gap(s(12.0))
         .when(options.cpu, |el| {
-            let value = parts::whole_percent(system.cpu);
-            el.child(parts::stat(theme, t(cx, "widgets.openApps.cpu"), value, system.cpu / 100.0, c.accent, 13.0))
+            let value = system.cpu.map_or_else(|| "—".into(), parts::whole_percent);
+            let fraction = system.cpu.unwrap_or(0.0) / 100.0;
+            el.child(parts::stat(theme, t(cx, "widgets.openApps.cpu"), value, fraction, c.accent, 13.0))
         })
         .when(options.memory, |el| {
             let value = match options.memory_as {
@@ -169,7 +170,7 @@ fn compact_row(data: &Data, usage: &Usage, size: WidgetSize, window: &mut Window
     let column =
         |width: f32, content: zuno_shell::gpui::Div| div().flex_none().w(s(width)).flex().justify_end().child(content);
     row.when(options.cpu, |el| {
-        let value = parts::percent_text(usage.cpu);
+        let value = if snapshot.system.cpu.is_some() { parts::percent_text(usage.cpu) } else { "—".into() };
         el.child(column(34.0, parts::text(theme, value, 10.0, c.text_primary, FontWeight::BOLD)))
     })
     .when(options.memory && size != WidgetSize::Small, |el| {
@@ -425,8 +426,9 @@ fn system_tiles(data: &Data, selection: &Selection, cx: &mut App) -> AnyElement 
     if options.cpu {
         let ghz = format!("{:.1}", f64::from(system.base_mhz) / 1000.0);
         let note = plural(cx, "widgets.openApps.cores", u64::from(system.cores), &[("ghz", &ghz)]);
+        let value = system.cpu.map_or_else(|| SharedString::from("—"), parts::whole_percent);
         let chart = spark(&system.cpu_history, c.accent);
-        tiles.push(tile(t(cx, "widgets.openApps.cpu"), parts::whole_percent(system.cpu), chart, note));
+        tiles.push(tile(t(cx, "widgets.openApps.cpu"), value, chart, note));
     }
     if options.memory {
         // The heaviest apps as segments of the memory in use, the rest of it in grey.
@@ -522,6 +524,7 @@ fn large_row(
         )
     });
     row.when(options.cpu, |el| {
+        let value = if snapshot.system.cpu.is_some() { parts::percent_text(usage.cpu) } else { "—".into() };
         el.child(
             div()
                 .flex_none()
@@ -530,7 +533,7 @@ fn large_row(
                 .items_center()
                 .gap(s(6.0))
                 .child(parts::spark(theme, &usage.history, 15, peak, series(c.accent), 16.0).w(s(42.0)))
-                .child(parts::text(theme, parts::percent_text(usage.cpu), 10.0, c.text_primary, FontWeight::BOLD)),
+                .child(parts::text(theme, value, 10.0, c.text_primary, FontWeight::BOLD)),
         )
     })
     .when(options.memory, |el| {

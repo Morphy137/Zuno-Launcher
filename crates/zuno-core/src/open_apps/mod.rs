@@ -225,7 +225,8 @@ pub struct Usage {
 /// The whole machine.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct System {
-    pub cpu: f32,
+    /// `None` on the initial prime sample before a CPU delta exists.
+    pub cpu: Option<f32>,
     pub memory_used: u64,
     pub memory_total: u64,
     /// `None` when the driver reports no GPU counters.

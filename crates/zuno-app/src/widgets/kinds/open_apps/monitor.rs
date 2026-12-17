@@ -201,8 +201,14 @@ impl Monitor {
         let apps = store.apps.to_vec();
         let (send, receive) = async_channel::unbounded();
         let visible = self.visible.clone();
-        let handle =
-            sampler::spawn(apps, &options, move || visible.seen(), move |snapshot| send.try_send(snapshot).is_ok());
+        let emit_prime = self.snapshot.is_none();
+        let handle = sampler::spawn(
+            apps,
+            &options,
+            emit_prime,
+            move || visible.seen(),
+            move |snapshot| send.try_send(snapshot).is_ok(),
+        );
         let _receive = cx.spawn(async move |this, cx| {
             while let Ok(snapshot) = receive.recv().await {
                 let updated = this.update(cx, |monitor, cx| {
