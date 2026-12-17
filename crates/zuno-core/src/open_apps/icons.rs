@@ -8,7 +8,7 @@
 //! `icons/` folder so `CatalogCache::prune_icons` never deletes them.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::c_void,
     fs,
     path::{Path, PathBuf},
@@ -54,23 +54,45 @@ pub(crate) struct IconRequest {
     pub hwnd: Option<isize>,
 }
 
-#[derive(Clone, Debug)]
-enum State {
-    Pending,
-    Resolved(Option<PathBuf>),
+/// Resolved process-icon paths shared across sampler restarts without keeping any worker alive.
+#[derive(Clone, Default)]
+pub struct SharedIconCache {
+    resolved: Arc<Mutex<HashMap<String, Option<PathBuf>>>>,
+}
+
+impl SharedIconCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn clear(&self) {
+        self.resolved.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    pub(crate) fn get(&self, cache_key: &str) -> Option<Option<PathBuf>> {
+        self.resolved.lock().unwrap_or_else(|e| e.into_inner()).get(cache_key).cloned()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert(&self, cache_key: String, path: Option<PathBuf>) {
+        self.resolved.lock().unwrap_or_else(|e| e.into_inner()).insert(cache_key, path);
+    }
 }
 
 /// Process icon cache shared between the MTA sampler and a lazy STA worker thread.
 pub(crate) struct IconCache {
     dir: Option<PathBuf>,
-    entries: Arc<Mutex<HashMap<String, State>>>,
+    shared: SharedIconCache,
+    /// Keys currently queued on this sampler's worker; kept per-instance so dropping a sampler
+    /// mid-extraction never leaves a key permanently stuck for the next sampler.
+    pending: HashSet<String>,
     tx: Option<mpsc::Sender<IconRequest>>,
     on_ready: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl IconCache {
-    pub fn new(dir: Option<PathBuf>, on_ready: Arc<dyn Fn() + Send + Sync>) -> Self {
-        Self { dir, entries: Arc::new(Mutex::new(HashMap::new())), tx: None, on_ready }
+    pub fn new(dir: Option<PathBuf>, shared: SharedIconCache, on_ready: Arc<dyn Fn() + Send + Sync>) -> Self {
+        Self { dir, shared, pending: HashSet::new(), tx: None, on_ready }
     }
 
     /// `%LOCALAPPDATA%\Zuno\process-icons`.
@@ -86,34 +108,28 @@ impl IconCache {
         {
             return None;
         }
-        {
-            let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(state) = entries.get(&request.cache_key) {
-                return match state {
-                    State::Pending => None,
-                    State::Resolved(path) => path.clone(),
-                };
-            }
-            entries.insert(request.cache_key.clone(), State::Pending);
+        if let Some(resolved) = self.shared.get(&request.cache_key) {
+            self.pending.remove(&request.cache_key);
+            return resolved;
         }
-        let tx = self.tx.get_or_insert_with(|| spawn_worker(dir.clone(), self.entries.clone(), self.on_ready.clone()));
+        if !self.pending.insert(request.cache_key.clone()) {
+            return None;
+        }
+        let tx =
+            self.tx.get_or_insert_with(|| spawn_worker(dir.clone(), self.shared.resolved.clone(), self.on_ready.clone()));
         let _ = tx.send(request);
         None
     }
 
     /// Non-blocking lookup of an already resolved entry (used when patching a cached snapshot).
     pub fn get(&self, cache_key: &str) -> Option<PathBuf> {
-        let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        match entries.get(cache_key) {
-            Some(State::Resolved(path)) => path.clone(),
-            _ => None,
-        }
+        self.shared.get(cache_key).flatten()
     }
 }
 
 fn spawn_worker(
     dir: PathBuf,
-    entries: Arc<Mutex<HashMap<String, State>>>,
+    resolved: Arc<Mutex<HashMap<String, Option<PathBuf>>>>,
     on_ready: Arc<dyn Fn() + Send + Sync>,
 ) -> mpsc::Sender<IconRequest> {
     let (tx, rx) = mpsc::channel::<IconRequest>();
@@ -138,8 +154,8 @@ fn spawn_worker(
                 if result.is_some() {
                     any_resolved = true;
                 }
-                let mut map = entries.lock().unwrap_or_else(|e| e.into_inner());
-                map.insert(req.cache_key, State::Resolved(result));
+                let mut map = resolved.lock().unwrap_or_else(|e| e.into_inner());
+                map.insert(req.cache_key, result);
             }
             if any_resolved {
                 on_ready();
@@ -474,5 +490,53 @@ mod tests {
         // Premultiplied 50% red in BGRA: B=0, G=0, R=128, A=128 -> RGBA [255, 0, 0, 128].
         let rgba = bgra_to_straight_rgba(&[0, 0, 128, 128]).unwrap();
         assert_eq!(rgba, [255, 0, 0, 128]);
+    }
+
+    #[test]
+    fn shared_icon_cache_preserves_hits_across_restarts_and_clears() {
+        let tmp = TempDir::new("process-icons-shared");
+        let shared = SharedIconCache::new();
+        let icon_path = tmp.0.join("app.png");
+        shared.insert(r"exe:c:\app.exe".into(), Some(icon_path.clone()));
+        shared.insert(r"exe:c:\noicon.exe".into(), None);
+
+        let mut first = IconCache::new(Some(tmp.0.clone()), shared.clone(), Arc::new(|| {}));
+        assert_eq!(
+            first.resolve(IconRequest {
+                cache_key: r"exe:c:\app.exe".into(),
+                exe_path: r"c:\app.exe".into(),
+                aumid: None,
+                hwnd: None,
+            }),
+            Some(icon_path.clone())
+        );
+        assert_eq!(
+            first.resolve(IconRequest {
+                cache_key: r"exe:c:\noicon.exe".into(),
+                exe_path: r"c:\noicon.exe".into(),
+                aumid: None,
+                hwnd: None,
+            }),
+            None
+        );
+        assert!(first.tx.is_none(), "cache hits must not spawn the STA worker");
+        drop(first);
+
+        let mut restarted = IconCache::new(Some(tmp.0.clone()), shared.clone(), Arc::new(|| {}));
+        assert_eq!(restarted.get(r"exe:c:\app.exe"), Some(icon_path.clone()));
+        assert_eq!(
+            restarted.resolve(IconRequest {
+                cache_key: r"exe:c:\app.exe".into(),
+                exe_path: r"c:\app.exe".into(),
+                aumid: None,
+                hwnd: None,
+            }),
+            Some(icon_path)
+        );
+        assert!(restarted.tx.is_none(), "restarted cache hits must not spawn the STA worker");
+
+        shared.clear();
+        assert_eq!(restarted.get(r"exe:c:\app.exe"), None);
+        assert_eq!(shared.get(r"exe:c:\noicon.exe"), None);
     }
 }

@@ -46,6 +46,16 @@ fn set(slot: Slot, place: Option<Place>, cx: &mut App) {
     Monitor::get(cx).update(cx, |m, cx| m.set(slot, place, cx));
 }
 
+/// Stops the monitor and clears cached data when Open apps has no active surface.
+pub fn sync(cx: &mut App) {
+    if Monitor::read(cx).is_none() {
+        return;
+    }
+    Monitor::get(cx).update(cx, |m, cx| {
+        m.reconcile(cx);
+    });
+}
+
 /// The hub shows the widget in its panel or rail (`Some(window handle)`), or stopped showing it.
 pub fn in_hub(hwnd: Option<isize>, cx: &mut App) {
     set(Slot::Hub, hwnd.map(Place::Hub), cx);
@@ -64,11 +74,12 @@ pub fn on_desktop(card: Option<(i32, i32, i32, i32)>, cx: &mut App) {
 /// The rail tooltip: "5 apps · CPU 41% · RAM 12.8 GB".
 pub fn rail_hint(cx: &App) -> SharedString {
     let Some(snapshot) = Monitor::snapshot(cx) else { return t(cx, "widgets.openApps.measuring") };
+    let cpu = snapshot.system.cpu.map_or_else(|| "—".into(), parts::whole_percent);
     format!(
-        "{} · {} {:.0}% · {} {}",
+        "{} · {} {} · {} {}",
         plural(cx, "widgets.openApps.appCount", snapshot.apps.len() as u64, &[]),
         t(cx, "widgets.openApps.cpu"),
-        snapshot.system.cpu,
+        cpu,
         t(cx, "widgets.openApps.ram"),
         format_bytes(snapshot.system.memory_used),
     )
@@ -85,7 +96,7 @@ pub fn rail(cx: &mut App) -> Vec<AnyElement> {
     let top = snapshot.as_ref().and_then(|snapshot| {
         Monitor::get(cx).read(cx).selection(snapshot, &options).apps.first().map(|u| (*u).clone())
     });
-    let cpu = snapshot.as_ref().map_or(0.0, |s| s.system.cpu / 100.0);
+    let cpu = snapshot.as_ref().and_then(|s| s.system.cpu).unwrap_or(0.0) / 100.0;
     let (track, accent, scale) = (c.stroke_strong, c.accent, theme.tokens().ui_scale);
     let ring = canvas(
         |_, _, _| (),

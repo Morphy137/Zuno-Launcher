@@ -13,8 +13,9 @@ use std::{
 };
 
 use zuno_core::{
-    open_apps::{Options, Selection, Snapshot, Usage, end, sampler, select},
+    open_apps::{Options, Selection, Snapshot, Usage, end, icons::SharedIconCache, sampler, select},
     platform,
+    widgets::WidgetKind,
 };
 use zuno_shell::gpui::{App, AppContext as _, Context, Entity, Global, Task};
 
@@ -22,6 +23,9 @@ use crate::state::Store;
 
 /// How long "could not end it" stays on a row.
 const FAILURE: Duration = Duration::from_secs(4);
+/// Keeps a warm sampler alive briefly after the last surface hides, avoiding a cold start on
+/// quick dock re-reveals while still dropping to zero background threads and 0% idle CPU.
+const TEARDOWN_GRACE: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug)]
 pub enum Place {
@@ -77,7 +81,9 @@ impl Global for Shared {}
 pub struct Monitor {
     visible: Arc<Visible>,
     running: Option<Running>,
+    teardown: Option<Task<()>>,
     snapshot: Option<Rc<Snapshot>>,
+    icon_cache: SharedIconCache,
     /// The row asking "end it?".
     confirm: Option<String>,
     ending: HashSet<String>,
@@ -94,8 +100,11 @@ impl Monitor {
             return shared.0.clone();
         }
         let monitor = cx.new(|cx| {
-            // A new interval, GPU choice or catalog restarts the sampling thread.
-            cx.observe_global::<Store>(|monitor: &mut Monitor, cx| monitor.reconcile(cx)).detach();
+            // A new interval, GPU choice, deactivation or catalog change reconciles the sampler.
+            cx.observe_global::<Store>(|monitor: &mut Monitor, cx| {
+                monitor.reconcile(cx);
+            })
+            .detach();
             Monitor::default()
         });
         cx.set_global(Shared(monitor.clone()));
@@ -169,25 +178,54 @@ impl Monitor {
                 }
             }
         }
-        self.reconcile(cx);
-        // A sampler that idled while hidden would otherwise wait for its next idle poll.
+        let spawned = self.reconcile(cx);
+        // Only wake an already-running sampler (e.g. one parked during idle or teardown grace);
+        // a freshly spawned sampler runs Step::Prime immediately and must wait out WARM_UP.
         if place.is_some()
+            && !spawned
             && let Some(running) = &self.running
         {
             running.handle.refresh();
         }
     }
 
-    /// Starts, restarts (settings or installed apps changed) or stops the sampling thread.
-    fn reconcile(&mut self, cx: &mut Context<Self>) {
-        if !self.visible.any() {
-            if self.running.take().is_some() {
-                self.confirm = None;
-                self.held = None;
-            }
-            return;
+    fn stop_sampler(&mut self) {
+        if self.running.take().is_some() {
+            self.confirm = None;
+            self.held = None;
         }
+    }
+
+    /// Starts, restarts (settings or installed apps changed), or schedules teardown of the
+    /// sampling thread. Returns `true` when a fresh sampler thread was spawned.
+    pub fn reconcile(&mut self, cx: &mut Context<Self>) -> bool {
         let store = Store::of(cx);
+        if !store.config.widget_active(WidgetKind::OpenApps) {
+            self.teardown = None;
+            self.stop_sampler();
+            let had_snapshot = self.snapshot.take().is_some();
+            self.icon_cache.clear();
+            self.icon_cache = SharedIconCache::new();
+            if had_snapshot {
+                cx.notify();
+            }
+            return false;
+        }
+        if !self.visible.any() {
+            if self.running.is_some() && self.teardown.is_none() {
+                self.teardown = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(TEARDOWN_GRACE).await;
+                    let _ = this.update(cx, |monitor, _| {
+                        monitor.teardown = None;
+                        if !monitor.visible.any() {
+                            monitor.stop_sampler();
+                        }
+                    });
+                }));
+            }
+            return false;
+        }
+        self.teardown = None;
         let options = store.config.open_apps();
         let mut hasher = DefaultHasher::new();
         (options.interval_seconds(), options.gpu, options.history_len()).hash(&mut hasher);
@@ -196,13 +234,21 @@ impl Monitor {
         }
         let key = hasher.finish();
         if self.running.as_ref().is_some_and(|r| r.key == key) {
-            return;
+            return false;
         }
         let apps = store.apps.to_vec();
         let (send, receive) = async_channel::unbounded();
         let visible = self.visible.clone();
-        let handle =
-            sampler::spawn(apps, &options, move || visible.seen(), move |snapshot| send.try_send(snapshot).is_ok());
+        let icon_cache = self.icon_cache.clone();
+        let emit_prime = self.snapshot.is_none();
+        let handle = sampler::spawn(
+            apps,
+            &options,
+            icon_cache,
+            emit_prime,
+            move || visible.seen(),
+            move |snapshot| send.try_send(snapshot).is_ok(),
+        );
         let _receive = cx.spawn(async move |this, cx| {
             while let Ok(snapshot) = receive.recv().await {
                 let updated = this.update(cx, |monitor, cx| {
@@ -215,6 +261,7 @@ impl Monitor {
             }
         });
         self.running = Some(Running { handle, key, _receive });
+        true
     }
 
     /// The End task button: asks first, unless the settings say not to.
