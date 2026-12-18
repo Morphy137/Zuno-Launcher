@@ -6,7 +6,7 @@ members = ["crates/zuno-core", "crates/zuno-shell", "crates/zuno-ui", "crates/zu
 exclude = ["spikes", "vendor"]
 
 [workspace.package]
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 publish = false
 
