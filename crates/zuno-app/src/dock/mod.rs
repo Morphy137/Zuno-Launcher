@@ -652,9 +652,9 @@ impl Dock {
         }
     }
 
-    /// Requests a preview on hover according to `dock.previewMode`: instant when warm (another
-    /// preview is already open), delayed when cold (`Fast` 120 ms / `Normal` 400 ms), ignored in
-    /// `Click` mode.
+    /// Requests a preview on hover according to `dock.previewMode`: waits a short switch delay
+    /// (`Fast` 80 ms / `Normal` 150 ms) when warm (another preview is already open), or the cold
+    /// delay (`Fast` 120 ms / `Normal` 400 ms) when cold, and is ignored in `Click` mode.
     fn request_preview(&mut self, kind: flyout::Kind, cx: &mut Context<Self>) {
         let current = self.wanted_flyout();
         let warm = self.flyouts.visible() || current.is_some();
@@ -663,10 +663,6 @@ impl Dock {
             HoverAction::KeepOpen => {
                 self.cancel_preview_intent();
                 self.cancel_leave_grace(kind);
-            }
-            HoverAction::OpenNow => {
-                self.cancel_preview_intent();
-                self.open_flyout_kind(kind, cx);
             }
             HoverAction::Delay(delay) => {
                 if self.pending_preview != Some(kind) {
@@ -1938,7 +1934,6 @@ fn toggle_kind_of(control: Control) -> Option<flyout::Kind> {
 enum HoverAction {
     Ignore,
     KeepOpen,
-    OpenNow,
     Delay(u32),
 }
 
@@ -1958,7 +1953,14 @@ fn hover_preview_action(
     if !can_open {
         return HoverAction::Ignore;
     }
-    if warm { HoverAction::OpenNow } else { HoverAction::Delay(delay) }
+    if warm {
+        let Some(switch) = tokens::preview_switch_delay_ms(mode) else {
+            return HoverAction::Ignore;
+        };
+        HoverAction::Delay(switch)
+    } else {
+        HoverAction::Delay(delay)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2240,6 +2242,9 @@ mod tests {
         assert_eq!(tokens::preview_delay_ms(PreviewMode::Fast), Some(120));
         assert_eq!(tokens::preview_delay_ms(PreviewMode::Normal), Some(400));
         assert_eq!(tokens::preview_delay_ms(PreviewMode::Click), None);
+        assert_eq!(tokens::preview_switch_delay_ms(PreviewMode::Fast), Some(80));
+        assert_eq!(tokens::preview_switch_delay_ms(PreviewMode::Normal), Some(150));
+        assert_eq!(tokens::preview_switch_delay_ms(PreviewMode::Click), None);
     }
 
     #[test]
@@ -2254,12 +2259,15 @@ mod tests {
             hover_preview_action(PreviewMode::Normal, Kind::Discord, true, None, false),
             HoverAction::Delay(tokens::PREVIEW_NORMAL_MS)
         );
-        // Warm switching (another preview visible or open) opens immediately (0 ms).
+        // Warm switching (another preview visible or open) waits the short switch delay.
         assert_eq!(
             hover_preview_action(PreviewMode::Normal, Kind::Games, true, Some(Kind::Subs), true),
-            HoverAction::OpenNow
+            HoverAction::Delay(tokens::PREVIEW_SWITCH_NORMAL_MS)
         );
-        assert_eq!(hover_preview_action(PreviewMode::Fast, Kind::Usage, true, None, true), HoverAction::OpenNow);
+        assert_eq!(
+            hover_preview_action(PreviewMode::Fast, Kind::Usage, true, None, true),
+            HoverAction::Delay(tokens::PREVIEW_SWITCH_FAST_MS)
+        );
         // Hovering the already-open preview keeps it open.
         assert_eq!(
             hover_preview_action(PreviewMode::Normal, Kind::Media, true, Some(Kind::Media), true),

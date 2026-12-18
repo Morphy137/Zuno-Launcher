@@ -160,8 +160,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   (`dock.previewMode`, configured in Settings › Dock): **Fast** (`120 ms`), **Normal** (`400 ms`, default — Windows 11
   taskbar standard), or **Click only** (`click`). In hover modes (`fast` / `normal`), hovering any preview-enabled well
   from cold waits the configured intent delay (`dock/tokens.rs` `PREVIEW_FAST_MS` / `PREVIEW_NORMAL_MS` on one shared
-  timer) before opening, while gliding to another well while any preview is already open/visible switches immediately
-  (`0 ms`); each kind keeps its leave grace (`250 ms`, or `300 ms` for the wider Open apps and Zuno actions wells) and
+  timer) before opening, while gliding to another well while any preview is already open/visible waits a short
+  switch delay (`PREVIEW_SWITCH_FAST_MS` 80 ms / `PREVIEW_SWITCH_NORMAL_MS` 150 ms, kept below `LEAVE_GRACE_MS`); each kind keeps its leave grace (`250 ms`, or `300 ms` for the wider Open apps and Zuno actions wells) and
   stays open while the pointer is on the preview. In **Click only** mode, hovering never opens or auto-closes previews
   (Game reminders still pauses rotation on hover); clicking any preview-capable well body toggles its preview (preserving
   all interactive sub-controls like media transport, focus pause/stop, reminder done, agent allow/deny, GitHub re-run,
@@ -190,7 +190,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   and the popup shadow (0 10 28 `shadowPopup`). Previews are 260 (Music, Focus, Discord, GitHub, Service status) or
   300 px wide with 12 px padding.
   Every preview sits one 8 px gap under the dock, centred on its well and kept 8 px inside the screen. While one is on
-  screen in hover mode, the next well's preview skips its cold intent delay. Frames run only while a value moves; motion
+  screen in hover mode, moving to the next well uses the short warm-switch delay instead of the cold intent delay. Frames run only while a value moves; motion
   off or Windows animations off make it instant.
 - The dock window (2026-12-13) covers only what the dock draws: the dock plus 190 px each side and 48 px below for
   tooltips and previews (an overlay that needs more grows it), and down to an open preview's shadow while one shows.
