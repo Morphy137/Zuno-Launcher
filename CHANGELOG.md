@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.2] - 2026-12-17
+
+### Features
+- **Configurable dock widget previews**: added `dock.previewMode` (`Fast` 120 ms / `Normal` 400 ms default / `Click only`) in Settings › Dock. Unified all 11 preview-enabled dock wells under a single cold hover-intent delay while keeping instant `0 ms` switching when gliding between wells while a preview is already open. In `Click only` mode, hover never opens or dismisses previews, clicking a well body toggles its preview cleanly while preserving all interactive sub-controls, and the Discord preview header launches Discord directly.
+
 ## [0.3.1] - 2026-12-17
 
 ### Features
