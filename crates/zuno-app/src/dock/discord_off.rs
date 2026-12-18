@@ -1,6 +1,6 @@
 //! Discord left out of the build: no well and no preview.
 
-use zuno_shell::gpui::{App, Div, Window, div};
+use zuno_shell::gpui::{App, Context, Div, Window, div};
 use zuno_ui::Theme;
 
 use super::{Dock, flyout::Card};
@@ -14,7 +14,14 @@ impl Dock {
         div()
     }
 
-    pub(super) fn discord_preview(&mut self, _: f32, _: f32, _: &Theme, _: &Window, _: &App) -> Option<Card> {
+    pub(super) fn discord_preview(
+        &mut self,
+        _: f32,
+        _: f32,
+        _: &Theme,
+        _: &Window,
+        _: &mut Context<Self>,
+    ) -> Option<Card> {
         None
     }
 }

@@ -1,7 +1,7 @@
 //! Hover and press feedback of the widget wells. The dock hit-tests itself (its wells are not
 //! GPUI buttons), so the shared look is painted over the control under the pointer.
 
-use zuno_core::tokens::Rgba;
+use zuno_core::{config::PreviewMode, tokens::Rgba};
 use zuno_shell::gpui::{AnyElement, App, Bounds, IntoElement as _, Pixels, Styled as _, div, px};
 use zuno_ui::{Theme, style::PRESSED_OPACITY, theme::hsla};
 
@@ -37,6 +37,9 @@ fn is_well(control: Control) -> bool {
 impl Dock {
     /// A click on `control` does something: it gets the hand cursor.
     pub(super) fn clickable(&self, control: Control, cx: &App) -> bool {
+        if self.preview_mode(cx) == PreviewMode::Click && self.preview_toggle_kind(control).is_some() {
+            return true;
+        }
         match control {
             Control::Discord | Control::Github | Control::GithubRerun => true,
             Control::AgentsAllow | Control::AgentsDeny | Control::GamesDone => true,

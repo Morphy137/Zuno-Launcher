@@ -1,7 +1,7 @@
 //! The dock side of Agents: the well with Allow and Deny, and the preview that opens under it while
 //! the pointer is on either. The look lives in `widgets::kinds::agents::dock`.
 
-use zuno_core::agents::protocol::Decision;
+use zuno_core::{agents::protocol::Decision, config::PreviewMode};
 use zuno_shell::gpui::{App, Bounds, Context, IntoElement, Pixels, Point, Window, point, px, size};
 use zuno_ui::{
     Theme,
@@ -26,10 +26,6 @@ pub(super) struct State {
     pub open: bool,
     /// The preview and the way to it, window px.
     area: Option<Bounds<Pixels>>,
-}
-
-pub(super) fn owns(control: Control) -> bool {
-    matches!(control, Control::Agents | Control::AgentsAllow | Control::AgentsDeny)
 }
 
 /// The well's width in unscaled px, for the row layout: fixed per settings, whatever the session says.
@@ -86,6 +82,9 @@ impl Dock {
     }
 
     pub(super) fn agents_timer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview_mode(cx) == PreviewMode::Click {
+            return;
+        }
         let at = self.on_screen(window.mouse_position());
         let on_it = window.is_window_hovered() && self.agents.area.is_some_and(|area| area.contains(&at));
         if on_it {

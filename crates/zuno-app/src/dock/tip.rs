@@ -6,7 +6,10 @@
 
 use std::time::{Duration, Instant};
 
-use zuno_core::{config::TooltipStyle, tokens::Shadow};
+use zuno_core::{
+    config::{PreviewMode, TooltipStyle},
+    tokens::Shadow,
+};
 use zuno_shell::gpui::{
     AnyElement, App, Bounds, Context, FontWeight, IntoElement as _, ParentElement as _, PathBuilder, SharedString,
     Styled as _, Window, canvas, div, point, px, size,
@@ -342,92 +345,67 @@ impl Dock {
         self.tip.visible && !self.card_open() && !inline_item && !games && !net
     }
 
-    /// The pointer reached `control`.
+    /// The pointer reached a non-preview `control` (Open, Add, Dot, Item, Running).
     pub(super) fn show_tip(&mut self, control: Control, anchor_x: f32, cx: &mut Context<Self>) {
         if self.mode != Mode::Expanded || self.gate != super::Gate::Open {
             return;
         }
         self.notch.kill_timer(TIMER_GRACE);
         self.hovered = Some(control);
-        if super::subs::owns(control) {
-            self.open_subs(cx);
-        } else {
-            self.close_subs(cx);
-        }
-        #[cfg(feature = "game-reminders")]
-        if super::games::owns(control) {
-            self.open_games(cx);
-        } else {
-            self.close_games(cx);
-        }
-        #[cfg(feature = "agents")]
-        if super::agents::owns(control) {
-            self.open_agents(cx);
-        } else {
-            self.close_agents(cx);
-        }
-        match super::netflyout::owner(control) {
-            Some(which) => self.open_net(which, cx),
-            None => self.close_net(cx),
-        }
-        self.sync_holds(control, cx);
-        #[cfg(feature = "focus")]
-        if !control.is_focus() && self.focus_preview.take().is_some() {
-            // One preview at a time: the next well's takes over.
-            cx.notify();
-        }
-        let was_visible = self.tip.visible;
-        if control.is_media() {
-            // The media well has its preview instead of labels.
+        if self.preview_mode(cx) != PreviewMode::Click {
+            self.close_all_previews(cx);
+        } else if self.wanted_flyout().is_some() {
+            // Keep click-opened previews undisturbed without starting hidden tooltip/card timers.
             self.notch.kill_timer(TIMER_TIP);
             self.notch.kill_timer(TIMER_CARD);
-            if self.card.is_some() {
-                self.close_card(cx);
-            }
             self.tip.visible = false;
             self.tip.tip = None;
-            self.hover_media(cx);
             cx.notify();
             return;
         }
-        if self.preview_open() {
-            self.close_preview();
-        }
+        let was_visible = self.tip.visible;
         self.tip.tip = Some(Tip { control, anchor_x });
         self.notch.kill_timer(TIMER_TIP);
         self.notch.kill_timer(TIMER_CARD);
-        #[cfg(feature = "focus")]
-        if control.is_focus() {
-            if self.card.is_some() {
-                self.close_card(cx);
-            }
-            self.tip.visible = false;
-            self.tip.tip = None;
-            if self.focus_preview.is_none() {
-                if self.flyouts.visible() {
-                    // A preview is already open: this one takes over without the intent delay.
-                    self.focus_preview_delay_elapsed(cx);
-                } else {
-                    self.notch.set_timer(super::TIMER_FOCUS_PREVIEW, super::focus::PREVIEW_DELAY_MS);
-                }
-            }
-            cx.notify();
-            return;
-        }
         let item = matches!(control, Control::Item(_));
         if self.view.rich_card && item {
             // An open card follows the pointer to the next app at once; otherwise it waits.
-            if self.card_open() {
+            if self.card.is_some() {
                 self.open_card(cx);
             } else {
                 self.notch.set_timer(TIMER_CARD, CARD_DELAY_MS);
             }
-        } else if self.card_open() {
+        } else if self.card.is_some() {
             self.close_card(cx);
         }
         if !was_visible {
             self.notch.set_timer(TIMER_TIP, TOOLTIP_DELAY_MS);
         }
+        cx.notify();
+    }
+
+    /// The pointer reached a preview-enabled widget well control.
+    pub(super) fn hover_preview_control(
+        &mut self,
+        control: Control,
+        kind: super::flyout::Kind,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mode != Mode::Expanded || self.gate != super::Gate::Open {
+            return;
+        }
+        self.hovered = Some(control);
+        self.notch.kill_timer(TIMER_TIP);
+        self.notch.kill_timer(TIMER_CARD);
+        if self.preview_mode(cx) == PreviewMode::Click || (!self.preview_open() && self.focus_preview.is_none()) {
+            self.notch.kill_timer(TIMER_GRACE);
+        }
+        if self.card.is_some() {
+            self.close_card(cx);
+        }
+        self.tip.visible = false;
+        self.tip.tip = None;
+        self.request_preview(kind, cx);
         cx.notify();
     }
 
@@ -438,54 +416,39 @@ impl Dock {
         }
     }
 
-    /// The pointer left `control`: keep the label for a moment, it may only be crossing a gap.
-    pub(super) fn clear_tip(&mut self, control: Control, cx: &mut Context<Self>) {
-        if self.hovered != Some(control) {
-            return;
-        }
+    /// The pointer left `control`: keep the label or preview for a short grace while travelling.
+    pub(super) fn clear_tip(
+        &mut self,
+        control: Control,
+        next_kind: Option<super::flyout::Kind>,
+        cx: &mut Context<Self>,
+    ) {
         self.notch.kill_timer(TIMER_CARD);
-        if control.is_media() && !self.preview_open() {
-            self.close_preview();
-        }
-        self.notch.kill_timer(super::TIMER_FOCUS_PREVIEW);
-        if self.leave_flyout(control) {
-            // A flyout has its own grace; the tooltip one would close it under the pointer.
+        if let Some(old_kind) = super::flyout::Kind::of(control) {
+            if next_kind == Some(old_kind) {
+                return;
+            }
             self.notch.kill_timer(TIMER_TIP);
-            self.hovered = None;
+            if self.hovered == Some(control) {
+                self.hovered = None;
+            }
             self.tip.visible = false;
             self.tip.tip = None;
+            if self.preview_mode(cx) != PreviewMode::Click {
+                self.leave_flyout_kind(old_kind, cx);
+            }
             cx.notify();
             return;
         }
+        if self.hovered != Some(control) {
+            return;
+        }
         let inline_item = self.tip_style() == TooltipStyle::Inline && matches!(control, Control::Item(_));
-        self.start_grace(if self.card_open() || inline_item { LEAVE_GRACE_MS } else { TIP_GRACE_MS });
+        self.start_grace(if self.card.is_some() || inline_item { LEAVE_GRACE_MS } else { TIP_GRACE_MS });
         cx.notify();
     }
 
-    /// Starts the grace of the flyout `control` belongs to (calendar, previews under a well).
-    fn leave_flyout(&mut self, control: Control) -> bool {
-        if super::subs::owns(control) {
-            self.leave_subs();
-            return true;
-        }
-        #[cfg(feature = "game-reminders")]
-        if super::games::owns(control) {
-            self.leave_games();
-            return true;
-        }
-        #[cfg(feature = "agents")]
-        if super::agents::owns(control) {
-            self.leave_agents();
-            return true;
-        }
-        if super::netflyout::owner(control).is_some() {
-            self.leave_net();
-            return true;
-        }
-        self.leave_hold(control)
-    }
-
-    fn start_grace(&mut self, ms: u32) {
+    pub(super) fn start_grace(&mut self, ms: u32) {
         self.notch.set_timer(TIMER_GRACE, ms);
     }
 
@@ -503,18 +466,24 @@ impl Dock {
         self.tip.visible = false;
         self.tip.tip = None;
         self.close_card(cx);
-        self.close_preview();
-        self.close_subs(cx);
-        #[cfg(feature = "game-reminders")]
-        self.close_games(cx);
-        #[cfg(feature = "agents")]
-        self.close_agents(cx);
-        self.close_net(cx);
-        self.close_holds(cx);
+        if self.preview_mode(cx) != PreviewMode::Click {
+            self.close_all_previews(cx);
+        }
         cx.notify();
     }
 
     pub(super) fn reset_hover(&mut self, cx: &mut Context<Self>) {
+        if self.mode == Mode::Expanded && self.preview_mode(cx) == PreviewMode::Click {
+            if self.card.is_some() {
+                self.start_grace(LEAVE_GRACE_MS);
+                return;
+            }
+            self.hovered = None;
+            self.dismiss_tooltip();
+            self.notch.kill_timer(TIMER_CARD);
+            cx.notify();
+            return;
+        }
         if self.subs.open && self.mode == Mode::Expanded {
             // Same grace as the app card.
             self.leave_subs();
@@ -533,6 +502,14 @@ impl Dock {
         }
         if self.net.open.is_some() && self.mode == Mode::Expanded {
             self.leave_net();
+            return;
+        }
+        if self.apps_preview_open() && self.mode == Mode::Expanded {
+            self.leave_apps_preview(cx);
+            return;
+        }
+        if self.actions_open() && self.mode == Mode::Expanded {
+            self.actions_leave(cx);
             return;
         }
         if self.mode == Mode::Expanded && self.reset_holds() {

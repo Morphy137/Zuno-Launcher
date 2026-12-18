@@ -3,7 +3,7 @@
 use zuno_shell::gpui::{App, Context, Div, Stateful, Window};
 use zuno_ui::Theme;
 
-use super::{Control, Dock, flyout::Card};
+use super::{Dock, flyout::Card};
 
 pub(super) const TIMER_PREVIEW: usize = 15;
 
@@ -19,7 +19,9 @@ impl Dock {
 
     pub(super) fn sync_open_apps(&self, _: &mut Context<Self>) {}
 
-    pub(super) fn apps_hover(&mut self, _: Option<Control>, _: &mut Context<Self>) {}
+    pub(super) fn open_apps_preview(&mut self, _: &mut Context<Self>) {}
+
+    pub(super) fn leave_apps_preview(&mut self, _: &App) {}
 
     pub(super) fn apps_timer(&mut self, _: &mut Context<Self>) {}
 

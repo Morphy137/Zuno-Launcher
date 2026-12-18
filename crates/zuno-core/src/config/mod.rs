@@ -608,6 +608,37 @@ mod tests {
     }
 
     #[test]
+    fn dock_preview_mode_defaults_round_trips_and_falls_back_cleanly() {
+        let missing = parse(r#"{ "dock": { "autoHide": false } }"#).unwrap();
+        assert_eq!(missing.dock.preview_mode, PreviewMode::Normal);
+        assert!(!missing.dock.auto_hide);
+
+        for (mode, expected) in [
+            (PreviewMode::Fast, "fast"),
+            (PreviewMode::Normal, "normal"),
+            (PreviewMode::Click, "click"),
+        ] {
+            let mut cfg = Config::default();
+            cfg.dock.preview_mode = mode;
+            let json = serde_json::to_value(&cfg).unwrap();
+            assert_eq!(json["dock"]["previewMode"], expected);
+            let parsed = parse(&serde_json::to_string(&cfg).unwrap()).unwrap();
+            assert_eq!(parsed.dock.preview_mode, mode);
+        }
+
+        // Invalid scalar values fall back to Normal while preserving sibling dock options.
+        for bad in [r#""instant""#, "42", "true", "null"] {
+            let cfg = parse(&format!(
+                r#"{{ "dock": {{ "previewMode": {bad}, "hotkey": "ctrl+alt+p", "tooltipStyle": "capsule" }} }}"#
+            ))
+            .unwrap();
+            assert_eq!(cfg.dock.preview_mode, PreviewMode::Normal, "bad={bad}");
+            assert_eq!(cfg.dock.hotkey, "ctrl+alt+p");
+            assert_eq!(cfg.dock.tooltip_style, TooltipStyle::Capsule);
+        }
+    }
+
+    #[test]
     fn export_drops_local_bookkeeping() {
         let mut cfg = sample();
         cfg.backup.last_export = Some(ExportRecord { at: 1, file: "zuno-settings.json".into() });

@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use zuno_core::dock::view::DockView;
+use zuno_core::{config::PreviewMode, dock::view::DockView};
 use zuno_shell::gpui::{
     App, Bounds, Context, IntoElement as _, ParentElement as _, Pixels, Point, Styled as _, Window, div, point, px,
     size,
@@ -15,7 +15,7 @@ use zuno_ui::{
 };
 
 use super::{
-    Control, Dock,
+    Dock,
     flyout::{self, Card, Kind},
 };
 use crate::widgets::kinds::subscriptions::dock as calendar;
@@ -31,10 +31,6 @@ pub(super) struct State {
     day: Option<u32>,
     /// The preview and the way to it, window px.
     area: Option<Bounds<Pixels>>,
-}
-
-pub(super) fn owns(control: Control) -> bool {
-    control == Control::Renewal
 }
 
 /// The well's width in unscaled px, for the row layout: fixed, whatever the next charge says.
@@ -78,6 +74,9 @@ impl Dock {
     }
 
     pub(super) fn subs_timer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview_mode(cx) == PreviewMode::Click {
+            return;
+        }
         let at = self.on_screen(window.mouse_position());
         let on_it = window.is_window_hovered() && self.subs.area.is_some_and(|area| area.contains(&at));
         if on_it {
