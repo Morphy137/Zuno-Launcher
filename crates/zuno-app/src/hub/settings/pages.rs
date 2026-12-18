@@ -1,7 +1,7 @@
 //! General, Dock (with its Sections drill-in), Apps, Backup and About.
 
 use zuno_core::{
-    config::{HiddenStyle, TooltipStyle},
+    config::{HiddenStyle, PreviewMode, TooltipStyle},
     hub::relative_time,
     i18n::{Language, LanguagePref},
     platform,
@@ -40,6 +40,12 @@ const TOOLTIP_STYLES: [(TooltipStyle, &str); 3] = [
     (TooltipStyle::Drip, "settings.dock.tooltip.drip"),
     (TooltipStyle::Capsule, "settings.dock.tooltip.capsule"),
     (TooltipStyle::Inline, "settings.dock.tooltip.inline"),
+];
+
+const PREVIEW_MODES: [(PreviewMode, &str); 3] = [
+    (PreviewMode::Fast, "settings.dock.previewMode.fast"),
+    (PreviewMode::Normal, "settings.dock.previewMode.normal"),
+    (PreviewMode::Click, "settings.dock.previewMode.click"),
 ];
 
 fn card(id: &'static str, glyph: &'static str, title: &str, description: &str, cx: &App) -> SettingCard {
@@ -208,6 +214,16 @@ pub fn dock(cx: &mut Context<Hub>) -> Vec<AnyElement> {
                 &TOOLTIP_STYLES,
                 dock.tooltip_style,
                 |c, v| c.dock.tooltip_style = v,
+                cx,
+            ))
+            .into_any_element(),
+        card("settings-preview-mode", "widgets", "settings.dock.previewMode", "settings.dock.previewMode.desc", cx)
+            .control(config_dropdown(
+                "settings-preview-mode-list",
+                "settings.dock.previewMode",
+                &PREVIEW_MODES,
+                dock.preview_mode,
+                |c, v| c.dock.preview_mode = v,
                 cx,
             ))
             .into_any_element(),

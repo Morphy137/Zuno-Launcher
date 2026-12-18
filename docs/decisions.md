@@ -156,9 +156,17 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   running, else the first running one. Data comes with the dock state (event-driven, only while visible).
   Tokens `sheen`, `well` and `wellGlow` (artwork glow opacity) exist in every theme.
 - Well previews (every widget kind: Music, Focus, Open apps, Discord, Agent usage, Zuno actions, Game reminders, Agents,
-  Subscriptions, GitHub, Service status) share one lifecycle (`dock/flyout.rs`). Each kind keeps its own hover intent
-  and leave grace (Discord and Agent usage now use the same 250 ms grace as the others and stay while the pointer is
-  on the preview); only one preview is open at a time, the one of the well under the pointer. Open (2026-12-14,
+  Subscriptions, GitHub, Service status) share one lifecycle (`dock/flyout.rs`) and one unified trigger mode
+  (`dock.previewMode`, configured in Settings › Dock): **Fast** (`120 ms`), **Normal** (`400 ms`, default — Windows 11
+  taskbar standard), or **Click only** (`click`). In hover modes (`fast` / `normal`), hovering any preview-enabled well
+  from cold waits the configured intent delay (`dock/tokens.rs` `PREVIEW_FAST_MS` / `PREVIEW_NORMAL_MS` on one shared
+  timer) before opening, while gliding to another well while any preview is already open/visible switches immediately
+  (`0 ms`); each kind keeps its leave grace (`250 ms`, or `300 ms` for the wider Open apps and Zuno actions wells) and
+  stays open while the pointer is on the preview. In **Click only** mode, hovering never opens or auto-closes previews
+  (Game reminders still pauses rotation on hover); clicking any preview-capable well body toggles its preview (preserving
+  all interactive sub-controls like media transport, focus pause/stop, reminder done, agent allow/deny, GitHub re-run,
+  and action keys), clicking non-preview controls or empty dock background dismisses it, and the Discord preview header
+  launches Discord directly. Only one preview is open at a time. Open (2026-12-14,
   tightened 2026-12-15): a 9 px dot in the preview surface shows just below the well (`fast` × 0.2 ≈ 38 ms), drops to
   the card's top on a tight spring (`fast` × 0.55 ≈ 105 ms, 8 % overshoot) and, on the way back
   (65 % into the drop), grows into the card (`fast` × 0.75 ≈ 142 ms, 2 % overshoot): width and height from the
@@ -182,8 +190,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   and the popup shadow (0 10 28 `shadowPopup`). Previews are 260 (Music, Focus, Discord, GitHub, Service status) or
   300 px wide with 12 px padding.
   Every preview sits one 8 px gap under the dock, centred on its well and kept 8 px inside the screen. While one is on
-  screen the next well's preview skips its intent delay. Frames run only while a value moves; motion off or Windows
-  animations off make it instant.
+  screen in hover mode, the next well's preview skips its cold intent delay. Frames run only while a value moves; motion
+  off or Windows animations off make it instant.
 - The dock window (2026-12-13) covers only what the dock draws: the dock plus 190 px each side and 48 px below for
   tooltips and previews (an overlay that needs more grows it), and down to an open preview's shadow while one shows.
   It grows at once, gets shorter once nothing moves and narrows only while the dock is hidden (a moved window shows
@@ -232,8 +240,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   dock waits for it to end. Spring and lengths are tokens (`dock/tokens.rs` `show`, `motion::Spring`); reduced
   motion makes them 60 % and takes the overshoot away, motion off makes both instant. An empty section still shows the whole dock with a borderless icon-only `+` slot (`plus` glyph, `38 × 40 px` matching an app slot so empty sets never resize the dock); dock controls avoid inline text labels and native Windows `title` tooltips in favor of one custom label positioned below the dock (reported in `SetWindowRgn` `extra` so it never clips while gliding). The label's look is a Settings › Dock choice (v12, `dock.tooltipStyle`; the floating halo text of round 4 and the accent-edge card T2 were rejected): **T1 Drip** (default) — the slab flows down from the hovered control into a short tab with concave fillets, painted in the exact colour of the body's lower edge (token `dock.edge`: `surfaceTop` under the full sheen, in every theme; 2026-12-13, the earlier darker joint blend stood out on the dark themes) with the same 1 px rim and a shadow that never reaches above the joint, so it reads as one outline. It slides out from under the body on show (`fast`, enter) and back under it on hide (`fast`, exit), with no fade or scale: its frame clips it at the body's lower edge, and the window region keeps it until the exit ends. Moving to another control never hides the label: it outlives its control for 140 ms and glides to the next one, easing its position and width (`fast`, enter). T1 Drip always remains an attached drip tab clamped strictly to the dock's straight bottom edge `[lo, hi]` (even mid-glide); on narrow docks it drops secondary detail first, tightens horizontal padding down to `5 px` inside the fillet, and ellipsizes the label cleanly if it still exceeds the flat bottom edge; **T3 Capsule** — a small piece of the dock 8 px under the control (its slab gradient, sheen and rim; crisp `faster` enter from 85 % scale, no overshoot); **T4 Inside the dock** — an app's name appears under its icon in the slab, the icon lifts 4 px, the next neighbours slide 10 px aside, shrink to 0.88 and dim to 75 %, the ones after slide 4 px, so the label (max 64 px, ellipsis) never collides; other controls use the capsule. Apps show only their name in every style; other controls keep their detail. The tab and capsule are reported in `SetWindowRgn` `extra`; the inline label needs none. Optional **T5 App card** (`dock.richCard`, off by default): resting 900 ms on an app grows a card from it with the name, window count and set, live window previews (DWM thumbnails registered on the dock window only while it is open; click focuses that window), New window / Open and Close all; the pointer has a 250 ms grace to travel into it, and moving to another app swaps it in place. Hovering app slots expands the icon smoothly to 1.12 (enter easing, no overshoot) with a subtle ambient glow and color boost; a click plays one press-and-settle (92 % and back, 280 ms, no overshoot), never a repeated hop. While the dock grows or shrinks, pointer events, hover and tooltips stay off until every finite animation ends and then until the pointer really moves, so an item that slid under a still cursor does not light up. The notch fades to 40 % after 3 s by repainting its bitmap (never the window alpha, which would make the alpha-1 hot band click-through) and re-asserts its topmost place on every foreground change. "Hide over fullscreen" ignores cloaked windows and maximized resizable windows (they cover the monitor when the taskbar auto-hides). Animations follow the Windows "Animation effects"
   setting.
-- Config adds `dock.tooltipStyle` (`drip` | `capsule` | `inline`, default `drip`) and `dock.richCard` (default
-  false); both are filled by serde defaults, no schema migration.
+- Config adds `dock.tooltipStyle` (`drip` | `capsule` | `inline`, default `drip`), `dock.previewMode`
+  (`fast` | `normal` | `click`, default `normal`), and `dock.richCard` (default false); all are filled by serde
+  defaults with lenient fallback, no schema migration.
 - Hidden style (M5): micro notch (default), hairline (44 × 3 px at 25 % ink, 3 px below the edge) or invisible
   (only the 2 px hot band). All three are the same native layered window, so the band stays the hot zone.
   "Show at the screen edge" off ignores the hover (the hotkey still reveals). Dock options apply live; turning
