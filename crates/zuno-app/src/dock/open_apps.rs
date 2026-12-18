@@ -4,6 +4,7 @@
 use std::time::Instant;
 
 use zuno_core::{
+    config::PreviewMode,
     open_apps::{Options, Snapshot, Usage, format_bytes},
     tokens::sizes,
     widgets::WidgetKind,
@@ -90,28 +91,28 @@ impl Dock {
         open_apps::in_dock(shown, cx);
     }
 
-    /// The pointer moved to another control (or none).
-    pub(super) fn apps_hover(&mut self, hit: Option<Control>, cx: &mut Context<Self>) {
-        match hit {
-            Some(Control::OpenApps) => {
-                self.notch.kill_timer(TIMER_PREVIEW);
-                if self.apps_preview.opened.is_none() {
-                    self.close_card(cx);
-                    // A hover left on a preview that faded out must not hold this one open.
-                    self.apps_preview.over = false;
-                    self.apps_preview.opened = Some(Instant::now());
-                    cx.notify();
-                }
-            }
-            Some(_) => self.close_apps_preview(cx),
-            None if self.apps_preview.opened.is_some() => self.notch.set_timer(TIMER_PREVIEW, GRACE_MS),
-            None => {}
+    pub(super) fn open_apps_preview(&mut self, cx: &mut Context<Self>) {
+        self.notch.kill_timer(TIMER_PREVIEW);
+        if self.apps_preview.opened.is_none() {
+            // A hover left on a preview that faded out must not hold this one open.
+            self.apps_preview.over = false;
+            self.apps_preview.opened = Some(Instant::now());
+            cx.notify();
+        }
+    }
+
+    pub(super) fn leave_apps_preview(&mut self, cx: &App) {
+        if self.apps_preview.opened.is_some() && self.preview_mode(cx) != PreviewMode::Click {
+            self.notch.set_timer(TIMER_PREVIEW, GRACE_MS);
         }
     }
 
     /// The grace after leaving the well or the preview ran out.
     pub(super) fn apps_timer(&mut self, cx: &mut Context<Self>) {
-        if !self.apps_preview.over && self.pointer_on != Some(Control::OpenApps) {
+        if self.preview_mode(cx) != PreviewMode::Click
+            && !self.apps_preview.over
+            && self.pointer_on != Some(Control::OpenApps)
+        {
             self.close_apps_preview(cx);
         }
     }
@@ -229,11 +230,11 @@ impl Dock {
             .w(u(WIDTH))
             .p(u(PAD))
             .text_color(hsla(c.text_primary))
-            .on_hover(cx.listener(|this, hovered: &bool, _, _| {
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 this.apps_preview.over = *hovered;
                 if *hovered {
                     this.notch.kill_timer(TIMER_PREVIEW);
-                } else {
+                } else if this.preview_mode(cx) != PreviewMode::Click {
                     this.notch.set_timer(TIMER_PREVIEW, GRACE_MS);
                 }
             }))

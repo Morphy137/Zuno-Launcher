@@ -12,6 +12,7 @@
 use std::time::{Duration, Instant};
 
 use zuno_core::{
+    config::PreviewMode,
     dock::notch::Notch,
     tokens::{
         Motion, Shadow,
@@ -183,7 +184,6 @@ impl Flyouts {
     }
 
     /// Any preview is on screen: the next well opens its preview at once, without its intent delay.
-    #[cfg_attr(not(any(feature = "media", feature = "focus", feature = "zuno-actions")), allow(dead_code))]
     pub(super) fn visible(&self) -> bool {
         !self.layers.is_empty()
     }
@@ -468,8 +468,8 @@ pub(super) fn union(a: Option<Bounds<Pixels>>, b: Bounds<Pixels>) -> Bounds<Pixe
     }
 }
 
-/// A preview that opens on its well at once and outlives it for a grace while the pointer may
-/// be travelling into it (Discord, Agent usage).
+/// A preview that outlives its well for a grace while the pointer may be travelling into it
+/// (Discord, Agent usage).
 #[derive(Default)]
 pub(super) struct Hold {
     pub open: bool,
@@ -525,30 +525,6 @@ impl Dock {
         if timer == TIMER_DISCORD { (&mut self.discord, &self.notch) } else { (&mut self.usage, &self.notch) }
     }
 
-    /// The pointer reached `control`: Discord and Agent usage open their preview at once, the
-    /// other wells close theirs.
-    pub(super) fn sync_holds(&mut self, control: Control, cx: &mut Context<Self>) {
-        for (owner, timer) in [(Control::Discord, TIMER_DISCORD), (Control::Usage, TIMER_USAGE)] {
-            let (hold, notch) = self.hold(timer);
-            let changed = if control == owner { hold.open(notch, timer) } else { hold.close(notch, timer) };
-            if changed {
-                cx.notify();
-            }
-        }
-    }
-
-    /// The pointer left `control`: whether it owns a held preview, which now waits for it.
-    pub(super) fn leave_hold(&mut self, control: Control) -> bool {
-        let timer = match control {
-            Control::Discord => TIMER_DISCORD,
-            Control::Usage => TIMER_USAGE,
-            _ => return false,
-        };
-        let (hold, notch) = self.hold(timer);
-        hold.leave(notch, timer);
-        true
-    }
-
     /// The pointer left the dock row: an open held preview waits for it. Whether one was open.
     pub(super) fn reset_holds(&mut self) -> bool {
         let mut open = false;
@@ -560,15 +536,6 @@ impl Dock {
         open
     }
 
-    pub(super) fn close_holds(&mut self, cx: &mut Context<Self>) {
-        for timer in [TIMER_DISCORD, TIMER_USAGE] {
-            let (hold, notch) = self.hold(timer);
-            if hold.close(notch, timer) {
-                cx.notify();
-            }
-        }
-    }
-
     pub(super) fn holds_pointer(&mut self, at: Point<Pixels>) {
         for timer in [TIMER_DISCORD, TIMER_USAGE] {
             let (hold, notch) = self.hold(timer);
@@ -577,6 +544,9 @@ impl Dock {
     }
 
     pub(super) fn hold_timer(&mut self, timer: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview_mode(cx) == PreviewMode::Click {
+            return;
+        }
         let (at, hovered) = (self.on_screen(window.mouse_position()), window.is_window_hovered());
         let (hold, notch) = self.hold(timer);
         if hold.expired(at, hovered, notch, timer) {

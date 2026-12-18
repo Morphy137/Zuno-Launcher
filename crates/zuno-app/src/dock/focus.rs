@@ -1,10 +1,11 @@
 //! The Focus well (sky, countdown, pause and stop) and the card that opens under it on hover.
 //! Both exist only while a session is under way with "Keep the timer in the dock" on.
 
-use std::time::Instant;
-use zuno_core::tokens::sizes::{WELL_GAP, WELL_HEIGHT, WELL_PAD_COMPACT};
-
-use zuno_core::dock::view::FocusWell;
+use zuno_core::{
+    config::PreviewMode,
+    dock::view::FocusWell,
+    tokens::sizes::{WELL_GAP, WELL_HEIGHT, WELL_PAD_COMPACT},
+};
 use zuno_shell::gpui::{
     Bounds, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _, Role, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, px, size,
@@ -27,9 +28,6 @@ use crate::{
     hub::ui::NavTargets,
     widgets::kinds::focus::{self, Place, card, scene},
 };
-
-/// Resting this long on the well opens the preview.
-pub(super) const PREVIEW_DELAY_MS: u32 = super::tokens::FOCUS_OPEN_MS;
 
 /// A clickable area of the well, logical px from its top-left.
 pub(super) type Target = (Control, f32, f32, f32, f32);
@@ -110,13 +108,6 @@ impl Dock {
         (el, targets)
     }
 
-    pub(super) fn focus_preview_delay_elapsed(&mut self, cx: &mut Context<Self>) {
-        if self.mode == super::Mode::Expanded && self.hovered.is_some_and(Control::is_focus) {
-            self.focus_preview = Some(Instant::now());
-            cx.notify();
-        }
-    }
-
     /// The preview card under the well and the region it needs (from the body down, so the
     /// pointer can travel into it).
     pub(super) fn render_focus_preview(
@@ -149,7 +140,7 @@ impl Dock {
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if *hovered {
                     this.notch.kill_timer(TIMER_GRACE);
-                } else {
+                } else if this.preview_mode(cx) != PreviewMode::Click {
                     this.notch.set_timer(TIMER_GRACE, super::tokens::LEAVE_GRACE_MS);
                 }
                 cx.notify();

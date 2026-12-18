@@ -255,15 +255,24 @@ impl Dock {
         if hit == self.pointer_on {
             return;
         }
-        if let Some(old) = self.pointer_on.take() {
-            self.clear_tip(old, cx);
-        }
+        let old = self.pointer_on.take();
         self.pointer_on = hit;
-        self.apps_hover(hit, cx);
-        // The Open apps and actions wells open their own preview instead of a label.
-        if let Some(control) = hit.filter(|c| !matches!(c, Control::OpenApps | Control::Actions | Control::Action(_))) {
-            let anchor = self.hits.iter().find(|(c, _)| *c == control).map_or(0.0, |(_, b)| f32::from(b.center().x));
-            self.show_tip(control, anchor, cx);
+        let old_kind = old.and_then(Kind::of);
+        let new_kind = hit.and_then(Kind::of);
+        if old_kind != new_kind {
+            self.cancel_preview_intent();
+        }
+        if let Some(old) = old {
+            self.clear_tip(old, new_kind, cx);
+        }
+        if let Some(control) = hit {
+            if let Some(kind) = new_kind {
+                self.hover_preview_control(control, kind, cx);
+            } else {
+                let anchor =
+                    self.hits.iter().find(|(c, _)| *c == control).map_or(0.0, |(_, b)| f32::from(b.center().x));
+                self.show_tip(control, anchor, cx);
+            }
         }
         cx.notify();
     }
@@ -318,10 +327,7 @@ impl Dock {
         match kind {
             Kind::OpenApps => self.close_apps_preview(cx),
             #[cfg(feature = "focus")]
-            Kind::Focus => {
-                self.focus_preview = None;
-                self.notch.kill_timer(super::TIMER_FOCUS_PREVIEW);
-            }
+            Kind::Focus => self.close_focus_preview(),
             #[cfg(not(feature = "focus"))]
             Kind::Focus => {}
             Kind::Media => self.close_preview(),
@@ -349,7 +355,7 @@ impl Dock {
 impl Dock {
     /// The preview that should show now: the one of the well under the pointer when it is open,
     /// else the first open one. An open app card leaves room only for the Open apps and Focus ones.
-    fn wanted_flyout(&self) -> Option<Kind> {
+    pub(super) fn wanted_flyout(&self) -> Option<Kind> {
         if self.well_menu.is_some() || self.well_drag_active() {
             return None;
         }
@@ -1293,6 +1299,9 @@ impl Render for Dock {
                 self.last_scroll_x = scroll_x;
                 if self.gate == Gate::Open && !drag_active && self.window_hovered {
                     let hit = self.hit(self.on_screen(window.mouse_position()));
+                    if hit.and_then(Kind::of) != self.pending_preview {
+                        self.cancel_preview_intent();
+                    }
                     self.pointer_on = hit;
                     self.hovered = hit;
                 }
@@ -1332,11 +1341,18 @@ impl Render for Dock {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    this.cancel_preview_intent();
                     this.close_well_menu(cx);
                     if this.gate == Gate::Open {
                         let at = this.on_screen(e.position);
                         let hit = this.hit(at);
                         this.pressed = hit;
+                        if hit.is_none()
+                            && this.body.is_some_and(|b| b.contains(&at))
+                            && this.preview_mode(cx) == zuno_core::config::PreviewMode::Click
+                        {
+                            this.close_all_previews(cx);
+                        }
                         if let Some(kind) = hit.and_then(super::menu::widget_of) {
                             this.arm_well_drag(kind, at, window, cx);
                         }
@@ -1365,6 +1381,7 @@ impl Render for Dock {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    this.cancel_preview_intent();
                     if this.well_drag_active() {
                         this.cancel_well_drag(window, cx);
                         return;

@@ -402,18 +402,7 @@ impl Dock {
     fn close_drag_overlays(&mut self, cx: &mut Context<Self>) {
         self.close_well_menu(cx);
         self.close_card(cx);
-        self.close_apps_preview(cx);
-        self.close_holds(cx);
-        self.actions_close(cx);
-        self.close_preview();
-        self.focus_preview = None;
-        self.notch.kill_timer(super::TIMER_FOCUS_PREVIEW);
-        self.close_subs(cx);
-        #[cfg(feature = "game-reminders")]
-        self.close_games(cx);
-        #[cfg(feature = "agents")]
-        self.close_agents(cx);
-        self.close_net(cx);
+        self.close_all_previews(cx);
         self.hide_tooltip(cx);
     }
 

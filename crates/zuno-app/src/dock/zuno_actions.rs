@@ -4,9 +4,10 @@
 
 use std::rc::Rc;
 
-use zuno_core::tokens::sizes::WELL_HEIGHT;
 use zuno_core::{
+    config::PreviewMode,
     dock::view::DockView,
+    tokens::sizes::WELL_HEIGHT,
     widgets::{
         WidgetKind,
         zuno_actions::{Command, Key, View},
@@ -19,15 +20,14 @@ use zuno_shell::gpui::{
 use zuno_ui::{Theme, i18n::t, motion::animate, theme::hsla};
 
 use super::{
-    Control, Dock, Mode,
+    Control, Dock,
     flyout::{self, Card, Kind},
     layout,
 };
 use crate::{state::Store, widgets::kinds::zuno_actions as kind};
 
-/// Notch timer of the preview (open dwell and leave grace).
+/// Notch timer of the preview's leave grace.
 pub const TIMER_PREVIEW: usize = 20;
-const OPEN_DELAY_MS: u32 = super::tokens::ACTIONS_OPEN_MS;
 const CLOSE_DELAY_MS: u32 = super::tokens::WIDE_LEAVE_GRACE_MS;
 /// Preview width, page px.
 const WIDTH: f32 = zuno_core::tokens::sizes::preview::REGULAR;
@@ -35,8 +35,8 @@ const WIDTH: f32 = zuno_core::tokens::sizes::preview::REGULAR;
 #[derive(Default)]
 pub struct Preview {
     open: bool,
-    /// What the pending timer will do.
-    pending: Option<bool>,
+    /// Whether the leave-grace timer is currently armed.
+    closing: bool,
     /// The drawn card with the gap above it, window px.
     bounds: Option<Bounds<Pixels>>,
     /// Height of the card as last laid out, window px.
@@ -89,54 +89,47 @@ impl Dock {
         well_key(&self.view, i).map(|k| k.id.clone())
     }
 
-    /// Follows the pointer: opens on the well, stays while it is on the well or the preview.
+    /// Keeps an open preview alive while the pointer stays on the well or the preview card.
     pub(super) fn actions_pointer(&mut self, hit: Option<Control>, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if !self.actions.open {
+            return;
+        }
         let inside = matches!(hit, Some(Control::Action(_) | Control::Actions))
-            || (self.actions.open && self.actions.bounds.is_some_and(|b| b.contains(&at)));
+            || self.actions.bounds.is_some_and(|b| b.contains(&at));
         if inside {
-            if self.actions.open {
-                self.cancel_preview_timer();
-            } else if self.actions.pending != Some(true) {
-                // A preview is already open: this one takes over without the intent delay.
-                let delay = if self.flyouts.visible() { 1 } else { OPEN_DELAY_MS };
-                self.arm_preview_timer(true, delay);
-            }
+            self.actions_cancel_timer();
         } else {
             self.actions_leave(cx);
         }
     }
 
-    /// The pointer left the well and the preview.
-    pub(super) fn actions_leave(&mut self, _cx: &mut Context<Self>) {
+    pub(super) fn actions_open_now(&mut self, cx: &mut Context<Self>) {
+        self.actions_cancel_timer();
         if !self.actions.open {
-            self.cancel_preview_timer();
-        } else if self.actions.pending != Some(false) {
-            self.arm_preview_timer(false, CLOSE_DELAY_MS);
+            self.actions.open = true;
+            cx.notify();
         }
     }
 
-    fn arm_preview_timer(&mut self, open: bool, ms: u32) {
-        self.actions.pending = Some(open);
-        self.notch.set_timer(TIMER_PREVIEW, ms);
+    /// The pointer left the well and the preview.
+    pub(super) fn actions_leave(&mut self, cx: &mut Context<Self>) {
+        if self.actions.open && self.preview_mode(cx) != PreviewMode::Click && !self.actions.closing {
+            self.actions.closing = true;
+            self.notch.set_timer(TIMER_PREVIEW, CLOSE_DELAY_MS);
+        }
     }
 
-    fn cancel_preview_timer(&mut self) {
-        if self.actions.pending.take().is_some() {
+    pub(super) fn actions_cancel_timer(&mut self) {
+        if std::mem::take(&mut self.actions.closing) {
             self.notch.kill_timer(TIMER_PREVIEW);
         }
     }
 
     pub(super) fn actions_timer(&mut self, cx: &mut Context<Self>) {
         self.notch.kill_timer(TIMER_PREVIEW);
-        match self.actions.pending.take() {
-            Some(true) if self.mode == Mode::Expanded => {
-                self.hide_tooltip(cx);
-                self.actions.open = true;
-            }
-            Some(_) => self.actions.open = false,
-            None => return,
+        if std::mem::take(&mut self.actions.closing) && self.preview_mode(cx) != PreviewMode::Click {
+            self.actions_close(cx);
         }
-        cx.notify();
     }
 
     pub(super) fn actions_open(&self) -> bool {
@@ -144,7 +137,7 @@ impl Dock {
     }
 
     pub(super) fn actions_close(&mut self, cx: &mut Context<Self>) {
-        self.cancel_preview_timer();
+        self.actions_cancel_timer();
         if std::mem::take(&mut self.actions.open) {
             cx.notify();
         }

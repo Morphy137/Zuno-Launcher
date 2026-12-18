@@ -113,9 +113,7 @@ impl Dock {
         cx: &mut Context<Self>,
     ) {
         self.close_card(cx);
-        self.close_apps_preview(cx);
-        self.close_holds(cx);
-        self.actions_close(cx);
+        self.close_all_previews(cx);
         self.hide_tooltip(cx);
         self.well_menu = Some(WellMenu { kind, target, anchor_x });
         cx.notify();

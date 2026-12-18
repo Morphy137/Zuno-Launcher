@@ -2,6 +2,7 @@
 //! under one while the pointer is on it or on the preview. The looks live in
 //! `widgets::kinds::{github, service_status}::dock`.
 
+use zuno_core::config::PreviewMode;
 #[cfg_attr(not(any(feature = "github", feature = "service-status")), allow(unused_imports))]
 use zuno_core::tokens::sizes::WELL_HEIGHT;
 use zuno_shell::gpui::{
@@ -162,6 +163,9 @@ impl Dock {
     }
 
     pub(super) fn net_timer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview_mode(cx) == PreviewMode::Click {
+            return;
+        }
         let at = self.on_screen(window.mouse_position());
         if window.is_window_hovered() && self.net.area.is_some_and(|area| area.contains(&at)) {
             self.notch.set_timer(TIMER_NET, GRACE_MS);

@@ -28,7 +28,11 @@ impl Dock {
 
     pub(super) fn actions_pointer(&mut self, _: Option<Control>, _: Point<Pixels>, _: &mut Context<Self>) {}
 
+    pub(super) fn actions_open_now(&mut self, _: &mut Context<Self>) {}
+
     pub(super) fn actions_leave(&mut self, _: &mut Context<Self>) {}
+
+    pub(super) fn actions_cancel_timer(&mut self) {}
 
     pub(super) fn actions_timer(&mut self, _: &mut Context<Self>) {}
 

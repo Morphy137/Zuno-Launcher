@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use zuno_core::{tokens::Motion, widgets::WidgetKind};
+use zuno_core::{config::PreviewMode, tokens::Motion, widgets::WidgetKind};
 use zuno_shell::gpui::{
     App, Bounds, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point,
     Styled as _, Window, div, point, px, size,
@@ -136,7 +136,7 @@ impl Dock {
             self.games.reset_transition();
             return None;
         };
-        let hovered = self.games.open;
+        let hovered = self.games.open || self.pointer_on.is_some_and(owns);
         let check_hot = self.pointer_on == Some(Control::GamesDone);
         let well = games::dock::inspect(data, hovered, cx);
         let expanded = self.mode == Mode::Expanded;
@@ -175,6 +175,9 @@ impl Dock {
     }
 
     pub(super) fn games_timer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview_mode(cx) == PreviewMode::Click {
+            return;
+        }
         let at = self.on_screen(window.mouse_position());
         let on_it = window.is_window_hovered() && self.games.area.is_some_and(|area| area.contains(&at));
         if on_it {

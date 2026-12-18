@@ -7,18 +7,10 @@ use zuno_ui::Theme;
 
 use super::{Control, Dock, flyout::Card, layout};
 
-pub(super) const TIMER_PREVIEW: usize = 14;
-
 #[derive(Default)]
 pub struct State {
     pub art: crate::widgets::Artwork,
     pub well: Option<Bounds<Pixels>>,
-}
-
-impl Control {
-    pub(super) fn is_media(self) -> bool {
-        false
-    }
 }
 
 pub(super) fn measure(_: Option<&MediaView>, _: &App) -> Option<layout::Media> {
@@ -26,8 +18,6 @@ pub(super) fn measure(_: Option<&MediaView>, _: &App) -> Option<layout::Media> {
 }
 
 impl Dock {
-    pub(super) fn hover_media(&mut self, _: &mut Context<Self>) {}
-
     pub(super) fn open_preview(&mut self, _: &mut Context<Self>) {}
 
     pub(super) fn preview_open(&self) -> bool {

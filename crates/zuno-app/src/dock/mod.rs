@@ -47,7 +47,7 @@ use std::{
 
 use zuno_core::{
     catalog::lookup::Lookup,
-    config::HiddenStyle,
+    config::{HiddenStyle, PreviewMode},
     dock::{
         layered::LayeredWindow,
         media::MediaInfo,
@@ -136,7 +136,8 @@ pub(crate) const TIMER_TIP: usize = 9;
 pub(crate) const TIMER_GRACE: usize = 10;
 pub(crate) const TIMER_CARD: usize = 11;
 const TIMER_SWITCH: usize = 12;
-const TIMER_FOCUS_PREVIEW: usize = 16;
+/// Unified cold hover-intent timer shared by all 11 preview-enabled widget wells.
+const TIMER_PREVIEW_INTENT: usize = 18;
 /// Leave grace of the Discord and Agent usage previews.
 const TIMER_DISCORD: usize = 23;
 const TIMER_USAGE: usize = 24;
@@ -211,9 +212,11 @@ impl Control {
         matches!(self, Self::Open | Self::Dot(_))
     }
 
-    #[cfg(feature = "focus")]
-    pub(super) fn is_focus(self) -> bool {
-        matches!(self, Self::Focus | Self::FocusToggle | Self::FocusStop)
+    pub(super) fn is_media(self) -> bool {
+        matches!(
+            self,
+            Self::Media | Self::Track | Self::Previous | Self::PlayPause | Self::Next | Self::Shuffle | Self::Repeat
+        )
     }
 }
 
@@ -298,6 +301,10 @@ pub struct Dock {
     usage: flyout::Hold,
     /// The previews under the wells on screen, with their open, glide and close motion.
     flyouts: flyout::Flyouts,
+    /// Preview well awaiting `TIMER_PREVIEW_INTENT` before opening from a cold hover.
+    pending_preview: Option<flyout::Kind>,
+    /// Last applied `dock.preview_mode`, used to cancel pending intent timers on live config edits.
+    last_preview_mode: PreviewMode,
     /// Context menu opened by right-clicking a dock widget well.
     well_menu: Option<menu::WellMenu>,
     /// Active or armed drag-to-reorder of a dock widget well.
@@ -409,6 +416,8 @@ impl Dock {
             discord: Default::default(),
             usage: Default::default(),
             flyouts: Default::default(),
+            pending_preview: None,
+            last_preview_mode: Store::of(cx).config.dock.preview_mode,
             well_menu: None,
             well_drag: None,
             well_offsets: HashMap::new(),
@@ -471,6 +480,222 @@ impl Dock {
 
     fn edge_reveal(&self, cx: &App) -> bool {
         Store::of(cx).config.dock.edge_reveal
+    }
+
+    fn preview_mode(&self, cx: &App) -> PreviewMode {
+        Store::of(cx).config.dock.preview_mode
+    }
+
+    // ---- Unified preview intent & click-only toggling -------------------------------------------
+
+    fn can_open_flyout(&self, kind: flyout::Kind) -> bool {
+        match kind {
+            flyout::Kind::Media => cfg!(feature = "media") && self.media.is_some(),
+            flyout::Kind::Focus => cfg!(feature = "focus") && self.view.focus.is_some(),
+            flyout::Kind::OpenApps => cfg!(feature = "open-apps"),
+            flyout::Kind::Discord => cfg!(feature = "discord"),
+            flyout::Kind::Usage => cfg!(feature = "agent-usage"),
+            flyout::Kind::Actions => cfg!(feature = "zuno-actions") && self.view.actions.is_some(),
+            flyout::Kind::Games => cfg!(feature = "game-reminders") && self.view.games.is_some(),
+            flyout::Kind::Agents => cfg!(feature = "agents"),
+            flyout::Kind::Subs => self.view.subscriptions.is_some(),
+            flyout::Kind::Net(netflyout::Which::Github) => cfg!(feature = "github"),
+            flyout::Kind::Net(netflyout::Which::Status) => cfg!(feature = "service-status"),
+        }
+    }
+
+    /// Preview toggled by clicking `control` in [`PreviewMode::Click`], or `None` for interactive
+    /// sub-controls, non-preview controls, or wells that currently cannot open a preview.
+    fn preview_toggle_kind(&self, control: Control) -> Option<flyout::Kind> {
+        toggle_kind_of(control).filter(|&kind| self.can_open_flyout(kind))
+    }
+
+    fn cancel_preview_intent(&mut self) {
+        if self.pending_preview.take().is_some() {
+            self.notch.kill_timer(TIMER_PREVIEW_INTENT);
+        }
+    }
+
+    fn cancel_leave_grace(&mut self, kind: flyout::Kind) {
+        match kind {
+            flyout::Kind::OpenApps => self.notch.kill_timer(open_apps::TIMER_PREVIEW),
+            flyout::Kind::Focus | flyout::Kind::Media => self.notch.kill_timer(TIMER_GRACE),
+            flyout::Kind::Discord => self.notch.kill_timer(TIMER_DISCORD),
+            flyout::Kind::Usage => self.notch.kill_timer(TIMER_USAGE),
+            flyout::Kind::Actions => self.actions_cancel_timer(),
+            #[cfg(feature = "game-reminders")]
+            flyout::Kind::Games => self.notch.kill_timer(games::TIMER_GAMES),
+            #[cfg(not(feature = "game-reminders"))]
+            flyout::Kind::Games => {}
+            #[cfg(feature = "agents")]
+            flyout::Kind::Agents => self.notch.kill_timer(agents::TIMER_AGENTS),
+            #[cfg(not(feature = "agents"))]
+            flyout::Kind::Agents => {}
+            flyout::Kind::Subs => self.notch.kill_timer(subs::TIMER_SUBS),
+            flyout::Kind::Net(_) => self.notch.kill_timer(netflyout::TIMER_NET),
+        }
+    }
+
+    fn close_focus_preview(&mut self) {
+        self.focus_preview = None;
+    }
+
+    fn close_other_previews(&mut self, keep: Option<flyout::Kind>, cx: &mut Context<Self>) {
+        if keep != Some(flyout::Kind::OpenApps) {
+            self.close_apps_preview(cx);
+        }
+        if keep != Some(flyout::Kind::Focus) {
+            self.close_focus_preview();
+        }
+        if keep != Some(flyout::Kind::Media) {
+            self.close_preview();
+        }
+        if keep != Some(flyout::Kind::Discord) {
+            self.discord.close(&self.notch, TIMER_DISCORD);
+        }
+        if keep != Some(flyout::Kind::Usage) {
+            self.usage.close(&self.notch, TIMER_USAGE);
+        }
+        if keep != Some(flyout::Kind::Actions) {
+            self.actions_close(cx);
+        }
+        #[cfg(feature = "game-reminders")]
+        if keep != Some(flyout::Kind::Games) {
+            self.close_games(cx);
+        }
+        #[cfg(feature = "agents")]
+        if keep != Some(flyout::Kind::Agents) {
+            self.close_agents(cx);
+        }
+        if keep != Some(flyout::Kind::Subs) {
+            self.close_subs(cx);
+        }
+        if !matches!(keep, Some(flyout::Kind::Net(which)) if self.net.open == Some(which)) {
+            self.close_net(cx);
+        }
+    }
+
+    fn close_all_previews(&mut self, cx: &mut Context<Self>) {
+        self.cancel_preview_intent();
+        self.close_other_previews(None, cx);
+        cx.notify();
+    }
+
+    fn open_flyout_kind(&mut self, kind: flyout::Kind, cx: &mut Context<Self>) {
+        if self.mode != Mode::Expanded || !self.can_open_flyout(kind) {
+            return;
+        }
+        self.cancel_preview_intent();
+        self.dismiss_tooltip();
+        self.close_card(cx);
+        self.close_other_previews(Some(kind), cx);
+        match kind {
+            flyout::Kind::OpenApps => self.open_apps_preview(cx),
+            #[cfg(feature = "focus")]
+            flyout::Kind::Focus => {
+                self.notch.kill_timer(TIMER_GRACE);
+                self.focus_preview = Some(Instant::now());
+            }
+            #[cfg(not(feature = "focus"))]
+            flyout::Kind::Focus => {}
+            flyout::Kind::Media => self.open_preview(cx),
+            flyout::Kind::Discord => {
+                self.discord.open(&self.notch, TIMER_DISCORD);
+            }
+            flyout::Kind::Usage => {
+                self.usage.open(&self.notch, TIMER_USAGE);
+            }
+            flyout::Kind::Actions => self.actions_open_now(cx),
+            #[cfg(feature = "game-reminders")]
+            flyout::Kind::Games => self.open_games(cx),
+            #[cfg(not(feature = "game-reminders"))]
+            flyout::Kind::Games => {}
+            #[cfg(feature = "agents")]
+            flyout::Kind::Agents => self.open_agents(cx),
+            #[cfg(not(feature = "agents"))]
+            flyout::Kind::Agents => {}
+            flyout::Kind::Subs => self.open_subs(cx),
+            flyout::Kind::Net(which) => self.open_net(which, cx),
+        }
+        cx.notify();
+    }
+
+    fn leave_flyout_kind(&mut self, kind: flyout::Kind, cx: &mut Context<Self>) {
+        if self.preview_mode(cx) == PreviewMode::Click {
+            return;
+        }
+        match kind {
+            flyout::Kind::OpenApps => self.leave_apps_preview(cx),
+            flyout::Kind::Focus => {
+                if self.focus_preview.is_some() {
+                    self.start_grace(tokens::LEAVE_GRACE_MS);
+                }
+            }
+            flyout::Kind::Media => {
+                if self.preview_open() {
+                    self.start_grace(tokens::LEAVE_GRACE_MS);
+                }
+            }
+            flyout::Kind::Discord => self.discord.leave(&self.notch, TIMER_DISCORD),
+            flyout::Kind::Usage => self.usage.leave(&self.notch, TIMER_USAGE),
+            flyout::Kind::Actions => self.actions_leave(cx),
+            #[cfg(feature = "game-reminders")]
+            flyout::Kind::Games => self.leave_games(),
+            #[cfg(not(feature = "game-reminders"))]
+            flyout::Kind::Games => {}
+            #[cfg(feature = "agents")]
+            flyout::Kind::Agents => self.leave_agents(),
+            #[cfg(not(feature = "agents"))]
+            flyout::Kind::Agents => {}
+            flyout::Kind::Subs => self.leave_subs(),
+            flyout::Kind::Net(_) => self.leave_net(),
+        }
+    }
+
+    /// Requests a preview on hover according to `dock.previewMode`: instant when warm (another
+    /// preview is already open), delayed when cold (`Fast` 120 ms / `Normal` 400 ms), ignored in
+    /// `Click` mode.
+    fn request_preview(&mut self, kind: flyout::Kind, cx: &mut Context<Self>) {
+        let current = self.wanted_flyout();
+        let warm = self.flyouts.visible() || current.is_some();
+        match hover_preview_action(self.preview_mode(cx), kind, self.can_open_flyout(kind), current, warm) {
+            HoverAction::Ignore => {}
+            HoverAction::KeepOpen => {
+                self.cancel_preview_intent();
+                self.cancel_leave_grace(kind);
+            }
+            HoverAction::OpenNow => {
+                self.cancel_preview_intent();
+                self.open_flyout_kind(kind, cx);
+            }
+            HoverAction::Delay(delay) => {
+                if self.pending_preview != Some(kind) {
+                    self.pending_preview = Some(kind);
+                    self.notch.set_timer(TIMER_PREVIEW_INTENT, delay);
+                }
+            }
+        }
+    }
+
+    fn preview_intent_elapsed(&mut self, cx: &mut Context<Self>) {
+        self.notch.kill_timer(TIMER_PREVIEW_INTENT);
+        let Some(kind) = self.pending_preview.take() else { return };
+        if self.mode == Mode::Expanded
+            && self.gate == Gate::Open
+            && !self.well_drag_active()
+            && self.preview_mode(cx) != PreviewMode::Click
+            && self.pointer_on.and_then(flyout::Kind::of) == Some(kind)
+        {
+            self.open_flyout_kind(kind, cx);
+        }
+    }
+
+    fn toggle_preview(&mut self, kind: flyout::Kind, cx: &mut Context<Self>) {
+        let target = self.can_open_flyout(kind).then_some(kind);
+        match click_toggle_action(target, self.wanted_flyout()) {
+            ClickPreviewAction::Close => self.close_all_previews(cx),
+            ClickPreviewAction::Open(next) => self.open_flyout_kind(next, cx),
+        }
     }
 
     // ---- Geometry -------------------------------------------------------------------------------
@@ -1112,9 +1337,8 @@ impl Dock {
         self.well_drag = None;
         self.well_offsets.clear();
         self.close_card(cx);
-        self.close_apps_preview(cx);
+        self.close_all_previews(cx);
         self.sync_open_apps(cx);
-        self.actions_close(cx);
         #[cfg(feature = "game-reminders")]
         self.games.reset_transition();
         self.reset_hover(cx);
@@ -1181,6 +1405,7 @@ impl Dock {
                 return;
             }
             self.pointer_on = None;
+            self.cancel_preview_intent();
             self.actions_leave(cx);
             self.reset_hover(cx);
             if self.mode != Mode::Hidden {
@@ -1266,11 +1491,9 @@ impl Dock {
                 self.hide_tooltip(cx);
             }
             NotchEvent::Timer(TIMER_CARD) => self.card_delay_elapsed(window, cx),
-            #[cfg(feature = "focus")]
-            NotchEvent::Timer(TIMER_FOCUS_PREVIEW) => self.focus_preview_delay_elapsed(cx),
+            NotchEvent::Timer(TIMER_PREVIEW_INTENT) => self.preview_intent_elapsed(cx),
             NotchEvent::Timer(zuno_actions::TIMER_PREVIEW) => self.actions_timer(cx),
             NotchEvent::Timer(card::TIMER_PREVIEWS) => self.show_previews(window),
-            NotchEvent::Timer(media::TIMER_PREVIEW) => self.open_preview(cx),
             NotchEvent::Timer(open_apps::TIMER_PREVIEW) => self.apps_timer(cx),
             NotchEvent::Timer(_) => {}
             NotchEvent::DisplayChanged => self.layout(window, cx),
@@ -1362,6 +1585,27 @@ impl Dock {
 
     /// Dock options changed: repaint the hidden state, re-check fullscreen and follow auto-hide.
     fn apply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let preview_mode = self.preview_mode(cx);
+        if self.last_preview_mode != preview_mode {
+            self.last_preview_mode = preview_mode;
+            self.cancel_preview_intent();
+            if preview_mode == PreviewMode::Click {
+                for kind in [
+                    flyout::Kind::OpenApps,
+                    flyout::Kind::Focus,
+                    flyout::Kind::Media,
+                    flyout::Kind::Discord,
+                    flyout::Kind::Usage,
+                    flyout::Kind::Actions,
+                    flyout::Kind::Games,
+                    flyout::Kind::Agents,
+                    flyout::Kind::Subs,
+                    flyout::Kind::Net(netflyout::Which::Github),
+                ] {
+                    self.cancel_leave_grace(kind);
+                }
+            }
+        }
         self.layout(window, cx);
         self.check_fullscreen(winevents::foreground(), window, cx);
         if self.suppressed {
@@ -1402,6 +1646,7 @@ impl Dock {
         }
         let id = target.id.clone();
         self.well_drag = None;
+        self.cancel_preview_intent();
         self.close_card(cx);
         let old_row = self.row(cx);
         let old_full = self.full_outline(&old_row, window, cx);
@@ -1582,14 +1827,27 @@ impl Dock {
         if self.mode != Mode::Expanded || self.gate != Gate::Open {
             return;
         }
+        let click_mode = self.preview_mode(cx) == PreviewMode::Click;
+        if click_mode && let Some(kind) = toggle_kind_of(control) {
+            self.toggle_preview(kind, cx);
+            cx.notify();
+            return;
+        }
         match control {
             Control::Open | Control::Add => {
+                self.close_all_previews(cx);
                 self.hide_tooltip(cx);
                 let request = if control == Control::Open { HubRequest::Toggle } else { HubRequest::Show };
                 cx.global::<Inputs>().send(Input::Hub(request));
             }
-            Control::Dot(i) => self.switch_to(i, window, cx),
+            Control::Dot(i) => {
+                if click_mode {
+                    self.close_all_previews(cx);
+                }
+                self.switch_to(i, window, cx);
+            }
             Control::Item(i) => {
+                self.close_all_previews(cx);
                 self.hide_tooltip(cx);
                 if self.animations(cx) {
                     self.press(control);
@@ -1608,6 +1866,7 @@ impl Dock {
             }
             #[cfg(feature = "focus")]
             Control::FocusStop => {
+                self.close_focus_preview();
                 self.hide_tooltip(cx);
                 crate::widgets::kinds::focus::command(crate::widgets::kinds::focus::Command::Stop, cx)
             }
@@ -1623,6 +1882,7 @@ impl Dock {
             Control::GamesDone => {}
             #[cfg(feature = "agents")]
             Control::AgentsAllow | Control::AgentsDeny => {
+                self.close_agents(cx);
                 self.hide_tooltip(cx);
                 self.agents_click(control, cx);
             }
@@ -1635,10 +1895,14 @@ impl Dock {
                 self.actions_click(i, cx);
             }
             Control::Github | Control::GithubRerun | Control::Status => self.net_click(control, cx),
+            Control::Running => {
+                if click_mode {
+                    self.close_all_previews(cx);
+                }
+            }
             Control::Media
             | Control::Actions
             | Control::Renewal
-            | Control::Running
             | Control::Usage
             | Control::OpenApps
             | Control::Focus
@@ -1646,6 +1910,68 @@ impl Dock {
             | Control::Agents => {}
         }
         cx.notify();
+    }
+}
+
+/// Preview kind whose well body toggles on left-click in [`PreviewMode::Click`].
+/// Interactive sub-controls (`Previous`, `PlayPause`, `Next`, `Shuffle`, `Repeat`, `FocusToggle`,
+/// `FocusStop`, `GamesDone`, `AgentsAllow`, `AgentsDeny`, `GithubRerun`, `Action(_)`) return `None`
+/// so they always perform their own action.
+fn toggle_kind_of(control: Control) -> Option<flyout::Kind> {
+    Some(match control {
+        Control::Renewal => flyout::Kind::Subs,
+        Control::Usage => flyout::Kind::Usage,
+        Control::OpenApps => flyout::Kind::OpenApps,
+        Control::Focus => flyout::Kind::Focus,
+        Control::Games => flyout::Kind::Games,
+        Control::Agents => flyout::Kind::Agents,
+        Control::Actions => flyout::Kind::Actions,
+        Control::Discord => flyout::Kind::Discord,
+        Control::Github => flyout::Kind::Net(netflyout::Which::Github),
+        Control::Status => flyout::Kind::Net(netflyout::Which::Status),
+        Control::Media | Control::Track => flyout::Kind::Media,
+        _ => return None,
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HoverAction {
+    Ignore,
+    KeepOpen,
+    OpenNow,
+    Delay(u32),
+}
+
+fn hover_preview_action(
+    mode: PreviewMode,
+    kind: flyout::Kind,
+    can_open: bool,
+    current: Option<flyout::Kind>,
+    warm: bool,
+) -> HoverAction {
+    let Some(delay) = tokens::preview_delay_ms(mode) else {
+        return HoverAction::Ignore;
+    };
+    if current == Some(kind) {
+        return HoverAction::KeepOpen;
+    }
+    if !can_open {
+        return HoverAction::Ignore;
+    }
+    if warm { HoverAction::OpenNow } else { HoverAction::Delay(delay) }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClickPreviewAction {
+    Close,
+    Open(flyout::Kind),
+}
+
+fn click_toggle_action(target: Option<flyout::Kind>, current: Option<flyout::Kind>) -> ClickPreviewAction {
+    match target {
+        Some(kind) if current == Some(kind) => ClickPreviewAction::Close,
+        Some(kind) => ClickPreviewAction::Open(kind),
+        None => ClickPreviewAction::Close,
     }
 }
 
@@ -1906,6 +2232,113 @@ mod tests {
         for i in 0..=100 {
             let live = morph.at(now + length * i / 100).clamp_to_screen(screen_w);
             assert!(live.left >= 0.0 && live.right() <= screen_w + 1e-3, "{live:?}");
+        }
+    }
+
+    #[test]
+    fn preview_delay_ms_matches_mode_tokens() {
+        assert_eq!(tokens::preview_delay_ms(PreviewMode::Fast), Some(120));
+        assert_eq!(tokens::preview_delay_ms(PreviewMode::Normal), Some(400));
+        assert_eq!(tokens::preview_delay_ms(PreviewMode::Click), None);
+    }
+
+    #[test]
+    fn hover_preview_action_delays_cold_switches_warm_and_ignores_click_mode() {
+        use flyout::Kind;
+        // Cold hover uses configured delay in Fast and Normal modes.
+        assert_eq!(
+            hover_preview_action(PreviewMode::Fast, Kind::Subs, true, None, false),
+            HoverAction::Delay(tokens::PREVIEW_FAST_MS)
+        );
+        assert_eq!(
+            hover_preview_action(PreviewMode::Normal, Kind::Discord, true, None, false),
+            HoverAction::Delay(tokens::PREVIEW_NORMAL_MS)
+        );
+        // Warm switching (another preview visible or open) opens immediately (0 ms).
+        assert_eq!(
+            hover_preview_action(PreviewMode::Normal, Kind::Games, true, Some(Kind::Subs), true),
+            HoverAction::OpenNow
+        );
+        assert_eq!(hover_preview_action(PreviewMode::Fast, Kind::Usage, true, None, true), HoverAction::OpenNow);
+        // Hovering the already-open preview keeps it open.
+        assert_eq!(
+            hover_preview_action(PreviewMode::Normal, Kind::Media, true, Some(Kind::Media), true),
+            HoverAction::KeepOpen
+        );
+        // Click-only mode never opens previews on hover, cold or warm.
+        assert_eq!(hover_preview_action(PreviewMode::Click, Kind::Subs, true, None, false), HoverAction::Ignore);
+        assert_eq!(
+            hover_preview_action(PreviewMode::Click, Kind::Games, true, Some(Kind::Subs), true),
+            HoverAction::Ignore
+        );
+        // A well that cannot open (e.g. idle Media well) is ignored even when warm.
+        assert_eq!(
+            hover_preview_action(PreviewMode::Normal, Kind::Media, false, Some(Kind::Subs), true),
+            HoverAction::Ignore
+        );
+    }
+
+    #[test]
+    fn click_toggle_action_opens_switches_and_closes_cleanly() {
+        use flyout::Kind;
+        assert_eq!(click_toggle_action(Some(Kind::Discord), None), ClickPreviewAction::Open(Kind::Discord));
+        assert_eq!(click_toggle_action(Some(Kind::Discord), Some(Kind::Discord)), ClickPreviewAction::Close);
+        assert_eq!(
+            click_toggle_action(Some(Kind::OpenApps), Some(Kind::Discord)),
+            ClickPreviewAction::Open(Kind::OpenApps)
+        );
+        assert_eq!(click_toggle_action(None, Some(Kind::Discord)), ClickPreviewAction::Close);
+    }
+
+    #[test]
+    fn all_eleven_preview_wells_map_to_flyouts_while_sub_controls_stay_interactive() {
+        use flyout::Kind;
+        use netflyout::Which;
+
+        // Every preview-capable well body maps to its flyout kind for both hover and click-toggle.
+        let bodies = [
+            (Control::OpenApps, Kind::OpenApps),
+            (Control::Focus, Kind::Focus),
+            (Control::Media, Kind::Media),
+            (Control::Track, Kind::Media),
+            (Control::Discord, Kind::Discord),
+            (Control::Usage, Kind::Usage),
+            (Control::Actions, Kind::Actions),
+            (Control::Games, Kind::Games),
+            (Control::Agents, Kind::Agents),
+            (Control::Renewal, Kind::Subs),
+            (Control::Github, Kind::Net(Which::Github)),
+            (Control::Status, Kind::Net(Which::Status)),
+        ];
+        for (control, kind) in bodies {
+            assert_eq!(Kind::of(control), Some(kind), "Kind::of({control:?})");
+            assert_eq!(toggle_kind_of(control), Some(kind), "toggle_kind_of({control:?})");
+        }
+
+        // Interactive sub-controls belong to their well's hover preview, but never get hijacked by click-toggle.
+        let sub_controls = [
+            (Control::Previous, Kind::Media),
+            (Control::PlayPause, Kind::Media),
+            (Control::Next, Kind::Media),
+            (Control::Shuffle, Kind::Media),
+            (Control::Repeat, Kind::Media),
+            (Control::FocusToggle, Kind::Focus),
+            (Control::FocusStop, Kind::Focus),
+            (Control::GamesDone, Kind::Games),
+            (Control::AgentsAllow, Kind::Agents),
+            (Control::AgentsDeny, Kind::Agents),
+            (Control::GithubRerun, Kind::Net(Which::Github)),
+            (Control::Action(0), Kind::Actions),
+        ];
+        for (control, kind) in sub_controls {
+            assert_eq!(Kind::of(control), Some(kind), "Kind::of({control:?})");
+            assert_eq!(toggle_kind_of(control), None, "sub-control {control:?} must keep its own click action");
+        }
+
+        // Non-preview controls never open a widget preview.
+        for control in [Control::Open, Control::Add, Control::Dot(0), Control::Item(0), Control::Running] {
+            assert_eq!(Kind::of(control), None, "Kind::of({control:?})");
+            assert_eq!(toggle_kind_of(control), None, "toggle_kind_of({control:?})");
         }
     }
 }

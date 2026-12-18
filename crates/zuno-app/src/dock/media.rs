@@ -7,6 +7,7 @@ use zuno_core::tokens::sizes::{WELL_HEIGHT, WELL_PAD_X};
 use zuno_ui::style::Feedback as _;
 
 use zuno_core::{
+    config::PreviewMode,
     dock::{
         media::{MediaCommand, Repeat},
         volume,
@@ -37,8 +38,6 @@ use crate::{
     widgets::kinds::media::{self as music, Artwork, Blob, Now, parts::Kit},
 };
 
-pub(super) const TIMER_PREVIEW: usize = 14;
-const PREVIEW_DELAY_MS: u32 = super::tokens::MEDIA_OPEN_MS;
 const PREVIEW_W: f32 = zuno_core::tokens::sizes::preview::NARROW;
 /// One wheel notch.
 const VOLUME_STEP: f32 = 0.05;
@@ -56,21 +55,6 @@ pub struct State {
     /// The well, where the wheel changes the volume.
     pub well: Option<Bounds<Pixels>>,
     wheel: super::wheel::WheelSteps,
-}
-
-impl Control {
-    pub(super) fn is_media(self) -> bool {
-        matches!(
-            self,
-            Control::Media
-                | Control::Track
-                | Control::Previous
-                | Control::PlayPause
-                | Control::Next
-                | Control::Shuffle
-                | Control::Repeat
-        )
-    }
 }
 
 /// Pushes hit rectangles for the Music well, ending with a full-well [`Control::Media`] fallback
@@ -119,23 +103,12 @@ pub(super) fn measure(media: Option<&zuno_core::dock::view::MediaView>, cx: &App
 }
 
 impl Dock {
-    /// The pointer is on a media control: the preview follows after a short rest.
-    pub(super) fn hover_media(&mut self, cx: &mut Context<Self>) {
-        if self.music.preview.is_none() && self.media.is_some() {
-            if self.flyouts.visible() {
-                // A preview is already open: this one takes over without the intent delay.
-                self.open_preview(cx);
-            } else {
-                self.notch.set_timer(TIMER_PREVIEW, PREVIEW_DELAY_MS);
-            }
-        }
-    }
-
     pub(super) fn open_preview(&mut self, cx: &mut Context<Self>) {
-        if self.mode != Mode::Expanded || !self.hovered.is_some_and(Control::is_media) {
+        if self.mode != Mode::Expanded {
             return;
         }
         let Some(source) = self.media.as_ref().map(|m| m.source.clone()) else { return };
+        self.notch.kill_timer(super::TIMER_GRACE);
         self.music.preview = Some(Instant::now());
         self.music.volume = None;
         let level = cx.background_executor().spawn(async move { volume::get(&source) });
@@ -155,7 +128,6 @@ impl Dock {
     }
 
     pub(super) fn close_preview(&mut self) {
-        self.notch.kill_timer(TIMER_PREVIEW);
         self.music.preview = None;
         // Ends the writer thread.
         self.music.writer = None;
@@ -392,6 +364,7 @@ impl Dock {
         }
         if let Some(source) = self.media.as_ref().map(|m| m.source.clone()) {
             self.hovered = None;
+            self.close_all_previews(cx);
             self.hide_tooltip(cx);
             music::open_player(&source, cx);
         }
@@ -574,7 +547,7 @@ impl Dock {
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if *hovered {
                     this.notch.kill_timer(super::TIMER_GRACE);
-                } else {
+                } else if this.preview_mode(cx) != PreviewMode::Click {
                     this.notch.set_timer(super::TIMER_GRACE, super::tokens::LEAVE_GRACE_MS);
                 }
                 cx.notify();

@@ -4,6 +4,8 @@
 
 use std::time::Duration;
 
+use zuno_core::config::PreviewMode;
+
 /// The pointer's time to travel from a well (or a preview, a card) into what opens from it.
 pub const LEAVE_GRACE_MS: u32 = 250;
 /// The same for the Open apps preview and the Zuno actions flyout, whose wells are wider.
@@ -12,18 +14,23 @@ pub const WIDE_LEAVE_GRACE_MS: u32 = 300;
 /// A hover label outlives its control this long, so it can glide to the next one.
 pub const TIP_GRACE_MS: u32 = 140;
 
-/// Resting this long on a well opens its preview. Discord, Agent usage, Game reminders,
-/// Subscriptions, Agents, GitHub, Service status and Open apps open at once.
-#[cfg_attr(not(feature = "media"), allow(dead_code))]
-pub const MEDIA_OPEN_MS: u32 = 450;
-#[cfg_attr(not(feature = "focus"), allow(dead_code))]
-pub const FOCUS_OPEN_MS: u32 = 150;
-#[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
-pub const ACTIONS_OPEN_MS: u32 = 120;
+/// Resting this long on a well opens its preview when no preview is already open.
+pub const PREVIEW_FAST_MS: u32 = 120;
+/// Default cold hover-intent delay (matches the Windows 11 taskbar preview delay).
+pub const PREVIEW_NORMAL_MS: u32 = 400;
 /// Resting this long on a control shows its label.
 pub const TOOLTIP_OPEN_MS: u32 = 100;
 /// Resting this long on an app opens its app card (T5).
 pub const APP_CARD_OPEN_MS: u32 = 900;
+
+/// Cold hover-intent delay in milliseconds for `mode`, or `None` in click-only mode.
+pub fn preview_delay_ms(mode: PreviewMode) -> Option<u32> {
+    match mode {
+        PreviewMode::Fast => Some(PREVIEW_FAST_MS),
+        PreviewMode::Normal => Some(PREVIEW_NORMAL_MS),
+        PreviewMode::Click => None,
+    }
+}
 
 /// A preview card waits at most this long for the dock window to grow before it opens anyway.
 pub const PREVIEW_ROOM_WAIT: Duration = Duration::from_millis(100);
