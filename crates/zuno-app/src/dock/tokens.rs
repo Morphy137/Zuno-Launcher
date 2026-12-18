@@ -18,6 +18,12 @@ pub const TIP_GRACE_MS: u32 = 140;
 pub const PREVIEW_FAST_MS: u32 = 120;
 /// Default cold hover-intent delay (matches the Windows 11 taskbar preview delay).
 pub const PREVIEW_NORMAL_MS: u32 = 400;
+/// Resting this long on another well swaps the open preview to it; kept below [`LEAVE_GRACE_MS`]
+/// so the open preview is still up when the swap happens.
+pub const PREVIEW_SWITCH_FAST_MS: u32 = 80;
+/// Resting this long on another well swaps the open preview to it; kept below [`LEAVE_GRACE_MS`]
+/// so the open preview is still up when the swap happens.
+pub const PREVIEW_SWITCH_NORMAL_MS: u32 = 150;
 /// Resting this long on a control shows its label.
 pub const TOOLTIP_OPEN_MS: u32 = 100;
 /// Resting this long on an app opens its app card (T5).
@@ -28,6 +34,15 @@ pub fn preview_delay_ms(mode: PreviewMode) -> Option<u32> {
     match mode {
         PreviewMode::Fast => Some(PREVIEW_FAST_MS),
         PreviewMode::Normal => Some(PREVIEW_NORMAL_MS),
+        PreviewMode::Click => None,
+    }
+}
+
+/// Warm-switch hover delay in milliseconds for `mode`, or `None` in click-only mode.
+pub fn preview_switch_delay_ms(mode: PreviewMode) -> Option<u32> {
+    match mode {
+        PreviewMode::Fast => Some(PREVIEW_SWITCH_FAST_MS),
+        PreviewMode::Normal => Some(PREVIEW_SWITCH_NORMAL_MS),
         PreviewMode::Click => None,
     }
 }

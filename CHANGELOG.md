@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixes
+- **Dock warm preview switch delay**: gliding between dock widget wells while a preview is already open now waits a short switch delay (`80 ms` in `Fast`, `150 ms` in `Normal`, kept below `250 ms` leave grace) instead of swapping at `0 ms`.
+
 ## [0.3.2] - 2026-12-17
 
 ### Features
