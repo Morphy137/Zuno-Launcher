@@ -135,6 +135,9 @@ pub struct DockConfig {
     pub edge_reveal: bool,
     /// How a hovered dock control shows its label (v12).
     pub tooltip_style: TooltipStyle,
+    /// How hovering or clicking a dock widget well opens its preview.
+    #[serde(default)]
+    pub preview_mode: PreviewMode,
     /// Resting on an app opens a card with its windows and quick actions (v12 T5).
     pub rich_card: bool,
     /// Set ids shown as dock sections, in order. `None` shows every set.
@@ -157,6 +160,7 @@ impl Default for DockConfig {
             hidden_style: HiddenStyle::default(),
             edge_reveal: true,
             tooltip_style: TooltipStyle::default(),
+            preview_mode: PreviewMode::default(),
             rich_card: false,
             sections: None,
             active_section: None,
@@ -189,6 +193,19 @@ pub enum TooltipStyle {
     Capsule,
     /// T4: an app's name inside the dock, under its icon; other controls use the capsule.
     Inline,
+}
+
+/// How a dock widget well opens its preview.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewMode {
+    /// Short cold hover-intent delay (120 ms).
+    Fast,
+    /// Standard cold hover-intent delay (400 ms).
+    #[default]
+    Normal,
+    /// Click the well to toggle its preview; hovering never opens it.
+    Click,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
