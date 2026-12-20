@@ -95,7 +95,7 @@ impl Config {
     /// entry default to both enabled; unconfigured widgets have both off.
     pub fn widget_surfaces(&self, kind: WidgetKind) -> WidgetSurfaces {
         if !self.widget_entry(kind) {
-            return WidgetSurfaces { panel: false, dock: false };
+            return WidgetSurfaces { panel: false, dock: false, compact: false };
         }
         self.widget_surfaces.get(&kind).copied().unwrap_or_default()
     }
@@ -131,8 +131,17 @@ impl Config {
             return false;
         }
         self.widgets.push(kind.create());
-        self.widget_surfaces.insert(kind, WidgetSurfaces { panel: false, dock: false });
+        self.widget_surfaces.insert(kind, WidgetSurfaces { panel: false, dock: false, compact: false });
         true
+    }
+
+    /// Changes only the presentation of the widget in the expanded panel.
+    pub fn toggle_widget_compact(&mut self, kind: WidgetKind) {
+        let mut surfaces = self.widget_surfaces(kind);
+        if surfaces.panel {
+            surfaces.compact = !surfaces.compact;
+            self.set_surface_flags(kind, surfaces);
+        }
     }
 
     /// Shows or hides `kind` in the hub panel, preserving its saved data, dock and desktop state.
@@ -809,6 +818,23 @@ mod tests {
         cfg.remove_from_set(&id, r"folder:c:\a");
         assert!(cfg.set(&id).unwrap().layout.is_empty());
         assert!(!cfg.clear_layout(&id, None));
+    }
+
+    #[test]
+    fn compact_panel_widgets_round_trip_independently() {
+        let mut cfg = Config::default();
+        let kind = WidgetKind::OpenApps;
+        cfg.set_widget_panel(kind, true);
+        let before = cfg.clone();
+        cfg.toggle_widget_compact(kind);
+        let mut restored = crate::config::parse(&serde_json::to_string(&cfg).unwrap()).unwrap();
+        assert!(restored.widget_surfaces(kind).compact);
+        assert!(!restored.widget_surfaces(WidgetKind::Media).compact);
+        assert!(restored.widget_in_panel(kind));
+        assert!(!restored.widget_in_dock(kind));
+        assert!(!restored.widget_on_desktop(kind));
+        restored.toggle_widget_compact(kind);
+        assert_eq!(restored, before);
     }
 
     #[test]

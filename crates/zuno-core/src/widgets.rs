@@ -196,11 +196,13 @@ pub struct WidgetSurfaces {
     pub panel: bool,
     #[serde(default = "yes")]
     pub dock: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compact: bool,
 }
 
 impl Default for WidgetSurfaces {
     fn default() -> Self {
-        Self { panel: true, dock: true }
+        Self { panel: true, dock: true, compact: false }
     }
 }
 
@@ -421,8 +423,8 @@ mod tests {
         } }"#;
         let holder: Holder = serde_json::from_str(json).unwrap();
         assert_eq!(holder.surfaces.len(), 2);
-        assert_eq!(holder.surfaces[&WidgetKind::Media], WidgetSurfaces { panel: false, dock: true });
-        assert_eq!(holder.surfaces[&WidgetKind::Focus], WidgetSurfaces { panel: true, dock: false });
+        assert_eq!(holder.surfaces[&WidgetKind::Media], WidgetSurfaces { panel: false, ..Default::default() });
+        assert_eq!(holder.surfaces[&WidgetKind::Focus], WidgetSurfaces { dock: false, ..Default::default() });
 
         let broken: Holder = serde_json::from_str(r#"{ "surfaces": "not-an-object" }"#).unwrap();
         assert!(broken.surfaces.is_empty());
