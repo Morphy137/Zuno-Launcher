@@ -654,7 +654,11 @@ pub fn deletion(hub: &Hub, cx: &mut Context<Hub>) -> Option<AnyElement> {
         );
     }
     let deleted = hub.set.deleted.as_ref()?;
-    if hub.set.open.is_some() || hub.settings.open || hub.more_open || hub.settings.quick.open {
+    if hub.set.open.is_some()
+        || hub.settings.open
+        || hub.menu.as_ref().is_some_and(|m| m.open)
+        || hub.settings.quick.open
+    {
         return None;
     }
     let theme = Theme::of(cx);

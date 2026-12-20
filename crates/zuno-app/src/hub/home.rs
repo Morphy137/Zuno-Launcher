@@ -1,21 +1,20 @@
 //! Pinned grid and results, optional All apps column, Recent drawer and bottom search bar.
 
 use zuno_core::{
-    dialog::PickKind,
     hub::{ItemKind as Kind, ItemView, PinnedView, SearchResult, relative_time},
     tokens::{DurationToken, EasingToken},
 };
 use zuno_shell::gpui::{
-    AnyElement, App, Context, ElementId, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels,
-    Point, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Toggled, Window, deferred, div, point,
-    prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, Context, ElementId, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement as _, Pixels, Point, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    point, prelude::FluentBuilder as _, px, relative,
 };
 use zuno_ui::{
     Theme,
     components::{AppIcon, Glyph, ItemKind, ScrollArea, SearchInput, Section, Tile},
     i18n::{plural, t, t_with},
     motion::{Transition, animate},
-    style::{bounds_state, measured, measured_anchor, presence},
+    style::{bounds_state, measured, measured_anchor},
     theme::{TextSize, hsla},
 };
 
@@ -23,7 +22,7 @@ use super::{
     Hub, MenuSpec, Page,
     sort::{Drag, Grid},
     tile_id,
-    ui::{self, handler, interactive, nav},
+    ui::{self, handler, nav},
 };
 use crate::state::Store;
 
@@ -82,6 +81,14 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
             .flex_1()
             .min_w(px(tile_width))
             .h_full()
+            .when(!searching, |layer| {
+                layer.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|hub, e: &MouseDownEvent, _, cx| {
+                        hub.open_menu(e.position, MenuSpec::Grid, cx);
+                    }),
+                )
+            })
             .child(ScrollArea::new("hub-home-scroll").size_full().child(content))
     };
     let apps_layer = (page_t > 0.001).then(|| {
@@ -173,7 +180,6 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
             .role(Role::Status)
             .child(notice)
     });
-    let more_menu = more_menu(hub, &config, window, cx);
 
     let left = div()
         .id("hub-left")
@@ -189,8 +195,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         .children(recent)
         .children(notice)
         .child(div().flex_none().h(px(1.)).bg(hsla(c.stroke)))
-        .child(footer)
-        .children(more_menu);
+        .child(footer);
     ui::measure(&"hub-left".into(), left, window, cx).size_full().into_any_element()
 }
 
@@ -217,7 +222,11 @@ fn home(
         if count > 0 {
             section = section.hint(plural(cx, "section.items", count, &[]));
         }
-        content = content.child(section.child(app_list(hub, "section", window, cx)));
+        content = content.child(
+            div()
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .child(section.child(app_list(hub, "section", window, cx))),
+        );
     }
     content.into_any_element()
 }
@@ -310,6 +319,7 @@ fn pinned_grid(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Any
                 .top(offset.y)
                 .id(SharedString::from(format!("cell:{key}")))
                 .role(Role::ListItem)
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Left, move |e, window, cx| {
                     let origin = ui::anchor_bounds(&id, window, cx).map_or(e.position, |b| b.origin);
                     let _ = view.update(cx, |hub, _| {
@@ -641,20 +651,6 @@ fn footer(
         window,
         cx,
     );
-    let more_open = hub.more_open;
-    let more = ui::square(
-        "hub-more",
-        "more",
-        t(cx, "header.more"),
-        ACTION_SIZE,
-        more_open,
-        handler(on_hub(cx, |hub, _, cx| {
-            hub.more_open = !hub.more_open;
-            cx.notify();
-        })),
-        window,
-        cx,
-    );
     let gear = ui::square(
         "hub-settings",
         "settings",
@@ -674,142 +670,8 @@ fn footer(
         .child(search)
         .children(recent_toggle)
         .child(all_apps)
-        .child(more)
         .child(gear)
         .into_any_element()
-}
-
-/// The ⋯ flyout (`SectionMenu.svelte`): New set, Pin a folder, Pin a script, and the optional
-/// sections as checks.
-fn more_menu(
-    hub: &mut Hub,
-    config: &zuno_core::config::HubConfig,
-    window: &mut Window,
-    cx: &mut Context<Hub>,
-) -> Option<AnyElement> {
-    let id: ElementId = "hub-more-menu".into();
-    let t_open = presence(&id, hub.more_open, window, cx)?;
-    let theme = Theme::of(cx).clone();
-    let c = &theme.tokens().colors;
-    let s = |v: f32| theme.px(v);
-    type Run = Box<dyn Fn(&mut Hub, &mut Window, &mut Context<Hub>)>;
-    let mut rows: Vec<(ElementId, &'static str, Option<bool>, SharedString, Run)> = vec![
-        (
-            "more-new-set".into(),
-            "plus",
-            None,
-            t(cx, "header.more.newSet"),
-            Box::new(|hub, window, cx| {
-                hub.more_open = false;
-                hub.create_set(None, window, cx);
-            }),
-        ),
-        (
-            "more-folder".into(),
-            "folder",
-            None,
-            t(cx, "header.more.addFolder"),
-            Box::new(|hub, window, cx| {
-                hub.more_open = false;
-                hub.add_path(PickKind::Folder, None, window, cx);
-            }),
-        ),
-        (
-            "more-script".into(),
-            "script",
-            None,
-            t(cx, "header.more.addScript"),
-            Box::new(|hub, window, cx| {
-                hub.more_open = false;
-                hub.add_path(PickKind::Script, None, window, cx);
-            }),
-        ),
-    ];
-    let (recent, all) = (config.recent.visible, config.all_apps.visible);
-    rows.push((
-        "more-recent".into(),
-        "",
-        Some(recent),
-        t(cx, "section.recent"),
-        Box::new(move |hub, _, cx| hub.set_section(true, |p| p.visible = !recent, cx)),
-    ));
-    rows.push((
-        "more-all".into(),
-        "",
-        Some(all),
-        t(cx, "sections.allAppsAz"),
-        Box::new(move |hub, _, cx| hub.set_section(false, |p| p.visible = !all, cx)),
-    ));
-    let mut items: Vec<AnyElement> = Vec::new();
-    for (i, (row_id, glyph, checked, label, run)) in rows.into_iter().enumerate() {
-        if i == 3 {
-            items.push(div().h(px(1.)).bg(hsla(c.stroke)).into_any_element());
-        }
-        let run = std::rc::Rc::new(run);
-        let (el, it) = interactive(
-            row_id.clone(),
-            label.clone(),
-            Some(handler(on_hub(cx, move |hub, window, cx| {
-                run(hub, window, cx);
-                cx.notify();
-            }))),
-            window,
-            cx,
-        );
-        let lead = match checked {
-            Some(true) => Glyph::new("check").size(14.0).color(hsla(c.accent)).into_any_element(),
-            Some(false) => div().flex_none().size(s(14.0)).into_any_element(),
-            None => Glyph::new(glyph).size(14.0).color(hsla(c.glyph)).into_any_element(),
-        };
-        let el = el
-            .role(if checked.is_some() { Role::MenuItemCheckBox } else { Role::MenuItem })
-            .when_some(checked, |el, on| el.aria_toggled(if on { Toggled::True } else { Toggled::False }))
-            .h(s(32.0))
-            .flex()
-            .items_center()
-            .gap(s(10.0))
-            .px(s(10.0))
-            .rounded(theme.radius_control())
-            .bg(hsla(c.subtle).opacity(it.hover.max(f32::from(u8::from(it.ring)))))
-            .text_size(theme.text_size(TextSize::Control))
-            .child(lead)
-            .child(label);
-        items.push(ui::measure(&row_id, el, window, cx).into_any_element());
-    }
-    let mut shadows = vec![theme.ring(c.window_stroke)];
-    shadows.push(theme.shadow(&zuno_core::tokens::Shadow::inset(0.0, 1.0, 0.0, c.highlight)));
-    shadows.extend(theme.popup_shadows(8.0, 24.0, c.shadow_menu));
-    let view = cx.entity().downgrade();
-    let panel = div()
-        .id(id.clone())
-        .role(Role::Menu)
-        .aria_label(t(cx, "header.more"))
-        .absolute()
-        .bottom(s(footer_overlay_bottom(t_open)))
-        .right(s(16.0))
-        .w(s(230.0))
-        .flex()
-        .flex_col()
-        .gap(s(2.0))
-        .p(s(6.0))
-        .opacity((t_open * 1.6).min(1.0))
-        .rounded(theme.radius_window())
-        .bg(theme.gradient(&theme.tokens().gradients.popup))
-        .shadow(shadows)
-        .children(items)
-        .when(hub.more_open, |el| {
-            el.occlude().on_mouse_down_out(move |_, window, cx| {
-                // A press on the ⋯ button is left to the button, which toggles.
-                if ui::pressed_on(&"hub-more".into(), window, cx) {
-                    return;
-                }
-                let _ = view.update(cx, |hub, cx| {
-                    hub.more_open = false;
-                    cx.notify();
-                });
-            })
-        });
-    Some(deferred(panel).with_priority(2).into_any_element())
 }
 
 /// Live drag over the Pinned grid: the slot under the dragged tile's centre takes it.

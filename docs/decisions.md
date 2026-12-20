@@ -280,10 +280,12 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   side frame, Windows 11 shows the bare backdrop on a 1 px strip around it. The resize border is therefore
   6 px inside the left, right and bottom edges, and a 1 px DWM frame margin keeps the shadow of square windows.
 - Home uses a headerless Pinned grid and a single bottom bar beside the widgets panel. Search fills the
-  space before four 34 px icon buttons (Recent when enabled, All apps, ⋯ and Quick settings). Recent opens
+  space before three 34 px icon buttons (Recent when enabled, All apps and Quick settings). Recent opens
   upward for about four rows, scrolling the rest. Selecting Recent during search clears the query. Down from
   search reaches the first result and Up reaches the nearest row above. Names and empty messages use the
-  primary body text (14 px at 100 %). The ⋯ menu opens upward with New set, Pin a folder, Pin a script and
+  primary body text (14 px at 100 %). Right-clicking empty space in the Pinned grid, including gaps and unused
+  space below tiles, opens a context menu at the pointer within window bounds. Menu or Shift+F10 with Home
+  focused opens the same menu. Tiles keep their own menus. The grid menu offers New set, Pin a folder, Pin a script and
   checks for Recent and All apps (A–Z). All apps opens as a right-hand column beside the Pinned grid.
   Toggling it, clicking Back, typing into search or pressing Esc closes the column.
 - The window size is the user's (owner feedback round 3). Defaults: 860 with the panel, 660 with the rail

@@ -45,11 +45,12 @@ use zuno_shell::{
         self, App, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle, Focusable as _,
         InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
         ParentElement as _, Pixels, Point, Render, SharedString, Styled as _, Task, Window, WindowBackgroundAppearance,
-        WindowHandle, actions, div, prelude::FluentBuilder as _, px, size,
+        WindowHandle, actions, div, point, prelude::FluentBuilder as _, px, size,
     },
 };
 use zuno_ui::{
     InputState, Theme,
+    actions::ShowContextMenu,
     components::{ContextMenu, MenuEntry, SearchInput, TitleBar},
     i18n::{t, t_with},
     motion::Transition,
@@ -87,6 +88,8 @@ actions!(zuno_hub, [Escape, NavUp, NavDown, NavLeft, NavRight, MoveWidgetUp, Mov
 fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", Escape, Some(CONTEXT)),
+        KeyBinding::new("menu", ShowContextMenu, Some(CONTEXT)),
+        KeyBinding::new("shift-f10", ShowContextMenu, Some(CONTEXT)),
         KeyBinding::new("up", NavUp, Some(CONTEXT)),
         KeyBinding::new("down", NavDown, Some(CONTEXT)),
         KeyBinding::new("left", NavLeft, Some(CONTEXT)),
@@ -105,6 +108,7 @@ pub enum Page {
 /// What a context menu is about; its entries are built while rendering.
 #[derive(Clone, Debug)]
 pub enum MenuSpec {
+    Grid,
     /// An item; `pinned` is its index when the menu opens from the Pinned grid.
     Item {
         item: ItemView,
@@ -193,8 +197,6 @@ pub struct Hub {
     results: Vec<SearchResult>,
     page: Page,
     menu: Option<Menu>,
-    /// The ⋯ flyout (New set, Pin a folder / script, optional sections).
-    more_open: bool,
     set: SetUi,
     /// The add-widget picker.
     picker_open: bool,
@@ -285,7 +287,6 @@ impl Hub {
             results: Vec::new(),
             page: Page::Home,
             menu: None,
-            more_open: false,
             set: SetUi {
                 open: None,
                 shown: None,
@@ -496,7 +497,6 @@ impl Hub {
         self.results.clear();
         self.page = Page::Home;
         self.menu = None;
-        self.more_open = false;
         self.picker_open = false;
         self.drop_dialogs();
         self.reset_settings_view(cx);
@@ -1100,7 +1100,7 @@ impl Hub {
         }
         // The opener's click after the press that closed this same menu toggles it closed.
         let same = self.menu.as_ref().is_some_and(|m| !m.open && format!("{:?}", m.spec) == format!("{spec:?}"));
-        if zuno_ui::components::just_dismissed(&"hub-menu".into(), cx) && same {
+        if zuno_ui::components::just_dismissed(&"hub-menu".into(), cx) && same && !matches!(spec, MenuSpec::Grid) {
             return;
         }
         self.menu = Some(Menu { open: true, at, spec, return_to: None });
@@ -1156,6 +1156,43 @@ impl Hub {
             }
         };
         match spec.clone() {
+            MenuSpec::Grid => {
+                entries.push(
+                    MenuEntry::new(
+                        text("header.more.newSet"),
+                        on(Box::new(|hub, window, cx| hub.create_set(None, window, cx))),
+                    )
+                    .glyph("plus"),
+                );
+                for (key, glyph, kind) in [
+                    ("header.more.addFolder", "folder", PickKind::Folder),
+                    ("header.more.addScript", "script", PickKind::Script),
+                ] {
+                    entries.push(
+                        MenuEntry::new(
+                            text(key),
+                            on(Box::new(move |hub, window, cx| hub.add_path(kind, None, window, cx))),
+                        )
+                        .glyph(glyph),
+                    );
+                }
+                let sections = &Store::of(cx).config.hub;
+                entries.push(
+                    MenuEntry::new(
+                        text("section.recent"),
+                        on(Box::new(|hub, _, cx| hub.set_section(true, |p| p.visible = !p.visible, cx))),
+                    )
+                    .checked(sections.recent.visible)
+                    .separated(),
+                );
+                entries.push(
+                    MenuEntry::new(
+                        text("sections.allAppsAz"),
+                        on(Box::new(|hub, _, cx| hub.set_section(false, |p| p.visible = !p.visible, cx))),
+                    )
+                    .checked(sections.all_apps.visible),
+                );
+            }
             MenuSpec::Item { item, pinned } => {
                 let (id, name) = (item.id.clone(), item.name.clone());
                 entries.push(MenuEntry::new(
@@ -1353,8 +1390,7 @@ impl Hub {
         } else if self.picker_open {
             self.picker_open = false;
             cx.notify();
-        } else if self.more_open || self.menu.as_ref().is_some_and(|m| m.open) {
-            self.more_open = false;
+        } else if self.menu.as_ref().is_some_and(|m| m.open) {
             self.close_menu(window, cx);
         } else if self.searching() {
             self.search.update(cx, |s, cx| s.set_value("", window, cx));
@@ -1419,7 +1455,6 @@ impl Hub {
         }
         let no_overlay = self.set.open.is_none()
             && !self.settings.quick.open
-            && !self.more_open
             && !self.picker_open
             && !self.menu.as_ref().is_some_and(|m| m.open);
         if !in_search
@@ -1464,7 +1499,7 @@ impl Hub {
         if m.control || m.alt || m.platform || self.set.open.is_some() {
             return;
         }
-        if self.menu.as_ref().is_some_and(|m| m.open) || self.more_open || self.picker_open {
+        if self.menu.as_ref().is_some_and(|m| m.open) || self.picker_open {
             return;
         }
         if self.settings.open || self.settings.quick.open {
@@ -1751,6 +1786,20 @@ impl Render for Hub {
             // No edge or corner radius of its own: DWM clips the window to the Windows corners.
             .bg(theme.gradient(backdrop))
             .on_action(cx.listener(Self::escape))
+            .on_action(cx.listener(|hub, _: &ShowContextMenu, window, cx| {
+                if hub.root_focus.is_focused(window)
+                    && !hub.settings.open
+                    && !hub.searching()
+                    && hub.set.open.is_none()
+                    && hub.set.deleting.is_none()
+                    && !hub.picker_open
+                    && !hub.settings.quick.open
+                    && let Some(bounds) = ui::anchor_bounds(&"hub-left".into(), window, cx)
+                {
+                    let inset = Theme::of(cx).px(16.0);
+                    hub.open_menu(bounds.origin + point(inset, inset), MenuSpec::Grid, cx);
+                }
+            }))
             .on_action(cx.listener(|hub, _: &NavUp, window, cx| hub.navigate((0.0, -1.0), window, cx)))
             .on_action(cx.listener(|hub, _: &NavDown, window, cx| hub.navigate((0.0, 1.0), window, cx)))
             .on_action(cx.listener(|hub, _: &NavLeft, window, cx| hub.navigate((-1.0, 0.0), window, cx)))

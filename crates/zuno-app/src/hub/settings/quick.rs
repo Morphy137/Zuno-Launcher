@@ -55,7 +55,6 @@ impl Hub {
         } else {
             self.settings.quick.open = true;
             self.menu = None;
-            self.more_open = false;
             self.settings.refresh(cx);
         }
         cx.notify();

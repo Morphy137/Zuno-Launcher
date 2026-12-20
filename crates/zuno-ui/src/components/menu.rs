@@ -9,10 +9,10 @@ use std::{
 use zuno_shell::gpui::{
     self, AnyElement, App, ElementId, Entity, Global, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, Pixels, Point, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, anchored, deferred, div, prelude::FluentBuilder as _, px,
+    Toggled, Window, anchored, deferred, div, prelude::FluentBuilder as _, px,
 };
 
-use super::Handler;
+use super::{Glyph, Handler};
 use crate::{
     actions::{Activate, Cancel, FocusNext, FocusPrev, OVERLAY, SelectFirst, SelectLast, SelectNext, SelectPrev},
     motion::{Transition, animate, child_id},
@@ -20,7 +20,14 @@ use crate::{
     theme::{TextSize, Theme, hsla},
 };
 
+#[derive(Clone, Copy)]
+enum Leading {
+    Glyph(&'static str),
+    Check(bool),
+}
+
 pub struct MenuEntry {
+    leading: Option<Leading>,
     pub label: SharedString,
     pub action: Handler,
     pub danger: bool,
@@ -30,7 +37,17 @@ pub struct MenuEntry {
 
 impl MenuEntry {
     pub fn new(label: impl Into<SharedString>, action: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self { label: label.into(), action: Rc::new(action), danger: false, separated: false }
+        Self { leading: None, label: label.into(), action: Rc::new(action), danger: false, separated: false }
+    }
+
+    pub fn glyph(mut self, name: &'static str) -> Self {
+        self.leading = Some(Leading::Glyph(name));
+        self
+    }
+
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.leading = Some(Leading::Check(checked));
+        self
     }
 
     pub fn danger(mut self) -> Self {
@@ -177,7 +194,23 @@ impl RenderOnce for ContextMenu {
                     .whitespace_nowrap()
                     .overflow_hidden()
                     .text_ellipsis()
-                    .child(entry.label)
+                    .map(|row| {
+                        let Some(leading) = entry.leading else { return row.child(entry.label) };
+                        let row = row.flex().items_center().gap(s(10.0));
+                        let icon = div().flex_none().size(s(14.0)).flex().items_center().justify_center();
+                        let row = match leading {
+                            Leading::Glyph(name) => {
+                                row.child(icon.child(Glyph::new(name).size(14.0).color(hsla(c.glyph))))
+                            }
+                            Leading::Check(on) => row
+                                .role(Role::MenuItemCheckBox)
+                                .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                                .child(
+                                    icon.when(on, |el| el.child(Glyph::new("check").size(14.0).color(hsla(c.accent)))),
+                                ),
+                        };
+                        row.child(div().min_w_0().truncate().child(entry.label))
+                    })
                     .when(self.open, |el| {
                         el.on_hover(move |hovered, _, cx| {
                             if *hovered {
