@@ -1,6 +1,6 @@
 //! The hub, Zuno's main window (ported from the former `Main.svelte` and its components).
-//! A Mica `Hub` surface with the shared title bar holds the search row, the Pinned grid (sets as
-//! folders, drag reorder), search results, the All apps view, the Recent drawer, the footer and
+//! A Mica `Hub` surface with the shared title bar holds the Pinned grid (sets as
+//! folders, drag reorder), search results, the All apps view, the Recent drawer, the search footer and
 //! the widgets panel (expanded or folded into a rail); the set overlay and menus sit on top.
 //!
 //! The window behaves like any Windows app: it opens, minimizes and restores with Windows' own
@@ -1324,8 +1324,8 @@ impl Hub {
         let targets = cx.default_global::<NavTargets>().0.clone();
         let search = self.search.read(cx).focus_handle(cx);
         let in_search = search.contains_focused(window, cx);
-        // In the search field only Down leaves it.
-        if in_search && direction != (0.0, 1.0) {
+        // Horizontal arrows edit the query. Up moves spatially and Down jumps to the first result.
+        if in_search && direction.1 == 0.0 {
             return;
         }
         // An open set popup owns the arrows: the tiles behind its scrim are out of reach.
@@ -1344,7 +1344,7 @@ impl Hub {
             .collect();
         let search_bounds = ui::anchor_bounds(&"hub-search".into(), window, cx);
         let from = if in_search {
-            search_bounds
+            search_bounds.filter(|_| direction.1 < 0.0)
         } else {
             rects.iter().find(|(_, _, f)| f.is_focused(window)).map(|(_, b, _)| *b)
         };
@@ -1355,10 +1355,10 @@ impl Hub {
             }
             return;
         };
-        let candidates: Vec<(f32, f32, f32, f32)> = rects.iter().map(|(_, b, _)| rect_tuple(*b)).collect();
+        let mut candidates: Vec<(f32, f32, f32, f32)> = rects.iter().map(|(_, b, _)| rect_tuple(*b)).collect();
         let mut origin = rect_tuple(from);
         if in_search {
-            // Anchor from the left side of the search bar so Down picks the first tile/row below it.
+            // Measure from the leading icon so Up reaches the leftmost column.
             origin.2 = origin.2.min(origin.3);
         }
         let no_overlay = self.set.open.is_none()
@@ -1366,29 +1366,15 @@ impl Hub {
             && !self.more_open
             && !self.picker_open
             && !self.menu.as_ref().is_some_and(|m| m.open);
-        if direction == (0.0, -1.0)
-            && !in_search
+        if !in_search
             && no_overlay
             && let Some(sb) = search_bounds
-            && origin.1 >= f32::from(sb.bottom()) - 1.0
         {
-            let sb_rect = rect_tuple(sb);
-            let below_header: Vec<(f32, f32, f32, f32)> =
-                candidates.iter().copied().filter(|r| r.1 + r.3 > sb_rect.1 + sb_rect.3 + 1.0).collect();
-            let fx = origin.0 + origin.2 / 2.0;
-            if pick(origin, &below_header, direction).is_none()
-                && (fx <= sb_rect.0 + sb_rect.2 + 1.0 || pick(origin, &candidates, direction).is_none())
-            {
-                window.focus(&search, cx);
-                cx.notify();
-                return;
-            }
+            candidates.push(search_target(origin, rect_tuple(sb)));
         }
         if let Some(i) = pick(origin, &candidates, direction) {
-            window.focus(&rects[i].2, cx);
-            cx.notify();
-        } else if direction == (0.0, -1.0) && !in_search && no_overlay {
-            window.focus(&search, cx);
+            let focus = rects.get(i).map_or(&search, |(_, _, focus)| focus);
+            window.focus(focus, cx);
             cx.notify();
         }
     }
@@ -1580,6 +1566,13 @@ fn rect_tuple(b: Bounds<Pixels>) -> (f32, f32, f32, f32) {
     (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height))
 }
 
+/// Compare against the nearest point along the wide search field, so Down from any
+/// aligned column reaches it and Left from the first footer action returns to it.
+fn search_target(from: (f32, f32, f32, f32), search: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
+    let (x, y, width, height) = search;
+    ((from.0 + from.2 / 2.0).clamp(x, x + width), y, 0.0, height)
+}
+
 /// The nearest rect in `direction` (unit x, y) from `from` (`x, y, w, h` each): distance along
 /// the direction plus twice the sideways offset, centres compared (`nav.ts`).
 fn pick(from: (f32, f32, f32, f32), candidates: &[(f32, f32, f32, f32)], direction: (f32, f32)) -> Option<usize> {
@@ -1735,7 +1728,7 @@ fn widget_outside(position: Point<Pixels>, viewport: gpui::Size<Pixels>, margin:
 mod tests {
     use zuno_shell::gpui::{point, px, size};
 
-    use super::{pick, widget_outside};
+    use super::{pick, search_target, widget_outside};
 
     #[test]
     fn widget_detach_requires_crossing_the_dead_zone_and_reattaches_inside() {
@@ -1765,15 +1758,14 @@ mod tests {
     }
 
     #[test]
-    fn pick_from_search_bar_selects_first_tile_below() {
-        let search = (24.0, 46.0, 34.0, 34.0);
-        let targets = [
-            (482.0, 46.0, 70.0, 34.0),  // All apps button (same row)
-            (24.0, 92.0, 126.0, 84.0),  // First tile
-            (158.0, 92.0, 126.0, 84.0), // Second tile
-            (292.0, 92.0, 126.0, 84.0), // Third tile
-        ];
-        assert_eq!(pick(search, &targets, (0.0, 1.0)), Some(1));
-        assert_eq!(pick(targets[1], &targets[1..], (0.0, -1.0)), None);
+    fn pick_between_footer_and_grid() {
+        let search = (16.0, 428.0, 396.0, 34.0);
+        let recent = (416.0, 428.0, 34.0, 34.0);
+        let tile = (276.0, 316.0, 126.0, 84.0);
+        let above = (276.0, 228.0, 126.0, 84.0);
+        assert_eq!(pick(tile, &[recent, search_target(tile, search)], (0.0, 1.0)), Some(1));
+        assert_eq!(pick(above, &[tile, search_target(above, search)], (0.0, 1.0)), Some(0));
+        assert_eq!(pick(recent, &[tile, search_target(recent, search)], (-1.0, 0.0)), Some(1));
+        assert_eq!(pick(search, &[above, tile, recent], (0.0, -1.0)), Some(1));
     }
 }
