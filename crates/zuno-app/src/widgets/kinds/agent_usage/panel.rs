@@ -45,21 +45,26 @@ fn card(desktop: bool, on_menu: OnMenu, window: &mut Window, cx: &mut App) -> An
     shadows.extend(theme.shadows(&theme.tokens().shadows.card_raised));
     let (view, tabs) = views::tabs(&look, window, cx);
     let details = match (view, data.as_deref()) {
-        (View::Limits, data) => views::limits(&look, data, cx),
+        (View::Limits, data) => views::limits(&look, data, true, cx),
         (_, None) => loading(&look, desktop, cx),
         (_, Some(data)) => {
             let breakdown = views::breakdown(&look, data.report(Range::Week), view == View::Costs, true, cx);
             if view == View::Costs { breakdown.child(week(&look, data, cx)) } else { breakdown }
         }
     };
-    let content = div().flex().flex_col().gap(look.px(8.0)).child(tabs).child(
-        ScrollArea::new(view.scroll_id())
-            .min_h_0()
-            .mr(look.px(-10.0))
-            .when(desktop, |el| el.flex_1())
-            .when(!desktop, |el| el.h(look.px(188.0)))
-            .child(div().w_full().min_w_0().pr(look.px(12.0)).child(details)),
-    );
+    let content = div()
+        .flex()
+        .flex_col()
+        .gap(look.px(8.0))
+        .child(tabs)
+        .child(
+            ScrollArea::new(view.scroll_id())
+                .min_h_0()
+                .mr(look.px(-10.0))
+                .flex_1()
+                .child(div().w_full().min_w_0().pr(look.px(12.0)).child(details)),
+        )
+        .when(view == View::Limits, |el| el.children(views::refresh_button(cx)));
     let key = on_menu.clone();
     content
         .id(id)
@@ -69,6 +74,7 @@ fn card(desktop: bool, on_menu: OnMenu, window: &mut Window, cx: &mut App) -> An
         .when(ring, |el| el.child(focus_ring(theme, look.px(theme.corners(8.0)), 1.0)))
         .w_full()
         .min_w_0()
+        .when(!desktop, |el| el.h(look.px(244.0)))
         .when(desktop, |el| el.h_full().min_h_0().overflow_hidden())
         .p(look.px(12.0))
         .rounded(look.px(look.theme.corners(8.0)))
