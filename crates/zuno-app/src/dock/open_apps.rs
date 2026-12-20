@@ -327,7 +327,7 @@ fn row(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(parts::name(theme, usage.name.clone(), 11.0, ink))
+                .child(parts::name(theme, usage.name.clone(), 12.0, ink).line_height(s(15.0)))
                 .children(detail.map(|d| parts::name(theme, d, 9.0, c.text_tertiary).font_weight(FontWeight::NORMAL))),
         );
     if let Some(pending) = parts::pending("dock-apps", theme, usage, window, cx) {
@@ -348,7 +348,7 @@ fn row(
                 .flex_col()
                 .items_end()
                 .gap(s(2.0))
-                .child(parts::text(theme, value, 10.0, c.text_primary, FontWeight::BOLD))
+                .child(parts::text(theme, value, 11.0, c.text_primary, FontWeight::BOLD))
                 .child(parts::bar(theme, fraction, c.accent)),
         );
     }
@@ -357,12 +357,12 @@ fn row(
         row = row.child(div().flex_none().w(s(48.0)).flex().justify_end().child(parts::text(
             theme,
             value,
-            10.0,
-            c.text_secondary,
+            11.0,
+            c.text_primary,
             FontWeight::SEMIBOLD,
         )));
     }
-    row.child(parts::end_icon("dock-apps", theme, usage, 14.0, window, cx)).into_any_element()
+    row.child(parts::close_button("dock-apps", theme, usage, window, cx)).into_any_element()
 }
 
 #[cfg(test)]

@@ -50,7 +50,7 @@ pub fn body(size: WidgetSize, host: Host, window: &mut Window, cx: &mut App) -> 
     let Some(snapshot) = Monitor::snapshot(cx) else {
         let c = &theme.tokens().colors;
         let label = t(cx, "widgets.openApps.measuring");
-        let text = parts::text(&theme, label, 10.0, c.text_tertiary, FontWeight::NORMAL);
+        let text = parts::text(&theme, label, 12.0, c.text_secondary, FontWeight::NORMAL);
         if desktop {
             return vec![
                 div()
@@ -102,7 +102,7 @@ fn compact(data: &Data, size: WidgetSize, desktop: bool, window: &mut Window, cx
         .when(options.cpu, |el| {
             let value = system.cpu.map_or_else(|| "—".into(), parts::whole_percent);
             let fraction = system.cpu.unwrap_or(0.0) / 100.0;
-            el.child(parts::stat(theme, t(cx, "widgets.openApps.cpu"), value, fraction, c.accent, 13.0))
+            el.child(parts::stat(theme, t(cx, "widgets.openApps.cpu"), value, fraction, c.accent, 14.0))
         })
         .when(options.memory, |el| {
             let value = match options.memory_as {
@@ -110,16 +110,16 @@ fn compact(data: &Data, size: WidgetSize, desktop: bool, window: &mut Window, cx
                 zuno_core::open_apps::MemoryAs::Percent => parts::whole_percent(system.memory_percent()),
             };
             let fraction = system.memory_percent() / 100.0;
-            el.child(parts::stat(theme, t(cx, "widgets.openApps.ram"), value, fraction, c.chart_memory, 13.0))
+            el.child(parts::stat(theme, t(cx, "widgets.openApps.ram"), value, fraction, c.chart_memory, 14.0))
         });
 
     let apps: Vec<AnyElement> =
-        selection.apps.iter().take(rows).map(|usage| compact_row(data, usage, size, window, cx)).collect();
+        selection.apps.iter().take(rows).map(|usage| compact_row(data, usage, size, desktop, window, cx)).collect();
     let list = parts::holding(format!("{surface}:list").into(), cx)
         .when(desktop, |el| el.flex_1().min_h_0().overflow_hidden())
         .flex()
         .flex_col()
-        .gap(s(9.0))
+        .gap(s(if desktop { 3.0 } else { 9.0 }))
         .children(apps);
 
     let mut footer = Vec::new();
@@ -137,14 +137,14 @@ fn compact(data: &Data, size: WidgetSize, desktop: bool, window: &mut Window, cx
             .items_center()
             .gap(s(6.0))
             .child(Glyph::new("layers").size(11.0).color(hsla(c.text_tertiary)))
-            .child(parts::text(theme, footer.join(" · "), 10.0, c.text_tertiary, FontWeight::SEMIBOLD))
+            .child(parts::name(theme, footer.join(" · "), 11.0, c.text_secondary))
     });
 
     div()
         .when(desktop, |el| el.w_full().flex_1().h_full().min_h_0())
         .flex()
         .flex_col()
-        .gap(s(9.0))
+        .gap(s(if desktop { 3.0 } else { 9.0 }))
         .child(head)
         .child(separator(theme))
         .child(list)
@@ -152,33 +152,51 @@ fn compact(data: &Data, size: WidgetSize, desktop: bool, window: &mut Window, cx
         .into_any_element()
 }
 
-fn compact_row(data: &Data, usage: &Usage, size: WidgetSize, window: &mut Window, cx: &mut App) -> AnyElement {
+fn compact_row(
+    data: &Data,
+    usage: &Usage,
+    size: WidgetSize,
+    desktop: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let Data { theme, options, snapshot, surface } = data;
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let pending = parts::pending(surface, theme, usage, window, cx);
-    let row = div()
+    let mut row = div()
+        .flex_none()
         .flex()
         .items_center()
-        .gap(s(7.0))
-        .h(s(18.0))
-        .child(parts::tile(theme, usage, 18.0, false))
-        .child(div().flex_1().min_w_0().child(parts::name(theme, usage.name.clone(), 11.0, c.text_primary)));
+        .gap(s(if desktop { 4.0 } else { 8.0 }))
+        .min_h(s(if desktop { 24.0 } else { 34.0 }))
+        .child(parts::tile(theme, usage, 18.0, false));
+    let mut name = div().flex_1().min_w_0().child(parts::name(
+        theme,
+        usage.name.clone(),
+        if desktop { 12.0 } else { 13.0 },
+        c.text_primary,
+    ));
     if let Some(pending) = pending {
-        return row.child(pending).into_any_element();
+        return row.child(name).child(pending).into_any_element();
     }
-    let column =
-        |width: f32, content: zuno_shell::gpui::Div| div().flex_none().w(s(width)).flex().justify_end().child(content);
-    row.when(options.cpu, |el| {
+    let mut metrics = div().flex().items_center().gap(s(if desktop { 4.0 } else { 8.0 }));
+    let font = if desktop { 11.0 } else { 12.0 };
+    if options.cpu {
         let value = if snapshot.system.cpu.is_some() { parts::percent_text(usage.cpu) } else { "—".into() };
-        el.child(column(34.0, parts::text(theme, value, 10.0, c.text_primary, FontWeight::BOLD)))
-    })
-    .when(options.memory && size != WidgetSize::Small, |el| {
+        metrics = metrics.child(parts::text(theme, value, font, c.text_primary, FontWeight::BOLD));
+    }
+    if options.memory && size != WidgetSize::Small {
         let value = parts::memory_text(usage.memory, options, snapshot.system.memory_total);
-        el.child(column(40.0, parts::text(theme, value, 10.0, c.text_secondary, FontWeight::NORMAL)))
-    })
-    .child(parts::end_icon(surface, theme, usage, 13.0, window, cx))
-    .into_any_element()
+        metrics = metrics.child(parts::text(theme, value, font, c.text_primary, FontWeight::SEMIBOLD));
+    }
+    if desktop {
+        row = row.child(name).child(metrics.flex_none());
+    } else {
+        name = name.child(metrics);
+        row = row.child(name);
+    }
+    row.child(parts::close_button(surface, theme, usage, window, cx)).into_any_element()
 }
 
 // ---- Large ------------------------------------------------------------------------------------
@@ -498,7 +516,7 @@ fn large_row(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(parts::name(theme, usage.name.clone(), 11.0, ink))
+                .child(parts::name(theme, usage.name.clone(), 13.0, ink))
                 .children(detail.map(|d| parts::name(theme, d, 9.0, c.text_tertiary).font_weight(FontWeight::NORMAL))),
         );
     let row = div().flex().items_center().gap(s(8.0)).h(s(36.0)).child(name);
@@ -507,22 +525,7 @@ fn large_row(
     }
     let muted = c.text_tertiary;
     let series = |color| if background { muted } else { color };
-    let button = (!usage.protected).then(|| {
-        let monitor = Monitor::get(cx);
-        let key = usage.key.clone();
-        let label = t(cx, "widgets.openApps.endTask");
-        parts::text_button(
-            format!("{surface}:end:{}", usage.key).into(),
-            theme,
-            label,
-            c.danger,
-            true,
-            Some("cancel"),
-            move |_, cx| monitor.update(cx, |m, cx| m.request_end(&key, cx)),
-            window,
-            cx,
-        )
-    });
+    let button = parts::close_button(surface, theme, usage, window, cx);
     row.when(options.cpu, |el| {
         let value = if snapshot.system.cpu.is_some() { parts::percent_text(usage.cpu) } else { "—".into() };
         el.child(
@@ -533,7 +536,7 @@ fn large_row(
                 .items_center()
                 .gap(s(6.0))
                 .child(parts::spark(theme, &usage.history, 15, peak, series(c.accent), 16.0).w(s(42.0)))
-                .child(parts::text(theme, value, 10.0, c.text_primary, FontWeight::BOLD)),
+                .child(parts::text(theme, value, 12.0, c.text_primary, FontWeight::BOLD)),
         )
     })
     .when(options.memory, |el| {
@@ -545,7 +548,7 @@ fn large_row(
                 .flex()
                 .flex_col()
                 .gap(s(3.0))
-                .child(parts::text(theme, value, 10.0, c.text_primary, FontWeight::BOLD))
+                .child(parts::text(theme, value, 12.0, c.text_primary, FontWeight::BOLD))
                 .child(parts::bar(theme, usage.memory as f32 / heaviest as f32, series(c.chart_memory))),
         )
     })
@@ -560,6 +563,6 @@ fn large_row(
             FontWeight::NORMAL,
         )))
     })
-    .child(div().flex_none().w(s(COL_END)).flex().justify_end().children(button))
+    .child(div().flex_none().w(s(COL_END)).flex().justify_end().child(button))
     .into_any_element()
 }

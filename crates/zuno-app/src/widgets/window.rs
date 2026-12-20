@@ -330,11 +330,14 @@ impl WidgetWindow {
             }));
         }
         entries.push(
-            MenuEntry::new(t(cx, "widgets.menu.removeFromDesktop"), move |_, cx| {
-                Desktop::remove_from_desktop(kind, cx);
+            MenuEntry::new(t(cx, "widgets.desktop.returnToPanel"), move |_, cx| {
+                crate::hub::edit(cx, |config| config.return_to_panel(kind));
             })
             .separated(),
         );
+        entries.push(MenuEntry::new(t(cx, "widgets.menu.removeFromDesktop"), move |_, cx| {
+            Desktop::remove_from_desktop(kind, cx);
+        }));
         entries
     }
 
@@ -607,9 +610,9 @@ impl Render for WidgetWindow {
 
 /// Exact `(rows, separators)` produced by [`WidgetWindow::entries`] for sizing the popup window.
 fn menu_counts(has_target: bool, has_settings: bool) -> (usize, usize) {
-    // Lock/Unlock, 2 other sizes, Remove from desktop (+ target & Settings).
-    let rows = 4 + usize::from(has_target) + usize::from(has_settings);
-    // Separator before Remove from desktop (+ after target and after Settings when present).
+    // Lock/Unlock, 2 other sizes, Return to panel, Remove from desktop (+ target & Settings).
+    let rows = 5 + usize::from(has_target) + usize::from(has_settings);
+    // Separator before Return to panel (+ after target and after Settings when present).
     let seps = 1 + usize::from(has_target) + usize::from(has_settings);
     (rows, seps)
 }
@@ -620,10 +623,10 @@ mod tests {
 
     #[test]
     fn desktop_menu_counts_match_all_target_and_settings_combinations() {
-        assert_eq!(menu_counts(false, false), (4, 1));
-        assert_eq!(menu_counts(false, true), (5, 2));
-        assert_eq!(menu_counts(true, false), (5, 2));
-        assert_eq!(menu_counts(true, true), (6, 3));
+        assert_eq!(menu_counts(false, false), (5, 1));
+        assert_eq!(menu_counts(false, true), (6, 2));
+        assert_eq!(menu_counts(true, false), (6, 2));
+        assert_eq!(menu_counts(true, true), (7, 3));
     }
 
     #[test]

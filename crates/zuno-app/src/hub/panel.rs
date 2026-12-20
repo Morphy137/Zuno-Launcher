@@ -160,6 +160,17 @@ pub fn render(hub: &mut Hub, collapsed: bool, window: &mut Window, cx: &mut Cont
         // Live numbers in every card and tile keep their width while they tick.
         .numeric()
         .child(header)
+        .when(!collapsed && !hub.widgets.is_empty(), |el| {
+            el.child(
+                div()
+                    .flex_none()
+                    .pr(s(CARD_GUTTER))
+                    .text_size(theme.text_size(TextSize::Caption))
+                    .line_height(s(16.0))
+                    .text_color(hsla(c.text_secondary))
+                    .child(t(cx, "widgets.panelHint")),
+            )
+        })
         .child(list)
         .children(picker)
         .into_any_element()
@@ -232,7 +243,7 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
     let mut top_layer: Option<AnyElement> = None;
     for (index, widget) in items.iter().enumerate() {
         let kind = widget.kind();
-        let card = card(hub, widget, window, cx);
+        let card = panel_card(hub, widget, window, cx);
         let is_lifted = lifted.as_ref().is_some_and(|(k, _)| *k == kind_key(kind));
         let slot_bounds = ui::bounds(&slot_id(kind), window, cx);
         let height = slot_bounds.read(cx).map(|b| b.size.height);
@@ -333,6 +344,83 @@ fn actions(cx: &Context<Hub>) -> widgets::Actions {
             let _ = sets.update(cx, |hub, cx| hub.open_set(&set_id, None, false, window, cx));
         }),
     }
+}
+
+fn panel_card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
+    let kind = widget.kind();
+    let compact = crate::state::Store::of(cx).config.widget_surfaces(kind).compact;
+    let theme = Theme::of(cx).clone();
+    let c = &theme.tokens().colors;
+    let s = |n| theme.px(n);
+    let title = t(cx, label_key(kind));
+    let action = t_with(cx, if compact { "widgets.expandOne" } else { "widgets.compactOne" }, &[("name", &title)]);
+    let id: ElementId = SharedString::from(format!("widget-toggle:{}", kind_key(kind))).into();
+    let (button, i) = interactive(
+        id.clone(),
+        action.clone(),
+        Some(handler(move |_, cx| {
+            edit(cx, |config| config.toggle_widget_compact(kind));
+        })),
+        window,
+        cx,
+    );
+    let button = button
+        .flex_none()
+        .size(s(32.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(theme.radius_control())
+        .bg(hsla(c.subtle_hover).opacity(i.hover))
+        .cursor_pointer()
+        .tooltip(Tooltip::text(action))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            Glyph::new("chevronDown")
+                .size(if i.pressed { 15.0 } else { 16.0 })
+                .rotated(if compact { 0.0 } else { 180.0 })
+                .color(hsla(c.glyph)),
+        )
+        .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 1.0)));
+    let mut text = div().flex_1().min_w_0().child(
+        div()
+            .truncate()
+            .text_size(theme.text_size(TextSize::Body))
+            .font_weight(theme.semibold())
+            .text_color(hsla(c.text_primary))
+            .child(title),
+    );
+    if compact {
+        let summary = match widget {
+            #[cfg(feature = "game-reminders")]
+            WidgetView::GameReminders { data } => crate::widgets::kinds::game_reminders::rail::content(data, 1.0, cx).1,
+            _ => rail_hint(hub, widget, cx),
+        };
+        text = text.child(
+            div()
+                .truncate()
+                .text_size(theme.text_size(TextSize::Caption))
+                .text_color(hsla(c.text_secondary))
+                .child(summary.replace('\n', " · ")),
+        );
+    }
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(s(4.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(s(4.0))
+                .pl(s(4.0))
+                .child(text)
+                .child(ui::measure(&id, button, window, cx).flex_none()),
+        )
+        .when(!compact, |el| el.child(card(hub, widget, window, cx)))
+        .into_any_element()
 }
 
 fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
