@@ -169,7 +169,7 @@ pub fn square(
         })
         .child(Glyph::new(glyph).size(16.0 * pressed).on(on).color(hsla(c.glyph)).animated(child_id(&id, "glyph")))
         .when(i.ring, |el| el.child(focus_ring(theme, radius, 1.0)));
-    measure(&id, el, window, cx)
+    measure(&id, el, window, cx).flex_none()
 }
 
 /// `.row`: a 36 px list row (All apps, Recent, search lists).
@@ -196,7 +196,7 @@ pub fn row(
         .gap(theme.px(10.0))
         .px(theme.px(10.0))
         .rounded(radius)
-        .text_size(theme.text_size(TextSize::Control))
+        .text_size(theme.text_size(TextSize::Body))
         .text_color(hsla(c.text_primary))
         .bg(hsla(c.subtle_hover).opacity(highlight))
         .when(i.ring, |el| el.child(focus_ring(theme, radius, 1.0)));

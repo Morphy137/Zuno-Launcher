@@ -173,7 +173,7 @@ impl RenderOnce for Tile {
             .gap(s(6.0))
             .px(s(4.0))
             .rounded(radius)
-            .text_size(theme.text_size(TextSize::Caption))
+            .text_size(theme.text_size(TextSize::Body))
             .text_color(hsla(c.text_primary))
             .track_focus(&focus)
             .key_context(CONTEXT)

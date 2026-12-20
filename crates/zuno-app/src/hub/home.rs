@@ -1,7 +1,4 @@
-//! The hub's left column (`.left` in `Main.svelte`): the search row, the Home layer (Pinned grid
-//! with drag reorder, or search results, plus the optional All apps section) with the All apps
-//! column that opens on its right, the Recent drawer that opens upward above the footer, and the
-//! footer.
+//! Pinned grid and results, optional All apps column, Recent drawer and bottom search bar.
 
 use zuno_core::{
     dialog::PickKind,
@@ -17,8 +14,8 @@ use zuno_ui::{
     Theme,
     components::{AppIcon, Glyph, ItemKind, ScrollArea, SearchInput, Section, Tile},
     i18n::{plural, t, t_with},
-    motion::{Transition, animate, child_id},
-    style::{bounds_state, focus_ring, measured, measured_anchor, presence},
+    motion::{Transition, animate},
+    style::{bounds_state, measured, measured_anchor, presence},
     theme::{TextSize, hsla},
 };
 
@@ -32,6 +29,7 @@ use crate::state::Store;
 
 /// Recent shows about four rows; the rest scrolls.
 const RECENT_MAX: f32 = 164.0;
+const COLUMN_GAP: f32 = 8.0;
 /// The All apps column: its share of the left column, its widest, and the gutter left for its
 /// scrollbar (logical px). The Home layer keeps at least one tile beside it.
 const APPS_SHARE: f32 = 0.45;
@@ -67,68 +65,6 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
     let s = |v: f32| theme.px(v);
     let config = Store::of(cx).config.hub.clone();
     let searching = hub.searching();
-
-    // ---- Search row ------------------------------------------------------------------------------
-    let root_focus = hub.root_focus.clone();
-    let search = ui::measure(
-        &"hub-search".into(),
-        SearchInput::new("hub-search-field", &hub.search, t(cx, "search.placeholder"))
-            .on_blur(move |window, cx| window.focus(&root_focus, cx)),
-        window,
-        cx,
-    )
-    .flex_1()
-    .min_w_0()
-    .flex();
-    let all_apps = {
-        let id: ElementId = "hub-all-apps".into();
-        let (el, i) = interactive(
-            id.clone(),
-            t(cx, "section.allApps.link"),
-            Some(handler(on_hub(cx, |hub, window, cx| {
-                if hub.page == Page::AllApps {
-                    hub.close_all_apps(window, cx);
-                } else {
-                    hub.page = Page::AllApps;
-                    cx.notify();
-                }
-            }))),
-            window,
-            cx,
-        );
-        let on = hub.page == Page::AllApps;
-        let el = el
-            .flex_none()
-            .h(s(34.0))
-            .px(s(8.0))
-            .flex()
-            .items_center()
-            .rounded(theme.radius_control())
-            .text_size(theme.text_size(TextSize::Caption))
-            .text_color(zuno_ui::style::mix(
-                hsla(c.text_secondary),
-                hsla(c.text_primary),
-                if on { 1.0 } else { i.hover },
-            ))
-            .child(t(cx, "section.allApps.link"))
-            .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 1.0)));
-        ui::measure(&id, el, window, cx)
-    };
-    let more_open = hub.more_open;
-    let more = ui::square(
-        "hub-more",
-        "more",
-        t(cx, "header.more"),
-        34.0,
-        more_open,
-        handler(on_hub(cx, |hub, _, cx| {
-            hub.more_open = !hub.more_open;
-            cx.notify();
-        })),
-        window,
-        cx,
-    );
-    let bar = div().flex_none().flex().items_center().gap(s(8.0)).child(search).child(all_apps).child(more);
 
     // ---- Layers ----------------------------------------------------------------------------------
     let to_apps = hub.page == Page::AllApps;
@@ -224,7 +160,19 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
     // ---- Recent drawer and footer ----------------------------------------------------------------
     let recent_open = config.recent.visible && !config.recent.collapsed && !searching;
     let recent = config.recent.visible.then(|| recent_drawer(hub, recent_open, window, cx));
-    let footer = footer(hub, &config, window, cx);
+    let footer = footer(hub, config.recent.visible, recent_open, window, cx);
+    let notice = hub.notice.clone().map(|notice| {
+        div()
+            .flex_none()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .text_size(theme.text_size(TextSize::Control))
+            .text_color(hsla(c.danger))
+            .id("hub-notice")
+            .role(Role::Status)
+            .child(notice)
+    });
     let more_menu = more_menu(hub, &config, window, cx);
 
     let left = div()
@@ -233,13 +181,13 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         .size_full()
         .flex()
         .flex_col()
-        .gap(s(12.0))
-        .pt(s(12.0))
-        .px(s(24.0))
-        .pb(s(16.0))
-        .child(bar)
+        .gap(s(COLUMN_GAP))
+        .pt(s(8.0))
+        .px(s(16.0))
+        .pb(s(FOOTER_INSET))
         .child(views)
         .children(recent)
+        .children(notice)
         .child(div().flex_none().h(px(1.)).bg(hsla(c.stroke)))
         .child(footer)
         .children(more_menu);
@@ -278,8 +226,10 @@ fn empty(text: SharedString, center: bool, cx: &App) -> AnyElement {
     let theme = Theme::of(cx);
     let s = |v: f32| theme.px(v);
     div()
-        .text_size(theme.text_size(TextSize::Caption))
-        .text_color(hsla(theme.tokens().colors.text_tertiary))
+        .text_size(theme.text_size(TextSize::Body))
+        .text_color(hsla(theme.tokens().colors.text_primary))
+        .overflow_hidden()
+        .line_clamp(2)
         .map(|el| if center { el.my(s(40.0)).w_full().text_center() } else { el.mx(s(4.0)) })
         .child(text)
         .into_any_element()
@@ -549,7 +499,7 @@ fn recent_drawer(hub: &mut Hub, open: bool, window: &mut Window, cx: &mut Contex
     let full = body_bounds.read(cx).map_or(0.0, |b| f32::from(b.size.height));
     if t_open <= 0.001 && !open {
         // Collapsed: the drawer cancels the column gap and takes no room.
-        return div().flex_none().mt(s(-12.0)).into_any_element();
+        return div().flex_none().mt(s(-COLUMN_GAP)).into_any_element();
     }
     let row_h = theme.tokens().layout.row_height;
     let row_gap = theme.tokens().layout.row_gap;
@@ -609,14 +559,14 @@ fn recent_drawer(hub: &mut Hub, open: bool, window: &mut Window, cx: &mut Contex
             .children(rows)
             .into_any_element()
     };
-    let content = measured(div().pt(s(12.0)).child(body), &body_bounds);
+    let content = measured(div().pt(s(COLUMN_GAP)).child(body), &body_bounds);
     let height = full.min(f32::from(s(RECENT_MAX)));
     if full <= 0.0 {
         window.request_animation_frame();
     }
     div()
         .flex_none()
-        .mt(s(-12.0))
+        .mt(s(-COLUMN_GAP))
         .h(px(height * t_open.max(0.0)))
         .overflow_hidden()
         .opacity(t_open.clamp(0.0, 1.0))
@@ -624,98 +574,103 @@ fn recent_drawer(hub: &mut Hub, open: bool, window: &mut Window, cx: &mut Contex
         .into_any_element()
 }
 
+const FOOTER_INSET: f32 = 12.0;
+const ACTION_SIZE: f32 = 34.0;
+
 fn footer(
     hub: &mut Hub,
-    config: &zuno_core::config::HubConfig,
+    show_recent: bool,
+    recent_open: bool,
     window: &mut Window,
     cx: &mut Context<Hub>,
 ) -> AnyElement {
     let theme = Theme::of(cx).clone();
-    let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
-    let recent_toggle = config.recent.visible.then(|| {
-        let collapsed = config.recent.collapsed;
-        let open = !collapsed;
+    let root_focus = hub.root_focus.clone();
+    let search = ui::measure(
+        &"hub-search".into(),
+        SearchInput::new("hub-search-field", &hub.search, t(cx, "search.placeholder"))
+            .on_blur(move |window, cx| window.focus(&root_focus, cx)),
+        window,
+        cx,
+    )
+    .flex_1()
+    .min_w_0()
+    .flex();
+    let recent_toggle = show_recent.then(|| {
         let label = t_with(
             cx,
-            if collapsed { "section.expand" } else { "section.collapse" },
+            if recent_open { "section.collapse" } else { "section.expand" },
             &[("name", &t(cx, "section.recent"))],
         );
-        let id: ElementId = "hub-recent-toggle".into();
-        let (el, i) = interactive(
-            id.clone(),
+        ui::square(
+            "hub-recent-toggle",
+            "clockLine",
             label,
-            Some(handler(on_hub(cx, move |hub, _, cx| hub.set_section(true, |p| p.collapsed = !collapsed, cx)))),
+            ACTION_SIZE,
+            recent_open,
+            handler(on_hub(cx, move |hub, window, cx| {
+                if hub.searching() {
+                    hub.search.update(cx, |s, cx| s.set_value("", window, cx));
+                    hub.set_query(String::new(), cx);
+                }
+                hub.set_section(true, |p| p.collapsed = recent_open, cx);
+            })),
             window,
             cx,
-        );
-        let chevron = animate(
-            child_id(&id, "chevron"),
-            f32::from(u8::from(open)),
-            Transition::token(cx, DurationToken::Normal, EasingToken::Enter),
-            window,
-            cx,
-        );
-        let count = hub.model.recent.len() as u64;
-        let el = el
-            .flex_none()
-            .ml(s(-8.0))
-            .h(s(30.0))
-            .flex()
-            .items_center()
-            .gap(s(6.0))
-            .px(s(8.0))
-            .rounded(theme.radius_control())
-            .bg(hsla(c.subtle_hover).opacity(i.hover))
-            .text_size(theme.text_size(TextSize::Caption))
-            .text_color(hsla(c.text_secondary))
-            .aria_expanded(open)
-            // Points up while closed: the list opens upward.
-            .child(Glyph::new("chevronDown").size(12.0).color(hsla(c.glyph)).rotated(180.0 * (1.0 - chevron)))
-            .child(div().font_weight(theme.semibold()).text_color(hsla(c.text_primary)).child(t(cx, "section.recent")))
-            .when(count > 0, |el| {
-                el.child(
-                    div()
-                        .text_color(hsla(c.text_tertiary))
-                        .child(format!("· {}", plural(cx, "section.items", count, &[]))),
-                )
-            })
-            .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 1.0)));
-        ui::measure(&id, el, window, cx)
+        )
     });
-    let notice = hub.notice.clone().map(|notice| {
-        div()
-            .flex_1()
-            .min_w_0()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .text_right()
-            .text_size(theme.text_size(TextSize::Caption))
-            .text_color(hsla(c.danger))
-            .id("hub-notice")
-            .role(Role::Status)
-            .child(notice)
-    });
+    let all_apps = ui::square(
+        "hub-all-apps",
+        "apps",
+        t(cx, "section.allApps"),
+        ACTION_SIZE,
+        hub.page == Page::AllApps,
+        handler(on_hub(cx, |hub, window, cx| {
+            if hub.page == Page::AllApps {
+                hub.close_all_apps(window, cx);
+            } else {
+                hub.page = Page::AllApps;
+                cx.notify();
+            }
+        })),
+        window,
+        cx,
+    );
+    let more_open = hub.more_open;
+    let more = ui::square(
+        "hub-more",
+        "more",
+        t(cx, "header.more"),
+        ACTION_SIZE,
+        more_open,
+        handler(on_hub(cx, |hub, _, cx| {
+            hub.more_open = !hub.more_open;
+            cx.notify();
+        })),
+        window,
+        cx,
+    );
     let gear = ui::square(
         "hub-settings",
         "settings",
         t(cx, "quick.title"),
-        30.0,
-        false,
+        ACTION_SIZE,
+        hub.settings.quick.open,
         handler(on_hub(cx, |hub, _, cx| hub.toggle_quick_settings(cx))),
         window,
         cx,
     );
     div()
         .flex_none()
-        .h(s(30.0))
+        .h(s(ACTION_SIZE))
         .flex()
         .items_center()
-        .gap(s(8.0))
+        .gap(s(4.0))
+        .child(search)
         .children(recent_toggle)
-        .children(notice)
-        .child(div().flex_1())
+        .child(all_apps)
+        .child(more)
         .child(gear)
         .into_any_element()
 }
@@ -828,7 +783,7 @@ fn more_menu(
         .role(Role::Menu)
         .aria_label(t(cx, "header.more"))
         .absolute()
-        .top(s(64.0 - 8.0 * (1.0 - t_open)))
+        .bottom(s(FOOTER_INSET + ACTION_SIZE + 8.0 * t_open))
         .right(s(16.0))
         .w(s(230.0))
         .flex()

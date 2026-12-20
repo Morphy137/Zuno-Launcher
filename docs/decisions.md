@@ -274,14 +274,13 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   (popups, menus and dialogs keep `windowStroke` + `highlight`). The client area is the whole window: with a
   side frame, Windows 11 shows the bare backdrop on a 1 px strip around it. The resize border is therefore
   6 px inside the left, right and bottom edges, and a 1 px DWM frame margin keeps the shadow of square windows.
-- Default layout (owner feedback round 3): the search row (search, "All apps ›", ⋯), the Pinned grid with no
-  header (it always holds the sets and pinned items), a footer with the Recent toggle on the left and the
-  settings gear on the right, and the widgets panel. Recent opens upward as a drawer above the footer (about four
-  rows, the rest scrolls), so the grid keeps the space. The ⋯ menu holds New set, Pin a folder, Pin a script
-  and two checks, Recent and All apps (A–Z); the "Edit sections" footer button, the "Show sections" heading and
-  the disabled "Reorder sections" row are gone. "All apps ›" opens the A–Z list as a right-hand column
-  beside the Pinned grid without hiding folders (toggling "All apps ›", clicking its back button,
-  typing into search, or pressing Esc closes it).
+- Home uses a headerless Pinned grid and a single bottom bar beside the widgets panel. Search fills the
+  space before four 34 px icon buttons (Recent when enabled, All apps, ⋯ and Quick settings). Recent opens
+  upward for about four rows, scrolling the rest. Selecting Recent during search clears the query. Down from
+  search reaches the first result and Up reaches the nearest row above. Names and empty messages use the
+  primary body text (14 px at 100 %). The ⋯ menu opens upward with New set, Pin a folder, Pin a script and
+  checks for Recent and All apps (A–Z). All apps opens as a right-hand column beside the Pinned grid.
+  Toggling it, clicking Back, typing into search or pressing Esc closes the column.
 - The window size is the user's (owner feedback round 3). Defaults: 860 with the panel, 660 with the rail
   (440 px workspace plus the 34 px titlebar). Expanding or folding the panel only adds or removes the panel's
   width difference (200 px × interface size) from the current width: one native motion of the right edge, the
@@ -295,7 +294,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   and restored at start inside the nearest work area; the first open anchors under the dock.
 - Pinned tiles glide (FLIP) only when the tile list changes (drag, move, pin, unpin), never after a width
   change: animating a reflow from the old layout made tiles fly across the grid and snap back. Drag works from the 34 px titlebar and empty header, widgets panel and settings areas. A press on a scrollbar always scrolls, also
-  when its container is a drag region (the Settings content was: dragging its scrollbar moved the window). Recent shows as rows with a relative time; the "· N items" hint only appears while a section is collapsed.
+  when its container is a drag region (the Settings content was: dragging its scrollbar moved the window). Recent shows as rows with a relative time.
 - Settings (v8): **SA + SC**. Settings is a view inside the main window (SA: back arrow, nav list General /
   Dock / Apps / Backup / About, Windows 11 setting cards), so it adds no window or WebView2 renderer. The gear
   opens a quick flyout (SC: Start with Windows, Auto-hide dock, Language, "All settings" → SA). The standalone
