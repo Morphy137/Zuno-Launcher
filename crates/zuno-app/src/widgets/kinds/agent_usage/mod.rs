@@ -16,6 +16,8 @@ mod panel;
 pub mod settings;
 #[cfg(feature = "agent-usage")]
 mod ui;
+#[cfg(feature = "agent-usage")]
+mod views;
 
 #[cfg(feature = "agent-usage")]
 pub use self::{

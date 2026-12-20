@@ -27,6 +27,7 @@ use super::{
     format::{self, delta, money},
     panel::desktop_small_card,
     ui::{self, Look, OnMenu},
+    views::{self, View},
 };
 
 /// Medium is the designed card; Large draws it this much bigger.
@@ -54,18 +55,30 @@ pub fn desktop_card(
     }
     let range = choice.read(cx).0;
     let data = feed::data(cx);
+    let (view, tabs) = views::tabs(&look, window, cx);
 
     let theme = &look.theme;
     let c = &theme.tokens().colors;
-    let mut body = div().w_full().flex_1().h_full().min_h_0().flex().flex_col().gap(look.px(16.0)).child(header(
-        &look,
-        data.as_deref(),
-        range,
-        choice,
-        cx,
-    ));
-    match data.as_deref() {
-        None => {
+    let mut body = div()
+        .w_full()
+        .flex_1()
+        .h_full()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .gap(look.px(16.0))
+        .child(header(&look, data.as_deref(), range, choice, view, cx))
+        .child(tabs);
+    match (view, data.as_deref()) {
+        (View::Limits, data) => {
+            body = body.child(
+                ScrollArea::new(view.scroll_id())
+                    .flex_1()
+                    .min_h_0()
+                    .child(div().pr(look.px(14.0)).child(views::limits(&look, data, cx))),
+            );
+        }
+        (_, None) => {
             body =
                 body.child(div().w_full().flex_1().min_h_0().flex().items_center().justify_center().child(look.text(
                     t(cx, "widgets.agentUsage.loading"),
@@ -73,7 +86,7 @@ pub fn desktop_card(
                     look.tertiary(),
                 )));
         }
-        Some(data) => {
+        (_, Some(data)) => {
             let report = data.report(range);
             let mut halves: Vec<AnyElement> = Vec::new();
             let flush = |halves: &mut Vec<AnyElement>, sections: Div| {
@@ -84,7 +97,11 @@ pub fn desktop_card(
                 sections.child(div().flex().gap(look.px(20.0)).children(row.collect::<Vec<_>>()))
             };
             let mut sections = div().w_full().min_w_0().pr(look.px(14.0)).flex().flex_col().gap(look.px(16.0));
+            sections = sections.child(views::breakdown(&look, report, view == View::Costs, false, cx));
             for choice in settings.sections.iter().filter(|s| s.shown) {
+                if !view.includes(choice.section) {
+                    continue;
+                }
                 let half = match choice.section {
                     Section::KeyNumbers | Section::DailyCost => {
                         sections = flush(&mut halves, sections);
@@ -106,9 +123,7 @@ pub fn desktop_card(
                 }
             }
             sections = flush(&mut halves, sections);
-            body = body.child(
-                ScrollArea::new("agent-usage-desktop-scroll").flex_1().min_h_0().mr(look.px(-14.0)).child(sections),
-            );
+            body = body.child(ScrollArea::new(view.scroll_id()).flex_1().min_h_0().mr(look.px(-14.0)).child(sections));
         }
     }
 
@@ -154,7 +169,14 @@ pub fn desktop_card(
         .into_any_element()
 }
 
-fn header(look: &Look, data: Option<&Snapshot>, range: Range, choice: Entity<(Range, Range)>, cx: &App) -> Div {
+fn header(
+    look: &Look,
+    data: Option<&Snapshot>,
+    range: Range,
+    choice: Entity<(Range, Range)>,
+    view: View,
+    cx: &App,
+) -> Div {
     let agents = ui::shown_agents(data, cx);
     let names = agents.iter().map(|&a| ui::agent_name(a)).collect::<Vec<_>>().join(" · ");
     let ring: Hsla = if look.theme.is_dark() { ui::text_on(look) } else { rgb(0xF4F6F9).into() };
@@ -167,7 +189,7 @@ fn header(look: &Look, data: Option<&Snapshot>, range: Range, choice: Entity<(Ra
         };
         let selected = option == range;
         let choice = choice.clone();
-        let mut label = look.text(t(cx, key), 10.0, if selected { look.primary() } else { look.tertiary() });
+        let mut label = look.text(t(cx, key), 12.0, if selected { look.primary() } else { look.secondary() });
         if selected {
             label = label.font_weight(look.semibold());
         }
@@ -176,7 +198,9 @@ fn header(look: &Look, data: Option<&Snapshot>, range: Range, choice: Entity<(Ra
             .id(("usage-range", i))
             .h(look.px(20.0))
             .px(look.px(8.0))
+            .flex_none()
             .flex()
+            .justify_center()
             .items_center()
             .rounded(look.px(4.0))
             .map(|el| {
@@ -208,19 +232,26 @@ fn header(look: &Look, data: Option<&Snapshot>, range: Range, choice: Entity<(Ra
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(look.text(t(cx, "widgets.kind.agentUsage"), 14.0, look.primary()).font_weight(look.bold()))
-                .child(look.text(names, 10.0, look.tertiary())),
+                .child(
+                    look.text(t(cx, "widgets.kind.agentUsage"), 14.0, look.primary())
+                        .truncate()
+                        .font_weight(look.bold()),
+                )
+                .child(look.text(names, 10.0, look.secondary()).truncate()),
         )
-        .child(
-            div()
-                .flex()
-                .h(look.px(24.0))
-                .p(look.px(2.0))
-                .gap(look.px(2.0))
-                .rounded(look.px(6.0))
-                .bg(look.ink(0.04))
-                .children(segments),
-        )
+        .when(view != View::Limits, |el| {
+            el.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .h(look.px(24.0))
+                    .p(look.px(2.0))
+                    .gap(look.px(2.0))
+                    .rounded(look.px(6.0))
+                    .bg(look.ink(0.04))
+                    .children(segments),
+            )
+        })
 }
 
 fn key_numbers(look: &Look, report: &Report, cx: &App) -> Div {
@@ -261,8 +292,14 @@ fn key_numbers(look: &Look, report: &Report, cx: &App) -> Div {
         .child(tile(
             "wallet",
             "widgets.agentUsage.kpi.cost",
-            money(report.totals.cost),
-            versus(report.totals.cost, report.previous.cost),
+            format::cost(&report.totals),
+            if report.totals.unpriced_tokens > 0 {
+                Some(look.text(t(cx, "usage.views.partial"), 10.0, look.secondary()).truncate())
+            } else if report.previous.unpriced_tokens > 0 {
+                None
+            } else {
+                versus(report.totals.cost, report.previous.cost)
+            },
         ))
         .child(tile(
             "layers",
@@ -308,7 +345,7 @@ fn daily(look: &Look, data: &Snapshot, report: &Report, range: Range, cx: &App) 
     let top = step * (max / step).ceil().max(1.0);
     let lines = (top / step).round() as usize;
 
-    let average_text = t_with(cx, "widgets.agentUsage.average", &[("value", &money(average))]);
+    let average_text = t_with(cx, "widgets.agentUsage.average", &[("value", &views::priced(average))]);
     let legend = div()
         .flex()
         .items_center()
@@ -447,11 +484,11 @@ fn by_model(look: &Look, report: &Report, cx: &App) -> Div {
                     .gap(look.px(6.0))
                     .child(look.text(ui::family_name(m.family, cx), 11.0, look.primary()))
                     .child(look.text(format::tokens(m.tokens), 10.0, look.tertiary()).flex_1())
-                    .child(look.text(money(m.cost), 11.0, look.primary()).font_weight(look.semibold())),
+                    .child(look.text(views::priced(m.cost), 11.0, look.primary()).font_weight(look.semibold())),
             )
             .child(div().h(look.px(2.0)).w(relative(part.max(0.01))).bg(look.family(m.family)))
     });
-    let total = money(report.totals.cost).into();
+    let total = format::cost(&report.totals).into();
     div()
         .flex()
         .flex_col()
@@ -475,7 +512,7 @@ fn projects(look: &Look, report: &Report, cx: &App) -> Div {
             .child(ui::icon(look, icon, 13.0, if muted { look.tertiary() } else { look.secondary() }))
             .child(label)
             .child(look.text(sessions, 10.0, look.tertiary()).flex_1())
-            .child(look.text(money(cost), 11.0, color).font_weight(look.semibold()))
+            .child(look.text(views::priced(cost), 11.0, color).font_weight(look.semibold()))
     };
     let sessions = plural(cx, "widgets.agentUsage.sessions", report.totals.sessions as u64, &[]);
     let (more, more_sessions, more_cost) = report.more_projects;

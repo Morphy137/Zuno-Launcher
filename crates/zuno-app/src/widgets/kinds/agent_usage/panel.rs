@@ -18,8 +18,9 @@ use zuno_ui::{
 
 use super::{
     feed,
-    format::{self, delta, money},
+    format::{self, delta},
     ui::{self, Look, OnMenu},
+    views::{self, View},
 };
 
 /// The card of the panel: the last 7 days.
@@ -42,10 +43,23 @@ fn card(desktop: bool, on_menu: OnMenu, window: &mut Window, cx: &mut App) -> An
     let c = &theme.tokens().colors;
     let mut shadows = vec![theme.ring(c.card_stroke)];
     shadows.extend(theme.shadows(&theme.tokens().shadows.card_raised));
-    let content = match data.as_deref() {
-        Some(data) => week(&look, data, desktop, cx),
-        None => loading(&look, desktop, cx),
+    let (view, tabs) = views::tabs(&look, window, cx);
+    let details = match (view, data.as_deref()) {
+        (View::Limits, data) => views::limits(&look, data, cx),
+        (_, None) => loading(&look, desktop, cx),
+        (_, Some(data)) => {
+            let breakdown = views::breakdown(&look, data.report(Range::Week), view == View::Costs, true, cx);
+            if view == View::Costs { breakdown.child(week(&look, data, cx)) } else { breakdown }
+        }
     };
+    let content = div().flex().flex_col().gap(look.px(8.0)).child(tabs).child(
+        ScrollArea::new(view.scroll_id())
+            .min_h_0()
+            .mr(look.px(-10.0))
+            .when(desktop, |el| el.flex_1())
+            .when(!desktop, |el| el.h(look.px(188.0)))
+            .child(div().w_full().min_w_0().pr(look.px(12.0)).child(details)),
+    );
     let key = on_menu.clone();
     content
         .id(id)
@@ -79,18 +93,17 @@ fn loading(look: &Look, desktop: bool, cx: &App) -> Div {
         .child(look.text(t(cx, "widgets.agentUsage.loading"), 11.0, look.tertiary()))
 }
 
-fn week(look: &Look, data: &Snapshot, desktop: bool, cx: &App) -> Div {
+fn week(look: &Look, data: &Snapshot, cx: &App) -> Div {
     let report = data.report(Range::Week);
+    let trend = (report.totals.unpriced_tokens == 0 && report.previous.unpriced_tokens == 0)
+        .then(|| delta(report.totals.cost, report.previous.cost))
+        .flatten();
     let header = div()
-        .flex_none()
         .flex()
-        .items_end()
-        .gap(look.px(6.0))
-        .child(look.text(money(report.totals.cost), 20.0, look.primary()).font_weight(look.bold()))
-        .child(look.text(t(cx, "widgets.agentUsage.range.week"), 10.0, look.tertiary()).pb(look.px(4.0)))
-        .child(div().flex_1())
-        .children(delta(report.totals.cost, report.previous.cost).map(|d| ui::trend(look, d, None).pb(look.px(4.0))));
-
+        .items_center()
+        .justify_between()
+        .child(look.text(t(cx, "widgets.agentUsage.daily"), 11.0, look.primary()))
+        .children(trend.map(|d| ui::trend(look, d, None)));
     let max = report.days.iter().map(|d| d.total()).fold(0.0, f64::max);
     let weekdays = t(cx, "widgets.agentUsage.weekdays");
     let weekdays: Vec<&str> = weekdays.split(' ').collect();
@@ -125,17 +138,7 @@ fn week(look: &Look, data: &Snapshot, desktop: bool, cx: &App) -> Div {
             .child(look.text(value, 13.0, look.primary()).font_weight(look.bold()))
             .child(look.text(t(cx, key), 9.0, look.tertiary()))
     };
-    let models = ui::model_grid(look, &report.models, |m| money(m.cost), 10.0, cx);
-    let models = if desktop {
-        ScrollArea::new("agent-usage-small-desktop-scroll")
-            .flex_1()
-            .min_h_0()
-            .mr(look.px(-10.0))
-            .child(div().w_full().min_w_0().pr(look.px(12.0)).child(models))
-            .into_any_element()
-    } else {
-        models.into_any_element()
-    };
+    let models = ui::model_grid(look, &report.models, |m| views::priced(m.cost), 10.0, cx);
     div()
         .flex()
         .flex_col()
@@ -159,7 +162,7 @@ fn rail_value(shows: RailShows, data: Option<&Snapshot>) -> String {
     match (data, shows) {
         (None, _) => "…".into(),
         (Some(d), RailShows::Tokens) => format::tokens(d.today.totals.tokens),
-        (Some(d), RailShows::Cost) => money(d.today.totals.cost),
+        (Some(d), RailShows::Cost) => format::cost(&d.today.totals),
     }
 }
 
@@ -193,7 +196,7 @@ pub fn hint(cx: &App) -> SharedString {
         Some(d) => t_with(
             cx,
             "widgets.agentUsage.hint",
-            &[("cost", &money(d.today.totals.cost)), ("tokens", &format::tokens(d.today.totals.tokens))],
+            &[("cost", &format::cost(&d.today.totals)), ("tokens", &format::tokens(d.today.totals.tokens))],
         ),
         None => t(cx, "widgets.agentUsage.loading"),
     }
