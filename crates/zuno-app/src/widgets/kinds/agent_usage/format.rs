@@ -8,10 +8,15 @@ pub fn cost(totals: &Totals) -> String {
         money(totals.cost)
     } else if totals.cost <= 0.0 {
         "—".into()
-    } else if totals.cost < 0.005 {
+    } else if totals.cost < 0.01 {
         "> $0".into()
+    } else if totals.cost < 100.0 {
+        // Multiplication alone can undercount exact cents, e.g. 1.15 * 100 is slightly below 115.
+        let nearest = (totals.cost * 100.0).round();
+        let cents = if nearest / 100.0 > totals.cost { nearest - 1.0 } else { nearest };
+        format!("≥{}", money(cents / 100.0))
     } else {
-        format!("≥{}", money(totals.cost))
+        format!("≥{}", money(totals.cost.floor()))
     }
 }
 
@@ -119,6 +124,22 @@ mod tests {
         assert_eq!(duration(86400 + 3600), "1d 1h");
         assert_eq!(percent(99.7), ">99%");
         assert_eq!(percent(100.0), "100%");
+    }
+
+    #[test]
+    fn partial_cost_never_rounds_up() {
+        for (amount, expected) in [
+            (0.009, "> $0"),
+            (0.01, "≥$0.01"),
+            (1.15, "≥$1.15"),
+            (1.159, "≥$1.15"),
+            (99.999, "≥$99.99"),
+            (100.99, "≥$100"),
+            (1234.99, "≥$1,234"),
+        ] {
+            assert_eq!(cost(&Totals { unpriced_tokens: 1, cost: amount, ..Default::default() }), expected);
+        }
+        assert_eq!(cost(&Totals { cost: 1.159, ..Default::default() }), "$1.16");
     }
 
     #[test]
