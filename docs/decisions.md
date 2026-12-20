@@ -505,16 +505,31 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
       timer ids are unique per widget preview.
     - One toast helper (`zuno-app/src/toast.rs`) under the AppUserModelID `Morphy137.Zuno`.
 - **Agent usage widget** (2026-12-11): tokens and cost of Claude Code (`~/.claude/projects`) and Codex
-  (`~/.codex/sessions`, compressed logs included) read from their local logs; only token counts, model, time and
-  folder name are kept, in memory. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are honoured.
+  (`~/.codex/sessions`, compressed logs included) read from their local logs. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are honoured.
   - **Reading:** per-file offsets, so a refresh reads only what was appended; files untouched for 62 days (the
     longest range plus the period it is compared with) are never opened; repeated requests count once. It runs
     every 60 s while a surface shows the widget, every 10 min while only an alert is on, otherwise never.
-  - **Prices:** `resources/pricing/agent-models.json`, embedded and updated with the app (not downloaded, unlike
-    the design's concept text). On a flat plan cost is what the same tokens would cost through the API. A model
-    missing from the table counts tokens and costs nothing. USD only: there is no exchange-rate source.
+  - **Accounting** (2026-12-20). Each range compares usage by provider with the preceding period of the
+    same length. Reasoning is a subset of output. A positive reported cost takes precedence when cache
+    tokens count or no rate is available. Otherwise Zuno estimates the USD equivalent with the embedded
+    `resources/pricing/agent-models.json` table. Tokens without a price stay visible. An incomplete total
+    shows a lower bound or a dash when no cost is known. API estimates can differ from subscription bills.
+    A local snapshot caches aggregates, including project names, for startup.
+  - **[Quota sources](agent-quotas.md)**. Codex session logs and the optional Claude Code status line
+    provide independent usage windows. Only an explicit refresh starts Codex App Server, which can
+    contact the provider. Zuno discards expired observations and derives no quotas from token counts.
+    The optional **Quota usage** dock mode keeps a 240 px width and shows the highest active percentage
+    per enabled provider, with a ring around the app icon. Its 300 × 205 px preview lists up to two
+    windows per provider with renewal times. Missing observations stay unavailable.
+  - **[Local telemetry](agent-telemetry.md)**. The optional bridge writes per-turn counts under
+    `%LOCALAPPDATA%/Zuno/usage`. Claude Code or Gemini CLI imports replace that provider’s entire native
+    log source while enabled, preventing duplicates. Antigravity covers instrumented SDK turns only.
+    The bridge and all three import switches are optional. Zuno leaves provider configurations untouched.
   - **Sizes:** desktop Small is the panel card, Medium the designed 500 px card, Large the same at 120 %.
-    Range clicked on a card is not saved; Settings keeps the default. The panel card is always 7 days.
+    **Usage**, **Limits** and **Costs** are local views per window, initially Usage. Usage and Costs
+    cover seven days on the panel and Small card. Medium and Large use the default range from Settings
+    until the user selects a different range in that window. Limits shows current observations only.
+    Settings opens the guides folder beside the executable, with a source-tree fallback for debug builds.
   - **Alerts** (off by default, never cap): daily cost over an amount; an hour costing over 3× the usual active
     hour of the last 14 days (and over $2); a weekly summary. Each is sent once, as a Windows toast (shared
     helper, see Delivery above).
@@ -537,7 +552,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
       project, `session-*.jsonl` (header line, then messages, a reply written again whole once its tokens
       arrive) and the older whole-file `session-*.json`; both count each message once by session and id.
       `input` includes `cached`, `tool` counts as input, `thoughts` as output. The project name comes from the
-      folder's `.project_root`. Antigravity (`~/.gemini/antigravity*`, binary protobuf) is out of scope. Format
+      folder's `.project_root`. Private Antigravity IDE databases stay out of scope. Format
       checked against Gemini CLI's source (`chatRecordingService.ts`); not installed on the owner's PC, so
       verified with fixtures only.
     - **Families:** one Gemini family (its model names no longer say Pro or Flash). Model ids routed through a
@@ -809,7 +824,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   icons through `picture::dressed` so filled app icons draw bare keeping their own edge while sparse bare-glyph
   silhouettes under 60 % fill automatically get an opaque rounded `cardSolid` backing plate, and Agent usage keeps
   circular icons with a `2 px` opaque well cutout ring when stacked). Only the dock bar grows, with the number of wells. Well widths
-  (unscaled px): Subscriptions 195, Running sets 135, Focus 126, Agent usage 119 (cost) / 240 (with the hours),
+  (unscaled px): Subscriptions 195, Running sets 135, Focus 126, Agent usage 119 (cost) / 240 (activity or quotas),
   Open apps 183, Discord 114 (room for three people, centering 1–2), Game reminders 115, Agents 135 (diff off) / 185 (diff on; the
   request pill flexes with Allow and Deny inside the same width), GitHub by what it shows (Reviews 152, CI 86
   passing / 112 failing with re-run button, Both 239), Service status 155, Music by its settings (text column 98 and

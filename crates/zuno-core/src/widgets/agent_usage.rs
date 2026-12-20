@@ -65,6 +65,7 @@ pub enum DockShows {
     CostActivity,
     TokensActivity,
     Cost,
+    Limits,
     Hidden,
 }
 
