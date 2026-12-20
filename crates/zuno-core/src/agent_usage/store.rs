@@ -30,7 +30,7 @@ pub struct Names {
     sessions: u32,
     model_ids: HashMap<String, u32>,
     project_ids: HashMap<String, u32>,
-    session_ids: HashMap<String, u32>,
+    session_ids: HashMap<(Agent, String), u32>,
 }
 
 fn intern(map: &mut HashMap<String, u32>, list: &mut Vec<String>, name: String) -> u32 {
@@ -55,6 +55,7 @@ struct File {
 /// What a growing log said so far that its next lines need.
 #[derive(Clone)]
 enum Tail {
+    Telemetry(Agent),
     Claude,
     Codex(CodexSession),
     Gemini(GeminiSession),
@@ -62,16 +63,22 @@ enum Tail {
 
 impl Tail {
     fn new(agent: Agent, path: &Path, root: &Path) -> Self {
+        // Export roots point directly at a JSONL file, native roots at log directories.
+        if path == root {
+            return Self::Telemetry(agent);
+        }
         let file = path.to_string_lossy();
         match agent {
             Agent::Codex => Self::Codex(CodexSession::for_file(&file)),
             Agent::GeminiCli => Self::Gemini(GeminiSession::for_file(&file, gemini_project(path, root))),
             Agent::ClaudeCode | Agent::OpenCode => Self::Claude,
+            Agent::Antigravity => Self::Telemetry(agent),
         }
     }
 
     fn line(&mut self, text: &str) -> Option<Entry> {
         match self {
+            Self::Telemetry(agent) => super::telemetry::line(*agent, text),
             Self::Claude => parse::claude(text),
             Self::Codex(session) => session.line(text),
             Self::Gemini(session) => session.line(text),
@@ -101,6 +108,9 @@ pub struct Roots {
     /// OpenCode's database file.
     pub opencode: Option<PathBuf>,
     pub gemini: Option<PathBuf>,
+    pub antigravity: Option<PathBuf>,
+    pub claude_telemetry: Option<PathBuf>,
+    pub gemini_telemetry: Option<PathBuf>,
 }
 
 impl Roots {
@@ -118,11 +128,17 @@ impl Roots {
         let on = |on: bool, var: &str, default: &str, inside: &str| {
             on.then(|| folder(var, default)).flatten().map(|d| d.join(inside))
         };
+        let export = |enabled: bool, file: &str| {
+            crate::catalog::CatalogCache::default_dir().filter(|_| enabled).map(|dir| dir.join("usage").join(file))
+        };
         Self {
-            claude: on(settings.claude, "CLAUDE_CONFIG_DIR", ".claude", "projects"),
+            antigravity: export(settings.antigravity, "antigravity.jsonl"),
+            claude_telemetry: export(settings.claude && settings.claude_telemetry, "claude.jsonl"),
+            gemini_telemetry: export(settings.gemini && settings.gemini_telemetry, "gemini.jsonl"),
+            claude: on(settings.claude && !settings.claude_telemetry, "CLAUDE_CONFIG_DIR", ".claude", "projects"),
             codex: on(settings.codex, "CODEX_HOME", ".codex", "sessions"),
             opencode: on(settings.opencode, "XDG_DATA_HOME", ".local/share", "opencode/opencode.db"),
-            gemini: on(settings.gemini, "GEMINI_CLI_HOME", "", ".gemini/tmp"),
+            gemini: on(settings.gemini && !settings.gemini_telemetry, "GEMINI_CLI_HOME", "", ".gemini/tmp"),
         }
     }
 }
@@ -147,6 +163,7 @@ pub struct Store {
     files: HashMap<PathBuf, File>,
     opencode: opencode::Cursor,
     scans: u64,
+    telemetry: [bool; 2],
     /// Unix seconds → seconds on the local clock.
     local: fn(i64) -> i64,
 }
@@ -161,6 +178,7 @@ impl Store {
             files: HashMap::new(),
             opencode: opencode::Cursor::default(),
             scans: 0,
+            telemetry: [false; 2],
             local,
         }
     }
@@ -179,9 +197,27 @@ impl Store {
         let mut stats = ScanStats::default();
         self.scans += 1;
         let cutoff = UNIX_EPOCH + Duration::from_secs((now - HISTORY_DAYS * 86_400).max(0) as u64);
-        let logged =
-            [(Agent::ClaudeCode, &roots.claude), (Agent::Codex, &roots.codex), (Agent::GeminiCli, &roots.gemini)];
-        for (agent, root) in logged {
+        let telemetry = [roots.claude_telemetry.is_some(), roots.gemini_telemetry.is_some()];
+        let previous = std::mem::replace(&mut self.telemetry, telemetry);
+        let logged = [
+            (Agent::ClaudeCode, &roots.claude, &roots.claude_telemetry),
+            (Agent::Codex, &roots.codex, &None),
+            (Agent::GeminiCli, &roots.gemini, &roots.gemini_telemetry),
+            (Agent::Antigravity, &None, &roots.antigravity),
+        ];
+        // Native and exported records may use different request IDs. Retire the old source first.
+        stats.changed |= self.evict(now, |agent| match agent {
+            Agent::ClaudeCode => previous[0] != telemetry[0],
+            Agent::GeminiCli => previous[1] != telemetry[1],
+            _ => false,
+        });
+        for (agent, root, export) in logged {
+            if let Some(path) = export {
+                if let Ok(meta) = path.metadata() {
+                    self.read(agent, path, path.clone(), &meta, cutoff, now, &mut stats);
+                }
+                continue;
+            }
             let Some(root) = root else { continue };
             for (path, meta) in logs(root, agent) {
                 self.read(agent, root, path, &meta, cutoff, now, &mut stats);
@@ -200,7 +236,6 @@ impl Store {
         }
         let scan = self.scans;
         self.files.retain(|_, f| f.listed == scan);
-        stats.changed |= self.evict(now);
         stats.duration = started.elapsed();
         stats
     }
@@ -288,16 +323,17 @@ impl Store {
 
     /// Drops what aged out of the history, so a long session does not keep growing. True when
     /// anything went.
-    fn evict(&mut self, now: i64) -> bool {
+    fn evict(&mut self, now: i64, switched: impl Fn(Agent) -> bool) -> bool {
         let limit = now - HISTORY_DAYS * 86_400;
-        if self.records.iter().all(|r| r.at >= limit) {
+        let keep = |r: &Record| r.at >= limit && !switched(r.agent);
+        if self.records.iter().all(keep) {
             return false;
         }
         let (records, keys) = (std::mem::take(&mut self.records), std::mem::take(&mut self.keys));
         let old = std::mem::take(&mut self.names);
         let mut sessions: HashMap<u32, u32> = HashMap::new();
         self.seen.clear();
-        for (mut record, key) in records.into_iter().zip(keys).filter(|(r, _)| r.at >= limit) {
+        for (mut record, key) in records.into_iter().zip(keys).filter(|(r, _)| keep(r)) {
             let names = &mut self.names;
             record.model = intern(&mut names.model_ids, &mut names.models, old.models[record.model as usize].clone());
             record.project =
@@ -334,7 +370,7 @@ impl Store {
         let names = &mut self.names;
         let model = intern(&mut names.model_ids, &mut names.models, entry.model);
         let project = intern(&mut names.project_ids, &mut names.projects, entry.project);
-        let session = *names.session_ids.entry(entry.session).or_insert_with(|| {
+        let session = *names.session_ids.entry((agent, entry.session)).or_insert_with(|| {
             names.sessions += 1;
             names.sessions - 1
         });
@@ -603,6 +639,39 @@ mod tests {
         assert_eq!((record.agent, record.reported, record.tokens.output), (Agent::OpenCode, 1.5, 5));
         assert!(!store.scan(&roots, NOW).changed);
         drop(writer);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn local_exports_are_incremental_and_exclusive_with_native_logs() {
+        let dir = temp("usage-export");
+        let native = dir.join("project");
+        std::fs::write(native.join("native.jsonl"), format!("{}\n", line("m1", 4))).unwrap();
+        let mut roots = Roots { claude: Some(native), ..Roots::default() };
+        let mut store = Store::new(|t| t);
+        store.scan(&roots, NOW);
+        assert_eq!(store.records().len(), 1);
+        let claude = dir.join("claude.jsonl");
+        let turn = r#"{"id":"id","session":"s","timestamp":1796990400,"model":"claude","usage_metadata":{"input_tokens":3,"output_tokens":4,"cache_read_input_tokens":10,"cache_creation_input_tokens":2},"cost_usd":0.75}"#;
+        std::fs::write(&claude, format!("{turn}\n{turn}\n")).unwrap();
+        roots.claude_telemetry = Some(claude);
+        let google = r#"{"id":"id","session":"s","timestamp":"2026-12-11T10:00:00Z","model":"gemini","usage_metadata":{"prompt_token_count":100,"cached_content_token_count":40,"candidates_token_count":12,"thoughts_token_count":8}}"#;
+        for file in ["antigravity.jsonl", "gemini.jsonl"] {
+            std::fs::write(dir.join(file), format!("{google}\n{google}\n{{}}\n")).unwrap();
+        }
+        roots.antigravity = Some(dir.join("antigravity.jsonl"));
+        roots.gemini_telemetry = Some(dir.join("gemini.jsonl"));
+        store.scan(&roots, NOW);
+        let [first, second, third] = store.records() else { panic!() };
+        assert_eq!((first.tokens.total(), first.reported), (19, 0.75));
+        assert_eq!((second.agent, third.agent), (Agent::GeminiCli, Agent::Antigravity));
+        assert_eq!((third.tokens.total(), third.tokens.reasoning, third.tokens.cache_read), (120, 8, 40));
+        assert_ne!(second.session, third.session);
+        assert_eq!(store.scan(&roots, NOW).files_read, 0);
+        roots.claude_telemetry = None;
+        store.scan(&roots, NOW);
+        assert_eq!(store.records().len(), 3);
+        assert_eq!(store.records().last().unwrap().tokens.total(), 5);
         let _ = std::fs::remove_dir_all(dir);
     }
 

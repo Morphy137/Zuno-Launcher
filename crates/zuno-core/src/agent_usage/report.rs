@@ -49,7 +49,11 @@ pub struct ProjectUse {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Totals {
+    /// Sum of known costs. See unpriced_tokens for missing prices.
     pub cost: f64,
+    pub reported_cost: f64,
+    pub estimated_cost: f64,
+    pub unpriced_tokens: u64,
     pub tokens: u64,
     pub sessions: usize,
 }
@@ -57,6 +61,8 @@ pub struct Totals {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
+    /// Providers with activity in this period or the comparison period.
+    pub providers: Vec<ProviderUse>,
     pub totals: Totals,
     /// The period of the same length just before.
     pub previous: Totals,
@@ -118,10 +124,27 @@ impl Snapshot {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderUse {
+    pub agent: Agent,
+    pub totals: Totals,
+    pub previous: Totals,
+    pub mix: Tokens,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum CostSource {
+    Reported,
+    Estimated,
+    Unknown,
+}
+
 /// A record priced the way the settings ask.
 #[derive(Clone, Copy)]
 struct Priced {
     record: Record,
+    source: CostSource,
     family: Family,
     tokens: Tokens,
     cost: f64,
@@ -142,14 +165,15 @@ fn price(records: &[Record], names: &Names, settings: &AgentUsageSettings) -> Ve
             };
             // What the agent reported wins, cache included; without the cache only the table can
             // split it out, so the report stands only for a model the table does not know.
-            let cost = match table {
-                Some(cost) if settings.count_cache && record.reported > 0.0 => {
-                    pricing::Cost { total: record.reported, ..cost }
-                }
-                Some(cost) => cost,
-                None => pricing::Cost { total: record.reported, saved: 0.0 },
-            };
-            Priced { record, family: Family::of(model), tokens, cost: cost.total.max(0.0), saved: cost.saved }
+            let (cost, source) =
+                if record.reported.is_finite() && record.reported > 0.0 && (settings.count_cache || table.is_none()) {
+                    (record.reported, CostSource::Reported)
+                } else if let Some(price) = table {
+                    (price.total, CostSource::Estimated)
+                } else {
+                    (0.0, CostSource::Unknown)
+                };
+            Priced { record, family: Family::of(model), tokens, cost, source, saved: table.map_or(0.0, |c| c.saved) }
         })
         .collect()
 }
@@ -158,10 +182,15 @@ fn totals<'a>(records: impl Iterator<Item = &'a Priced>) -> Totals {
     let mut totals = Totals::default();
     let mut sessions = HashSet::new();
     for p in records {
-        totals.cost += p.cost;
-        totals.tokens += p.tokens.total();
+        match p.source {
+            CostSource::Reported => totals.reported_cost += p.cost,
+            CostSource::Estimated => totals.estimated_cost += p.cost,
+            CostSource::Unknown => totals.unpriced_tokens = totals.unpriced_tokens.saturating_add(p.tokens.total()),
+        }
+        totals.tokens = totals.tokens.saturating_add(p.tokens.total());
         sessions.insert(p.record.session);
     }
+    totals.cost = totals.reported_cost + totals.estimated_cost;
     totals.sessions = sessions.len();
     totals
 }
@@ -225,10 +254,28 @@ fn report(priced: &[Priced], names: &Names, range: Range, today: i64) -> Report 
     let rest = projects.split_off(projects.len().min(TOP_PROJECTS));
     let more_projects = (rest.len(), rest.iter().map(|p| p.sessions).sum(), rest.iter().map(|p| p.cost).sum());
 
+    let prior: Vec<_> =
+        priced.iter().filter(|p| (first - range.days()..first).contains(&day_of(p.record.local))).collect();
+    let providers = Agent::ALL
+        .into_iter()
+        .filter_map(|agent| {
+            let from_agent = |p: &&Priced| p.record.agent == agent;
+            let current = records.iter().copied().filter(from_agent);
+            let totals_now = totals(current.clone());
+            let previous = totals(prior.iter().copied().filter(from_agent));
+            (totals_now.sessions + previous.sessions > 0).then(|| ProviderUse {
+                agent,
+                totals: totals_now,
+                previous,
+                mix: mix(current),
+            })
+        })
+        .collect();
     let totals_now = totals(records.iter().copied());
     let mix = mix(records.iter().copied());
     Report {
-        previous: totals(priced.iter().filter(|p| (first - range.days()..first).contains(&day_of(p.record.local)))),
+        providers,
+        previous: totals(prior.into_iter()),
         cache_hit: mix.cache_read as f32 / mix.prompt().max(1) as f32,
         saved: records.iter().map(|p| p.saved).sum(),
         average: totals_now.cost / range.days() as f64,
@@ -325,6 +372,22 @@ mod tests {
     }
 
     #[test]
+    fn previous_only_providers_and_unknown_prices_are_visible() {
+        let mut names = names();
+        names.models.push(String::new());
+        let records = [record(86_400, 0, 0, 1, 100_000), record(10, 2, 1, 2, 70)];
+        let snap = snapshot(&records, &names, &AgentUsageSettings::default(), NOW, NOW);
+        let report = snap.report(Range::Today);
+        let [claude, codex] = &report.providers[..] else { panic!() };
+        assert_eq!(claude.agent, Agent::ClaudeCode);
+        assert_eq!(claude.previous.estimated_cost, 2.0);
+        assert_eq!(codex.mix.output, 70);
+        assert_eq!(codex.totals.unpriced_tokens, 70);
+        assert_eq!(report.totals, codex.totals);
+        assert_eq!(report.previous, claude.previous);
+    }
+
+    #[test]
     fn projects_past_the_third_fold_into_one_row() {
         let records: Vec<Record> = (0..5).map(|i| record(60, 0, i, i, u64::from(5 - i) * 1000)).collect();
         let snap = snapshot(&records, &names(), &AgentUsageSettings::default(), NOW, NOW);
@@ -362,6 +425,9 @@ mod tests {
         let snap = snapshot(&records, &names, &AgentUsageSettings::default(), NOW, NOW);
         // 1.25 reported, 0.5 reported for a model without a price, 4.0 from the table.
         assert!((snap.today.totals.cost - 5.75).abs() < 1e-9);
+        assert_eq!(snap.today.totals.reported_cost, 1.75);
+        assert_eq!(snap.today.totals.estimated_cost, 4.0);
+        assert_eq!(snap.today.totals.unpriced_tokens, 0);
         assert_eq!(snap.agents, [Agent::OpenCode]);
         let off = AgentUsageSettings { opencode: false, ..AgentUsageSettings::default() };
         assert_eq!(snapshot(&records, &names, &off, NOW, NOW).today.totals.tokens, 0);

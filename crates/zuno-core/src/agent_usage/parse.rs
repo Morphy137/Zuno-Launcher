@@ -80,6 +80,7 @@ pub fn claude(line: &str) -> Option<Entry> {
     let tokens = Tokens {
         input: usage.input_tokens,
         output: usage.output_tokens,
+        reasoning: 0,
         cache_read: usage.cache_read_input_tokens,
         cache_write: usage.cache_creation_input_tokens - long,
         cache_write_long: long,
@@ -138,6 +139,8 @@ pub struct CodexUsage {
     cached_input_tokens: u64,
     #[serde(default)]
     cache_write_input_tokens: u64,
+    #[serde(default)]
+    reasoning_output_tokens: u64,
     /// Includes reasoning.
     #[serde(default)]
     output_tokens: u64,
@@ -199,6 +202,9 @@ impl CodexSession {
                                 .cache_write_input_tokens
                                 .saturating_sub(previous.cache_write_input_tokens),
                             output_tokens: total.output_tokens - previous.output_tokens,
+                            reasoning_output_tokens: total
+                                .reasoning_output_tokens
+                                .saturating_sub(previous.reasoning_output_tokens),
                         }
                     } else {
                         // The running total started over.
@@ -209,6 +215,7 @@ impl CodexSession {
                 let tokens = Tokens {
                     input: counted.input_tokens - cache_read - cache_write,
                     output: counted.output_tokens,
+                    reasoning: counted.reasoning_output_tokens.min(counted.output_tokens),
                     cache_read,
                     cache_write,
                     cache_write_long: 0,
@@ -218,7 +225,7 @@ impl CodexSession {
                 }
                 Some(Entry {
                     at: timestamp(&line.timestamp?)?,
-                    model: if self.model.is_empty() { "gpt-5".into() } else { self.model.clone() },
+                    model: self.model.clone(),
                     session: self.session.clone(),
                     project: self.project.clone(),
                     tokens,
@@ -318,6 +325,7 @@ impl GeminiSession {
         let tokens = Tokens {
             input: prompt - cached,
             output: counts.output.saturating_add(counts.thoughts),
+            reasoning: counts.thoughts,
             cache_read: cached,
             ..Tokens::default()
         };
@@ -398,17 +406,19 @@ mod tests {
         assert_eq!(entry.identity, ("m1".into(), "r1".into()));
         assert_eq!(
             entry.tokens,
-            Tokens { input: 10, output: 20, cache_read: 300, cache_write: 10, cache_write_long: 40 }
+            Tokens { input: 10, output: 20, reasoning: 0, cache_read: 300, cache_write: 10, cache_write_long: 40 }
         );
         assert_eq!(entry.at, timestamp("2026-12-11T10:30:00Z").unwrap());
     }
 
     #[test]
     fn codex_logs_without_a_session_meta_do_not_share_an_identity() {
-        let event = r#"{"timestamp":"2026-12-11T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":10,"output_tokens":5}}}}"#;
+        let event = r#"{"timestamp":"2026-12-11T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":10,"output_tokens":5,"reasoning_output_tokens":4}}}}"#;
         let a = CodexSession::for_file("a.jsonl").line(event).unwrap();
         let b = CodexSession::for_file("b.jsonl").line(event).unwrap();
         assert_ne!(a.identity, b.identity);
+        assert!(a.model.is_empty());
+        assert_eq!((a.tokens.reasoning, a.tokens.total()), (4, 15));
         // With a session id the copies of one session still count once.
         let meta = r#"{"type":"session_meta","payload":{"id":"s1"}}"#;
         let (mut x, mut y) = (CodexSession::for_file("a.jsonl"), CodexSession::for_file("b.jsonl"));
@@ -462,7 +472,10 @@ mod tests {
         let bare = r#"{"id":"m2","timestamp":"2026-12-11T09:01:00.000Z","type":"gemini","content":"done","model":"gemini-3.1-pro-preview"}"#;
         assert!(session.line(bare).is_none());
         let entry = session.line(GEMINI_REPLY).unwrap();
-        assert_eq!(entry.tokens, Tokens { input: 205, output: 100, cache_read: 1000, ..Tokens::default() });
+        assert_eq!(
+            entry.tokens,
+            Tokens { input: 205, output: 100, reasoning: 20, cache_read: 1000, ..Tokens::default() }
+        );
         assert_eq!(entry.identity, ("g1".into(), "m2".into()));
         assert_eq!(
             (entry.model.as_str(), entry.project.as_str(), entry.session.as_str()),

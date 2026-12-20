@@ -109,6 +109,12 @@ pub struct AgentUsageSettings {
     pub codex: bool,
     pub opencode: bool,
     pub gemini: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub antigravity: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub claude_telemetry: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub gemini_telemetry: bool,
     /// Cache reads and writes count towards tokens and cost.
     pub count_cache: bool,
     pub dock: DockShows,
@@ -134,6 +140,9 @@ impl Default for AgentUsageSettings {
             codex: true,
             opencode: true,
             gemini: true,
+            antigravity: false,
+            claude_telemetry: false,
+            gemini_telemetry: false,
             count_cache: true,
             dock: DockShows::default(),
             rail: RailShows::default(),
