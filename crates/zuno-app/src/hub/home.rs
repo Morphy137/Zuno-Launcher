@@ -577,6 +577,10 @@ fn recent_drawer(hub: &mut Hub, open: bool, window: &mut Window, cx: &mut Contex
 const FOOTER_INSET: f32 = 12.0;
 const ACTION_SIZE: f32 = 34.0;
 
+pub(super) fn footer_overlay_bottom(open: f32) -> f32 {
+    FOOTER_INSET + ACTION_SIZE + 8.0 * open
+}
+
 fn footer(
     hub: &mut Hub,
     show_recent: bool,
@@ -781,7 +785,7 @@ fn more_menu(
         .role(Role::Menu)
         .aria_label(t(cx, "header.more"))
         .absolute()
-        .bottom(s(FOOTER_INSET + ACTION_SIZE + 8.0 * t_open))
+        .bottom(s(footer_overlay_bottom(t_open)))
         .right(s(16.0))
         .w(s(230.0))
         .flex()

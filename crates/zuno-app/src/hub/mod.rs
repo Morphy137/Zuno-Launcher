@@ -1330,7 +1330,10 @@ impl Hub {
     /// Esc closes the innermost layer first (`Main.svelte`, `SetDialog.svelte`); menus,
     /// flyouts and dialogs handle their own Esc while they hold focus.
     fn escape(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
-        if self.set.open.is_some() {
+        if self.set.deleting.take().is_some() {
+            window.focus(&self.root_focus, cx);
+            cx.notify();
+        } else if self.set.open.is_some() {
             if self.set.renaming {
                 self.cancel_rename(window, cx);
             } else if self.set.mode != SetMode::Items {
