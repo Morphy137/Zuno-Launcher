@@ -13,7 +13,7 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     InputState,
-    components::{Dropdown, SearchInput, Toggle},
+    components::{Button, Dropdown, SearchInput, Toggle},
     i18n::{t, t_with},
     theme::hsla,
 };
@@ -148,6 +148,7 @@ fn appearance(look: &Look, settings: &AgentUsageSettings, cx: &App) -> Div {
         (DockShows::CostActivity, "costActivity"),
         (DockShows::TokensActivity, "tokensActivity"),
         (DockShows::Cost, "cost"),
+        (DockShows::Limits, "limits"),
     ]
     .map(|(v, k)| (v, t(cx, &format!("widgets.agentUsage.settings.dockShows.{k}"))));
     let rail_options = [
@@ -179,6 +180,25 @@ fn appearance(look: &Look, settings: &AgentUsageSettings, cx: &App) -> Div {
         )))
 }
 
+fn open_guides(_: &mut Window, cx: &mut App) {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let Some(install) = exe.parent() else { return };
+    let docs = install.join("docs");
+    if docs.is_dir() {
+        cx.open_with_system(&docs);
+        return;
+    }
+    #[cfg(debug_assertions)]
+    if let Some(repo) = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2) {
+        let docs = repo.join("docs");
+        if docs.is_dir() {
+            cx.open_with_system(&docs);
+            return;
+        }
+    }
+    cx.reveal_path(&exe);
+}
+
 fn sources(look: &Look, settings: &AgentUsageSettings, cx: &App) -> Div {
     const LOGS: &str = "widgets.agentUsage.settings.localLogs";
     const DATABASE: &str = "widgets.agentUsage.settings.localDatabase";
@@ -200,17 +220,50 @@ fn sources(look: &Look, settings: &AgentUsageSettings, cx: &App) -> Div {
             .child(label(look, name.into(), Some(t_with(cx, detail, &[("path", &path)]))))
             .child(toggle(SharedString::from(format!("usage-source:{name}")), name.into(), on, apply))
     };
+    let telemetry = |id: &'static str, key: &str, enabled, apply| {
+        let name = t(cx, key);
+        row(look).child(label(look, name.clone(), None)).child(toggle(id, name, enabled, apply))
+    };
+    let note = |key| look.text(t(cx, key), 11.0, look.secondary()).whitespace_normal();
     let price = t(cx, "widgets.agentUsage.settings.priceWith");
     let count = t(cx, "widgets.agentUsage.settings.countCache");
     column(look, t(cx, "widgets.agentUsage.settings.sources"), None)
-        .child(source(Agent::ClaudeCode, "~/.claude/projects", LOGS, settings.claude, |s, v| s.claude = v))
+        .child(source(
+            Agent::ClaudeCode,
+            if settings.claude_telemetry { "claude.jsonl" } else { "~/.claude/projects" },
+            LOGS,
+            settings.claude,
+            |s, v| s.claude = v,
+        ))
         .child(source(Agent::Codex, "~/.codex/sessions", LOGS, settings.codex, |s, v| s.codex = v))
         .child(source(Agent::OpenCode, "~/.local/share/opencode", DATABASE, settings.opencode, |s, v| s.opencode = v))
-        .child(source(Agent::GeminiCli, "~/.gemini/tmp", LOGS, settings.gemini, |s, v| s.gemini = v))
+        .child(source(
+            Agent::GeminiCli,
+            if settings.gemini_telemetry { "gemini.jsonl" } else { "~/.gemini/tmp" },
+            LOGS,
+            settings.gemini,
+            |s, v| s.gemini = v,
+        ))
+        .child(rule(look))
+        .child(source(Agent::Antigravity, "antigravity.jsonl", "usage.import.sdk", settings.antigravity, |s, v| {
+            s.antigravity = v
+        }))
+        .child(note("usage.import.setup"))
+        .child(telemetry("usage-claude-telemetry", "usage.import.claude", settings.claude_telemetry, |s, v| {
+            s.claude_telemetry = v
+        }))
+        .child(telemetry("usage-gemini-telemetry", "usage.import.gemini", settings.gemini_telemetry, |s, v| {
+            s.gemini_telemetry = v
+        }))
+        .child(note("usage.import.replacement"))
+        .child(rule(look))
+        .child(look.text(t(cx, "widgets.agentUsage.settings.dockShows.limits"), 12.0, look.primary()))
+        .child(note("usage.dock.setup"))
+        .child(Button::secondary("usage-open-guides", t(cx, "usage.import.guides")).caption().on_click(open_guides))
         .child(rule(look))
         .child(look.text(price.clone(), 12.0, look.primary()))
         .child(Dropdown::new("usage-prices", vec![t(cx, "widgets.agentUsage.settings.officialPrices")], 0, price))
-        .child(look.text(t(cx, "widgets.agentUsage.settings.priceHint"), 11.0, look.tertiary()).whitespace_normal())
+        .child(note("widgets.agentUsage.settings.priceHint"))
         .child(row(look).child(label(look, count.clone(), None)).child(toggle(
             "usage-count-cache",
             count,

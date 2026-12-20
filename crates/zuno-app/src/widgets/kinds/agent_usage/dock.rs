@@ -4,7 +4,9 @@
 use zuno_core::{
     agent_usage::{
         Agent,
+        limits::Limit,
         report::{ModelUse, Snapshot},
+        store::unix_now,
     },
     tokens::{Rgba, sizes},
     widgets::{WidgetKind, agent_usage::DockShows},
@@ -23,7 +25,7 @@ use super::{
     format::{self, money},
     ui::{self, Look},
 };
-use crate::{picture::Shape, state::Store};
+use crate::{picture::Shape, state::Store, widgets::kinds::subscriptions};
 
 const PAD_LEFT: f32 = sizes::WELL_PAD_X;
 const PAD_RIGHT: f32 = sizes::WELL_PAD_X;
@@ -50,18 +52,16 @@ pub fn shows(cx: &App) -> Option<DockShows> {
 }
 
 /// The big and small lines of the well.
-pub fn lines(cx: &App) -> Option<(SharedString, SharedString)> {
-    let shows = shows(cx)?;
-    let data = feed::data(cx);
-    let today = data.as_deref().map(|d| &d.today.totals);
-    let cost: SharedString = today.map_or("…".into(), |t| money(t.cost).into());
+fn lines(shows: DockShows, data: Option<&Snapshot>, cx: &App) -> (SharedString, SharedString) {
+    let today = data.map(|d| &d.today.totals);
+    let cost: SharedString = today.map_or("…".into(), |t| format::cost(t).into());
     let count: SharedString = today.map_or("…".into(), |t| format::tokens(t.tokens).into());
     let tokens = t_with(cx, "widgets.agentUsage.tokens", &[("value", &count)]);
-    Some(if shows == DockShows::TokensActivity {
+    if shows == DockShows::TokensActivity {
         (count, t_with(cx, "widgets.agentUsage.cost", &[("value", &cost)]))
     } else {
         (cost, tokens)
-    })
+    }
 }
 
 /// Fixed width of the well for `shows`, independent of how many sources are active.
@@ -107,12 +107,126 @@ fn dock_agents(look: &Look, agents: &[Agent]) -> Div {
     out
 }
 
+fn quota_agents(cx: &App) -> Vec<Agent> {
+    let settings = Store::of(cx).config.agent_usage();
+    [Agent::Codex, Agent::ClaudeCode].into_iter().filter(|agent| settings.is_some_and(|s| agent.is_on(s))).collect()
+}
+
+fn windows(limits: &[Limit], agent: Agent, now: i64) -> Vec<Limit> {
+    let mut active: Vec<_> = limits.iter().copied().filter(|v| v.agent == agent && v.resets_at > now).collect();
+    active.sort_by(|a, b| b.used_percent.total_cmp(&a.used_percent).then(a.window_minutes.cmp(&b.window_minutes)));
+    active.truncate(2);
+    active
+}
+
+fn limits_well(look: &Look, height: f32, data: Option<&Snapshot>, cx: &App) -> Div {
+    let row = div()
+        .absolute()
+        .left_0()
+        .top_0()
+        .w(look.px(width_for(DockShows::Limits)))
+        .h(look.px(height))
+        .flex()
+        .items_center()
+        .justify_center()
+        .px(look.px(PAD_LEFT));
+    let agents = quota_agents(cx);
+    if agents.is_empty() {
+        return row.child(look.text(t(cx, "usage.dock.disabled"), 12.0, look.secondary()).truncate());
+    }
+    let now = unix_now();
+    let limits = data.map_or(&[][..], |d| d.limits.as_slice());
+    row.children(agents.into_iter().map(|agent| {
+        let active = windows(limits, agent, now);
+        let highest = active.first();
+        let text = highest
+            .map_or_else(|| if data.is_some() { "—" } else { "…" }.to_string(), |v| format::percent(v.used_percent));
+        let mut icon = div()
+            .relative()
+            .size(look.px(28.0))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(ui::agent_icon(look, agent, 20.0, Shape::Circle));
+        if let Some(value) = highest {
+            icon = icon.child(subscriptions::ring(
+                &look.theme,
+                28.0,
+                2.0,
+                value.used_percent as f32 / 100.0,
+                look.accent(),
+                look.ink(0.14),
+            ));
+        }
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(look.px(GAP))
+            .child(icon)
+            .child(look.text(text, 13.0, look.primary()).numeric().font_weight(look.bold()).truncate())
+    }))
+}
+
+fn limits_preview(look: &Look, card: Div, data: &Snapshot, cx: &App) -> Div {
+    let agents = quota_agents(cx);
+    let now = unix_now();
+    let mut card = card
+        .gap(look.px(6.0))
+        .child(look.text(t(cx, "usage.dock.quota"), 14.0, look.primary()).font_weight(look.bold()));
+    if agents.is_empty() {
+        return card.child(look.text(t(cx, "usage.dock.disabled"), 12.0, look.secondary()).whitespace_normal());
+    }
+    let mut has_quota = false;
+    for agent in agents {
+        let active = windows(&data.limits, agent, now);
+        let mut body = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(look.text(ui::agent_name(agent), 12.0, look.primary()).font_weight(look.semibold()));
+        if active.is_empty() {
+            body = body.child(look.text(t(cx, "usage.dock.noQuota"), 11.0, look.secondary()).truncate());
+        }
+        for limit in active {
+            has_quota = true;
+            let label = t_with(
+                cx,
+                "usage.dock.reset",
+                &[
+                    ("window", &format::duration(i64::from(limit.window_minutes) * 60)),
+                    ("value", &format::percent(limit.used_percent)),
+                    ("time", &format::duration(limit.resets_at - now)),
+                ],
+            );
+            body = body.child(look.text(label, 11.0, look.secondary()).truncate().numeric());
+        }
+        card = card.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(look.px(8.0))
+                .child(ui::agent_icon(look, agent, 24.0, Shape::Circle))
+                .child(body),
+        );
+    }
+    let hint = t(cx, if has_quota { "usage.dock.explain" } else { "usage.dock.empty" });
+    card.child(look.text(hint, 11.0, look.secondary()).whitespace_normal())
+}
+
 /// The inside of the well, `height` tall.
 pub fn well(theme: Theme, height: f32, cx: &App) -> Div {
     let look = Look::of(theme);
     let Some(shows) = shows(cx) else { return div() };
-    let Some((big, small)) = lines(cx) else { return div() };
     let data = feed::data(cx);
+    if shows == DockShows::Limits {
+        return limits_well(&look, height, data.as_deref(), cx);
+    }
+    let (big, small) = lines(shows, data.as_deref(), cx);
     let shown: Vec<Agent> = ui::shown_agents(data.as_deref(), cx).into_iter().take(sizes::well_stack::MAX).collect();
     let ramp = Store::of(cx).config.agent_usage().map(|s| s.activity_colors.ramp()).unwrap_or_default();
     let mut row = div()
@@ -192,6 +306,9 @@ pub fn preview(theme: Theme, cx: &App) -> Div {
     let Some(data) = feed::data(cx) else {
         return card.child(look.text(t(cx, "widgets.agentUsage.loading"), 11.0, look.tertiary()));
     };
+    if shows(cx) == Some(DockShows::Limits) {
+        return limits_preview(&look, card, &data, cx);
+    }
     let today = &data.today;
 
     let line = |icon: &str, text: SharedString, color: Hsla| {
@@ -203,7 +320,12 @@ pub fn preview(theme: Theme, cx: &App) -> Div {
             .child(look.text(text, 10.0, color).font_weight(look.semibold()))
     };
     let tokens = t_with(cx, "widgets.agentUsage.tokens", &[("value", &format::tokens(today.totals.tokens))]);
-    let rate = t_with(cx, "widgets.agentUsage.rate", &[("value", &money(today.last_hour))]);
+    let partial = today.totals.unpriced_tokens > 0;
+    let rate = if partial {
+        t(cx, if today.totals.cost > 0.0 { "usage.dock.partial" } else { "usage.dock.unpriced" })
+    } else {
+        t_with(cx, "widgets.agentUsage.rate", &[("value", &money(today.last_hour))])
+    };
     let header = div()
         .flex()
         .items_start()
@@ -213,7 +335,9 @@ pub fn preview(theme: Theme, cx: &App) -> Div {
                 .flex()
                 .flex_col()
                 .child(look.text(t(cx, "widgets.agentUsage.today"), 10.0, look.tertiary()).font_weight(look.semibold()))
-                .child(look.text(money(today.totals.cost), 24.0, look.primary()).font_weight(look.bold())),
+                .child(
+                    look.text(format::cost(&today.totals), 24.0, look.primary()).font_weight(look.bold()).truncate(),
+                ),
         )
         .child(
             div()
@@ -271,7 +395,15 @@ pub fn preview(theme: Theme, cx: &App) -> Div {
         .child(ui::split(&look, &parts.map(|p| (p.0, p.1)), 2.0))
         .child(legend);
 
-    let models = ui::model_grid(&look, &costliest(&today.models), |m| money(m.cost), 11.0, cx);
+    let models = ui::model_grid(
+        &look,
+        &costliest(&today.models),
+        |m| {
+            if partial { format::tokens(m.tokens) } else { money(m.cost) }
+        },
+        11.0,
+        cx,
+    );
     card.child(header).child(bars).child(models).child(mix)
 }
 
@@ -289,7 +421,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn quota_windows_prioritize_highest_current_percentage_per_agent() {
+        let sample =
+            Limit { agent: Agent::Codex, used_percent: 23.0, window_minutes: 300, observed_at: 5, resets_at: 50 };
+        let samples = [
+            sample,
+            Limit { used_percent: 81.0, window_minutes: 10080, ..sample },
+            Limit { resets_at: 10, used_percent: 100.0, ..sample },
+            Limit { agent: Agent::ClaudeCode, used_percent: 93.0, ..sample },
+        ];
+        let current = windows(&samples, Agent::Codex, 10);
+        assert_eq!(current, [samples[1], sample]);
+        assert_eq!(windows(&samples, Agent::ClaudeCode, 10), [samples[3]]);
+        assert!(windows(&samples, Agent::Codex, 50).is_empty());
+    }
+
+    #[test]
     fn well_width_is_fixed_and_icon_size_adapts_by_source_count() {
+        assert_eq!(width_for(DockShows::Limits), 240.0);
         assert_eq!(width_for(DockShows::Cost), 119.0);
         assert_eq!(width_for(DockShows::CostActivity), 240.0);
         assert_eq!(width_for(DockShows::TokensActivity), 240.0);
