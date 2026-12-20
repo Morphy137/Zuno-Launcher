@@ -8,6 +8,7 @@ mod store;
 
 use std::fmt;
 
+pub use edit::DeletedSet;
 pub use lenient::Unparsed;
 pub use portable::PathEnv;
 pub use schema::*;

@@ -20,7 +20,7 @@ use zuno_shell::gpui::{
 use zuno_ui::{
     Theme,
     actions::ShowContextMenu,
-    components::{AppIcon, Button, Glyph, ItemKind, Tile, TileStatus},
+    components::{AppIcon, Button, Dialog, Glyph, ItemKind, Tile, TileStatus, Toggle},
     i18n::{t, t_with},
     motion::{Transition, animate, animate_from, child_id, lerp},
     style::{bounds_state, focus_ring, measured, mix},
@@ -39,7 +39,7 @@ use super::{
 const POPUP_WIDTH: f32 = 394.0;
 const POPUP_PAD: f32 = 20.0;
 /// The title and its rename box share this height, so renaming shifts nothing.
-const TITLE_HEIGHT: f32 = 24.0;
+const TITLE_HEIGHT: f32 = 32.0;
 const ITEM_TILE: TileMetrics =
     TileMetrics { width: 84.0, height: 78.0, icon: 30.0, folder: 0.0, mini: 0.0, folder_pad: 0.0, gap: 6.0 };
 
@@ -107,7 +107,11 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
                 MouseButton::Right,
                 move |e, _, cx| {
                     cx.stop_propagation();
-                    let _ = view.update(cx, |hub, cx| hub.open_set_menu(e.position, &set_id, cx));
+                    let _ = view.update(cx, |hub, cx| {
+                        if !hub.set.renaming {
+                            hub.open_set_menu(e.position, &set_id, cx);
+                        }
+                    });
                 },
             )
         })
@@ -155,11 +159,19 @@ fn popup(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hub
 
     // Display and edit share one box (same font, padding and size): no layout shift.
     let title: AnyElement = if hub.set.renaming {
-        ui::field(&hub.set.rename, t(cx, "set.rename"), TITLE_HEIGHT, window, cx)
-            .w(s(280.0))
-            .text_size(theme.text_size(TextSize::Subtitle))
-            .font_weight(theme.semibold())
-            .into_any_element()
+        ui::field(
+            &hub.set.rename,
+            t(cx, if hub.set.draft.is_some() { "set.new" } else { "set.rename" }),
+            TITLE_HEIGHT,
+            window,
+            cx,
+        )
+        .line_height(s(22.0))
+        .overflow_hidden()
+        .w(s(280.0))
+        .text_size(theme.text_size(TextSize::Subtitle))
+        .font_weight(theme.semibold())
+        .into_any_element()
     } else {
         let id: ElementId = "set-title".into();
         let (el, i) = interactive(
@@ -176,9 +188,11 @@ fn popup(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hub
                 let at = window.mouse_position();
                 let _ = view.update(cx, |hub, cx| hub.open_set_menu(at, &menu_set, cx));
             })
-            .max_w_full()
+            .w(s(280.0))
             .h(s(TITLE_HEIGHT))
-            .px(s(10.0))
+            .line_height(s(22.0))
+            .justify_center()
+            .px(s(8.0))
             .flex()
             .items_center()
             .rounded(theme.radius_control())
@@ -192,6 +206,58 @@ fn popup(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hub
             .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), -1.0)));
         ui::measure(&id, el, window, cx).into_any_element()
     };
+    if hub.set.renaming {
+        let empty = hub.set.rename.read(cx).value().trim().is_empty();
+        let view = cx.entity().downgrade();
+        return div()
+            .w(s(POPUP_WIDTH))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(s(14.0))
+            .p(s(POPUP_PAD))
+            .text_color(hsla(c.text_primary))
+            .child(title)
+            .when_some(hub.set.draft.as_ref(), |el, draft| {
+                let label = t(cx, "set.dock");
+                el.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(s(10.0))
+                        .child(div().min_w_0().truncate().child(label.clone()))
+                        .child(Toggle::new("set-dock", draft.dock, label).on_change(move |on, _, cx| {
+                            let _ = view.update(cx, |hub, cx| {
+                                if let Some(draft) = &mut hub.set.draft {
+                                    draft.dock = on;
+                                }
+                                cx.notify();
+                            });
+                        })),
+                )
+            })
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(s(8.0))
+                    .child(
+                        Button::secondary("set-cancel", t(cx, "set.cancel"))
+                            .wide()
+                            .on_click(on_hub(cx, Hub::cancel_rename)),
+                    )
+                    .child(
+                        Button::primary("set-save", t(cx, "set.save"))
+                            .wide()
+                            .disabled(empty)
+                            .on_click(on_hub(cx, Hub::commit_rename)),
+                    ),
+            )
+            .into_any_element();
+    }
     let subtitle = subtitle(set, progress.as_ref(), launching, cx);
     let head =
         div().w_full().flex().flex_col().items_center().gap(s(2.0)).child(title).child(
@@ -556,4 +622,69 @@ fn layout(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hu
         .child(hint)
         .child(div().flex().gap(s(8.0)).child(save))
         .into_any_element()
+}
+
+pub fn deletion(hub: &Hub, cx: &mut Context<Hub>) -> Option<AnyElement> {
+    if let Some(id) = &hub.set.deleting {
+        let set = hub.model.sets.iter().find(|s| &s.id == id)?;
+        let cancel = |hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>| {
+            hub.set.deleting = None;
+            window.focus(&hub.root_focus, cx);
+            cx.notify();
+        };
+        return Some(
+            Dialog::new("set-delete", true, t(cx, "menu.deleteSet"), on_hub(cx, cancel))
+                .description(t_with(cx, "set.confirm", &[("name", &set.name)]))
+                .actions([
+                    Button::secondary("set-delete-cancel", t(cx, "set.cancel"))
+                        .wide()
+                        .on_click(on_hub(cx, cancel))
+                        .into_any_element(),
+                    Button::destructive("set-delete-confirm", t(cx, "menu.deleteSet"))
+                        .wide()
+                        .on_click(on_hub(cx, |hub, window, cx| {
+                            if let Some(id) = hub.set.deleting.take() {
+                                hub.set.deleted = edit(cx, |c| c.take_set(&id));
+                                hub.close_set(window, cx);
+                            }
+                        }))
+                        .into_any_element(),
+                ])
+                .into_any_element(),
+        );
+    }
+    let deleted = hub.set.deleted.as_ref()?;
+    if hub.set.open.is_some() || hub.settings.open {
+        return None;
+    }
+    let theme = Theme::of(cx);
+    let s = |v| theme.px(v);
+    let c = &theme.tokens().colors;
+    Some(
+        div()
+            .absolute()
+            .bottom(s(16.))
+            .left(s(16.))
+            .w(s(394.))
+            .p(s(8.))
+            .flex()
+            .items_center()
+            .gap(s(8.))
+            .rounded(theme.radius_control())
+            .bg(theme.gradient(&theme.tokens().gradients.popup))
+            .shadow(vec![theme.ring(c.stroke_strong)])
+            .occlude()
+            .child(div().flex_1().min_w_0().truncate().child(t_with(cx, "set.deleted", &[("name", &deleted.set.name)])))
+            .child(Button::secondary("set-undo", t(cx, "set.undo")).on_click(on_hub(cx, |hub, _, cx| {
+                if let Some(deleted) = hub.set.deleted.take() {
+                    edit(cx, |c| c.restore_set(deleted));
+                    cx.notify();
+                }
+            })))
+            .child(Button::icon("set-dismiss", "close", t(cx, "set.dismiss")).on_click(on_hub(cx, |hub, _, cx| {
+                hub.set.deleted = None;
+                cx.notify();
+            })))
+            .into_any_element(),
+    )
 }

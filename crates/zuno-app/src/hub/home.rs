@@ -697,9 +697,7 @@ fn more_menu(
             t(cx, "header.more.newSet"),
             Box::new(|hub, window, cx| {
                 hub.more_open = false;
-                let set_id = hub.create_set(cx);
-                hub.refresh(cx);
-                hub.open_set(&set_id, None, true, window, cx);
+                hub.create_set(None, window, cx);
             }),
         ),
         (

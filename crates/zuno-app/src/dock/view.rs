@@ -58,17 +58,12 @@ pub const FLIP_PARTS: [PartKind; 15] = [
 const DOT_ACTIVE_DIAMETER: f32 = 6.0;
 const DOT_INACTIVE_DIAMETER: f32 = 4.5;
 const DOT_GAP: f32 = 4.5;
-const DOTS_MAX_HEIGHT: f32 = 32.0;
-
-/// Uniform circular pagination dot dimensions `(active_d, inactive_d, gap)` clamped so the column
-/// fits within `<= 32 px` even when there are many sections.
-fn section_dots_layout(count: usize) -> (f32, f32, f32) {
-    if count == 0 {
-        return (DOT_ACTIVE_DIAMETER, DOT_INACTIVE_DIAMETER, DOT_GAP);
+/// With more than three sets the two outer dots always reach the adjacent sets.
+fn visible_sections(count: usize, active: usize) -> Vec<usize> {
+    if count <= 3 {
+        return (0..count).collect();
     }
-    let raw_total = DOT_ACTIVE_DIAMETER + (count - 1) as f32 * (DOT_INACTIVE_DIAMETER + DOT_GAP);
-    let fit = if raw_total > DOTS_MAX_HEIGHT { DOTS_MAX_HEIGHT / raw_total } else { 1.0 };
-    (DOT_ACTIVE_DIAMETER * fit, DOT_INACTIVE_DIAMETER * fit, DOT_GAP * fit)
+    vec![(active + count - 1) % count, active, (active + 1) % count]
 }
 
 /// Width of `text` in CSS px at `size` px, measured as it is drawn: at `weight`, with tabular
@@ -571,10 +566,12 @@ impl Render for Dock {
             );
             hits.push((Control::Open, rect(x0, body_h / 2.0 - u(16.0), u(32.0), u(32.0))));
             // Pagination dots: uniform circles centered horizontally in the 10 px column.
-            let n = self.view.sections.len();
-            let (active_d, inactive_d, gap) = section_dots_layout(n);
-            let diameters: Vec<f32> = (0..n)
-                .map(|i| {
+            let visible = visible_sections(self.view.sections.len(), self.view.active);
+            let n = visible.len();
+            let (active_d, inactive_d, gap) = (DOT_ACTIVE_DIAMETER, DOT_INACTIVE_DIAMETER, DOT_GAP);
+            let diameters: Vec<f32> = visible
+                .iter()
+                .map(|&i| {
                     let target = if i == self.view.active { active_d } else { inactive_d };
                     animate(("dot-d", i), target, enter_fast, window, cx)
                 })
@@ -583,7 +580,7 @@ impl Render for Dock {
             let mut y = body_h / 2.0 - u(total) / 2.0;
             let dot_x = x0 + u(layout::DOTS_X + layout::DOTS_W / 2.0);
             let hit_pad = (gap / 2.0).min(2.25);
-            for (i, &d) in diameters.iter().enumerate() {
+            for (&i, &d) in visible.iter().zip(&diameters) {
                 let control = Control::Dot(i);
                 let hot = self.hot(control);
                 let active = i == self.view.active;
@@ -1454,24 +1451,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pagination_dots_keep_exact_sizes_up_to_three_sections() {
-        for n in 1..=3 {
-            let (active, inactive, gap) = section_dots_layout(n);
-            assert_eq!(active, 6.0);
-            assert_eq!(inactive, 4.5);
-            assert_eq!(gap, 4.5);
-            let total = active + (n - 1) as f32 * (inactive + gap);
-            assert!(total <= DOTS_MAX_HEIGHT);
+    fn pagination_dots_wrap_and_reach_every_section() {
+        for n in 0..=3 {
+            assert_eq!(visible_sections(n, 0), (0..n).collect::<Vec<_>>());
         }
-    }
-
-    #[test]
-    fn pagination_dots_clamp_to_row_height_for_many_sections() {
-        for n in 4..=12 {
-            let (active, inactive, gap) = section_dots_layout(n);
-            assert!(active > inactive && inactive > 0.0 && gap > 0.0);
-            let total = active + (n - 1) as f32 * (inactive + gap);
-            assert!(total <= DOTS_MAX_HEIGHT + 1e-4, "n={n} total={total}");
+        for n in [4, 9, 1000] {
+            let mut index = 0;
+            for expected in 0..n {
+                let visible = visible_sections(n, index);
+                assert_eq!(visible, [(expected + n - 1) % n, expected, (expected + 1) % n]);
+                index = visible[2];
+            }
+            assert_eq!(index, 0);
         }
     }
 

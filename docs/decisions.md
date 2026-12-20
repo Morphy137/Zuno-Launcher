@@ -70,6 +70,11 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   expansion above.
 
 ## Sets
+- Creating a set starts an in-memory draft, including any initial app. Save or Enter commits the
+  name and dock choice together. Cancel, Escape and outside clicks discard edits. The dock toggle
+  defaults on when all sets are included by default. Rename uses the same centered editor.
+- Deleting even an empty set requires confirmation. The hub offers one Undo for the last deletion,
+  including the saved layout, pin, dock position and Run a set references.
 - A set behaves like a folder of launchable items (apps, folders, scripts).
 - "Launch set" opens every item at once. Before first launch the user defines each
   window's position in a **layout editor** with a window preview and snap guides
@@ -127,8 +132,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   app slots with 24 px icons (like the taskbar), 34 px media card.
 - Dock content structure: **P10 modular slots** (section, apps, media). Left cluster: **L2** (`LEFT = 50 px`) — the Open Zuno
   button (borderless `apps` glyph, 20 px in a 32 px slot, same glow as the app slots) + a 10 px vertical
-  column of uniform circular pagination dots (6 px active with glow, 4.5 px inactive, scaled proportionally if
-  needed to stay within 32 px, avoiding pill+dot shapes); the section name shows in a tooltip; click a dot
+  column of uniform circular pagination dots (6 px active with glow, 4.5 px inactive, 4.5 px gap; above three sets
+  show previous, active and next with wraparound); the section name shows in a tooltip; click a dot
   to switch. The wheel, a two-finger touchpad scroll or a finger swipe anywhere on the dock body also switches
   (owner, 2026-12-12; it used to work only over the left cluster): one section per wheel notch, one per pan
   however long or fast (inertia included), so a touchpad never runs through every set; over the Music well
