@@ -12,6 +12,17 @@ use crate::{
     },
 };
 
+use crate::widgets::zuno_actions::Action;
+
+pub struct DeletedSet {
+    pub set: Set,
+    index: usize,
+    pin: Option<usize>,
+    section: Option<usize>,
+    active: bool,
+    actions: Vec<String>,
+}
+
 impl Item {
     /// Pins by launch handle: Store apps by AUMID, classic apps by AppsFolder parsing name.
     pub fn from_app(app: &CatalogApp) -> Self {
@@ -551,11 +562,78 @@ impl Config {
         }
     }
 
-    pub fn delete_set(&mut self, set_id: &str) -> bool {
-        let before = self.sets.len();
-        self.sets.retain(|s| s.id != set_id);
+    pub fn create_set_with_dock(&mut self, name: &str, dock: bool) -> String {
+        if !dock && self.dock.sections.is_none() {
+            self.dock.sections = Some(self.sets.iter().map(|s| s.id.clone()).collect());
+        }
+        let id = self.create_set(name);
+        if let Some(ids) = &mut self.dock.sections {
+            ids.retain(|v| v != &id);
+            if dock {
+                ids.push(id.clone());
+            }
+        }
+        id
+    }
+
+    fn run_set_targets(&mut self) -> impl Iterator<Item = (&str, &mut String)> {
+        self.widgets
+            .iter_mut()
+            .filter_map(|w| match w {
+                Widget::ZunoActions(settings) => Some(&mut settings.keys),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|key| match &mut key.action {
+                Action::RunSet { set } => Some((key.id.as_str(), set)),
+                _ => None,
+            })
+    }
+
+    pub fn take_set(&mut self, set_id: &str) -> Option<DeletedSet> {
+        let index = self.sets.iter().position(|s| s.id == set_id)?;
+        let pin = self.pinned.iter().position(|p| matches!(p, Pinned::Set { set_id: id } if id == set_id));
         self.pinned.retain(|p| !matches!(p, Pinned::Set { set_id: id } if id == set_id));
-        self.sets.len() != before
+        let section = self.dock.sections.as_mut().and_then(|ids| {
+            let pos = ids.iter().position(|v| v == set_id);
+            ids.retain(|v| v != set_id);
+            pos
+        });
+        let active = self.dock.active_section.as_deref() == Some(set_id);
+        if active {
+            self.dock.active_section = None;
+        }
+        let mut actions = Vec::new();
+        for (key, target) in self.run_set_targets() {
+            if target == set_id {
+                actions.push(key.to_owned());
+                target.clear();
+            }
+        }
+        Some(DeletedSet { set: self.sets.remove(index), index, pin, section, active, actions })
+    }
+
+    pub fn restore_set(&mut self, deleted: DeletedSet) {
+        let DeletedSet { set, index, pin, section, active, actions } = deleted;
+        let id = set.id.clone();
+        if self.set(&id).is_some() {
+            return;
+        }
+        self.sets.insert(index.min(self.sets.len()), set);
+        if let Some(pos) = pin {
+            self.pinned.insert(pos.min(self.pinned.len()), Pinned::Set { set_id: id.clone() });
+        }
+        if let (Some(ids), Some(pos)) = (&mut self.dock.sections, section) {
+            ids.insert(pos.min(ids.len()), id.clone());
+        }
+        if active {
+            self.dock.active_section = Some(id.clone());
+        }
+        for (key, target) in self.run_set_targets() {
+            if target.is_empty() && actions.iter().any(|v| v == key) {
+                target.clone_from(&id);
+            }
+        }
     }
 
     /// False when the set does not exist or already holds the item.
@@ -642,6 +720,42 @@ mod tests {
     }
 
     #[test]
+    fn set_sections_round_trip_beyond_visible_dots() {
+        let mut cfg = Config::default();
+        cfg.create_set_with_dock("Hidden", false);
+        let ids: Vec<_> = (0..32).map(|n| cfg.create_set_with_dock(&n.to_string(), true)).collect();
+        cfg.dock.active_section = ids.last().cloned();
+        let loaded = crate::config::parse(&serde_json::to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(loaded.dock.active_section, cfg.dock.active_section);
+        assert_eq!(loaded.dock.sections, Some(ids));
+        assert_eq!(loaded.sets, cfg.sets);
+    }
+
+    #[test]
+    fn set_dock_opt_out_and_undo() {
+        let mut cfg = Config::default();
+        let hidden = cfg.create_set_with_dock("Hidden", false);
+        assert_eq!(cfg.dock.sections, Some(vec![]));
+        let id = cfg.create_set_with_dock("Work", true);
+        assert_eq!(cfg.dock.sections, Some(vec![id.clone()]));
+        cfg.dock.active_section = Some(id.clone());
+        cfg.add_to_set(&id, Item::folder("C:/Test"));
+        let mut keys = crate::widgets::zuno_actions::Settings::default();
+        keys.add(Action::RunSet { set: id.clone() });
+        cfg.widgets.push(Widget::ZunoActions(keys));
+        let before = cfg.clone();
+        let deleted = cfg.take_set(&id).unwrap();
+        assert_eq!(cfg.dock.sections, Some(vec![]));
+        assert!(cfg.dock.active_section.is_none());
+        assert!(cfg.run_set_targets().all(|(_, target)| target != &id));
+        cfg.restore_set(deleted);
+        assert_eq!(cfg, before);
+        let deleted = cfg.take_set(&hidden).unwrap();
+        cfg.restore_set(deleted);
+        assert_eq!(cfg, before);
+    }
+
+    #[test]
     fn sets_are_created_pinned_renamed_and_deleted() {
         let mut cfg = Config::default();
         let dev = cfg.create_set("  Dev ");
@@ -655,8 +769,8 @@ mod tests {
         assert!(!cfg.rename_set("missing", "x"));
         assert_eq!(cfg.set(&dev).unwrap().name, "Dev tools");
 
-        assert!(cfg.delete_set(&dev));
-        assert!(!cfg.delete_set(&dev));
+        assert!(cfg.take_set(&dev).is_some());
+        assert!(cfg.take_set(&dev).is_none());
         assert_eq!(cfg.pinned, [Pinned::Set { set_id: work.clone() }]);
         // Ids of deleted sets are reused, never colliding with live ones.
         assert_eq!(cfg.create_set("Again"), "set-1");
