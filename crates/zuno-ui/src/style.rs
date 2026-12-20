@@ -317,6 +317,31 @@ mod tests {
 
     use super::*;
 
+    #[gpui::test]
+    fn transparent_popup_probe_measures_both_content_and_slot(cx: &mut gpui::TestAppContext) {
+        use gpui::{AppContext as _, point, px, size};
+        let vcx = cx.add_empty_window();
+        let content = vcx.update(|_, cx| cx.new(|_| None));
+        for height in [185., 269., 120.] {
+            let slot = vcx.update(|_, cx| cx.new(|_| None));
+            vcx.draw(point(px(0.), px(0.)), size(px(800.), px(400.)), |_, _| {
+                let popup = div().w(px(394.)).h(px(height));
+                div()
+                    .size_full()
+                    .flex()
+                    .justify_center()
+                    .items_start()
+                    .pt(px(32.))
+                    .child(measured(measured(popup, &content), &slot).opacity(0.0))
+            });
+            vcx.update(|_, cx| {
+                let expected = Bounds::new(point(px(203.), px(32.)), size(px(394.), px(height)));
+                assert_eq!(*content.read(cx), Some(expected));
+                assert_eq!(*slot.read(cx), Some(expected));
+            });
+        }
+    }
+
     #[test]
     fn press_dips_to_92_and_returns() {
         let theme = Theme::new(ResolvedTheme::resolve(&Palette::resolve("frost"), &Appearance::default(), true), &[]);
