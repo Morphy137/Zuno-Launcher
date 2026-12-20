@@ -238,7 +238,15 @@ pub fn model_grid(look: &Look, models: &[ModelUse], value: impl Fn(&ModelUse) ->
                 .items_center()
                 .gap(look.px(5.0))
                 .child(square(look, size - 3.0, look.family(model.family)))
-                .child(look.text(family_name(model.family, cx), size, look.secondary()).flex_1().min_w_0())
+                .child(
+                    look.text(
+                        if model.name.is_empty() { family_name(model.family, cx) } else { model.name.clone().into() },
+                        size,
+                        look.secondary(),
+                    )
+                    .flex_1()
+                    .min_w_0(),
+                )
                 .child(look.text(value(model), size, look.primary()).font_weight(look.semibold())),
         );
     }

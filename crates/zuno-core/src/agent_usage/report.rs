@@ -30,9 +30,11 @@ impl Day {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelUse {
+    #[serde(default)]
+    pub name: String,
     pub family: Family,
     pub tokens: u64,
     pub cost: f64,
@@ -88,6 +90,8 @@ pub struct Report {
 #[serde(rename_all = "camelCase")]
 pub struct Hour {
     pub cost: ByFamily,
+    #[serde(default)]
+    pub tokens_by_family: ByFamily,
     pub tokens: u64,
 }
 
@@ -197,14 +201,24 @@ fn totals<'a>(records: impl Iterator<Item = &'a Priced>) -> Totals {
     totals
 }
 
-fn by_model<'a>(records: impl Iterator<Item = &'a Priced>) -> Vec<ModelUse> {
-    let mut models = Family::ALL.map(|family| ModelUse { family, tokens: 0, cost: 0.0 });
+fn by_model<'a>(records: impl Iterator<Item = &'a Priced>, names: &Names) -> Vec<ModelUse> {
+    let mut models: Vec<ModelUse> = Vec::new();
+    let mut indexes = HashMap::new();
     for p in records {
-        let model = &mut models[p.family.index()];
-        model.tokens += p.tokens.total();
-        model.cost += p.cost;
+        let index = *indexes.entry(p.record.model).or_insert_with(|| {
+            models.push(ModelUse {
+                name: names.models[p.record.model as usize].clone(),
+                family: p.family,
+                tokens: 0,
+                cost: 0.0,
+            });
+            models.len() - 1
+        });
+        models[index].tokens += p.tokens.total();
+        models[index].cost += p.cost;
     }
-    models.into_iter().filter(|m| m.tokens > 0).collect()
+    models.retain(|m| m.tokens > 0);
+    models
 }
 
 fn mix<'a>(records: impl Iterator<Item = &'a Priced>) -> Tokens {
@@ -284,7 +298,7 @@ fn report(priced: &[Priced], names: &Names, range: Range, today: i64) -> Report 
         totals: totals_now,
         days,
         mix,
-        models: by_model(records.iter().copied()),
+        models: by_model(records.iter().copied(), names),
         projects,
         more_projects,
         activity,
@@ -307,13 +321,14 @@ pub fn snapshot(
     for p in &records_today {
         let hour = &mut hours[hour_of(p.record.local)];
         hour.cost[p.family.index()] += p.cost;
+        hour.tokens_by_family[p.family.index()] += p.tokens.total() as f64;
         hour.tokens += p.tokens.total();
     }
     let today = Today {
         hours,
         totals: totals(records_today.iter().copied()),
         mix: mix(records_today.iter().copied()),
-        models: by_model(records_today.iter().copied()),
+        models: by_model(records_today.iter().copied(), names),
         last_hour: priced.iter().filter(|p| p.record.at > now - 3600 && p.record.at <= now).map(|p| p.cost).sum(),
         hour: hour_of(local_now),
     };
@@ -351,6 +366,20 @@ mod tests {
         let agent = if model == 0 { Agent::ClaudeCode } else { Agent::Codex };
         let tokens = Tokens { output, ..Tokens::default() };
         Record { agent, at: NOW - ago, local: NOW - ago, model, session, project, tokens, reported: 0.0 }
+    }
+
+    #[test]
+    fn distinct_models_and_unpriced_activity_remain_visible() {
+        let mut names = names();
+        names.models.push("gpt-6.1-terra".into());
+        let records = [record(60, 1, 0, 1, 10), record(30, 2, 0, 1, 20)];
+        let snap = snapshot(&records, &names, &AgentUsageSettings::default(), NOW, NOW);
+        assert_eq!(
+            snap.today.models.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
+            ["gpt-5.4-mini", "gpt-6.1-terra"]
+        );
+        assert_eq!(snap.today.hours[12].tokens_by_family[Family::Gpt.index()], 30.0);
+        assert_eq!(snap.today.totals.unpriced_tokens, 20);
     }
 
     #[test]

@@ -1029,3 +1029,5 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - **Open apps mini task manager** (owner request): the dock preview and desktop cards rank up to seven programs together by resource use, including background programs, without a separate background section. Show column labels and an icon for ending a task. Compact desktop cards show the rows that fit.
 
 - Open apps ranks resident working set including shared pages for each process, so background applications with heavily shared memory remain visible. Group totals may count shared pages more than once.
+
+- Agent usage reports exact model IDs from local agent logs; when prices are unknown, the dock preview charts tokens instead of an empty cost graph. ChatGPT web usage is not available from these logs.
