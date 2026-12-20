@@ -29,7 +29,7 @@ use zuno_ui::{
 
 use super::{
     Hub, MenuSpec, PANEL_WIDTH, RAIL_WIDTH, SetMode, edit,
-    home::{kind, on_hub},
+    home::{footer_overlay_bottom, kind, on_hub},
     launch::ItemProgress,
     ui::{self, handler, interactive},
 };
@@ -654,7 +654,7 @@ pub fn deletion(hub: &Hub, cx: &mut Context<Hub>) -> Option<AnyElement> {
         );
     }
     let deleted = hub.set.deleted.as_ref()?;
-    if hub.set.open.is_some() || hub.settings.open {
+    if hub.set.open.is_some() || hub.settings.open || hub.more_open || hub.settings.quick.open {
         return None;
     }
     let theme = Theme::of(cx);
@@ -663,7 +663,7 @@ pub fn deletion(hub: &Hub, cx: &mut Context<Hub>) -> Option<AnyElement> {
     Some(
         div()
             .absolute()
-            .bottom(s(16.))
+            .bottom(s(footer_overlay_bottom(1.0)))
             .left(s(16.))
             .w(s(394.))
             .p(s(8.))
