@@ -354,25 +354,24 @@ pub fn preview(theme: Theme, cx: &App) -> Div {
                 .child(line("fire", rate, look.up())),
         );
 
-    let max = today.hours.iter().map(|h| h.cost.iter().sum::<f64>()).fold(0.0, f64::max);
-    let bars = div()
-        .flex()
-        .flex_col()
-        .gap(look.px(3.0))
-        .child(
-            div().flex().gap(look.px(2.0)).children(
-                today
-                    .hours
-                    .iter()
-                    .map(|h| div().flex_1().flex().justify_center().child(ui::stack(&look, &h.cost, max, 36.0, 9.0))),
-            ),
-        )
-        .child(
-            div()
-                .flex()
-                .justify_between()
-                .children(["00", "06", "12", "18", "24"].map(|h| look.text(h, 9.0, look.tertiary()))),
-        );
+    let values = |h: &zuno_core::agent_usage::report::Hour| if partial { h.tokens_by_family } else { h.cost };
+    let max = today.hours.iter().map(|h| values(h).iter().sum::<f64>()).fold(0.0, f64::max);
+    let bars =
+        div()
+            .flex()
+            .flex_col()
+            .gap(look.px(3.0))
+            .child(div().flex().gap(look.px(2.0)).children(
+                today.hours.iter().map(|h| {
+                    div().flex_1().flex().justify_center().child(ui::stack(&look, &values(h), max, 36.0, 9.0))
+                }),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .children(["00", "06", "12", "18", "24"].map(|h| look.text(h, 9.0, look.tertiary()))),
+            );
 
     let mix = &today.mix;
     let cached = mix.cache_read + mix.cache_write + mix.cache_write_long;

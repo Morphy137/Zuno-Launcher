@@ -353,12 +353,13 @@ fn daily(look: &Look, data: &Snapshot, report: &Report, range: Range, cx: &App) 
         .items_center()
         .gap(look.px(8.0))
         .children(report.models.iter().map(|m| {
-            div()
-                .flex()
-                .items_center()
-                .gap(look.px(4.0))
-                .child(ui::square(look, 7.0, look.family(m.family)))
-                .child(look.text(ui::family_name(m.family, cx), 10.0, look.secondary()))
+            div().flex().items_center().gap(look.px(4.0)).child(ui::square(look, 7.0, look.family(m.family))).child(
+                look.text(
+                    if m.name.is_empty() { ui::family_name(m.family, cx) } else { m.name.clone().into() },
+                    10.0,
+                    look.secondary(),
+                ),
+            )
         }))
         .child(
             div()
@@ -484,7 +485,11 @@ fn by_model(look: &Look, report: &Report, cx: &App) -> Div {
                     .flex()
                     .items_center()
                     .gap(look.px(6.0))
-                    .child(look.text(ui::family_name(m.family, cx), 11.0, look.primary()))
+                    .child(look.text(
+                        if m.name.is_empty() { ui::family_name(m.family, cx) } else { m.name.clone().into() },
+                        11.0,
+                        look.primary(),
+                    ))
                     .child(look.text(format::tokens(m.tokens), 10.0, look.tertiary()).flex_1())
                     .child(look.text(views::priced(m.cost), 11.0, look.primary()).font_weight(look.semibold())),
             )
