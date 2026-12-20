@@ -65,16 +65,36 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
     let content = popup(hub, &set, window, cx);
     // Registered as an anchor: the arrow keys stay inside the popup.
     let content_bounds = ui::bounds(&"hub-set-content".into(), window, cx);
-    let full = *content_bounds.read(cx);
-    let full_size = full.map_or(size(s(POPUP_WIDTH), s(300.0)), |b| b.size);
-    let slot_bounds = bounds_state(&"hub-set-slot".into(), window, cx);
-    let slot = *slot_bounds.read(cx);
-    if full.is_none() || slot.is_none() {
+    let view = cx.entity().downgrade();
+    let scrim = div()
+        .id("hub-set-scrim")
+        .absolute()
+        .top(s(34.0))
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .flex()
+        .justify_center()
+        .items_start()
+        .pt(s(32.0))
+        .pr(s(inset))
+        .child(div().absolute().inset_0().bg(hsla(c.scrim)).opacity(t.clamp(0.0, 1.0)))
+        .when(open, |el| {
+            el.occlude().on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                let _ = view.update(cx, |hub, cx| hub.close_set(window, cx));
+            })
+        });
+    let slot_bounds = bounds_state(&("hub-set-slot", hub.set.opening).into(), window, cx);
+    let (Some(full), Some(slot)) = (*content_bounds.read(cx), *slot_bounds.read(cx)) else {
+        // Measure the resting layout before painting any surface, border or shadow.
         window.request_animation_frame();
-    }
+        let probe = measured(measured(content, &content_bounds), &slot_bounds).opacity(0.0);
+        return Some(deferred(scrim.child(probe)).with_priority(1).into_any_element());
+    };
+    let full_size = full.size;
     // The clip box: from the tile's rect (window px) to the popup's.
-    let clip: Bounds<Pixels> = match (hub.set.tile, slot) {
-        (Some(tile), Some(slot)) => {
+    let clip: Bounds<Pixels> = match hub.set.tile {
+        Some(tile) => {
             let p = t.clamp(0.0, 1.0);
             let x = lerp(f32::from(tile.origin.x), f32::from(slot.origin.x), p);
             let y = lerp(f32::from(tile.origin.y), f32::from(slot.origin.y), p);
@@ -82,7 +102,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
             let h = lerp(f32::from(tile.size.height), f32::from(full_size.height), p);
             Bounds::new(point(px(x) - slot.origin.x, px(y) - slot.origin.y), size(px(w), px(h)))
         }
-        _ => Bounds::new(point(px(0.), s(8.0 * (1.0 - t))), full_size),
+        None => Bounds::new(point(px(0.), s(8.0 * (1.0 - t))), full_size),
     };
     let radius = lerp(f32::from(theme.radius_control()), f32::from(theme.radius_window()), t.clamp(0.0, 1.0));
     let mut shadows = vec![theme.ring(c.window_stroke)];
@@ -126,27 +146,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
         );
     // The slot holds the popup's resting place in the layout.
     let slot_el = measured(div().w(full_size.width).h(full_size.height), &slot_bounds).relative().child(popup_box);
-    let view = cx.entity().downgrade();
-    let scrim = div()
-        .id("hub-set-scrim")
-        .absolute()
-        .top(s(34.0))
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .flex()
-        .justify_center()
-        .items_start()
-        .pt(s(32.0))
-        .pr(s(inset))
-        .child(div().absolute().inset_0().bg(hsla(c.scrim)).opacity(t.clamp(0.0, 1.0)))
-        .child(slot_el)
-        .when(open, |el| {
-            el.occlude().on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                let _ = view.update(cx, |hub, cx| hub.close_set(window, cx));
-            })
-        });
-    Some(deferred(scrim).with_priority(1).into_any_element())
+    Some(deferred(scrim.child(slot_el)).with_priority(1).into_any_element())
 }
 
 /// The popup's content at rest: title, subtitle and the current mode.

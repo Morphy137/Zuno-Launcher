@@ -168,6 +168,8 @@ pub struct SetUi {
     pub save_note: Option<SharedString>,
     /// The folder tile the overlay grows out of (window px).
     pub tile: Option<Bounds<Pixels>>,
+    /// A new slot on every open, even when the previous folder is still closing.
+    opening: usize,
 }
 
 /// Window state of the width motion and of the first show.
@@ -299,6 +301,7 @@ impl Hub {
                 pick,
                 save_note: None,
                 tile: None,
+                opening: 0,
             },
             picker_open: false,
             collapsed_choice: None,
@@ -979,6 +982,7 @@ impl Hub {
         self.runtime.clear_finished(set_id);
         self.set.open = Some(set_id.to_string());
         self.set.shown = Some(set_id.to_string());
+        self.set.opening = self.set.opening.wrapping_add(1);
         self.set.tile = tile.or_else(|| ui::anchor_bounds(&tile_id(&format!("set:{set_id}")), window, cx));
         self.set.mode = SetMode::Items;
         self.set.save_note = None;
