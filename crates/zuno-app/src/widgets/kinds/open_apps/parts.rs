@@ -253,7 +253,7 @@ pub fn close_button(surface: &str, theme: &Theme, usage: &Usage, window: &mut Wi
         .cursor_pointer()
         .active(|s| s.opacity(PRESSED_OPACITY))
         .tooltip(Tooltip::text(tip))
-        .child(Glyph::new("focusStop").size(14.0).color(hsla(c.danger)))
+        .child(Glyph::new("cancel").size(14.0).color(hsla(c.danger)))
         .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 1.0)));
     slot.child(ui::measure(&id, el, window, cx).size_full()).into_any_element()
 }

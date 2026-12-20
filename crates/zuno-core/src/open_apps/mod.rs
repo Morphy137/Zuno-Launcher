@@ -368,6 +368,18 @@ mod tests {
     }
 
     #[test]
+    fn top_usage_includes_background_apps_by_memory() {
+        let snapshot = Snapshot {
+            apps: vec![usage("Foreground", "foreground.exe", 0.0, 1)],
+            background: vec![usage("Antigravity", "antigravity.exe", 0.0, 4)],
+            ..Snapshot::default()
+        };
+        let options = Options { sort: Sort::Memory, background: false, ..Options::default() };
+        let rows = top_usage(&snapshot, &options, 1);
+        assert_eq!(rows[0].name, "Antigravity");
+    }
+
+    #[test]
     fn protected_processes_are_recognised_by_file_name() {
         assert!(is_protected("Explorer.EXE"));
         assert!(is_protected("zuno.exe"));

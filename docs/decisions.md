@@ -1027,3 +1027,5 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   from `resources/locales` with per-file fallback to embedded JSON; release builds use embedded strings only.
 
 - **Open apps mini task manager** (owner request): the dock preview and desktop cards rank up to seven programs together by resource use, including background programs, without a separate background section. Show column labels and an icon for ending a task. Compact desktop cards show the rows that fit.
+
+- Open apps ranks resident working set including shared pages for each process, so background applications with heavily shared memory remain visible. Group totals may count shared pages more than once.

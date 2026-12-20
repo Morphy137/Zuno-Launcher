@@ -69,8 +69,7 @@ pub struct Process {
     pub name: String,
     /// Kernel + user time, 100 ns ticks.
     pub cpu_time: u64,
-    /// Private working set, bytes (what Task Manager shows; summing it never counts a shared page
-    /// twice).
+    /// Resident working set, bytes, including shared pages reported for each process.
     pub memory: u64,
     /// Bytes read and written since the process started.
     pub io: u64,
@@ -123,7 +122,7 @@ pub fn processes(buffer: &mut Vec<u64>) -> Vec<Process> {
             created: info.create_time,
             name: if pid == 0 { "System Idle Process".into() } else { name },
             cpu_time: info.user_time.wrapping_add(info.kernel_time),
-            memory: info.working_set_private_size,
+            memory: info.working_set_size as u64,
             io: info.read_transfer_count.wrapping_add(info.write_transfer_count),
         });
         if info.next_entry_offset == 0 {
