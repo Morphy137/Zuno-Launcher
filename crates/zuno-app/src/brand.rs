@@ -28,6 +28,7 @@ pub enum Brand {
     /// ChatGPT or Codex.
     OpenAi,
     Gemini,
+    Antigravity,
     OpenCode,
     Discord,
     /// The service's mark: GitHub Desktop is not the service.
@@ -42,6 +43,12 @@ impl Brand {
             (Self::Claude, _) => ("claude", include_bytes!("../../../resources/icons/brands/claude.svg")),
             (Self::OpenAi, false) => ("openai", include_bytes!("../../../resources/icons/brands/openai.svg")),
             (Self::OpenAi, true) => ("openai-dark", include_bytes!("../../../resources/icons/brands/openai-dark.svg")),
+            (Self::Antigravity, _) => {
+                const CONSOLE: &str = include_str!("../../../resources/icons/agents/console.svg");
+                static LIGHT_INK: std::sync::LazyLock<String> =
+                    std::sync::LazyLock::new(|| CONSOLE.replace("currentColor", "white"));
+                if dark { ("console-dark", LIGHT_INK.as_bytes()) } else { ("console", CONSOLE.as_bytes()) }
+            }
             (Self::Gemini, _) => ("gemini", include_bytes!("../../../resources/icons/brands/gemini.svg")),
             (Self::OpenCode, false) => ("opencode", include_bytes!("../../../resources/icons/brands/opencode.svg")),
             (Self::OpenCode, true) => {
@@ -67,6 +74,9 @@ impl Brand {
                 |a| a.name.eq_ignore_ascii_case("ChatGPT"),
                 |a| a.name.eq_ignore_ascii_case("Codex"),
             ],
+            Self::Antigravity => {
+                &[|a| a.name.eq_ignore_ascii_case("Antigravity"), |a| a.name.eq_ignore_ascii_case("Google Antigravity")]
+            }
             Self::Gemini => {
                 &[|a| a.name.eq_ignore_ascii_case("Gemini"), |a| a.name.eq_ignore_ascii_case("Google Gemini")]
             }
@@ -142,12 +152,14 @@ mod tests {
             app("Discord", AppKind::Win32, exe("C:\\Users\\a\\AppData\\Local\\Discord\\Discord.exe"), Some("dis")),
             app("ChatGPT", AppKind::Store, store("OpenAI.Codex_2p2nqsd0c76g0!App"), Some("gpt")),
             app("Claude", AppKind::Store, store("Claude_pzs8sxrjxfjjc!Claude"), Some("cla")),
+            app("Google Antigravity", AppKind::Win32, exe("C:\\Antigravity.exe"), Some("antigravity")),
             app("GitHub Desktop", AppKind::Win32, exe("C:\\GitHubDesktop.exe"), Some("ghd")),
         ];
         assert_eq!(Brand::Claude.installed(&apps), Some("cla"));
         assert_eq!(Brand::OpenAi.installed(&apps), Some("gpt"));
         assert_eq!(Brand::Discord.installed(&apps), Some("dis"));
         assert_eq!(Brand::Gemini.installed(&apps), None);
+        assert_eq!(Brand::Antigravity.installed(&apps), Some("antigravity"));
         assert_eq!(Brand::GitHub.installed(&apps), None, "GitHub Desktop is not the service");
     }
 
@@ -163,6 +175,7 @@ mod tests {
             Brand::Claude,
             Brand::OpenAi,
             Brand::Gemini,
+            Brand::Antigravity,
             Brand::OpenCode,
             Brand::Discord,
             Brand::GitHub,
