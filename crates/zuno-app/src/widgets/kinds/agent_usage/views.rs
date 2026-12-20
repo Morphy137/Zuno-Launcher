@@ -220,8 +220,8 @@ pub fn priced(value: f64) -> String {
     if value > 0.0 { money(value) } else { "—".into() }
 }
 
-pub fn limits(look: &Look, data: Option<&Snapshot>, cx: &App) -> Div {
-    let mut content = stack(look);
+pub fn limits(look: &Look, data: Option<&Snapshot>, compact: bool, cx: &App) -> Div {
+    let mut content = stack(look).when(compact, |el| el.gap(look.px(3.0)));
     let settings = Store::of(cx).config.agent_usage();
     let now = unix_now();
     let mut any = false;
@@ -245,7 +245,11 @@ pub fn limits(look: &Look, data: Option<&Snapshot>, cx: &App) -> Div {
         let key = if data.is_none() { "widgets.agentUsage.loading" } else { "usage.views.noLimits" };
         content = content.child(look.text(t(cx, key), 12.0, look.secondary()));
     }
-    if settings.is_some_and(|s| s.codex) {
+    content
+}
+
+pub fn refresh_button(cx: &App) -> Option<Div> {
+    Store::of(cx).config.agent_usage().is_some_and(|s| s.codex).then(|| {
         let status = feed::quota_status(cx);
         let key = match status {
             QuotaStatus::Loading => "usage.views.loading",
@@ -253,17 +257,14 @@ pub fn limits(look: &Look, data: Option<&Snapshot>, cx: &App) -> Div {
             QuotaStatus::Unavailable => "usage.views.unavailable",
             QuotaStatus::Idle => "usage.views.refresh",
         };
-        content = content.child(
-            div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(
-                Button::secondary("usage-codex-refresh", t(cx, key))
-                    .wide()
-                    .caption()
-                    .disabled(status != QuotaStatus::Idle)
-                    .on_click(|_, cx| feed::refresh_codex(cx)),
-            ),
-        );
-    }
-    content
+        div().flex_none().w_full().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(
+            Button::secondary("usage-codex-refresh", t(cx, key))
+                .wide()
+                .caption()
+                .disabled(status != QuotaStatus::Idle)
+                .on_click(|_, cx| feed::refresh_codex(cx)),
+        )
+    })
 }
 
 #[cfg(test)]

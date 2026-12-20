@@ -71,12 +71,14 @@ pub fn desktop_card(
         .child(tabs);
     match (view, data.as_deref()) {
         (View::Limits, data) => {
-            body = body.child(
-                ScrollArea::new(view.scroll_id())
-                    .flex_1()
-                    .min_h_0()
-                    .child(div().pr(look.px(14.0)).child(views::limits(&look, data, cx))),
-            );
+            body = body
+                .child(
+                    ScrollArea::new(view.scroll_id())
+                        .flex_1()
+                        .min_h_0()
+                        .child(div().pr(look.px(14.0)).child(views::limits(&look, data, false, cx))),
+                )
+                .children(views::refresh_button(cx));
         }
         (_, None) => {
             body =
