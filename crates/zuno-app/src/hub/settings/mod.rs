@@ -294,7 +294,6 @@ impl Hub {
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.quick.close();
         self.menu = None;
-        self.more_open = false;
         self.picker_open = false;
         self.settings.open = true;
         self.go_settings(Page::General, window, cx);
