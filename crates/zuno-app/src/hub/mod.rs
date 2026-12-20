@@ -144,7 +144,16 @@ pub enum SetMode {
     Layout,
 }
 
+struct SetDraft {
+    view: model::SetView,
+    item: Option<Item>,
+    dock: bool,
+}
+
 pub struct SetUi {
+    draft: Option<SetDraft>,
+    deleting: Option<String>,
+    deleted: Option<zuno_core::config::DeletedSet>,
     /// The open set; `shown` keeps the last one while the overlay plays its exit.
     pub open: Option<String>,
     pub shown: Option<String>,
@@ -239,7 +248,8 @@ impl Hub {
         .detach();
         let rename = SearchInput::state(window, cx);
         cx.subscribe_in(&rename, window, |hub, _, event: &InputEvent, window, cx| match event {
-            InputEvent::PressEnter { .. } | InputEvent::Blur => hub.commit_rename(window, cx),
+            InputEvent::PressEnter { .. } => hub.commit_rename(window, cx),
+            InputEvent::Change => cx.notify(),
             _ => {}
         })
         .detach();
@@ -280,6 +290,9 @@ impl Hub {
                 open: None,
                 shown: None,
                 mode: SetMode::Items,
+                draft: None,
+                deleting: None,
+                deleted: None,
                 renaming: false,
                 rename,
                 pick,
@@ -505,6 +518,9 @@ impl Hub {
             self.runtime.clear_finished(&set_id);
         }
         self.set.shown = None;
+        self.set.draft = None;
+        self.set.deleting = None;
+        self.set.deleted = None;
         self.set.mode = SetMode::Items;
         self.set.save_note = None;
         self.set.renaming = false;
@@ -712,6 +728,7 @@ impl Hub {
             self.widget_drag = None;
         }
         if let Some(set_id) = &self.set.open
+            && self.set.draft.is_none()
             && !self.model.sets.iter().any(|s| &s.id == set_id)
         {
             self.set.open = None;
@@ -874,9 +891,25 @@ impl Hub {
         }
     }
 
-    fn create_set(&mut self, cx: &mut Context<Self>) -> String {
+    fn create_set(&mut self, item: Option<Item>, window: &mut Window, cx: &mut Context<Self>) {
         let name = t(cx, "set.new").to_string();
-        edit(cx, |c| c.create_set(&name))
+        self.set.draft = Some(SetDraft {
+            view: model::SetView { id: String::new(), name, items: vec![], layout: vec![], layout_monitors: 0 },
+            item,
+            dock: Store::of(cx).config.dock.sections.is_none(),
+        });
+        self.swallow_click = false;
+        self.open_set("", None, true, window, cx);
+    }
+
+    fn cancel_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.set.draft.is_some() {
+            self.close_set(window, cx);
+        } else {
+            self.set.renaming = false;
+            window.focus(&self.root_focus, cx);
+            cx.notify();
+        }
     }
 
     fn add_to_set(&mut self, set_id: &str, item_id: &str, cx: &mut Context<Self>) {
@@ -940,6 +973,9 @@ impl Hub {
         if std::mem::take(&mut self.swallow_click) {
             return;
         }
+        if !rename {
+            self.set.draft = None;
+        }
         self.runtime.clear_finished(set_id);
         self.set.open = Some(set_id.to_string());
         self.set.shown = Some(set_id.to_string());
@@ -963,6 +999,7 @@ impl Hub {
         self.set.mode = SetMode::Items;
         self.set.save_note = None;
         self.set.renaming = false;
+        self.set.draft = None;
         self.pin_drag = None;
         self.swallow_click = false;
         window.focus(&self.root_focus, cx);
@@ -974,6 +1011,7 @@ impl Hub {
         let name = set.name.clone();
         self.set.renaming = true;
         self.set.rename.update(cx, |s, cx| {
+            s.set_text_align(gpui::TextAlign::Center, cx);
             s.set_value(name, window, cx);
             s.select_all(window, cx);
             s.focus(window, cx);
@@ -982,12 +1020,24 @@ impl Hub {
     }
 
     fn commit_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !std::mem::take(&mut self.set.renaming) {
+        let name = self.set.rename.read(cx).value().trim().to_string();
+        if !self.set.renaming || name.is_empty() {
             return;
         }
-        let name = self.set.rename.read(cx).value().trim().to_string();
-        if let Some(set) = self.open_set_view()
-            && !name.is_empty()
+        self.set.renaming = false;
+        if let Some(draft) = self.set.draft.take() {
+            self.set.deleted = None;
+            let id = edit(cx, |c| {
+                let id = c.create_set_with_dock(&name, draft.dock);
+                if let Some(item) = draft.item {
+                    c.add_to_set(&id, item);
+                }
+                id
+            });
+            self.set.open = Some(id.clone());
+            self.set.shown = Some(id);
+            self.refresh(cx);
+        } else if let Some(set) = self.open_set_view()
             && name != set.name
         {
             let id = set.id.clone();
@@ -998,6 +1048,9 @@ impl Hub {
     }
 
     fn open_set_view(&self) -> Option<&model::SetView> {
+        if let Some(draft) = &self.set.draft {
+            return Some(&draft.view);
+        }
         let id = self.set.open.as_ref().or(self.set.shown.as_ref())?;
         self.model.sets.iter().find(|s| &s.id == id)
     }
@@ -1135,9 +1188,10 @@ impl Hub {
                 let item_id = item.id.clone();
                 let new_set = MenuEntry::new(
                     text("menu.addToNewSet"),
-                    on(Box::new(move |hub, _, cx| {
-                        let set_id = hub.create_set(cx);
-                        hub.add_to_set(&set_id, &item_id, cx);
+                    on(Box::new(move |hub, window, cx| {
+                        if let Some(item) = Store::of(cx).find_item(&item_id) {
+                            hub.create_set(Some(item), window, cx);
+                        }
                     })),
                 );
                 entries.push(if self.model.sets.is_empty() { new_set.separated() } else { new_set });
@@ -1175,8 +1229,9 @@ impl Hub {
                 entries.push(
                     MenuEntry::new(
                         text("menu.deleteSet"),
-                        on(Box::new(move |_, _, cx| {
-                            edit(cx, |c| c.delete_set(&set_id));
+                        on(Box::new(move |hub, _, cx| {
+                            hub.set.deleting = Some(set_id.clone());
+                            cx.notify();
                         })),
                     )
                     .danger()
@@ -1211,9 +1266,9 @@ impl Hub {
                 entries.push(
                     MenuEntry::new(
                         text("menu.deleteSet"),
-                        on(Box::new(move |hub, window, cx| {
-                            edit(cx, |c| c.delete_set(&set_id));
-                            hub.close_set(window, cx);
+                        on(Box::new(move |hub, _, cx| {
+                            hub.set.deleting = Some(set_id.clone());
+                            cx.notify();
                         })),
                     )
                     .danger(),
@@ -1277,9 +1332,7 @@ impl Hub {
     fn escape(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
         if self.set.open.is_some() {
             if self.set.renaming {
-                self.set.renaming = false;
-                window.focus(&self.root_focus, cx);
-                cx.notify();
+                self.cancel_rename(window, cx);
             } else if self.set.mode != SetMode::Items {
                 self.set.mode = SetMode::Items;
                 self.set.save_note = None;
@@ -1718,6 +1771,7 @@ impl Render for Hub {
                 el.child(ui::window_pointer(cx.entity().downgrade(), Self::pointer_outside, None))
             })
             .children(overlay)
+            .children(set_overlay::deletion(self, cx))
             .children(settings_overlays)
             .children(quick)
             .children(menu)
