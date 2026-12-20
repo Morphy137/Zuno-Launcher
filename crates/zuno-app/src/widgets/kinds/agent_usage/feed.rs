@@ -56,6 +56,7 @@ struct Feed {
     expiry: Option<Task<()>>,
     quota_status: QuotaStatus,
     last_request: Option<Instant>,
+    last_quota_paint: Option<Instant>,
     pending: Vec<Limit>,
     revision: u64,
     saved: Arc<Mutex<u64>>,
@@ -75,6 +76,13 @@ struct Feed {
 impl Global for Feed {}
 
 impl Feed {
+    /// File events can trigger many scans between the regular minute ticks.
+    fn quota_paint_due(&self, now: Instant) -> bool {
+        self.visible.contains(&true)
+            && self.data.as_ref().is_some_and(|data| !data.limits.is_empty())
+            && self.last_quota_paint.is_none_or(|last| now.duration_since(last) >= SHOWING)
+    }
+
     fn interval(&self) -> Option<Duration> {
         let settings = self.settings.as_ref()?;
         if self.visible.contains(&true) { Some(SHOWING) } else { settings.any_alert().then_some(WATCHING) }
@@ -317,9 +325,15 @@ fn publish(mut snapshot: Snapshot, save: bool, cx: &mut App) {
     let Some(settings) = feed.settings.as_ref() else { return };
     let previous = feed.data.iter().flat_map(|s| s.limits.iter().copied());
     reconcile(&mut snapshot, previous, feed.pending.drain(..), settings, unix_now());
+    let now = Instant::now();
     if feed.data.as_deref() == Some(&snapshot) {
+        if feed.quota_paint_due(now) {
+            feed.last_quota_paint = Some(now);
+            cx.refresh_windows();
+        }
         return;
     }
+    feed.last_quota_paint = Some(now);
     let snapshot = Arc::new(snapshot);
     feed.data = Some(snapshot.clone());
     feed.revision += 1;
@@ -421,6 +435,25 @@ fn text(alert: &Alert, cx: &App) -> (String, String) {
 mod tests {
     use super::*;
     use zuno_core::agent_usage::Agent;
+
+    #[test]
+    fn unchanged_quota_clock_only_repaints_visible_limits_once_per_interval() {
+        let now = Instant::now();
+        let later = now + SHOWING;
+        let mut feed = Feed { last_quota_paint: Some(now), ..Default::default() };
+        feed.visible[Place::Dock as usize] = true;
+        feed.data = Some(Arc::new(Snapshot::default()));
+        assert!(!feed.quota_paint_due(later));
+        let limit =
+            Limit { agent: Agent::Codex, window_minutes: 300, observed_at: 100, resets_at: 300, used_percent: 48. };
+        feed.data = Some(Arc::new(Snapshot { limits: vec![limit], ..Default::default() }));
+        assert!(!feed.quota_paint_due(later - Duration::from_millis(1)));
+        assert!(feed.quota_paint_due(later));
+        feed.last_quota_paint = Some(later);
+        assert!(!feed.quota_paint_due(later + Duration::from_secs(1)));
+        feed.visible[Place::Dock as usize] = false;
+        assert!(!feed.quota_paint_due(later + WATCHING));
+    }
 
     #[test]
     fn late_scans_preserve_newer_limits_and_drop_disabled_or_expired_windows() {
