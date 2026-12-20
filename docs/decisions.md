@@ -397,6 +397,11 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Running sets: one row per running set ("Dev set running · 5 of 7 apps open · 2 monitors"), computed with the
   Running sets detection; kept current by window WinEvents only while the hub is visible. A click opens the set.
 - Subscriptions: manual, local entries; the 1.0 model and surfaces are described under "Subscriptions 1.0" below.
+- The expanded panel offers an independent compact view per widget saved in the optional
+  `widgetSurfaces[kind].compact` flag (defaults to false). A title
+  and live one-line summary replace the body. Folding the whole panel leaves those choices intact.
+  A visible hint explains right-click options and drag-to-move. Return to panel in the desktop menu
+  removes the desktop placement and enables the panel in one edit, preserving Dock visibility.
 - **Desktop widgets** (phase 6, GPUI build; owner picked v13 **A — Card**): the theme's widget card on an
   opaque base (dark themes' see-through card tints never show the wallpaper) and a soft `0 4 12` desktop
   shadow, no ⋯ button and no title row. Dragging a card or rail icon past the hub's edge (with a `28 px` scaled
@@ -413,9 +418,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     **Delete data** action inside each widget's settings header to wipe its saved entry.
   - **Surface-scoped actions:** the hub `+` picker toggles the Panel surface non-destructively (showing active
     Dock/Desktop or Saved tags). Only the Hub panel/rail right-click menu manages Dock and Desktop placement too
-    (alongside Settings and Remove from panel); Dock well and Desktop widget right-click menus stay strictly scoped
-    to their own surface (Dock: target edit, Settings, Remove from dock; Desktop: target edit, Settings, Lock /
-    Unlock position, the other two sizes, Remove from desktop). Redundant per-widget dock-off controls (`Hidden` /
+    (alongside Settings and Remove from panel); the Dock menu offers target edit, Settings and
+    Remove from dock. The Desktop menu offers target edit, Settings, Lock / Unlock position, the two other
+    sizes, Return to panel and Remove from desktop. Redundant per-widget dock-off controls (`Hidden` /
     `Never` / `dockTimer`) are removed from widget settings UI (serde variants stay backwards-compatible).
 - A desktop widget is its own window (≈1 MB, 0 ms idle): bottom of the z-order, owned by the desktop so
   Win+D / Show desktop keeps it, no taskbar or Alt+Tab entry, never activated by a click. It shows the same
@@ -560,7 +565,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     `ExtractIconExW(-1) > 0`) → bounded 50 ms window `HICON` fallback → glyph. Resolved paths persist in a
     lightweight in-memory map on `Monitor` across sampler restarts (cleared only when Open apps has no active
     surface) so re-revealing the dock never flashes generic icons or spawns the STA worker on cache hits.
-  - **End task** asks in the row itself (no dialog), sends `WM_CLOSE`, waits 3 s and only then terminates; both
+  - **Close** is labeled in every app row with an available action. **End task** asks
+    in the row itself (no dialog), sends `WM_CLOSE`, waits 3 s and only then terminates; both
     steps can be turned off. It is hidden for the system's own processes and Zuno, never ends a reused process id,
     and "Open Task Manager" is there for the rest.
   - **Cost:** one thread samples every 2 s (1/2/5/10) only while the widget can be seen: hub shown with its panel
@@ -974,7 +980,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Config schema v9 adds the personalization options to `appearance` (`accent`, `material`, `transparency`,
   `corners`, `tileSize`, `labels`, `density`, `icons`, `motion`); their defaults are the v8 look, so v8 files
   load unchanged. An unusable value falls back to its default instead of making the file unreadable.
-- Config schema v10 adds portable `widgetSurfaces` (`kind → { panel, dock }`, omitted when both are `true`),
+- Config schema v10 adds portable `widgetSurfaces` (`kind → { panel, dock, compact? }`, omitted
+  with both surfaces enabled and the panel card expanded),
   decoupling hub panel, dock, and desktop (`desktopWidgets`, kept local) visibility per widget while retaining
   inactive widget settings in `widgets`. Migrating from v9 marks existing desktop widgets `panel: false` and
   folds legacy per-widget dock-off settings (`agentUsage.dock: "hidden"`, `agents.dock: "hidden"`,

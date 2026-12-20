@@ -64,7 +64,7 @@ pub fn stat(theme: &Theme, label: SharedString, value: SharedString, fraction: f
                 .flex()
                 .items_baseline()
                 .gap(theme.px(4.0))
-                .child(text(theme, label, 9.0, c.text_tertiary, FontWeight::BOLD))
+                .child(text(theme, label, 11.0, c.text_secondary, FontWeight::BOLD))
                 .child(text(theme, value, size, c.text_primary, FontWeight::BOLD)),
         )
         .child(bar(theme, fraction, color))
@@ -224,16 +224,9 @@ fn element_id(surface: &str, part: &str, key: &str) -> SharedString {
     format!("{surface}:{part}:{key}").into()
 }
 
-/// The bare red "end task" icon; nothing for protected processes (their place is kept).
-pub fn end_icon(
-    surface: &str,
-    theme: &Theme,
-    usage: &Usage,
-    size: f32,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let slot = div().flex_none().size(theme.px(size));
+/// A labeled close action; nothing for protected processes (their place is kept).
+pub fn close_button(surface: &str, theme: &Theme, usage: &Usage, window: &mut Window, cx: &mut App) -> AnyElement {
+    let slot = div().flex_none().w(theme.px(52.0)).h(theme.px(24.0));
     if usage.protected {
         return slot.into_any_element();
     }
@@ -251,19 +244,29 @@ pub fn end_icon(
     );
     let c = &theme.tokens().colors;
     let el = el
-        .size(theme.px(size))
+        .size_full()
+        .rounded(theme.px(6.0))
+        .bg(hsla(c.danger).opacity(0.08 + 0.08 * i.hover))
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
         .active(|s| s.opacity(PRESSED_OPACITY))
         .tooltip(Tooltip::text(tip))
-        .child(Glyph::new("cancel").size(size * (1.0 + 0.15 * i.hover)).color(hsla(c.danger)))
+        .child(
+            div()
+                .truncate()
+                .text_size(theme.px(12.0))
+                .line_height(theme.px(16.0))
+                .text_color(hsla(c.danger))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(t(cx, "widgets.openApps.close")),
+        )
         .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 1.0)));
-    slot.child(ui::measure(&id, el, window, cx)).into_any_element()
+    slot.child(ui::measure(&id, el, window, cx).size_full()).into_any_element()
 }
 
-/// A text button of a row (confirm, cancel, the tinted "End task" of the large card).
+/// A text button of a row (confirm or cancel).
 #[allow(clippy::too_many_arguments)]
 pub fn text_button(
     id: SharedString,
@@ -282,13 +285,15 @@ pub fn text_button(
         .flex_none()
         .flex()
         .items_center()
+        .justify_center()
+        .h(theme.px(24.0))
         .gap(theme.px(4.0))
         .rounded(theme.px(6.0))
         .cursor_pointer()
         .active(|s| s.opacity(PRESSED_OPACITY))
         .map(|el| {
             if tinted {
-                el.h(theme.px(24.0)).px(theme.px(8.0)).bg(hsla(color).opacity(0.06 + 0.06 * i.hover))
+                el.px(theme.px(8.0)).bg(hsla(color).opacity(0.06 + 0.06 * i.hover))
             } else {
                 el.px(theme.px(3.0)).bg(hsla(color).opacity(0.08 * i.hover))
             }
