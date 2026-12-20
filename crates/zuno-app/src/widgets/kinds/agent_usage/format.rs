@@ -1,9 +1,50 @@
 //! Numbers as the cards print them. Amounts are USD, the currency of the price table.
 
+use zuno_core::agent_usage::report::Totals;
+
+/// A partial sum is a lower bound, not the cost of the unpriced tokens.
+pub fn cost(totals: &Totals) -> String {
+    if totals.unpriced_tokens == 0 {
+        money(totals.cost)
+    } else if totals.cost <= 0.0 {
+        "—".into()
+    } else if totals.cost < 0.005 {
+        "> $0".into()
+    } else {
+        format!("≥{}", money(totals.cost))
+    }
+}
+
+pub fn percent(value: f64) -> String {
+    let value = value.clamp(0.0, 100.0);
+    if value > 0.0 && value < 1.0 {
+        "<1%".into()
+    } else if value > 99.0 && value < 100.0 {
+        ">99%".into()
+    } else {
+        format!("{value:.0}%")
+    }
+}
+
+pub fn duration(seconds: i64) -> String {
+    let minutes = seconds.max(0) / 60;
+    match minutes {
+        0 => "<1m".into(),
+        1..60 => format!("{minutes}m"),
+        60..1440 if minutes % 60 == 0 => format!("{}h", minutes / 60),
+        60..1440 => format!("{}h {}m", minutes / 60, minutes % 60),
+        _ if minutes / 60 % 24 == 0 => format!("{}d", minutes / 1440),
+        _ => format!("{}d {}h", minutes / 1440, minutes / 60 % 24),
+    }
+}
+
 /// `$4.20`, `$58.70`, `$318`, `$1,204`.
 pub fn money(value: f64) -> String {
     // An empty sum of floats is -0.0, which would print as `$-0.00`.
     let value = value.max(0.0) + 0.0;
+    if value > 0.0 && value < 0.005 {
+        return "<$0.01".into();
+    }
     if value < 100.0 {
         return format!("${value:.2}");
     }
@@ -65,6 +106,20 @@ pub fn grid_step(max: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quota_and_partial_cost_labels() {
+        let mut totals = Totals { unpriced_tokens: 42, ..Totals::default() };
+        assert_eq!(cost(&totals), "—");
+        totals.cost = 1.50;
+        assert_eq!(cost(&totals), "≥$1.50");
+        assert_eq!(money(0.001), "<$0.01");
+        assert_eq!(duration(3600), "1h");
+        assert_eq!(duration(59), "<1m");
+        assert_eq!(duration(86400 + 3600), "1d 1h");
+        assert_eq!(percent(99.7), ">99%");
+        assert_eq!(percent(100.0), "100%");
+    }
 
     #[test]
     fn money_and_tokens_stay_short() {
