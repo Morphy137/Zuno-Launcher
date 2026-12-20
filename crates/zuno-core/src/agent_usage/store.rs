@@ -14,7 +14,7 @@ use std::{
 };
 
 use super::{
-    Agent, Record, opencode,
+    Agent, Record, limits, opencode,
     parse::{self, CodexSession, Entry, GeminiSession},
 };
 use crate::widgets::AgentUsageSettings;
@@ -173,6 +173,26 @@ impl Store {
         &self.names
     }
 
+    /// Quota samples come from the same incremental scan and an optional local status line.
+    pub fn limits(&self, now: i64, settings: &AgentUsageSettings) -> Vec<limits::Limit> {
+        let mut out = Vec::new();
+        if settings.codex {
+            let samples = self
+                .files
+                .values()
+                .filter_map(|file| match &file.tail {
+                    Tail::Codex(session) => Some(session.limits.iter().copied()),
+                    _ => None,
+                })
+                .flatten();
+            limits::merge(&mut out, samples, now);
+        }
+        if settings.claude {
+            limits::merge(&mut out, limits::claude(), now);
+        }
+        out
+    }
+
     /// Reads what changed under `roots` since the last scan; `now` is Unix seconds.
     pub fn scan(&mut self, roots: &Roots, now: i64) -> ScanStats {
         let started = Instant::now();
@@ -282,6 +302,17 @@ impl Store {
             if let Some(entry) = tail.line(text) {
                 stats.changed |= self.insert(agent, entry, now);
             }
+        }
+        if let Tail::Codex(session) = &tail {
+            let previous = self
+                .files
+                .get(&path)
+                .and_then(|file| match &file.tail {
+                    Tail::Codex(old) => Some(old.limits.as_slice()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            stats.changed |= previous != session.limits;
         }
         self.files.insert(path, File { len, modified, created, listed: scan, offset, tail });
     }
@@ -436,6 +467,43 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("project")).unwrap();
         dir
+    }
+
+    #[test]
+    fn codex_limits_without_tokens_survive_idle_scans_and_expire() {
+        let dir = temp("limits");
+        let log = dir.join("project/a.jsonl");
+        let fixture = |hour: u8, percent: u8, bucket: &str| {
+            serde_json::json!({
+                "type":"event_msg", "timestamp":format!("2026-12-11T{hour}:00:00Z"),
+                "payload":{"type":"token_count", "info":null, "rate_limits":{"limit_id":bucket,
+                    "primary":{"used_percent":percent,"window_minutes":300,"resets_at":NOW + 500}}}
+            })
+            .to_string()
+                + "\n"
+        };
+        std::fs::write(&log, fixture(10, 7, "codex")).unwrap();
+        let roots = Roots { codex: Some(dir.clone()), ..Roots::default() };
+        let mut store = Store::new(|at| at);
+        let mut settings = AgentUsageSettings { claude: false, codex: true, ..Default::default() };
+        assert!(store.scan(&roots, NOW).changed);
+        assert_eq!(store.limits(NOW, &settings)[0].used_percent, 7.);
+        let mut file = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+        file.write_all(fixture(11, 12, "codex").as_bytes()).unwrap();
+        file.write_all(fixture(12, 42, "spark").as_bytes()).unwrap();
+        drop(file);
+        std::fs::write(dir.join("project/b.jsonl"), fixture(10, 2, "codex")).unwrap();
+        store.scan(&roots, NOW);
+        assert_eq!(store.scan(&roots, NOW).files_read, 0);
+        assert!(store.records().is_empty());
+        let samples = store.limits(NOW, &settings);
+        assert_eq!(samples.len(), 1);
+        assert_eq!(samples[0].used_percent, 12.);
+        assert_eq!(samples[0].observed_at, NOW - 3600);
+        assert!(store.limits(NOW + 500, &settings).is_empty());
+        settings.codex = false;
+        assert!(store.limits(NOW, &settings).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
