@@ -107,6 +107,8 @@ pub struct Today {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    #[serde(default)]
+    pub limits: Vec<super::limits::Limit>,
     pub today: Today,
     /// In [`Range::ALL`] order.
     pub reports: [Report; 4],
@@ -322,6 +324,7 @@ pub fn snapshot(
         .collect();
     agents.sort_by_key(|a| std::cmp::Reverse(a.1));
     Snapshot {
+        limits: Vec::new(),
         today,
         reports: Range::ALL.map(|range| report(&priced, names, range, ordinal)),
         agents: agents.into_iter().map(|a| a.0).collect(),
