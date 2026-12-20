@@ -7,13 +7,14 @@
 
 use std::{
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use zuno_core::{
     agent_usage::{
         alerts::{self, Alert, Sent},
         cache::{self, Basis},
+        limits::{self, Limit},
         report::{self, Snapshot},
         store::{Roots, Store as Logs, local_seconds, unix_now},
     },
@@ -36,8 +37,23 @@ pub enum Place {
     Dock,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum QuotaStatus {
+    #[default]
+    Idle,
+    Loading,
+    Updated,
+    Unavailable,
+}
+
 #[derive(Default)]
 struct Feed {
+    generation: u64,
+    quota_status: QuotaStatus,
+    last_request: Option<Instant>,
+    pending: Vec<Limit>,
+    revision: u64,
+    saved: Arc<Mutex<u64>>,
     visible: [bool; 3],
     settings: Option<AgentUsageSettings>,
     logs: Option<Arc<Mutex<Logs>>>,
@@ -62,7 +78,65 @@ impl Feed {
 
 /// The last reading; `None` until the first one finishes.
 pub fn data(cx: &App) -> Option<Arc<Snapshot>> {
-    cx.try_global::<Feed>()?.data.clone()
+    let mut data = cx.try_global::<Feed>()?.data.clone()?;
+    let now = unix_now();
+    if data.limits.iter().any(|v| v.resets_at <= now) {
+        Arc::make_mut(&mut data).limits.retain(|v| v.resets_at > now);
+    }
+    Some(data)
+}
+
+pub fn quota_status(cx: &App) -> QuotaStatus {
+    cx.try_global::<Feed>().map_or(QuotaStatus::Idle, |f| f.quota_status)
+}
+
+/// Only a direct user action may contact the signed-in Codex client.
+pub fn refresh_codex(cx: &mut App) {
+    let feed = cx.default_global::<Feed>();
+    if !feed.settings.as_ref().is_some_and(|s| s.codex)
+        || feed.quota_status == QuotaStatus::Loading
+        || feed.last_request.is_some_and(|at| at.elapsed() < Duration::from_secs(15))
+    {
+        return;
+    }
+    feed.last_request = Some(Instant::now());
+    feed.quota_status = QuotaStatus::Loading;
+    let generation = feed.generation;
+    cx.refresh_windows();
+    cx.spawn(async move |cx| {
+        let samples = cx.background_spawn(async { limits::read_codex().unwrap_or_default() }).await;
+        cx.update(|cx| {
+            let feed = cx.default_global::<Feed>();
+            if generation != feed.generation {
+                return;
+            }
+            if samples.is_empty() {
+                feed.quota_status = QuotaStatus::Unavailable;
+            } else {
+                feed.quota_status = QuotaStatus::Updated;
+                feed.pending = samples;
+                if let Some(data) = &feed.data {
+                    publish((**data).clone(), cx);
+                    schedule(cx);
+                } else {
+                    refresh(cx);
+                }
+            }
+            cx.refresh_windows();
+        });
+        cx.background_executor().timer(Duration::from_secs(15)).await;
+        cx.update(|cx| {
+            let feed = cx.default_global::<Feed>();
+            if feed.generation == generation
+                && feed.quota_status != QuotaStatus::Loading
+                && feed.last_request.is_some_and(|at| at.elapsed() >= Duration::from_secs(15))
+            {
+                feed.quota_status = QuotaStatus::Idle;
+                cx.refresh_windows();
+            }
+        });
+    })
+    .detach();
 }
 
 pub fn set_visible(place: Place, visible: bool, cx: &mut App) {
@@ -87,6 +161,16 @@ pub fn sync(cx: &mut App) {
     if feed.settings == settings {
         return;
     }
+    if feed.settings.as_ref().map(Basis::of) != settings.as_ref().map(Basis::of) {
+        feed.generation += 1;
+        feed.quota_status = QuotaStatus::Idle;
+        feed.pending.clear();
+        feed.loaded = false;
+        feed.data = None;
+        feed.again = false;
+        feed.scanning = false;
+        feed.timer = None;
+    }
     feed.settings = settings;
     if feed.settings.is_none() {
         // Removed: free the history and stop.
@@ -110,6 +194,7 @@ fn load(cx: &mut App) {
     }
     let (Some(settings), Some(file)) = (feed.settings.clone(), cache::file()) else { return };
     feed.loaded = true;
+    let generation = feed.generation;
     cx.spawn(async move |cx| {
         let read = cx.background_spawn(async move {
             let local = local_seconds(unix_now());
@@ -119,9 +204,8 @@ fn load(cx: &mut App) {
         let Some(snapshot) = read.await else { return };
         cx.update(|cx| {
             let feed = cx.default_global::<Feed>();
-            if feed.data.is_none() && feed.settings.is_some() {
-                feed.data = Some(Arc::new(snapshot));
-                cx.refresh_windows();
+            if generation == feed.generation && feed.data.is_none() {
+                publish(snapshot, cx);
             }
         });
     })
@@ -140,6 +224,7 @@ fn refresh(cx: &mut App) {
     }
     let Some(settings) = feed.settings.clone() else { return };
     feed.scanning = true;
+    let generation = feed.generation;
     feed.timer = None;
     let logs = feed.logs.get_or_insert_with(|| Arc::new(Mutex::new(Logs::new(local_seconds)))).clone();
     cx.spawn(async move |cx| {
@@ -147,31 +232,56 @@ fn refresh(cx: &mut App) {
             let mut logs = logs.lock().unwrap_or_else(|e| e.into_inner());
             let now = unix_now();
             logs.scan(&Roots::of_user(&settings), now);
-            (report::snapshot(logs.records(), logs.names(), &settings, now, local_seconds(now)), Basis::of(&settings))
+            let mut snapshot = report::snapshot(logs.records(), logs.names(), &settings, now, local_seconds(now));
+            snapshot.limits = logs.limits(unix_now(), &settings);
+            snapshot
         });
-        let (snapshot, basis) = read.await;
-        cx.update(|cx| finish(snapshot, basis, cx));
+        let snapshot = read.await;
+        cx.update(|cx| finish(snapshot, generation, cx));
     })
     .detach();
 }
 
-fn finish(snapshot: Snapshot, basis: Basis, cx: &mut App) {
+fn publish(mut snapshot: Snapshot, cx: &mut App) {
     let feed = cx.default_global::<Feed>();
+    let Some(settings) = feed.settings.as_ref() else { return };
+    let previous = feed.data.iter().flat_map(|s| s.limits.iter().copied());
+    let incoming = std::mem::take(&mut snapshot.limits);
+    let samples = previous.chain(incoming).chain(feed.pending.drain(..)).filter(|v| v.agent.is_on(settings));
+    limits::merge(&mut snapshot.limits, samples, unix_now());
+    if feed.data.as_deref() == Some(&snapshot) {
+        return;
+    }
+    let snapshot = Arc::new(snapshot);
+    feed.data = Some(snapshot.clone());
+    feed.revision += 1;
+    let revision = feed.revision;
+    let saved = feed.saved.clone();
+    let basis = Basis::of(settings);
+    cx.refresh_windows();
+    if let Some(file) = cache::file() {
+        cx.background_spawn(async move {
+            let mut last = saved.lock().unwrap_or_else(|e| e.into_inner());
+            if revision > *last {
+                cache::save(&file, &basis, &snapshot);
+                *last = revision;
+            }
+        })
+        .detach();
+    }
+}
+
+fn finish(snapshot: Snapshot, generation: u64, cx: &mut App) {
+    let feed = cx.default_global::<Feed>();
+    if generation != feed.generation {
+        return;
+    }
     feed.scanning = false;
     let Some(settings) = feed.settings.clone() else { return };
-    let changed = feed.data.as_deref() != Some(&snapshot);
     if settings.any_alert() {
         alert(&snapshot, &settings, cx);
     }
-    let feed = cx.default_global::<Feed>();
-    if changed {
-        let snapshot = Arc::new(snapshot);
-        feed.data = Some(snapshot.clone());
-        cx.refresh_windows();
-        if let Some(file) = cache::file() {
-            cx.background_spawn(async move { cache::save(&file, &basis, &snapshot) }).detach();
-        }
-    }
+    publish(snapshot, cx);
     if std::mem::take(&mut cx.default_global::<Feed>().again) {
         refresh(cx);
     } else {
@@ -188,6 +298,13 @@ fn schedule(cx: &mut App) {
         feed.timer = None;
         return;
     };
+    let now = unix_now();
+    let wait = feed
+        .data
+        .iter()
+        .flat_map(|s| &s.limits)
+        .map(|v| Duration::from_secs((v.resets_at - now).max(1) as u64))
+        .fold(wait, Duration::min);
     let timer = cx.spawn(async move |cx| {
         cx.background_executor().timer(wait).await;
         cx.update(refresh);
