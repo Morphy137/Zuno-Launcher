@@ -101,6 +101,7 @@ mod tests {
         let tokens = Tokens {
             input: 1_000_000,
             output: 1_000_000,
+            reasoning: 800_000,
             cache_read: 1_000_000,
             cache_write: 1_000_000,
             cache_write_long: 1_000_000,

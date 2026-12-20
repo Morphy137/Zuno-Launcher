@@ -12,7 +12,7 @@ use super::{
 use crate::widgets::AgentUsageSettings;
 
 /// Bumped when [`Snapshot`] changes shape; older files are then ignored.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
 /// The settings a snapshot depends on: one summed with others is not shown.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -20,6 +20,8 @@ const FORMAT: u32 = 1;
 pub struct Basis {
     agents: Vec<Agent>,
     count_cache: bool,
+    claude_telemetry: bool,
+    gemini_telemetry: bool,
 }
 
 impl Basis {
@@ -27,6 +29,8 @@ impl Basis {
         Self {
             agents: Agent::ALL.into_iter().filter(|a| a.is_on(settings)).collect(),
             count_cache: settings.count_cache,
+            claude_telemetry: settings.claude_telemetry,
+            gemini_telemetry: settings.gemini_telemetry,
         }
     }
 }
@@ -74,7 +78,7 @@ mod tests {
 
     fn snapshot() -> Snapshot {
         let mut snapshot = Snapshot { ordinal: 20_798, agents: vec![Agent::OpenCode], ..Snapshot::default() };
-        snapshot.today.totals = Totals { cost: 2.5, tokens: 1_000, sessions: 1 };
+        snapshot.today.totals = Totals { cost: 2.5, tokens: 1_000, sessions: 1, ..Totals::default() };
         snapshot.today.hour = 12;
         snapshot.reports[1] = Report { cache_hit: 0.5, ..Report::default() };
         snapshot
@@ -91,6 +95,8 @@ mod tests {
         let basis = Basis::of(&settings);
         save(&file, &basis, &snapshot());
         assert_eq!(load(&file, &basis, 20_798, 12), Some(snapshot()));
+        let alternate = Basis::of(&AgentUsageSettings { claude_telemetry: true, ..settings.clone() });
+        assert_eq!(load(&file, &alternate, 20_798, 12), None);
         let fewer = Basis::of(&AgentUsageSettings { codex: false, ..settings.clone() });
         assert_eq!(load(&file, &fewer, 20_798, 12), None);
         let uncached = Basis::of(&AgentUsageSettings { count_cache: false, ..settings });

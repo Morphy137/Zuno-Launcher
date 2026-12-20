@@ -126,6 +126,7 @@ pub fn agent_name(agent: Agent) -> &'static str {
         Agent::Codex => "Codex",
         Agent::OpenCode => "OpenCode",
         Agent::GeminiCli => "Gemini CLI",
+        Agent::Antigravity => "Antigravity",
     }
 }
 
@@ -141,6 +142,7 @@ pub fn agent_icon(look: &Look, agent: Agent, size: f32, shape: Shape) -> AnyElem
         Agent::Codex => Brand::OpenAi,
         Agent::OpenCode => Brand::OpenCode,
         Agent::GeminiCli => Brand::Gemini,
+        Agent::Antigravity => Brand::Antigravity,
     };
     brand::icon(brand, look.px(size), shape, &look.theme)
 }

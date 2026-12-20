@@ -14,6 +14,8 @@ pub mod parse;
 pub mod pricing;
 pub mod report;
 pub mod store;
+#[cfg(windows)]
+mod telemetry;
 
 use serde::{Deserialize, Serialize};
 
@@ -26,10 +28,12 @@ pub enum Agent {
     Codex,
     OpenCode,
     GeminiCli,
+    Antigravity,
 }
 
 impl Agent {
-    pub const ALL: [Agent; 4] = [Agent::ClaudeCode, Agent::Codex, Agent::OpenCode, Agent::GeminiCli];
+    pub const ALL: [Agent; 5] =
+        [Agent::ClaudeCode, Agent::Codex, Agent::OpenCode, Agent::GeminiCli, Agent::Antigravity];
 
     /// Whether the settings read this agent's logs.
     pub fn is_on(self, settings: &AgentUsageSettings) -> bool {
@@ -38,6 +42,7 @@ impl Agent {
             Agent::Codex => settings.codex,
             Agent::OpenCode => settings.opencode,
             Agent::GeminiCli => settings.gemini,
+            Agent::Antigravity => settings.antigravity,
         }
     }
 }
@@ -96,6 +101,8 @@ pub struct Tokens {
     /// Input not served from or written to the cache.
     pub input: u64,
     pub output: u64,
+    /// Subset of output tokens, never added to totals separately.
+    pub reasoning: u64,
     pub cache_read: u64,
     /// Written to the short-lived cache.
     pub cache_write: u64,
@@ -117,12 +124,13 @@ impl Tokens {
     }
 
     pub fn without_cache(self) -> Self {
-        Self { input: self.input, output: self.output, ..Self::default() }
+        Self { input: self.input, output: self.output, reasoning: self.reasoning, ..Self::default() }
     }
 
     pub fn add(&mut self, other: &Tokens) {
         self.input = self.input.saturating_add(other.input);
         self.output = self.output.saturating_add(other.output);
+        self.reasoning = self.reasoning.saturating_add(other.reasoning);
         self.cache_read = self.cache_read.saturating_add(other.cache_read);
         self.cache_write = self.cache_write.saturating_add(other.cache_write);
         self.cache_write_long = self.cache_write_long.saturating_add(other.cache_write_long);
@@ -133,6 +141,7 @@ impl Tokens {
         Self {
             input: self.input.max(other.input),
             output: self.output.max(other.output),
+            reasoning: self.reasoning.max(other.reasoning),
             cache_read: self.cache_read.max(other.cache_read),
             cache_write: self.cache_write.max(other.cache_write),
             cache_write_long: self.cache_write_long.max(other.cache_write_long),
@@ -163,7 +172,14 @@ mod tests {
 
     #[test]
     fn token_sums_saturate() {
-        let huge = Tokens { input: u64::MAX, output: u64::MAX, cache_read: 1, cache_write: 1, cache_write_long: 1 };
+        let huge = Tokens {
+            input: u64::MAX,
+            output: u64::MAX,
+            reasoning: 0,
+            cache_read: 1,
+            cache_write: 1,
+            cache_write_long: 1,
+        };
         assert_eq!(huge.total(), u64::MAX);
         assert_eq!(huge.prompt(), u64::MAX);
         let mut sum = huge;

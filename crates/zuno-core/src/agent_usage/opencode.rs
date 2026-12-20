@@ -178,6 +178,7 @@ fn entry(id: String, message: Message) -> Option<Entry> {
     let tokens = Tokens {
         input: counts.input,
         output: counts.output.saturating_add(counts.reasoning),
+        reasoning: counts.reasoning,
         cache_read: counts.cache.read,
         cache_write: counts.cache.write,
         cache_write_long: 0,
@@ -248,7 +249,7 @@ mod tests {
         let [entry] = first.entries.as_slice() else { panic!("one reply: {:?}", first.entries) };
         assert_eq!(
             entry.tokens,
-            Tokens { input: 100, output: 57, cache_read: 1000, cache_write: 20, cache_write_long: 0 }
+            Tokens { input: 100, output: 57, reasoning: 7, cache_read: 1000, cache_write: 20, cache_write_long: 0 }
         );
         assert_eq!(
             (entry.model.as_str(), entry.project.as_str(), entry.session.as_str()),
