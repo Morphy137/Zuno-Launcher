@@ -6,6 +6,7 @@
 
 pub mod alerts;
 pub mod cache;
+pub mod limits;
 #[cfg(windows)]
 mod opencode;
 #[cfg(windows)]

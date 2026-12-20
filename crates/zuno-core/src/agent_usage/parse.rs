@@ -1,4 +1,4 @@
-//! One log line at a time. Only the fields that count tokens are read; message contents are
+//! One log line at a time. Only usage and quota fields are read; message contents are
 //! skipped by the deserializer and never kept.
 
 use serde::Deserialize;
@@ -121,6 +121,7 @@ struct CodexPayload {
     cwd: Option<String>,
     model: Option<String>,
     info: Option<CodexInfo>,
+    rate_limits: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -152,6 +153,7 @@ pub struct CodexSession {
     project: String,
     model: String,
     total: CodexUsage,
+    pub(super) limits: Vec<super::limits::Limit>,
 }
 
 impl CodexSession {
@@ -162,13 +164,21 @@ impl CodexSession {
     /// A line of `~/.codex/sessions/**/rollout-*.jsonl`. Token counts are running totals, so
     /// each event counts what it added.
     pub fn line(&mut self, line: &str) -> Option<Entry> {
-        let relevant =
-            line.contains("\"token_count\"") || line.contains("\"turn_context\"") || line.contains("\"session_meta\"");
+        let relevant = line.contains("\"token_count\"")
+            || line.contains("\"rate_limits\"")
+            || line.contains("\"turn_context\"")
+            || line.contains("\"session_meta\"");
         if !relevant {
             return None;
         }
         let line: CodexLine = serde_json::from_str(line).ok()?;
         let payload = line.payload?;
+        if line.kind == "event_msg"
+            && let Some(bucket) = &payload.rate_limits
+            && let Some(at) = line.timestamp.as_deref().and_then(timestamp)
+        {
+            super::limits::codex_bucket(&mut self.limits, bucket, at);
+        }
         match line.kind.as_str() {
             "session_meta" => {
                 if self.session.is_empty() {
