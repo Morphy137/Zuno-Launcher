@@ -15,7 +15,7 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     Theme,
-    components::{AppIcon, Glyph, ItemKind, Tooltip},
+    components::{AppIcon, Glyph, ItemKind, Label, Tooltip},
     i18n::{plural, t, t_with},
     style::{PRESSED_OPACITY, focus_ring},
     theme::hsla,
@@ -243,16 +243,21 @@ pub fn close_button(surface: &str, theme: &Theme, usage: &Usage, window: &mut Wi
         cx,
     );
     let c = &theme.tokens().colors;
+    let dock_preview = surface == "dock-apps";
     let el = el
         .size_full()
+        .relative()
         .rounded(theme.px(6.0))
-        .bg(hsla(c.danger).opacity(0.08 + 0.08 * i.hover))
+        .when(!dock_preview, |el| el.bg(hsla(c.danger).opacity(0.08 + 0.08 * i.hover)))
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
         .active(|s| s.opacity(PRESSED_OPACITY))
-        .tooltip(Tooltip::text(tip))
+        .when(!dock_preview, |el| el.tooltip(Tooltip::text(tip.clone())))
+        .when(dock_preview && i.hover > 0.0, |el| {
+            el.child(div().absolute().right(theme.px(26.0)).child(Label::new(tip.clone())))
+        })
         .child(Glyph::new("cancel").size(14.0).color(hsla(c.danger)))
         .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 1.0)));
     slot.child(ui::measure(&id, el, window, cx).size_full()).into_any_element()
