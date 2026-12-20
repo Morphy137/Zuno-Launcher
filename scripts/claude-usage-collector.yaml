@@ -1,0 +1,32 @@
+# Optional otelcol-contrib configuration. Set ZUNO_CLAUDE_EXPORT before starting.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 127.0.0.1:14318
+
+processors:
+  filter/usage:
+    error_mode: propagate
+    log_conditions:
+      - 'log.attributes["event.name"] != "api_request" and log.attributes["event.name"] != "claude_code.api_request"'
+  transform/usage:
+    error_mode: propagate
+    log_statements:
+      - 'set(log.body, "")'
+      - 'keep_keys(resource.attributes, ["service.name"])'
+      - 'keep_keys(scope.attributes, ["service.name"])'
+      - 'keep_keys(log.attributes, ["event.name", "event.timestamp", "event.sequence", "session.id", "model", "request_id", "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "cost_usd", "cost_usd_micros"])'
+
+exporters:
+  file:
+    path: '${env:ZUNO_CLAUDE_EXPORT}'
+    format: json
+    append: true
+
+service:
+  pipelines:
+    logs:
+      receivers: [otlp]
+      processors: [filter/usage, transform/usage]
+      exporters: [file]
