@@ -166,6 +166,14 @@ Section "$(programSection)" SecProgram
   SetOutPath "$INSTDIR"
   Call CloseRunningZuno
   File "/oname=${EXE}" "${BINARY}"
+  SetOutPath "$INSTDIR\docs"
+  File "..\docs\agent-quotas.md"
+  File "..\docs\agent-telemetry.md"
+  SetOutPath "$INSTDIR\scripts"
+  File "..\scripts\agent_telemetry.py"
+  File "..\scripts\claude-limits.cjs"
+  File "..\scripts\claude-usage-collector.yaml"
+  SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   WriteRegStr HKCU "${APP_KEY}" "" "$INSTDIR"
@@ -234,6 +242,13 @@ Section "un.$(programSection)" UnSecProgram
   Call un.CloseRunningZuno
   Delete "$INSTDIR\${EXE}"
   Delete "$INSTDIR\uninstall.exe"
+  Delete "$INSTDIR\docs\agent-quotas.md"
+  Delete "$INSTDIR\docs\agent-telemetry.md"
+  Delete "$INSTDIR\scripts\agent_telemetry.py"
+  Delete "$INSTDIR\scripts\claude-limits.cjs"
+  Delete "$INSTDIR\scripts\claude-usage-collector.yaml"
+  RMDir "$INSTDIR\docs"
+  RMDir "$INSTDIR\scripts"
   ; Only when empty: the catalog cache may share this folder.
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${PRODUCT}.lnk"
