@@ -226,7 +226,7 @@ fn element_id(surface: &str, part: &str, key: &str) -> SharedString {
 
 /// A labeled close action; nothing for protected processes (their place is kept).
 pub fn close_button(surface: &str, theme: &Theme, usage: &Usage, window: &mut Window, cx: &mut App) -> AnyElement {
-    let slot = div().flex_none().w(theme.px(52.0)).h(theme.px(24.0));
+    let slot = div().flex_none().w(theme.px(24.0)).h(theme.px(24.0));
     if usage.protected {
         return slot.into_any_element();
     }
@@ -253,15 +253,7 @@ pub fn close_button(surface: &str, theme: &Theme, usage: &Usage, window: &mut Wi
         .cursor_pointer()
         .active(|s| s.opacity(PRESSED_OPACITY))
         .tooltip(Tooltip::text(tip))
-        .child(
-            div()
-                .truncate()
-                .text_size(theme.px(12.0))
-                .line_height(theme.px(16.0))
-                .text_color(hsla(c.danger))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(t(cx, "widgets.openApps.close")),
-        )
+        .child(Glyph::new("focusStop").size(14.0).color(hsla(c.danger)))
         .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 1.0)));
     slot.child(ui::measure(&id, el, window, cx).size_full()).into_any_element()
 }

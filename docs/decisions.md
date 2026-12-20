@@ -1025,3 +1025,5 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   the UI; English fills missing keys. Language follows the Windows display language unless the
   user picks one in settings (stored in the config). Debug builds override and hot-reload dictionaries live
   from `resources/locales` with per-file fallback to embedded JSON; release builds use embedded strings only.
+
+- **Open apps mini task manager** (owner request): the dock preview and desktop cards rank up to seven programs together by resource use, including background programs, without a separate background section. Show column labels and an icon for ending a task. Compact desktop cards show the rows that fit.

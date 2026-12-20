@@ -299,6 +299,15 @@ pub fn select<'a>(snapshot: &'a Snapshot, options: &Options, sort: Sort) -> Sele
     Selection { apps, more, background }
 }
 
+/// Highest-cost visible and background programs in one list.
+pub fn top_usage<'a>(snapshot: &'a Snapshot, options: &Options, limit: usize) -> Vec<&'a Usage> {
+    let mut rows: Vec<_> =
+        snapshot.apps.iter().chain(&snapshot.background).filter(|u| !excluded(u, &options.never)).collect();
+    order(&mut rows, options.sort);
+    rows.truncate(limit);
+    rows
+}
+
 fn excluded(usage: &Usage, never: &[String]) -> bool {
     let is = |name: &str| name.eq_ignore_ascii_case(&usage.exe) || name.eq_ignore_ascii_case(&usage.name);
     let stem = usage.exe.len().checked_sub(4).and_then(|end| usage.exe.get(..end));

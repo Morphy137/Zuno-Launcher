@@ -151,13 +151,25 @@ impl Monitor {
         selection
     }
 
+    pub fn top_usage<'a>(&self, snapshot: &'a Snapshot, options: &Options, limit: usize) -> Vec<&'a Usage> {
+        let mut rows = zuno_core::open_apps::top_usage(snapshot, options, limit);
+        if let Some(held) = &self.held {
+            let mut kept: Vec<_> =
+                snapshot.apps.iter().chain(&snapshot.background).filter(|u| held.contains(&u.key)).collect();
+            kept.extend(rows.iter().copied().filter(|u| !held.contains(&u.key)));
+            kept.sort_by_key(|u| held.iter().position(|k| k == &u.key).unwrap_or(usize::MAX));
+            kept.truncate(limit);
+            rows = kept;
+        }
+        rows
+    }
+
     /// The pointer entered or left a list of rows.
     pub fn hold(&mut self, on: bool, cx: &mut Context<Self>) {
         self.held = match (&self.snapshot, on) {
             (Some(snapshot), true) => {
                 let options = Store::of(cx).config.open_apps();
-                let selection = select(snapshot, &options, options.sort);
-                Some(selection.apps.iter().chain(&selection.background).map(|u| u.key.clone()).collect())
+                Some(zuno_core::open_apps::top_usage(snapshot, &options, 7).iter().map(|u| u.key.clone()).collect())
             }
             _ => None,
         };

@@ -11,7 +11,8 @@ use zuno_core::{
 };
 use zuno_shell::gpui::{
     AnyElement, App, Bounds, Context, Div, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px, size,
+    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px, size,
 };
 use zuno_ui::{Theme, i18n::t, style::Numeric as _, theme::hsla};
 
@@ -33,7 +34,7 @@ const PAD: f32 = sizes::preview::PAD;
 /// A preview row and the gap above it.
 const ROW: f32 = 37.0;
 /// The preview lists at most this many apps (a dock flyout, not a task manager).
-const MAX_APPS: u32 = 8;
+const MAX_APPS: u32 = 7;
 const PAD_LEFT: f32 = sizes::WELL_PAD_COMPACT;
 const PAD_RIGHT: f32 = sizes::WELL_PAD_X;
 const GAP: f32 = sizes::WELL_GAP;
@@ -64,7 +65,8 @@ fn placed(cx: &App) -> bool {
 /// Preview options: the widget's, with the app count a dock flyout can hold.
 fn options(cx: &App) -> Options {
     let mut options = Store::of(cx).config.open_apps();
-    options.shown = options.shown.min(MAX_APPS);
+    options.shown = MAX_APPS;
+    options.sort = zuno_core::open_apps::Sort::Usage;
     options
 }
 
@@ -74,10 +76,8 @@ pub(super) fn well_width(cx: &App) -> Option<f32> {
 }
 
 fn preview_height(options: &Options) -> f32 {
-    let background = if options.background { options.background_count.clamp(1, 3) } else { 0 };
-    let head = 2.0 * PAD + 21.0 + 11.0;
-    let apps = options.shown.max(1) as f32 * ROW;
-    head + apps + if background > 0 { 24.0 + background as f32 * ROW } else { 0.0 }
+    let head = 2.0 * PAD + 21.0 + 11.0 + 24.0;
+    head + options.shown.max(1) as f32 * ROW
 }
 
 impl Dock {
@@ -254,8 +254,6 @@ fn preview(snapshot: &Snapshot, options: &Options, theme: &Theme, window: &mut W
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let system = &snapshot.system;
-    let selection = Monitor::get(cx).read(cx).selection(snapshot, options);
-
     let mut head = div().flex().gap(s(12.0));
     if options.cpu {
         let value = system.cpu.map_or_else(|| "—".into(), parts::whole_percent);
@@ -277,23 +275,40 @@ fn preview(snapshot: &Snapshot, options: &Options, theme: &Theme, window: &mut W
         head = head.child(parts::stat(theme, t(cx, "widgets.openApps.gpu"), value, fraction, c.chart_gpu, 11.0));
     }
 
-    let shown = selection.apps.iter().chain(&selection.background);
-    let peak = shown.map(|u| u.cpu).fold(20.0_f32, f32::max);
-    let mut rows: Vec<AnyElement> =
-        selection.apps.iter().map(|u| row(u, false, peak, snapshot, options, theme, window, cx)).collect();
-    if !selection.background.is_empty() {
-        let label = t(cx, "widgets.openApps.background");
-        rows.push(
-            div()
-                .flex()
-                .items_center()
-                .gap(s(6.0))
-                .child(parts::text(theme, label, 10.0, c.text_tertiary, FontWeight::BOLD))
-                .child(div().flex_1().h(s(1.0)).bg(hsla(c.stroke)))
-                .into_any_element(),
-        );
-        rows.extend(selection.background.iter().map(|u| row(u, true, peak, snapshot, options, theme, window, cx)));
-    }
+    let shown = Monitor::get(cx).read(cx).top_usage(snapshot, options, MAX_APPS as usize);
+    let peak = shown.iter().map(|u| u.cpu).fold(20.0_f32, f32::max);
+    let rows: Vec<AnyElement> =
+        shown.iter().map(|u| row(u, false, peak, snapshot, options, theme, window, cx)).collect();
+    let table_head = div()
+        .flex()
+        .items_center()
+        .gap(s(8.0))
+        .child(div().flex_1().child(parts::text(
+            theme,
+            t(cx, "widgets.openApps.app"),
+            10.0,
+            c.text_tertiary,
+            FontWeight::BOLD,
+        )))
+        .when(options.cpu, |el| {
+            el.child(div().w(s(44.0)).child(parts::text(
+                theme,
+                t(cx, "widgets.openApps.cpu"),
+                10.0,
+                c.text_tertiary,
+                FontWeight::BOLD,
+            )))
+        })
+        .when(options.memory, |el| {
+            el.child(div().w(s(48.0)).child(parts::text(
+                theme,
+                t(cx, "widgets.openApps.ram"),
+                10.0,
+                c.text_tertiary,
+                FontWeight::BOLD,
+            )))
+        })
+        .child(div().w(s(24.0)));
     let list = parts::holding("dock-apps:list".into(), cx).flex().flex_col().gap(s(10.0)).children(rows);
     div()
         .flex()
@@ -301,6 +316,7 @@ fn preview(snapshot: &Snapshot, options: &Options, theme: &Theme, window: &mut W
         .gap(s(10.0))
         .child(head)
         .child(div().h(s(1.0)).bg(hsla(c.stroke)))
+        .child(table_head)
         .child(list)
         .into_any_element()
 }

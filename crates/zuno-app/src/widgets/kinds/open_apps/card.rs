@@ -33,7 +33,7 @@ use crate::{
 const COL_CPU: f32 = 84.0;
 const COL_RAM: f32 = 70.0;
 const COL_GPU: f32 = 30.0;
-const COL_END: f32 = 74.0;
+const COL_END: f32 = 24.0;
 
 struct Data {
     theme: Theme,
@@ -113,8 +113,13 @@ fn compact(data: &Data, size: WidgetSize, desktop: bool, window: &mut Window, cx
             el.child(parts::stat(theme, t(cx, "widgets.openApps.ram"), value, fraction, c.chart_memory, 14.0))
         });
 
-    let apps: Vec<AnyElement> =
-        selection.apps.iter().take(rows).map(|usage| compact_row(data, usage, size, desktop, window, cx)).collect();
+    let desktop_rows = Monitor::get(cx).read(cx).top_usage(snapshot, options, 7);
+    let shown = if desktop { &desktop_rows } else { &selection.apps };
+    let apps: Vec<AnyElement> = shown
+        .iter()
+        .take(if desktop { if size == WidgetSize::Small { 1 } else { 2 } } else { rows })
+        .map(|usage| compact_row(data, usage, size, desktop, window, cx))
+        .collect();
     let list = parts::holding(format!("{surface}:list").into(), cx)
         .when(desktop, |el| el.flex_1().min_h_0().overflow_hidden())
         .flex()
@@ -123,10 +128,10 @@ fn compact(data: &Data, size: WidgetSize, desktop: bool, window: &mut Window, cx
         .children(apps);
 
     let mut footer = Vec::new();
-    if hidden > 0 {
+    if !desktop && hidden > 0 {
         footer.push(plural(cx, "widgets.openApps.moreApps", hidden as u64, &[]).to_string());
     }
-    if !selection.background.is_empty() {
+    if !desktop && !selection.background.is_empty() {
         let count = selection.background.len();
         footer.push(t_with(cx, "widgets.openApps.backgroundCount", &[("count", &count)]).to_string());
     }
@@ -147,6 +152,39 @@ fn compact(data: &Data, size: WidgetSize, desktop: bool, window: &mut Window, cx
         .gap(s(if desktop { 3.0 } else { 9.0 }))
         .child(head)
         .child(separator(theme))
+        .when(desktop, |el| {
+            el.child(
+                div()
+                    .flex()
+                    .gap(s(4.0))
+                    .child(div().flex_1().child(parts::text(
+                        theme,
+                        t(cx, "widgets.openApps.app"),
+                        9.0,
+                        c.text_tertiary,
+                        FontWeight::BOLD,
+                    )))
+                    .when(options.cpu, |el| {
+                        el.child(parts::text(
+                            theme,
+                            t(cx, "widgets.openApps.cpu"),
+                            9.0,
+                            c.text_tertiary,
+                            FontWeight::BOLD,
+                        ))
+                    })
+                    .when(options.memory && size != WidgetSize::Small, |el| {
+                        el.child(parts::text(
+                            theme,
+                            t(cx, "widgets.openApps.ram"),
+                            9.0,
+                            c.text_tertiary,
+                            FontWeight::BOLD,
+                        ))
+                    })
+                    .child(div().w(s(24.0))),
+            )
+        })
         .child(list)
         .children(footer)
         .into_any_element()
@@ -225,38 +263,15 @@ fn large(data: &Data, window: &mut Window, cx: &mut App) -> AnyElement {
         })
         .child(div().flex_none().w(s(COL_END)));
 
-    // One scale for every row, so bars compare between apps.
-    let shown = selection.apps.iter().chain(&selection.background);
-    let peak = shown.clone().flat_map(|u| u.history.iter().copied()).fold(10.0_f32, f32::max);
-    let heaviest = shown.map(|u| u.memory).max().unwrap_or(1).max(1);
-
-    let apps: Vec<AnyElement> =
-        selection.apps.iter().map(|u| large_row(data, u, false, peak, heaviest, window, cx)).collect();
-    let background: Vec<AnyElement> =
-        selection.background.iter().map(|u| large_row(data, u, true, peak, heaviest, window, cx)).collect();
-    let background_head = (!background.is_empty()).then(|| {
-        let label = t_with(cx, "widgets.openApps.backgroundTop", &[("count", &background.len())]);
-        div()
-            .flex()
-            .items_center()
-            .gap(s(6.0))
-            .pt(s(6.0))
-            .child(Glyph::new("moon").size(11.0).color(hsla(c.text_tertiary)))
-            .child(parts::text(theme, label, 10.0, c.text_tertiary, FontWeight::BOLD))
-            .child(div().flex_1().h(s(1.0)).bg(hsla(c.stroke)))
-    });
-    let rows_scroll = ScrollArea::new("open-apps-desktop-scroll").flex_1().min_h_0().mr(s(-14.0)).child(
-        div()
-            .w_full()
-            .min_w_0()
-            .pr(s(14.0))
-            .flex()
-            .flex_col()
-            .gap(s(4.0))
-            .children(apps)
-            .children(background_head)
-            .children(background),
-    );
+    let shown = Monitor::get(cx).read(cx).top_usage(snapshot, options, 6);
+    let peak = shown.iter().flat_map(|u| u.history.iter().copied()).fold(10.0_f32, f32::max);
+    let heaviest = shown.iter().map(|u| u.memory).max().unwrap_or(1).max(1);
+    let apps: Vec<AnyElement> = shown.iter().map(|u| large_row(data, u, false, peak, heaviest, window, cx)).collect();
+    let rows_scroll = ScrollArea::new("open-apps-desktop-scroll")
+        .flex_1()
+        .min_h_0()
+        .mr(s(-14.0))
+        .child(div().w_full().min_w_0().pr(s(14.0)).flex().flex_col().gap(s(4.0)).children(apps));
     let table = parts::holding(format!("{surface}:list").into(), cx)
         .w_full()
         .flex_1()
@@ -333,15 +348,11 @@ pub fn task_manager_link(surface: &str, theme: &Theme, window: &mut Window, cx: 
     ui::measure(&id, el, window, cx).into_any_element()
 }
 
-fn large_header(data: &Data, selection: &Selection, window: &mut Window, cx: &mut App) -> AnyElement {
+fn large_header(data: &Data, _selection: &Selection, window: &mut Window, cx: &mut App) -> AnyElement {
     let Data { theme, options, snapshot, surface } = data;
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let mut summary = vec![plural(cx, "widgets.openApps.appCount", snapshot.apps.len() as u64, &[]).to_string()];
-    if !selection.background.is_empty() {
-        let count = selection.background.len() as u64;
-        summary.push(plural(cx, "widgets.openApps.heavy", count, &[]).to_string());
-    }
     let (sorted, sorts): (&str, &[(Sort, &str)]) = (
         match options.sort {
             Sort::Usage => "widgets.openApps.sortedBy.usage",
@@ -566,3 +577,4 @@ fn large_row(
     .child(div().flex_none().w(s(COL_END)).flex().justify_end().child(button))
     .into_any_element()
 }
+
