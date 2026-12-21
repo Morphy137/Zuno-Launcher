@@ -567,6 +567,7 @@ fn list_row(
         .px(s(10.0))
         .py(s(7.0))
         .rounded(theme.radius_control())
+        .tooltip(zuno_ui::components::Tooltip::text(t(cx, "subs.rightClick")))
         .map(|el| {
             if selected {
                 el.bg(hsla(c.accent_glow)).shadow(vec![theme.ring(c.accent.with_opacity(0.4))])
@@ -675,14 +676,6 @@ fn list_pane(
                         .font_weight(FontWeight::BOLD)
                         .child(SharedString::from(money::format(monthly, &options.currency))),
                 ),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(s(6.0))
-                .child(Glyph::new("mouseLine").size(13.0).color(hsla(c.text_tertiary)))
-                .child(hint(theme, t(cx, "subs.rightClick"))),
         )
 }
 
