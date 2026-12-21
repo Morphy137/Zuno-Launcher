@@ -146,7 +146,7 @@ impl RenderOnce for ContextMenu {
             })
             .collect();
 
-        let theme = Theme::of(cx);
+        let theme = Theme::for_window(window, cx);
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
         let on_close = self.on_close.clone();

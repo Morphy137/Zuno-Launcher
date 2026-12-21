@@ -230,8 +230,7 @@ pub fn card_radius(host: Host, info: Option<&MediaInfo>, cx: &App) -> f32 {
     }
 }
 
-fn idle(size: WidgetSize, desktop: bool, cx: &App) -> AnyElement {
-    let theme = Theme::of(cx);
+fn idle(size: WidgetSize, desktop: bool, theme: &Theme, cx: &App) -> AnyElement {
     let c = &theme.tokens().colors;
     let (pad, side, text) = match size {
         WidgetSize::Small => (10.0, 24.0, TextSize::Small),
@@ -244,7 +243,7 @@ fn idle(size: WidgetSize, desktop: bool, cx: &App) -> AnyElement {
         .items_center()
         .gap(theme.px(10.0))
         .p(theme.px(pad))
-        .child(idle_ring(side, 2.0, side * 0.5, cx))
+        .child(idle_ring(side, 2.0, side * 0.5, theme))
         .child(
             ui::ellipsis(t(cx, "widgets.media.idle"))
                 .text_size(theme.text_size(text))
@@ -263,8 +262,8 @@ pub fn body(
     cx: &mut App,
 ) -> Vec<AnyElement> {
     let desktop = matches!(host, Host::Desktop(_));
-    let Some(info) = media else { return vec![idle(size, desktop, cx)] };
-    let theme = Theme::of(cx).clone();
+    let theme = Theme::for_window(window, cx).clone();
+    let Some(info) = media else { return vec![idle(size, desktop, &theme, cx)] };
     let now = Now::of(info, &theme, cx);
     vec![match host {
         Host::Panel(hwnd) => panel(&now, hwnd, art, theme, window, cx),
@@ -337,8 +336,7 @@ fn panel(now: &Now, hwnd: isize, art: &mut Artwork, theme: Theme, window: &mut W
 
 /// An empty track ring with the music glyph inside: what Music shows with nothing playing (the rail
 /// icon and the panel card's mark), like the designed ring without its progress or cover.
-fn idle_ring(side: f32, thickness: f32, glyph: f32, cx: &App) -> zuno_shell::gpui::Div {
-    let theme = Theme::of(cx);
+fn idle_ring(side: f32, thickness: f32, glyph: f32, theme: &Theme) -> zuno_shell::gpui::Div {
     let color = hsla(theme.tokens().colors.glyph);
     div()
         .relative()
@@ -360,7 +358,7 @@ pub fn rail(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let Some(info) = media else { return idle_ring(RAIL_TILE, 3.0, 18.0, cx).into_any_element() };
+    let Some(info) = media else { return idle_ring(RAIL_TILE, 3.0, 18.0, Theme::of(cx)).into_any_element() };
     let theme = Theme::of(cx).clone();
     let now = Now::of(info, &theme, cx);
     if now.info.playing && now.progress().is_some() {

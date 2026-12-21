@@ -143,6 +143,9 @@ impl WidgetWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Theme::register_widget_window(window, cx);
+        let widget_window_id = window.window_handle().window_id();
+        cx.on_release(move |_, cx| Theme::unregister_widget_window(widget_window_id, cx)).detach();
         cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 this.close_menu(cx);
@@ -222,11 +225,11 @@ impl WidgetWindow {
     }
 
     fn card_width(&self, cx: &App) -> f32 {
-        self.size(cx).width_for(self.kind) * Theme::of(cx).tokens().ui_scale
+        self.size(cx).width_for(self.kind) * Theme::widget(cx).tokens().ui_scale
     }
 
     fn card_height(&self, cx: &App) -> f32 {
-        self.size(cx).height_for(self.kind) * Theme::of(cx).tokens().ui_scale
+        self.size(cx).height_for(self.kind) * Theme::widget(cx).tokens().ui_scale
     }
 
     fn moving(&self) -> bool {
@@ -239,7 +242,7 @@ impl WidgetWindow {
         if self.moving() {
             return;
         }
-        let zoom = Theme::of(cx).tokens().ui_scale;
+        let zoom = Theme::widget(cx).tokens().ui_scale;
         let card = (self.card_width(cx), self.card_height(cx));
         let menu = self.menu.as_ref().map(|m| (m.at.0, m.at.1, m.size.0, m.size.1));
         let pad = pad(card, menu, zoom);
@@ -352,7 +355,7 @@ impl WidgetWindow {
         if self.ghost || self.drag.as_ref().is_some_and(|d| d.active) {
             return;
         }
-        let zoom = Theme::of(cx).tokens().ui_scale;
+        let zoom = Theme::widget(cx).tokens().ui_scale;
         let (rows, seps) = menu_counts(target.is_some(), crate::hub::has_settings(self.kind));
         let size = (MENU_WIDTH * zoom, (MENU_CHROME + rows as f32 * MENU_ROW + seps as f32 * MENU_SEPARATOR) * zoom);
         let mut x = f32::from(at.x) - self.inset.0;
@@ -378,7 +381,7 @@ impl WidgetWindow {
         menu.open = false;
         cx.notify();
         // Shrink back once the menu's exit has played.
-        let exit = Theme::of(cx).tokens().motion.fast;
+        let exit = Theme::widget(cx).tokens().motion.fast;
         if exit.is_zero() {
             self.menu = None;
             self.menu_task = None;
@@ -436,7 +439,7 @@ impl WidgetWindow {
             return;
         }
         let Some(cursor) = platform::cursor_pos() else { return };
-        let zoom = Theme::of(cx).tokens().ui_scale;
+        let zoom = Theme::widget(cx).tokens().ui_scale;
         let Some(drag) = self.drag.as_mut() else { return };
         let (dx, dy) = (cursor.0 - drag.cursor.0, cursor.1 - drag.cursor.1);
         if !drag.active {
@@ -503,7 +506,7 @@ impl Render for WidgetWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Bodies register arrow-key targets for the hub; a widget window takes no keys there.
         let nav = cx.default_global::<NavTargets>().0.len();
-        let theme = Theme::of(cx).clone();
+        let theme = Theme::widget(cx).clone();
         let c = &theme.tokens().colors;
         let zoom = theme.tokens().ui_scale;
         let card_width = self.card_width(cx);
@@ -512,8 +515,7 @@ impl Render for WidgetWindow {
         let rescaled = self.placed.is_some_and(|(_, s)| (s - self.surface.scale()).abs() > f32::EPSILON);
         let resized = self.placed.is_some_and(|((_, _, w, h), s)| {
             let pad = pad((card_width, card_height), None, zoom);
-            self.menu.is_none()
-                && (w != window_width(card_width, &pad, s) || h != window_height(card_height, &pad, s))
+            self.menu.is_none() && (w != window_width(card_width, &pad, s) || h != window_height(card_height, &pad, s))
         });
         if rescaled || resized {
             cx.defer_in(window, |this, _, cx| this.relayout(cx));
@@ -530,8 +532,13 @@ impl Render for WidgetWindow {
         let body: Vec<AnyElement> = match &self.view {
             Some(view) if own.is_none() => {
                 let host = Host::Desktop(self.surface.raw_handle());
-                let live =
-                    Live { media: self.media.as_ref(), art: &mut self.art, host, actions: &self.actions, on_menu: &on_menu };
+                let live = Live {
+                    media: self.media.as_ref(),
+                    art: &mut self.art,
+                    host,
+                    actions: &self.actions,
+                    on_menu: &on_menu,
+                };
                 body(view, widget_size, live, window, cx)
             }
             _ => Vec::new(),

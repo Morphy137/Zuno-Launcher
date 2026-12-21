@@ -166,7 +166,7 @@ impl RenderOnce for Button {
             cx,
         );
 
-        let theme = Theme::of(cx);
+        let theme = Theme::for_window(window, cx);
         let c = &theme.tokens().colors;
         let s = &theme.tokens().shadows;
         let radius = theme.radius_control();

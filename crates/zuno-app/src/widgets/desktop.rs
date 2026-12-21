@@ -243,13 +243,11 @@ impl Desktop {
 
     fn open(&mut self, kind: WidgetKind, widget_size: WidgetSize, at: (i32, i32), ghost: bool, cx: &mut Context<Self>) {
         self.opening.insert(kind);
-        let zoom = Theme::of(cx).tokens().ui_scale;
+        let zoom = Theme::widget(cx).tokens().ui_scale;
         let (w, h) = widget_size.size_for(kind);
         // GPUI wants logical bounds; the window places itself in physical px right away.
-        let bounds = Bounds::new(
-            point(px(at.0 as f32), px(at.1 as f32)),
-            size(px((w + 32.0) * zoom), px((h + 36.0) * zoom)),
-        );
+        let bounds =
+            Bounds::new(point(px(at.0 as f32), px(at.1 as f32)), size(px((w + 32.0) * zoom), px((h + 36.0) * zoom)));
         let actions = actions(cx);
         let task = Surface::open(cx, SurfaceOptions::new(SurfaceKind::Widget, bounds), move |surface, window, cx| {
             WidgetWindow::new(surface, kind, at, ghost, actions, window, cx)
@@ -381,7 +379,7 @@ impl Desktop {
         let displays = native::displays();
         let display = displays.first()?;
         let scale = display.dpi.max(1) as f32 / 96.0;
-        let zoom = Theme::of(cx).tokens().ui_scale;
+        let zoom = Theme::widget(cx).tokens().ui_scale;
         let preset = WidgetSize::default();
         let (card_w, card_h) = preset.size_for(kind);
         let width = (card_w * zoom * scale).round() as i32;
@@ -434,7 +432,7 @@ impl Desktop {
 
 /// Where a saved widget goes on the current displays (card top-left, physical px).
 fn place_of(widget: &DesktopWidget, displays: &[Display], cx: &App) -> (i32, i32) {
-    let zoom = Theme::of(cx).tokens().ui_scale;
+    let zoom = Theme::widget(cx).tokens().ui_scale;
     let scale = displays
         .iter()
         .find(|d| d.id == widget.display)

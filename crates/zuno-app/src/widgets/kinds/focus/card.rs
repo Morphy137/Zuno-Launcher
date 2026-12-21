@@ -207,7 +207,7 @@ fn control(
 /// adds what surrounds it (shadow, menu, drag).
 pub fn card(snapshot: &Snapshot, place: Place, key: &'static str, window: &mut Window, cx: &mut App) -> Div {
     let m = metrics(place);
-    let theme = Theme::of(cx).clone();
+    let theme = Theme::for_window(window, cx).clone();
     let s = |v: f32| theme.px(v);
     let p = scene::palette(snapshot.scene);
     // Segoe UI's line is 1.33 × its size, as the design measures it.

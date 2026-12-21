@@ -4,12 +4,13 @@
 //! accent, corners, interface size, motion…) and redraws every window, so a change in
 //! Personalization shows at once without rebuilding any view.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use zuno_core::tokens::{Gradient, ResolvedTheme, Rgba, Shadow, Shadows, sizes::Elevation};
 use zuno_shell::gpui::{
-    App, Background, BoxShadow, Font, FontWeight, Global, Hsla, Pixels, SharedString, font, linear_color_stop,
-    linear_gradient, point, px,
+    App, Background, BorrowAppContext, BoxShadow, Font, FontWeight, Global, Hsla, Pixels, SharedString, Window,
+    WindowId, font, linear_color_stop, linear_gradient, point, px,
 };
 
 /// The window radius of the default Corners setting.
@@ -44,6 +45,13 @@ pub struct Theme {
 
 impl Global for Theme {}
 
+struct WidgetThemes {
+    theme: Theme,
+    windows: HashSet<WindowId>,
+}
+
+impl Global for WidgetThemes {}
+
 impl Theme {
     /// `installed` lists the DirectWrite families available (`TextSystem::all_font_names`).
     pub fn new(tokens: ResolvedTheme, installed: &[String]) -> Self {
@@ -54,6 +62,49 @@ impl Theme {
     /// The active theme. Panics before [`crate::init`].
     pub fn of(cx: &App) -> &Self {
         cx.global::<Self>()
+    }
+
+    pub fn for_window<'a>(window: &Window, cx: &'a App) -> &'a Self {
+        cx.try_global::<WidgetThemes>()
+            .filter(|themes| themes.windows.contains(&window.window_handle().window_id()))
+            .map_or_else(|| Self::of(cx), |themes| &themes.theme)
+    }
+
+    pub fn widget(cx: &App) -> &Self {
+        cx.try_global::<WidgetThemes>().map_or_else(|| Self::of(cx), |themes| &themes.theme)
+    }
+
+    pub fn set_widget_scale(scale: f32, cx: &mut App) {
+        let theme = Self::of(cx).scaled(scale);
+        if cx.try_global::<WidgetThemes>().is_some() {
+            cx.update_global::<WidgetThemes, _>(|widgets, _| widgets.theme = theme);
+        } else {
+            cx.set_global(WidgetThemes { theme, windows: HashSet::new() });
+        }
+    }
+
+    fn scaled(&self, scale: f32) -> Self {
+        let mut theme = self.clone();
+        Arc::make_mut(&mut theme.tokens).ui_scale = scale;
+        theme
+    }
+
+    pub fn register_widget_window(window: &Window, cx: &mut App) {
+        if cx.try_global::<WidgetThemes>().is_none() {
+            Self::set_widget_scale(Self::of(cx).tokens().ui_scale, cx);
+        }
+        let id = window.window_handle().window_id();
+        cx.update_global::<WidgetThemes, _>(|widgets, _| {
+            widgets.windows.insert(id);
+        });
+    }
+
+    pub fn unregister_widget_window(id: WindowId, cx: &mut App) {
+        if cx.try_global::<WidgetThemes>().is_some() {
+            cx.update_global::<WidgetThemes, _>(|widgets, _| {
+                widgets.windows.remove(&id);
+            });
+        }
     }
 
     /// Installs `tokens` and redraws every window.
@@ -261,6 +312,15 @@ mod tests {
         let theme = Theme::new(tokens, &[]);
         assert_eq!(theme.px(8.0), px(10.0));
         assert_eq!(theme.text_size(TextSize::Body), px(body * 1.25));
+    }
+
+    #[test]
+    fn widget_scale_does_not_change_the_window_theme() {
+        let window = Theme::new(resolved("frost"), &[]);
+        let widget = window.scaled(1.5);
+        assert_eq!(window.px(10.0), px(10.0));
+        assert_eq!(widget.px(10.0), px(15.0));
+        assert_eq!(window.tokens().colors, widget.tokens().colors);
     }
 
     #[test]

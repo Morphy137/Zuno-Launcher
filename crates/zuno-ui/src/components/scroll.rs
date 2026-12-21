@@ -90,7 +90,7 @@ impl RenderOnce for ScrollArea {
         let dragging = window.use_keyed_state(child_id(&self.id, "drag"), cx, |_, _| None::<f32>);
         let hovered = bar_pointer.read(cx).hovered;
         let drag_grab = *dragging.read(cx);
-        let theme = Theme::of(cx);
+        let theme = Theme::for_window(window, cx);
         let c = &theme.tokens().colors;
         let view = f32::from(handle.bounds().size.height);
         let max = f32::from(handle.max_offset().y);
