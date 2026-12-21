@@ -444,6 +444,7 @@ fn keys_panel(
                 .justify_center()
                 .gap(s(6.0))
                 .rounded(radius)
+                .tooltip(zuno_ui::components::Tooltip::text(t(cx, "widgets.zunoActions.hint")))
                 .map(|el| match chosen {
                     true => el.bg(tint(c.accent, 0x0F)).shadow(vec![theme.ring(Rgba { a: 0x40, ..c.accent })]),
                     false => el.bg(hsla(c.subtle_hover).opacity(i.hover)),
@@ -499,14 +500,6 @@ fn keys_panel(
                 .bg(hsla(c.subtle))
                 .children(rows)
                 .when(count == 0, |el| el.child(caption(t(cx, "widgets.zunoActions.empty"), theme))),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(s(6.0))
-                .child(glyph("hand", 12.0, hsla(c.text_tertiary), theme))
-                .child(caption(t(cx, "widgets.zunoActions.hint"), theme)),
         )
         .child(divider(theme))
         .child(switch("za-highlight", t(cx, "widgets.zunoActions.highlight"), settings.highlight, theme, |v, _, cx| {

@@ -138,22 +138,22 @@ pub fn general(hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {
     );
     let mut cards = vec![language.into_any_element(), startup.into_any_element()];
     for kind in HotkeyKind::ALL {
-        let (id, title, description) = match kind {
-            HotkeyKind::Main => ("settings-hotkey-main", "settings.hotkey.main", "settings.hotkey.main.desc"),
-            HotkeyKind::Dock => ("settings-hotkey-dock", "settings.hotkey.dock", "settings.hotkey.dock.desc"),
+        let (id, title) = match kind {
+            HotkeyKind::Main => ("settings-hotkey-main", "settings.hotkey.main"),
+            HotkeyKind::Dock => ("settings-hotkey-dock", "settings.hotkey.dock"),
         };
         let recording = hub.settings.recording.as_ref().is_some_and(|r| r.kind == kind);
         let failure = hub.settings.hotkey_failure[kind as usize];
         let description = match failure {
-            Some(failure) => failure.message_key(),
-            None if recording => "settings.hotkey.recordingHint",
-            None => description,
+            Some(failure) => Some(t(cx, failure.message_key())),
+            None if recording => Some(t(cx, "settings.hotkey.recordingHint")),
+            None => None,
         };
         cards.push(
             HotkeyCard::new(
                 id,
                 t(cx, title),
-                t(cx, description),
+                description,
                 hotkey::labels(kind.saved(&config)),
                 on_hub(cx, move |hub, window, cx| hub.toggle_recording(kind, window, cx)),
             )
@@ -215,7 +215,7 @@ pub fn dock(cx: &mut Context<Hub>) -> Vec<AnyElement> {
                 cx,
             ))
             .into_any_element(),
-        card("settings-hidden-color", "pipette", "settings.dock.hiddenColor", "settings.dock.hiddenColor.desc", cx)
+        SettingCard::new("settings-hidden-color", "pipette", t(cx, "settings.dock.hiddenColor"))
             .control(
                 div()
                     .flex()

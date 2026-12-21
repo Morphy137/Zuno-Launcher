@@ -346,7 +346,7 @@ fn sections(look: &Look, settings: &AgentUsageSettings, cx: &App) -> Div {
     let ramp = std::iter::once(look.ink(0.08))
         .chain(settings.activity_colors.ramp().map(|c| Hsla::from(rgb(c))))
         .map(|c| ui::square(look, 10.0, c));
-    column(look, t(cx, "widgets.agentUsage.settings.sections"), Some(t(cx, "widgets.agentUsage.settings.drag")))
+    column(look, t(cx, "widgets.agentUsage.settings.sections"), None)
         .children(rows)
         .child(rule(look))
         .child(look.text(t(cx, "widgets.agentUsage.settings.defaultRange"), 12.0, look.primary()))

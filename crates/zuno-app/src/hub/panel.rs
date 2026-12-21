@@ -160,17 +160,6 @@ pub fn render(hub: &mut Hub, collapsed: bool, window: &mut Window, cx: &mut Cont
         // Live numbers in every card and tile keep their width while they tick.
         .numeric()
         .child(header)
-        .when(!collapsed && !hub.widgets.is_empty(), |el| {
-            el.child(
-                div()
-                    .flex_none()
-                    .pr(s(CARD_GUTTER))
-                    .text_size(theme.text_size(TextSize::Caption))
-                    .line_height(s(16.0))
-                    .text_color(hsla(c.text_secondary))
-                    .child(t(cx, "widgets.panelHint")),
-            )
-        })
         .child(list)
         .children(picker)
         .into_any_element()

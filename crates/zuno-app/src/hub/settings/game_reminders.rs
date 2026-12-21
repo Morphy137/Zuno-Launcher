@@ -1238,6 +1238,7 @@ fn game_column(
                 .p(s(7.0))
                 .rounded(s(8.0))
                 .bg(hsla(c.subtle_hover).opacity(i.hover))
+                .tooltip(zuno_ui::components::Tooltip::text(t(cx, "games.settings.rowHint")))
                 .when(on, |el| el.bg(hsla(c.accent_glow)).shadow(vec![theme.ring(c.accent_glow)]))
                 .when(dragged.as_deref() == Some(r.id.as_str()), |el| el.opacity(0.5))
                 .on_mouse_down(
@@ -1317,14 +1318,6 @@ fn game_column(
                 .child(add),
         )
         .child(div().flex().flex_col().gap(s(2.0)).children(rows))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(s(6.0))
-                .child(Glyph::new("mouseLine").size(12.0).color(hsla(c.text_tertiary)))
-                .child(caption(&theme, t(cx, "games.settings.rowHint")).text_size(s(10.0))),
-        )
         .into_any_element()
 }
 

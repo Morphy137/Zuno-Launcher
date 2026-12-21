@@ -302,7 +302,6 @@ fn drag_end(hub: &mut Hub, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Hu
 
 fn players(hub: &mut Hub, settings: &MediaSettings, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
     let theme = Theme::of(cx).clone();
-    let c = &theme.tokens().colors;
     let sessions = media::players();
     let session = |p: Player| sessions.iter().find(|(x, _)| *x == p).map(|(_, playing)| *playing);
     let mut rows = Vec::new();
@@ -316,14 +315,7 @@ fn players(hub: &mut Hub, settings: &MediaSettings, window: &mut Window, cx: &mu
     let bounds = bounds_state(&"music-players".into(), window, cx);
     let dragging = hub.settings.music.drag.is_some();
     card(&theme)
-        .child(
-            div().flex().items_center().justify_between().child(title(&theme, t(cx, "settings.music.players"))).child(
-                div()
-                    .text_size(theme.px(10.0))
-                    .text_color(hsla(c.text_tertiary))
-                    .child(t(cx, "settings.music.players.drag")),
-            ),
-        )
+        .child(title(&theme, t(cx, "settings.music.players")))
         .child(measured(div().id("music-player-list").role(Role::List).flex().flex_col().children(rows), &bounds))
         .child(rule(&theme))
         .child(switch_row(
