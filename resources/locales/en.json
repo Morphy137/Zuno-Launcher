@@ -138,6 +138,7 @@
   "settings.startup": "Start with Windows",
   "settings.startup.desc": "Open Zuno in the background when you sign in",
   "settings.startup.error": "Windows did not accept the change",
+  "settings.theme.open": "Open themes",
   "settings.theme": "Theme",
   "settings.theme.desc": "Applies to the window and the dock right away",
   "theme.frost": "Frost",

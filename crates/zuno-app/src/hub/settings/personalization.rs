@@ -13,7 +13,8 @@ use zuno_shell::gpui::{
 use zuno_ui::{
     Theme,
     components::{
-        Button, ContextMenu, Dialog, Dropdown, InfoBar, MenuEntry, SettingCard, Slider, Swatch, SwatchStyle, ThemeCard,
+        Button, ContextMenu, Dialog, Dropdown, InfoBar, MenuEntry, ScrollArea, SettingCard, Slider, Swatch,
+        SwatchStyle, ThemeCard,
     },
     i18n::{t, t_with},
     theme::hsla,
@@ -136,14 +137,18 @@ impl Hub {
     }
 }
 
-fn themes(hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {
+fn themes(_hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {
+    let header = card("settings-theme", "palette", "settings.theme", "settings.theme.desc", cx);
+
+    let button = action("settings-theme-open", "settings.theme.open", cx, |hub, window, cx| {
+        hub.open_theme_dialog(ThemeDialog::Gallery, window, cx);
+    });
+    vec![header.control(button).into_any_element()]
+}
+
+fn theme_grid(hub: &Hub, cx: &mut Context<Hub>) -> AnyElement {
     let selected = Store::of(cx).config.appearance.theme.clone();
     let options = &hub.settings.data.themes;
-    let current = options.iter().find(|o| o.id == selected).or_else(|| options.first());
-    let name = current.map(|o| theme_name(o, cx)).unwrap_or_default();
-    let header =
-        card("settings-theme", "palette", "settings.theme", "settings.theme.desc", cx).control(summary(name, cx));
-
     let theme = Theme::of(cx).clone();
     let mut cards: Vec<AnyElement> = Vec::new();
     for option in options {
@@ -197,7 +202,7 @@ fn themes(hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {
         let (first, second) = (cards.next(), cards.next());
         grid = grid.child(div().flex().gap(theme.px(8.0)).child(cell(first)).child(cell(second)));
     }
-    vec![header.into_any_element(), grid.into_any_element()]
+    grid.into_any_element()
 }
 
 fn colors(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
@@ -509,6 +514,24 @@ pub fn overlays(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
     let mut overlays = Vec::new();
     let close = || |hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>| hub.close_theme_dialog(window, cx);
     match hub.settings.theme_dialog.clone() {
+        Some(ThemeDialog::Gallery) => {
+            let height = (f32::from(window.viewport_size().height) - f32::from(Theme::of(cx).px(150.0)))
+                .clamp(100.0, f32::from(Theme::of(cx).px(480.0)));
+            let width = ((f32::from(window.viewport_size().width) / Theme::of(cx).tokens().ui_scale) - 32.0)
+                .clamp(240.0, 620.0);
+            let grid = theme_grid(hub, cx);
+            overlays.push(
+                Dialog::new(
+                    "settings-theme-gallery",
+                    hub.settings.theme_dialog_open,
+                    t(cx, "settings.theme"),
+                    on_hub(cx, close()),
+                )
+                .width(width)
+                .child(ScrollArea::new("settings-theme-gallery-scroll").h(gpui::px(height)).child(grid))
+                .into_any_element(),
+            );
+        }
         Some(ThemeDialog::Save) => {
             let empty = hub.settings.theme_name.read(cx).value().trim().is_empty();
             let field =

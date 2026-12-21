@@ -1038,3 +1038,5 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - The hidden dock indicator color uses an in-app saturation/brightness plane, hue strip and editable hexadecimal value, with the selected color shown on its control.
 
 - Interface size is configured independently for the main window, dock, and desktop widgets. Existing setups retain their former size on all three surfaces.
+
+- Theme selection opens a scrollable gallery from Personalization; built-in and user themes remain selectable there.

@@ -138,6 +138,7 @@
   "settings.startup": "Iniciar con Windows",
   "settings.startup.desc": "Abre Zuno en segundo plano al iniciar sesión",
   "settings.startup.error": "Windows no aceptó el cambio",
+  "settings.theme.open": "Abrir temas",
   "settings.theme": "Tema",
   "settings.theme.desc": "Se aplica al instante a la ventana y al dock",
   "theme.frost": "Escarcha",

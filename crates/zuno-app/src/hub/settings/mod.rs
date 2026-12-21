@@ -110,6 +110,7 @@ struct Notice {
 
 #[derive(Clone)]
 enum ThemeDialog {
+    Gallery,
     Save,
     Delete { id: String, name: String },
 }
