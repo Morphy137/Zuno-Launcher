@@ -340,7 +340,7 @@ pub fn desktop_card(data: &Data, size: WidgetSize, on_menu: OnMenu, window: &mut
         return panel::desktop_small_card(data, on_menu, window, cx);
     }
     let scale = if size == WidgetSize::Large { LARGE } else { 1.0 };
-    let theme = Theme::of(cx).clone();
+    let theme = Theme::for_window(window, cx).clone();
     let look = Look { theme: &theme, scale };
     let c = &theme.tokens().colors;
     let Some(next) = data.next() else {
