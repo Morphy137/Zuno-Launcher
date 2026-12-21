@@ -85,6 +85,9 @@ mod tests {
             "solar/corners", "solar/fullScreen", "agents/check", "agents/tick", "solar/check",
             "agents/restart", "logos/rerun", "solar/power", "solar/refreshCircleLine", "solar/reset",
             "solar/sync", "discord/dots", "solar/more",
+            "actions/maximize", "actions/restore", "solar/chevronDown", "solar/chevronLeft",
+            "solar/chevronRight", "solar/arrowDown", "solar/arrowUp", "solar/arrowUpRight",
+            "solar/back", "solar/dragLines", "actions/transfer",
         ];
         for family in ["phosphor", "tabler"] {
             for glyph in glyphs {
