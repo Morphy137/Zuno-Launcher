@@ -354,24 +354,26 @@ pub fn preview(theme: Theme, cx: &App) -> Div {
                 .child(line("fire", rate, look.up())),
         );
 
-    let values = |h: &zuno_core::agent_usage::report::Hour| if partial { h.tokens_by_family } else { h.cost };
-    let max = today.hours.iter().map(|h| values(h).iter().sum::<f64>()).fold(0.0, f64::max);
-    let bars =
-        div()
-            .flex()
-            .flex_col()
-            .gap(look.px(3.0))
-            .child(div().flex().gap(look.px(2.0)).children(
-                today.hours.iter().map(|h| {
-                    div().flex_1().flex().justify_center().child(ui::stack(&look, &values(h), max, 36.0, 9.0))
-                }),
-            ))
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .children(["00", "06", "12", "18", "24"].map(|h| look.text(h, 9.0, look.tertiary()))),
-            );
+    let value = |m: &ModelUse| if partial { m.tokens as f64 } else { m.cost };
+    let max = today.hours.iter().map(|h| h.models.iter().map(value).sum::<f64>()).fold(0.0, f64::max);
+    let bars = div()
+        .flex()
+        .flex_col()
+        .gap(look.px(3.0))
+        .child(div().flex().gap(look.px(2.0)).children(today.hours.iter().map(|h| {
+            let mut bar = div().flex().flex_col().justify_end().items_center().h(look.px(36.0));
+            for model in h.models.iter().rev().filter(|m| value(m) > 0.0 && max > 0.0) {
+                let height = ((value(model) / max) as f32 * 36.0).max(1.0);
+                bar = bar.child(div().flex_none().w(look.px(9.0)).h(look.px(height)).bg(look.model(model)));
+            }
+            div().flex_1().flex().justify_center().child(bar)
+        })))
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .children(["00", "06", "12", "18", "24"].map(|h| look.text(h, 9.0, look.tertiary()))),
+        );
 
     let mix = &today.mix;
     let cached = mix.cache_read + mix.cache_write + mix.cache_write_long;
@@ -394,7 +396,7 @@ pub fn preview(theme: Theme, cx: &App) -> Div {
         .child(ui::split(&look, &parts.map(|p| (p.0, p.1)), 2.0))
         .child(legend);
 
-    let models = ui::model_grid(
+    let models = ui::model_grid_colored(
         &look,
         &costliest(&today.models),
         |m| {
@@ -402,6 +404,7 @@ pub fn preview(theme: Theme, cx: &App) -> Div {
         },
         11.0,
         cx,
+        |model| look.model(model),
     );
     card.child(header).child(bars).child(models).child(mix)
 }

@@ -86,12 +86,14 @@ pub struct Report {
     pub activity: [[u64; SLOTS]; 7],
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Hour {
     pub cost: ByFamily,
     #[serde(default)]
     pub tokens_by_family: ByFamily,
+    #[serde(default)]
+    pub models: Vec<ModelUse>,
     pub tokens: u64,
 }
 
@@ -317,12 +319,18 @@ pub fn snapshot(
     let priced = price(records, names, settings);
     let ordinal = day_of(local_now);
     let records_today: Vec<&Priced> = priced.iter().filter(|p| day_of(p.record.local) == ordinal).collect();
-    let mut hours = [Hour::default(); 24];
+    let mut hours: [Hour; 24] = std::array::from_fn(|_| Hour::default());
+    let mut hourly_records: [Vec<&Priced>; 24] = std::array::from_fn(|_| Vec::new());
     for p in &records_today {
-        let hour = &mut hours[hour_of(p.record.local)];
+        let index = hour_of(p.record.local);
+        hourly_records[index].push(p);
+        let hour = &mut hours[index];
         hour.cost[p.family.index()] += p.cost;
         hour.tokens_by_family[p.family.index()] += p.tokens.total() as f64;
         hour.tokens += p.tokens.total();
+    }
+    for (hour, records) in hours.iter_mut().zip(hourly_records) {
+        hour.models = by_model(records.into_iter(), names);
     }
     let today = Today {
         hours,
@@ -379,6 +387,11 @@ mod tests {
             ["gpt-5.4-mini", "gpt-6.1-terra"]
         );
         assert_eq!(snap.today.hours[12].tokens_by_family[Family::Gpt.index()], 30.0);
+        assert_eq!(
+            snap.today.hours[12].models.iter().map(|m| (m.name.as_str(), m.tokens)).collect::<Vec<_>>(),
+            [("gpt-5.4-mini", 10), ("gpt-6.1-terra", 20)]
+        );
+        assert!(snap.today.hours[11].models.is_empty());
         assert_eq!(snap.today.totals.unpriced_tokens, 20);
     }
 
