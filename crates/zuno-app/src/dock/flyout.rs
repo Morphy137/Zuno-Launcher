@@ -648,8 +648,8 @@ mod tests {
         assert!(mid.radius > RADIUS * 1.5 && mid.content == 0.0, "{mid:?}");
         assert!(f.frame(t0 + total.mul_f32(tok::CONTENT_FROM) - MS(1)).unwrap().content == 0.0);
         assert!(f.frame(t0 + total - MS(16)).unwrap().content > 0.8);
-        // Then it rests as the card: about 0.21 s in all.
-        assert!(total >= MS(190) && total <= MS(230), "{total:?}");
+        // Then it rests as the card: about 0.25 s in all.
+        assert!(total >= MS(230) && total <= MS(270), "{total:?}");
         rests_as(f.frame(t0 + total).unwrap(), card(100.0, 300.0, 200.0));
         assert!(!f.running(t0 + total));
         assert_eq!(f.alpha(Kind::Games, t0), 1.0);

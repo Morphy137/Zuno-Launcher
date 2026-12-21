@@ -87,11 +87,11 @@ pub mod preview {
     /// at 55 % of that and coming back.
     pub const DROP_BEATS: f32 = 0.55;
     pub const DROP_SPRING: Spring = Spring::new(0.08, 0.55);
-    /// On the way back up (this far into the drop) it grows into the card in `fast` × 0.75 (142 ms),
-    /// passing the card's size by 2 %: the whole open takes about 210 ms.
+    /// On the way back up it grows into the card in `fast` × 0.95 (181 ms),
+    /// passing the card's size by 1 %: the whole open takes about 248 ms.
     pub const EXPAND_AT: f32 = 0.65;
-    pub const EXPAND_BEATS: f32 = 0.75;
-    pub const EXPAND_SPRING: Spring = Spring::new(0.02, 0.6);
+    pub const EXPAND_BEATS: f32 = 0.95;
+    pub const EXPAND_SPRING: Spring = Spring::new(0.01, 0.7);
     /// The content fades in over the open's last 40 %.
     pub const CONTENT_FROM: f32 = 0.6;
     /// Closing in `fast` × 0.75 (142 ms), no bounce: the content leaves in the first 35 %, the
