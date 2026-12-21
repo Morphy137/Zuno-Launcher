@@ -1,6 +1,7 @@
 //! Win32 side of placement: displays with stable ids, window frames and show states, moving a
 //! window so its visible frame matches a target, process trees and the console host probe.
-//! Geometry is physical pixels; the process must be Per-Monitor-V2 DPI aware (Tauri is).
+//! Geometry is physical pixels; the process must be Per-Monitor-V2 DPI aware (Zuno's
+//! manifest declares it).
 
 use std::{
     collections::{HashMap, HashSet},
@@ -32,8 +33,8 @@ use windows::{
         UI::{
             HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
             WindowsAndMessaging::{
-                GA_ROOTOWNER, GetAncestor, GetWindowPlacement, GetWindowRect, GetWindowTextW, IsIconic, IsZoomed,
-                SW_RESTORE, SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER, SetWindowPos,
+                GA_ROOTOWNER, GetAncestor, GetWindowPlacement, GetWindowRect, InternalGetWindowText, IsIconic,
+                IsZoomed, SW_RESTORE, SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER, SetWindowPos,
                 ShowWindow, WINDOWPLACEMENT,
             },
         },
@@ -219,9 +220,12 @@ pub fn restore_frame(window: isize, displays: &[Display]) -> Frame {
     Frame::new(r.x + origin.x + border, r.y + origin.y, r.width - 2 * border, r.height - border)
 }
 
+/// The window's caption. `InternalGetWindowText` never sends `WM_GETTEXT`: `GetWindowTextW` does
+/// for windows of this process, which blocks while their thread is busy (a deadlock when that
+/// thread waits for a lock the caller holds).
 pub fn title(window: isize) -> String {
     let mut buf = [0u16; 256];
-    let n = unsafe { GetWindowTextW(hwnd(window), &mut buf) };
+    let n = unsafe { InternalGetWindowText(hwnd(window), &mut buf) };
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
 

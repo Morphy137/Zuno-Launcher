@@ -1,11 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/zuno-core", "app/src-tauri"]
-# Spikes are throwaway standalone crates with their own lock files.
-exclude = ["spikes"]
+members = ["crates/zuno-core", "crates/zuno-shell", "crates/zuno-ui", "crates/zuno-app"]
+# Spikes are throwaway standalone crates with their own lock files; vendor/ holds patched
+# third-party crates used only through [patch.crates-io].
+exclude = ["spikes", "vendor"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.4.0"
 edition = "2024"
 publish = false
 
@@ -15,9 +16,23 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 windows = "0.62"
 windows-core = "0.62"
+# crates.io snapshot of zed@344bcda, the one gpui-component 0.13 builds on (upstream `gpui` 0.2.2 is
+# frozen). Pre-1.0: upgrade deliberately, together with gpui-component and vendor/gpui-pre-windows.
+gpui = { package = "gpui-pre", version = "=0.3.16" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16" }
+# gpui-component 0.13's headless core on the same gpui-pre pin: the text input engine (caret, selection, IME).
+gpui-base = { version = "=0.13.0", default-features = false, features = ["gpui-pre"] }
+zuno-shell = { path = "crates/zuno-shell" }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = 0
 
 [profile.release]
 codegen-units = 1
@@ -25,3 +40,10 @@ lto = true
 opt-level = "s"
 panic = "abort"
 strip = true
+
+# Idle-CPU fix: implements `frame_waker` in GPUI's Windows backend so the vsync thread sleeps
+# without frame demand (patches/gpui-pre-windows-idle.patch, rebuilt by scripts/vendor-gpui.ps1).
+# Injected text fix: a `VK_PACKET` character with no focused text input reaches views as a
+# key-down (patches/gpui-pre-windows-unicode-input.patch).
+[patch.crates-io]
+gpui-pre-windows = { path = "vendor/gpui-pre-windows" }

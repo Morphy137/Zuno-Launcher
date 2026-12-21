@@ -13,18 +13,20 @@ pub struct NotchSpec {
     pub height: f64,
     pub shoulder: f64,
     pub corner: f64,
+    #[serde(default)]
+    pub top_gap: f64,
+    #[serde(default)]
+    pub top_corner: f64,
 }
 
-/// v6 dock shape: shoulders 24, outer corners 12.
-pub const SHOULDER: f64 = 24.0;
-pub const CORNER: f64 = 12.0;
+/// Default E1 dock shape: compact concave shoulders 10 px, outer bottom corners 10 px.
+pub const SHOULDER: f64 = 10.0;
+pub const CORNER: f64 = 10.0;
 /// Expanded dock body height: the Windows 11 taskbar at 100 % (v9). The live height follows the
 /// real taskbar, see [`dock_height`].
 pub const DOCK_HEIGHT: f64 = 48.0;
 /// Taskbar heights outside this range (logical px) are not a plausible Windows 11 taskbar.
 const DOCK_HEIGHT_RANGE: (f64, f64) = (40.0, 72.0);
-/// Expanded width before the page has measured its content (v6 S0 frame).
-pub const DEFAULT_DOCK_WIDTH: f64 = 468.0;
 
 /// Hairline hidden state (H2): a 44 × 3 line, 3 px below the edge.
 pub const HAIRLINE_WIDTH: f64 = 44.0;
@@ -32,10 +34,14 @@ pub const HAIRLINE_HEIGHT: f64 = 3.0;
 pub const HAIRLINE_TOP: f64 = 3.0;
 
 /// Collapsed micro notch (H1).
-pub const MICRO: NotchSpec = NotchSpec { width: 56.0, height: 8.0, shoulder: 4.0, corner: 3.0 };
+pub const MICRO: NotchSpec =
+    NotchSpec { width: 56.0, height: 8.0, shoulder: 4.0, corner: 3.0, top_gap: 0.0, top_corner: 0.0 };
 
 /// Height of the dock window: the body plus room for custom tooltips, shadows and hover motion.
 pub const DOCK_WINDOW_HEIGHT: f64 = 124.0;
+/// Dock window height while the rich hover card (v12 T5) is on: the card hangs about 200 px under
+/// the body (up to 72 px tall) with its shadow.
+pub const DOCK_WINDOW_HEIGHT_RICH: f64 = 340.0;
 
 /// Invisible but hit-testable band along the screen edge of the micro notch window.
 pub const EDGE_BAND: f64 = 2.0;
@@ -66,27 +72,38 @@ impl NotchSpec {
     }
 
     pub fn dock_with(width: f64, height: f64) -> Self {
-        Self { width, height, shoulder: SHOULDER, corner: CORNER }
+        Self { width, height, shoulder: SHOULDER, corner: CORNER, top_gap: 0.0, top_corner: 0.0 }
     }
 
     /// Rejects shapes the page could report by mistake (NaN, negative, absurdly large).
     pub fn is_sane(&self) -> bool {
         let ok = |v: f64, max: f64| v.is_finite() && (0.0..=max).contains(&v);
+        let top_r = if self.top_corner > 0.0 { self.top_corner } else { self.shoulder };
         ok(self.width, 8192.0)
-            && ok(self.height, DOCK_WINDOW_HEIGHT)
+            && ok(self.top_gap, DOCK_WINDOW_HEIGHT)
+            && ok(self.height, DOCK_WINDOW_HEIGHT - self.top_gap)
             && ok(self.shoulder, self.height)
-            && ok(self.corner, self.height - self.shoulder)
-            && self.width >= 2.0 * (self.shoulder + self.corner)
+            && ok(self.top_corner, self.height)
+            && ok(self.corner, self.height - top_r)
+            && self.width >= 2.0 * (self.shoulder + self.corner.max(self.top_corner))
     }
 
-    /// Left edge of the filled span on row `y`. The right edge is `width - left_at(y)`.
+    /// Left edge of the filled span on row `y` (`0.0..=self.height`). The right edge is `width - left_at(y)`.
     pub fn left_at(&self, y: f64) -> f64 {
-        let (s, c, h) = (self.shoulder, self.corner, self.height);
+        let (s, c, h, tc) = (self.shoulder, self.corner, self.height, self.top_corner);
         let y = y.clamp(0.0, h);
-        if y < s {
+        if tc > 0.0 {
+            if y < tc {
+                (s + tc) - (tc * tc - (tc - y).powi(2)).max(0.0).sqrt()
+            } else if c > 0.0 && y > h - c {
+                (s + c) - (c * c - (y - (h - c)).powi(2)).max(0.0).sqrt()
+            } else {
+                s
+            }
+        } else if s > 0.0 && y < s {
             // Concave shoulder: outside of the circle centred at (0, s).
             (s * s - (y - s) * (y - s)).max(0.0).sqrt()
-        } else if y > h - c {
+        } else if c > 0.0 && y > h - c {
             // Convex outer corner centred at (s + c, h - c).
             let dy = y - (h - c);
             (s + c) - (c * c - dy * dy).max(0.0).sqrt()
@@ -125,8 +142,7 @@ impl NotchSpec {
     /// pixels so anti-aliased edges are never clipped.
     pub fn region_spans(&self, scale: f64, margin: f64) -> Vec<(i32, i32, i32)> {
         let body_rows = (self.height * scale).ceil() as i32;
-        let m = margin * scale;
-        let mi = m.ceil() as i32;
+        let top_px = phys(self.top_gap, scale);
         let lefts: Vec<f64> = (0..body_rows)
             .map(|r| {
                 // Leftmost point of the row band [r, r+1): min of the edge at the band's two ends.
@@ -136,7 +152,21 @@ impl NotchSpec {
             })
             .collect();
         let width = self.width * scale;
-        (0..body_rows + mi)
+        if margin <= 0.0 {
+            return lefts
+                .into_iter()
+                .enumerate()
+                .map(|(r, l)| {
+                    let x0 = l.floor() as i32;
+                    let x1 = (width - l).ceil() as i32;
+                    (top_px + r as i32, x0, x1)
+                })
+                .collect();
+        }
+        let m = margin * scale;
+        let mi = m.ceil() as i32;
+        let start = if self.top_gap > 0.0 { (-mi).max(-top_px) } else { 0 };
+        (start..body_rows + mi)
             .filter_map(|r| {
                 let mut best = f64::INFINITY;
                 for dr in -mi..=mi {
@@ -150,7 +180,7 @@ impl NotchSpec {
                 best.is_finite().then(|| {
                     let x0 = best.floor() as i32;
                     let x1 = (width - best).ceil() as i32;
-                    (r, x0, x1)
+                    (top_px + r, x0, x1)
                 })
             })
             .collect()
@@ -158,17 +188,35 @@ impl NotchSpec {
 
     /// SVG path of the shape in logical px, origin at the top-left of the shape.
     pub fn svg_path(&self) -> String {
-        let (w, h, s, c) = (self.width, self.height, self.shoulder, self.corner);
-        format!(
-            "M0 0 A{s} {s} 0 0 1 {s} {s} L{s} {} A{c} {c} 0 0 0 {} {h} L{} {h} A{c} {c} 0 0 0 {} {} \
-             L{} {s} A{s} {s} 0 0 1 {w} 0 Z",
-            h - c,
-            s + c,
-            w - s - c,
-            w - s,
-            h - c,
-            w - s,
-        )
+        let (w, h, s, c, tc) = (self.width, self.height, self.shoulder, self.corner, self.top_corner);
+        if tc > 0.0 {
+            format!(
+                "M{} 0 L{} 0 A{tc} {tc} 0 0 1 {} {tc} L{} {} A{c} {c} 0 0 1 {} {h} \
+                 L{} {h} A{c} {c} 0 0 1 {s} {} L{s} {tc} A{tc} {tc} 0 0 1 {} 0 Z",
+                s + tc,
+                w - s - tc,
+                w - s,
+                w - s,
+                h - c,
+                w - s - c,
+                s + c,
+                h - c,
+                s + tc,
+            )
+        } else if s <= 0.0 {
+            format!("M0 0 L{w} 0 L{w} {} A{c} {c} 0 0 1 {} {h} L{c} {h} A{c} {c} 0 0 1 0 {} Z", h - c, w - c, h - c,)
+        } else {
+            format!(
+                "M0 0 A{s} {s} 0 0 1 {s} {s} L{s} {} A{c} {c} 0 0 0 {} {h} L{} {h} A{c} {c} 0 0 0 {} {} \
+                 L{} {s} A{s} {s} 0 0 1 {w} 0 Z",
+                h - c,
+                s + c,
+                w - s - c,
+                w - s,
+                h - c,
+                w - s,
+            )
+        }
     }
 }
 
@@ -230,6 +278,7 @@ fn coverage_mask(spec: &NotchSpec, scale: f64, ox: i32, oy: i32, w: i32, h: i32)
     let body_w = (spec.width * scale).ceil() as i32;
     let body_h = (spec.height * scale).ceil() as i32;
     let spans = spec.region_spans(scale, 0.0);
+    let top_edge = (spec.shoulder.max(spec.top_corner) * scale) as i32 + 1;
     for py in 0..h {
         let sy = py + oy;
         if sy < 0 || sy >= body_h {
@@ -242,7 +291,7 @@ fn coverage_mask(spec: &NotchSpec, scale: f64, ox: i32, oy: i32, w: i32, h: i32)
             if sx < x0 || sx >= x1.min(body_w) {
                 continue;
             }
-            let edge = sx <= x0 + 1 || sx >= x1 - 2 || sy <= (spec.shoulder * scale) as i32 + 1 || sy >= body_h - 2;
+            let edge = sx <= x0 + 1 || sx >= x1 - 2 || sy <= top_edge || sy >= body_h - 2;
             mask[(py * w + px) as usize] = if edge { spec.coverage(scale, sx, sy, 0.0, 0.0) } else { 1.0 };
         }
     }
@@ -317,10 +366,12 @@ pub fn shadow_bitmap(spec: &NotchSpec, scale: f64, shadow: &Shadow) -> Bitmap {
     let sigma = shadow.blur / 2.0 * scale;
     let pad = (sigma * 3.0).ceil() as i32;
     let dy = (shadow.offset_y * scale).round() as i32;
+    let top_px = phys(spec.top_gap, scale);
+    let top_pad = top_px.min(pad);
     let width = (spec.width * scale).ceil() as i32 + 2 * pad;
-    let height = (spec.height * scale).ceil() as i32 + dy + pad;
-    // Shape pixels at (sx, sy) land at (sx + pad, sy + dy) in the bitmap.
-    let mask = coverage_mask(spec, scale, -pad, -dy, width, height);
+    let height = top_pad + (spec.height * scale).ceil() as i32 + dy + pad;
+    // Shape pixels at (sx, sy) land at (sx + pad, sy + top_pad + dy) in the bitmap.
+    let mask = coverage_mask(spec, scale, -pad, -(top_pad + dy), width, height);
     let blurred = if sigma > 0.0 { gaussian_blur(mask, width as usize, height as usize, sigma) } else { mask };
     let [r, g, b, a] = shadow.color;
     let mut pixels = vec![0u8; (width * height * 4) as usize];
@@ -332,7 +383,7 @@ pub fn shadow_bitmap(spec: &NotchSpec, scale: f64, shadow: &Shadow) -> Bitmap {
         px[2] = (r as f32 * alpha).round() as u8;
         px[3] = (alpha * 255.0).round() as u8;
     }
-    Bitmap { left: -pad, top: 0, width, height, pixels }
+    Bitmap { left: -pad, top: top_px - top_pad, width, height, pixels }
 }
 
 /// The collapsed micro notch: `fill` shape with its shadow, centred in a band `band_width` wide
@@ -374,9 +425,21 @@ pub fn micro_notch_bitmap(scale: f64, band_width: f64, fill: [u8; 4], shadow: &S
 /// Hairline hidden state (H2): a rounded `color` line centred in a band `band_width` wide whose
 /// top `EDGE_BAND` rows stay hit-testable.
 pub fn hairline_bitmap(scale: f64, band_width: f64, color: [u8; 4]) -> Bitmap {
-    let width = phys(band_width, scale);
-    let height = phys(HAIRLINE_TOP + HAIRLINE_HEIGHT, scale).max(phys(EDGE_BAND, scale)) + 1;
-    let (w, h, top) = (HAIRLINE_WIDTH * scale, HAIRLINE_HEIGHT * scale, HAIRLINE_TOP * scale);
+    marker_bitmap(scale, band_width, color, HAIRLINE_WIDTH, HAIRLINE_HEIGHT, HAIRLINE_TOP)
+}
+
+/// Rounded marker centered in the hit-testable edge band.
+pub fn marker_bitmap(
+    scale: f64,
+    band_width: f64,
+    color: [u8; 4],
+    marker_width: f64,
+    marker_height: f64,
+    marker_top: f64,
+) -> Bitmap {
+    let width = phys(band_width, scale).max(phys(marker_width, scale));
+    let height = phys(marker_top + marker_height, scale).max(phys(EDGE_BAND, scale)) + 1;
+    let (w, h, top) = (marker_width * scale, marker_height * scale, marker_top * scale);
     let left = (f64::from(width) - w) / 2.0;
     let radius = h / 2.0;
     // Distance-based coverage of a capsule, sampled 4 × 4 per pixel.
@@ -410,6 +473,32 @@ pub fn hairline_bitmap(scale: f64, band_width: f64, color: [u8; 4]) -> Bitmap {
         }
     }
     Bitmap { left: 0, top: 0, width, height, pixels }
+}
+
+/// A shaded bubble with a soft highlight; pixels remain premultiplied for layered windows.
+pub fn bubble_bitmap(scale: f64, band_width: f64, color: [u8; 4]) -> Bitmap {
+    let mut bmp = marker_bitmap(scale, band_width, color, 14.0, 14.0, 1.0);
+    let cx = f64::from(bmp.width) / 2.0;
+    for y in 0..bmp.height {
+        for x in 0..bmp.width {
+            let dx = (f64::from(x) + 0.5 - cx) / (7.0 * scale);
+            let dy = (f64::from(y) + 0.5 - 8.0 * scale) / (7.0 * scale);
+            if dx.abs() > 1.0 || dy.abs() > 1.0 {
+                continue;
+            }
+            let pixel = &mut bmp.pixels[((y * bmp.width + x) * 4) as usize..][..4];
+            if pixel[3] <= 1 {
+                continue;
+            }
+            let glow = (1.0 - ((dx + 0.35).powi(2) + (dy + 0.4).powi(2)).sqrt() / 0.55).clamp(0.0, 1.0) * 0.8;
+            let shade = (0.84 - 0.16 * dy).clamp(0.65, 1.0);
+            let alpha = f64::from(pixel[3]);
+            for channel in &mut pixel[..3] {
+                *channel = (f64::from(*channel) * shade * (1.0 - glow) + alpha * glow).round() as u8;
+            }
+        }
+    }
+    bmp
 }
 
 /// `bmp` at `opacity` (0–1). Every pixel that caught the mouse still does: Windows hit-tests a
@@ -465,6 +554,33 @@ mod tests {
     }
 
     #[test]
+    fn bubble_has_shading_and_preserves_premultiplied_alpha() {
+        for scale in SCALES {
+            let bubble = bubble_bitmap(scale, 468.0, [40, 100, 200, 220]);
+            let plain = marker_bitmap(scale, 468.0, [40, 100, 200, 220], 14.0, 14.0, 1.0);
+            assert_ne!(bubble.pixels, plain.pixels);
+            assert!(bubble.pixels.chunks_exact(4).all(|p| p[..3].iter().all(|&c| c <= p[3])));
+            assert!(bubble.pixels.chunks_exact(4).zip(plain.pixels.chunks_exact(4)).all(|(a, b)| a[3] == b[3]));
+        }
+    }
+
+    #[test]
+    fn new_markers_preserve_the_edge_band_at_multiple_scales() {
+        for scale in SCALES {
+            for (width, height, top) in [(14.0, 14.0, 1.0), (58.0, 8.0, 2.0)] {
+                let bmp = marker_bitmap(scale, 468.0, [50, 100, 200, 220], width, height, top);
+                let pixel = |x: i32, y: i32| &bmp.pixels[((y * bmp.width + x) * 4) as usize..][..4];
+                assert_eq!(pixel(0, 0)[3], 1);
+                assert_eq!(pixel(bmp.width / 2, phys(top + height / 2.0, scale))[3], 220);
+                let faded = faded(&bmp, 0.3);
+                assert!(
+                    faded.pixels.chunks_exact(4).zip(bmp.pixels.chunks_exact(4)).all(|(a, b)| b[3] == 0 || a[3] > 0)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn edge_band_is_invisible_but_hit_testable() {
         let bmp = edge_band_bitmap(1.5, 468.0);
         assert_eq!((bmp.width, bmp.height), (702, 3));
@@ -472,40 +588,65 @@ mod tests {
     }
 
     const SCALES: [f64; 3] = [1.0, 1.25, 1.5];
-    const DOCK: NotchSpec = NotchSpec { width: 468.0, height: 64.0, shoulder: 24.0, corner: 12.0 };
+    const DOCK: NotchSpec =
+        NotchSpec { width: 468.0, height: 64.0, shoulder: 10.0, corner: 10.0, top_gap: 0.0, top_corner: 0.0 };
+    const ISLAND: NotchSpec =
+        NotchSpec { width: 468.0, height: 48.0, shoulder: 0.0, corner: 16.0, top_gap: 6.0, top_corner: 16.0 };
+    const FLUSH: NotchSpec =
+        NotchSpec { width: 468.0, height: 48.0, shoulder: 0.0, corner: 16.0, top_gap: 0.0, top_corner: 0.0 };
 
     #[test]
     fn edges_match_svg_path_points() {
         assert!((DOCK.left_at(0.0) - 0.0).abs() < 1e-9);
-        assert!((DOCK.left_at(24.0) - 24.0).abs() < 1e-9);
-        assert!((DOCK.left_at(52.0) - 24.0).abs() < 1e-9);
-        assert!((DOCK.left_at(64.0) - 36.0).abs() < 1e-9);
+        assert!((DOCK.left_at(10.0) - 10.0).abs() < 1e-9);
+        assert!((DOCK.left_at(54.0) - 10.0).abs() < 1e-9);
+        assert!((DOCK.left_at(64.0) - 20.0).abs() < 1e-9);
         assert!((MICRO.left_at(4.0) - 4.0).abs() < 1e-9);
         assert!((MICRO.left_at(8.0) - 7.0).abs() < 1e-9);
         // Shoulder is concave: the 45° point lies outside a straight chamfer.
-        assert!(DOCK.left_at(12.0) > 12.0);
-        assert!(!DOCK.contains(5.0, 12.0));
+        assert!(DOCK.left_at(5.0) > 5.0);
+        assert!(!DOCK.contains(2.0, 5.0));
         assert!(DOCK.contains(234.0, 32.0));
+
+        // E5 floating island: convex top & bottom corners, 0 shoulder.
+        assert!((ISLAND.left_at(0.0) - 16.0).abs() < 1e-9);
+        assert!((ISLAND.left_at(16.0) - 0.0).abs() < 1e-9);
+        assert!((ISLAND.left_at(32.0) - 0.0).abs() < 1e-9);
+        assert!((ISLAND.left_at(48.0) - 16.0).abs() < 1e-9);
+        assert!(!ISLAND.contains(2.0, 2.0));
+        assert!(ISLAND.contains(234.0, 24.0));
+
+        // E6 flush tab: straight vertical sides from y = 0 down to h - corner.
+        assert!((FLUSH.left_at(0.0) - 0.0).abs() < 1e-9);
+        assert!((FLUSH.left_at(32.0) - 0.0).abs() < 1e-9);
+        assert!((FLUSH.left_at(48.0) - 16.0).abs() < 1e-9);
+        assert!(FLUSH.contains(1.0, 1.0));
     }
 
     #[test]
-    fn svg_path_matches_v6_design() {
+    fn svg_path_matches_dock_shapes() {
         assert_eq!(NotchSpec::dock_with(468.0, 64.0), DOCK);
         assert_eq!(NotchSpec::dock(468.0).height, 48.0);
         assert_eq!(
             DOCK.svg_path(),
-            "M0 0 A24 24 0 0 1 24 24 L24 52 A12 12 0 0 0 36 64 L432 64 A12 12 0 0 0 444 52 \
-             L444 24 A24 24 0 0 1 468 0 Z"
+            "M0 0 A10 10 0 0 1 10 10 L10 54 A10 10 0 0 0 20 64 L448 64 A10 10 0 0 0 458 54 \
+             L458 10 A10 10 0 0 1 468 0 Z"
         );
-        // v9 taskbar height: 48 px, 12 px of straight side.
+        // E1 at 48 px height: 10 px shoulders, 10 px bottom corners.
         assert_eq!(
             NotchSpec::dock(468.0).svg_path(),
-            "M0 0 A24 24 0 0 1 24 24 L24 36 A12 12 0 0 0 36 48 L432 48 A12 12 0 0 0 444 36 \
-             L444 24 A24 24 0 0 1 468 0 Z"
+            "M0 0 A10 10 0 0 1 10 10 L10 38 A10 10 0 0 0 20 48 L448 48 A10 10 0 0 0 458 38 \
+             L458 10 A10 10 0 0 1 468 0 Z"
         );
         assert_eq!(
             MICRO.svg_path(),
             "M0 0 A4 4 0 0 1 4 4 L4 5 A3 3 0 0 0 7 8 L49 8 A3 3 0 0 0 52 5 L52 4 A4 4 0 0 1 56 0 Z"
+        );
+        assert_eq!(FLUSH.svg_path(), "M0 0 L468 0 L468 32 A16 16 0 0 1 452 48 L16 48 A16 16 0 0 1 0 32 Z");
+        assert_eq!(
+            ISLAND.svg_path(),
+            "M16 0 L452 0 A16 16 0 0 1 468 16 L468 32 A16 16 0 0 1 452 48 L16 48 A16 16 0 0 1 0 32 \
+             L0 16 A16 16 0 0 1 16 0 Z"
         );
     }
 
@@ -513,9 +654,12 @@ mod tests {
     fn sanity_rejects_bad_reports() {
         assert!(NotchSpec::dock(632.0).is_sane());
         assert!(NotchSpec::dock_with(228.0, 64.0).is_sane());
+        assert!(ISLAND.is_sane());
+        assert!(FLUSH.is_sane());
         assert!(!NotchSpec::dock(f64::NAN).is_sane());
-        assert!(!NotchSpec::dock(40.0).is_sane());
+        assert!(!NotchSpec::dock(30.0).is_sane());
         assert!(!NotchSpec { height: 500.0, ..DOCK }.is_sane());
+        assert!(!NotchSpec { top_gap: DOCK_WINDOW_HEIGHT, ..ISLAND }.is_sane());
     }
 
     #[test]
@@ -569,7 +713,13 @@ mod tests {
     fn coverage_is_full_inside_and_empty_in_shoulder_gap() {
         for s in SCALES {
             assert_eq!(DOCK.coverage(s, phys(234.0, s), phys(32.0, s), 0.0, 0.0), 1.0);
-            assert_eq!(DOCK.coverage(s, phys(3.0, s), phys(20.0, s), 0.0, 0.0), 0.0);
+            assert_eq!(DOCK.coverage(s, phys(2.0, s), phys(8.0, s), 0.0, 0.0), 0.0);
+            // Floating island top corners are rounded out, center is opaque.
+            assert_eq!(ISLAND.coverage(s, phys(234.0, s), phys(24.0, s), 0.0, 0.0), 1.0);
+            assert_eq!(ISLAND.coverage(s, phys(1.0, s), phys(1.0, s), 0.0, 0.0), 0.0);
+            // Flush tab top corners are square, bottom corners are rounded.
+            assert_eq!(FLUSH.coverage(s, phys(1.0, s), phys(1.0, s), 0.0, 0.0), 1.0);
+            assert_eq!(FLUSH.coverage(s, phys(1.0, s), phys(46.0, s), 0.0, 0.0), 0.0);
         }
     }
 
@@ -622,6 +772,13 @@ mod tests {
             }
             // Premultiplied black: colour channels stay 0.
             assert!(bmp.pixels.chunks(4).all(|p| p[0] == 0 && p[1] == 0 && p[2] == 0));
+
+            // E5 floating island shadow keeps top >= 0 and spans below top_gap + height.
+            let island_bmp = shadow_bitmap(&ISLAND, s, &shadow);
+            assert!(island_bmp.top >= 0);
+            assert!(island_bmp.height >= phys(ISLAND.height + shadow.offset_y, s));
+            let island_alpha = |x: i32, y: i32| island_bmp.pixels[((y * island_bmp.width + x) * 4 + 3) as usize];
+            assert!(island_alpha(island_bmp.width / 2, phys(ISLAND.height + shadow.offset_y, s)) > 0);
         }
     }
 

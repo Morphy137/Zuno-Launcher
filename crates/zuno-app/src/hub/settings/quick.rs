@@ -1,0 +1,288 @@
+//! The gear's quick flyout (`QuickSettings.svelte`, 300 px above the gear): Start with Windows,
+//! Auto-hide dock, Language (swaps the rows for the list) and All settings.
+
+use zuno_core::i18n::LanguagePref;
+use zuno_shell::gpui::{
+    Anchor, AnyElement, App, Context, ElementId, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Toggled, Window, div, point,
+    prelude::FluentBuilder as _, px,
+};
+use zuno_ui::{
+    Theme,
+    actions::{Cancel, SelectNext, SelectPrev},
+    components::{Glyph, Popover, Toggle},
+    i18n::t,
+    motion::{Transition, animate_from},
+    style::{focus_ring, presence},
+    theme::{TextSize, hsla},
+};
+
+use super::{Hub, edit};
+use crate::{
+    hub::{
+        home::on_hub,
+        ui::{self, handler, interactive},
+    },
+    state::Store,
+};
+
+const WIDTH: f32 = 300.0;
+
+pub struct QuickUi {
+    pub open: bool,
+    /// The language list replaced the rows.
+    languages: bool,
+    /// Takes focus when the rows are swapped, so the keyboard stays inside the flyout.
+    focus: FocusHandle,
+}
+
+impl QuickUi {
+    pub fn new(focus: FocusHandle) -> Self {
+        Self { open: false, languages: false, focus }
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+        self.languages = false;
+    }
+}
+
+impl Hub {
+    /// The gear: opens or closes the flyout.
+    pub fn toggle_quick_settings(&mut self, cx: &mut Context<Self>) {
+        if self.settings.quick.open {
+            self.settings.quick.close();
+        } else {
+            self.settings.quick.open = true;
+            self.menu = None;
+            self.settings.refresh(cx);
+        }
+        cx.notify();
+    }
+
+    fn show_languages(&mut self, show: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.quick.languages = show;
+        window.focus(&self.settings.quick.focus, cx);
+        cx.notify();
+    }
+
+    /// Closes the flyout and hands the keyboard back to the hub root.
+    fn dismiss_quick_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.settings.quick.open {
+            return;
+        }
+        self.settings.quick.close();
+        window.focus(&self.root_focus, cx);
+        cx.notify();
+    }
+}
+
+enum Lead {
+    Glyph(&'static str, bool),
+    Check(bool),
+}
+
+#[allow(clippy::too_many_arguments)]
+fn row(
+    id: &'static str,
+    lead: Lead,
+    label: SharedString,
+    trailing: Option<AnyElement>,
+    checked: Option<bool>,
+    run: impl Fn(&mut Hub, &mut Window, &mut Context<Hub>) + 'static,
+    window: &mut Window,
+    cx: &mut Context<Hub>,
+) -> AnyElement {
+    let id: ElementId = id.into();
+    let (el, i) = interactive(id.clone(), label.clone(), Some(handler(on_hub(cx, run))), window, cx);
+    let theme = Theme::of(cx);
+    let c = &theme.tokens().colors;
+    let s = |v: f32| theme.px(v);
+    let radius = theme.radius_control();
+    let lead = match lead {
+        Lead::Glyph(name, on) => Glyph::new(name).size(16.0).on(on).color(hsla(c.glyph)).into_any_element(),
+        Lead::Check(true) => Glyph::new("check").size(16.0).color(hsla(c.accent)).into_any_element(),
+        Lead::Check(false) => div().flex_none().size(s(16.0)).into_any_element(),
+    };
+    let highlight = i.hover.max(f32::from(u8::from(i.ring)));
+    let el = el
+        .when_some(checked, |el, on| el.aria_toggled(if on { Toggled::True } else { Toggled::False }))
+        .flex_none()
+        .h(s(40.0))
+        .flex()
+        .items_center()
+        .gap(s(12.0))
+        .px(s(10.0))
+        .rounded(radius)
+        .text_size(theme.text_size(TextSize::Control))
+        .bg(hsla(c.subtle).opacity(highlight))
+        .child(lead)
+        .child(ui::ellipsis(label))
+        .children(trailing)
+        .when(i.ring, |el| el.child(focus_ring(theme, radius, -2.0)));
+    ui::measure(&id, el, window, cx).flex_none().into_any_element()
+}
+
+fn chevron(cx: &App) -> AnyElement {
+    let color = hsla(Theme::of(cx).tokens().colors.text_secondary);
+    Glyph::new("chevronRight").size(12.0).color(color).into_any_element()
+}
+
+fn rows(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
+    let config = &Store::of(cx).config;
+    let (language, auto_hide) = (config.general.language, config.dock.auto_hide);
+    let startup = hub.settings.data.start_with_windows;
+    let language_name = |pref: LanguagePref| match pref {
+        LanguagePref::System => "settings.language.system",
+        LanguagePref::En => "settings.language.en",
+        LanguagePref::Es => "settings.language.es",
+    };
+    let rule = |cx: &App| div().flex_none().h(px(1.)).bg(hsla(Theme::of(cx).tokens().colors.stroke)).into_any_element();
+    if hub.settings.quick.languages {
+        let mut items = vec![
+            row(
+                "quick-back",
+                Lead::Glyph("chevronLeft", false),
+                t(cx, "quick.language"),
+                None,
+                None,
+                |hub, window, cx| hub.show_languages(false, window, cx),
+                window,
+                cx,
+            ),
+            rule(cx),
+        ];
+        for (id, pref) in
+            [("quick-system", LanguagePref::System), ("quick-en", LanguagePref::En), ("quick-es", LanguagePref::Es)]
+        {
+            items.push(row(
+                id,
+                Lead::Check(language == pref),
+                t(cx, language_name(pref)),
+                None,
+                Some(language == pref),
+                move |hub, window, cx| {
+                    edit(cx, |c| c.general.language = pref);
+                    hub.show_languages(false, window, cx);
+                },
+                window,
+                cx,
+            ));
+        }
+        return items;
+    }
+    let switch = |id: &'static str, on: bool, key: &str, cx: &App| {
+        Toggle::new(id, on, t(cx, key)).decorative().into_any_element()
+    };
+    let startup_switch = switch("quick-startup-switch", startup, "quick.startup", cx);
+    let hide_switch = switch("quick-autohide-switch", auto_hide, "quick.autoHide", cx);
+    let theme = Theme::of(cx).clone();
+    let value = div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(theme.px(12.0))
+        .child(
+            div()
+                .text_size(theme.text_size(TextSize::Caption))
+                .text_color(hsla(theme.tokens().colors.text_secondary))
+                .child(t(cx, language_name(language))),
+        )
+        .child(chevron(cx))
+        .into_any_element();
+    let all_chevron = chevron(cx);
+    vec![
+        row(
+            "quick-startup",
+            Lead::Glyph("power", startup),
+            t(cx, "quick.startup"),
+            Some(startup_switch),
+            Some(startup),
+            move |hub, _, cx| hub.set_startup(!startup, cx),
+            window,
+            cx,
+        ),
+        row(
+            "quick-autohide",
+            Lead::Glyph("eyeOff", auto_hide),
+            t(cx, "quick.autoHide"),
+            Some(hide_switch),
+            Some(auto_hide),
+            move |_, _, cx| edit(cx, |c| c.dock.auto_hide = !auto_hide),
+            window,
+            cx,
+        ),
+        row(
+            "quick-language",
+            Lead::Glyph("language", false),
+            t(cx, "quick.language"),
+            Some(value),
+            None,
+            |hub, window, cx| hub.show_languages(true, window, cx),
+            window,
+            cx,
+        ),
+        rule(cx),
+        row(
+            "quick-all",
+            Lead::Glyph("settings", false),
+            t(cx, "quick.all"),
+            Some(all_chevron),
+            None,
+            |hub, window, cx| hub.open_settings(window, cx),
+            window,
+            cx,
+        ),
+    ]
+}
+
+/// The flyout, anchored above the gear.
+pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<AnyElement> {
+    let gear = ui::anchor_bounds(&"hub-settings".into(), window, cx)?;
+    let open = hub.settings.quick.open;
+    let zoom_gap = Theme::of(cx).px(8.0);
+    let at = point(gear.right(), gear.top() - zoom_gap);
+    let view = cx.entity().downgrade();
+    let close = move |window: &mut Window, cx: &mut App| {
+        // A press on the gear is left to the gear, which toggles.
+        if ui::anchor_bounds(&"hub-settings".into(), window, cx).is_some_and(|b| b.contains(&window.mouse_position())) {
+            return;
+        }
+        let _ = view.update(cx, |hub, cx| hub.dismiss_quick_settings(window, cx));
+    };
+    // Rows stay while the flyout plays its exit.
+    let present = presence(&"quick-rows-presence".into(), open, window, cx).is_some();
+    let items = if present { rows(hub, window, cx) } else { Vec::new() };
+    let languages = hub.settings.quick.languages;
+    // The rows slide in from the side they come from.
+    let key = if languages { "quick-rows-languages" } else { "quick-rows" };
+    let enter = animate_from(key, 0.0, 1.0, Transition::enter(cx), window, cx);
+    let dx = Theme::of(cx).px(if languages { 14.0 } else { -14.0 } * (1.0 - enter));
+    let gap = Theme::of(cx).px(2.0);
+    let body = div()
+        .id("quick-settings")
+        .role(Role::Menu)
+        .track_focus(&hub.settings.quick.focus)
+        .on_action(cx.listener(|hub, _: &Cancel, window, cx| {
+            if hub.settings.quick.languages {
+                hub.show_languages(false, window, cx);
+            } else {
+                hub.dismiss_quick_settings(window, cx);
+            }
+        }))
+        .on_action(|_: &SelectNext, window, cx| window.focus_next(cx))
+        .on_action(|_: &SelectPrev, window, cx| window.focus_prev(cx))
+        .relative()
+        .left(dx)
+        .flex()
+        .flex_col()
+        .gap(gap)
+        .children(items);
+    Some(
+        Popover::new("quick-flyout", open, t(cx, "quick.title"), at, Anchor::BottomRight, close)
+            .width(WIDTH)
+            .inset(6.0, 2.0)
+            .child(body)
+            .into_any_element(),
+    )
+}

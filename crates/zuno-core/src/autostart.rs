@@ -28,6 +28,15 @@ pub fn is_enabled() -> bool {
     registered && !disabled_in_task_manager()
 }
 
+/// Registers the running executable (`true`) or removes (`false`) the sign-in entry.
+pub fn set_enabled(enabled: bool) -> Result<(), String> {
+    if !enabled {
+        return set(None);
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    set(Some(&exe.to_string_lossy()))
+}
+
 /// Registers (`Some(exe)`) or removes (`None`) the sign-in entry.
 pub fn set(exe: Option<&str>) -> Result<(), String> {
     match exe {
@@ -81,15 +90,7 @@ fn read_string(key: PCWSTR, value: PCWSTR) -> Option<String> {
     }
     let mut buf = vec![0u16; (size as usize).div_ceil(2)];
     let result = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            key,
-            value,
-            RRF_RT_REG_SZ,
-            None,
-            Some(buf.as_mut_ptr().cast()),
-            Some(&mut size),
-        )
+        RegGetValueW(HKEY_CURRENT_USER, key, value, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut size))
     };
     if result != ERROR_SUCCESS {
         return None;

@@ -1,0 +1,18 @@
+[package]
+name = "zuno-ui"
+description = "Zuno Launcher component library on GPUI: theme bridge, motion, assets, strings and components."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow = "1"
+gpui-base.workspace = true
+zuno-core.workspace = true
+zuno-shell.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

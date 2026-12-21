@@ -99,7 +99,12 @@ impl AppIdentity {
 /// An absolute executable path. Parsing names such as `{KNOWNFOLDERID}\App\App.exe` are not.
 fn looks_like_exe(path: &str) -> bool {
     let absolute = path.as_bytes().get(1..3) == Some(b":\\");
-    absolute && path.len() > 4 && path[path.len() - 4..].eq_ignore_ascii_case(".exe")
+    absolute && has_exe_extension(path)
+}
+
+/// Case-insensitive `.exe` check that is safe on any UTF-8 path (`C:\Apps\Pokémon`).
+pub(crate) fn has_exe_extension(path: &str) -> bool {
+    std::path::Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
 }
 
 /// Finds the catalog app behind a media session's source id: a Store AUMID (`Pkg!App`), an
@@ -190,6 +195,13 @@ mod tests {
         let mut notepad = AppIdentity::default();
         notepad.add_aumid("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App");
         assert!(!a.overlaps(&notepad));
+    }
+
+    #[test]
+    fn exe_check_is_char_safe_and_case_insensitive() {
+        assert!(looks_like_exe(r"C:\Apps\Pokémon\Game.EXE"));
+        assert!(!looks_like_exe(r"C:\Apps\Pokémon"));
+        assert!(!looks_like_exe(r"{6D809377}\App\App.exe"));
     }
 
     #[test]

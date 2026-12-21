@@ -1,5 +1,149 @@
 # Changelog
 
+## [0.4.0] - 2026-12-21
+
+### Features
+- **Agent usage**: added quota windows, optional local telemetry imports, consumption and cost views, and dock and desktop widget improvements.
+- **Personalization**: added five built-in themes, a redesigned theme gallery, configurable window artwork with interactive positioning, and independent interface and desktop widget scales.
+- **Dock and widgets**: improved hidden dock indicators with a custom color picker, added compact widget summaries and desktop return actions, and refined navigation and set management.
+
+### Fixes
+- Improved open apps resource reporting, agent usage refresh and model reporting, decoration image cache invalidation, and disabled-motion behavior.
+- Fixed set folder sizing, label clipping, dock hover updates and set deletion and undo workflows.
+
+## [0.3.3] - 2026-12-17
+
+### Fixes
+- **Dock warm preview switch delay**: gliding between dock widget wells while a preview is already open now waits a short switch delay (`80 ms` in `Fast`, `150 ms` in `Normal`, kept below `250 ms` leave grace) instead of swapping at `0 ms`.
+
+## [0.3.2] - 2026-12-17
+
+### Features
+- **Configurable dock widget previews**: added `dock.previewMode` (`Fast` 120 ms / `Normal` 400 ms default / `Click only`) in Settings › Dock. Unified all 11 preview-enabled dock wells under a single cold hover-intent delay while keeping instant `0 ms` switching when gliding between wells while a preview is already open. In `Click only` mode, hover never opens or dismisses previews, clicking a well body toggles its preview cleanly while preserving all interactive sub-controls, and the Discord preview header launches Discord directly.
+
+## [0.3.1] - 2026-12-17
+
+### Features
+- **Fixed desktop widget dimensions**: enforced deterministic fixed `(width, height)` sizes across `Small`, `Medium`, and `Large` for all 12 desktop widgets (`WidgetSize::size_for`), eliminating dynamic window resizing when switching games, tabs, or item counts, with centered empty/loading states and internal `ScrollArea` scrolling for variable lists (Hub panel auto-height unchanged).
+
+### Fixes
+- **Open apps instant dock reveal**: emit the prime snapshot immediately on cold start (showing RAM, apps, and icons within ~20–50 ms), defer `Gpu::open()` until after priming so it overlaps a shorter `220 ms` warm-up, persist resolved process icon paths across sampler restarts (no generic-icon flicker), fix the initial `Wake::Refresh` race, and add a `3 s` teardown grace period before dropping the sampler thread (still `0%` idle CPU when hidden).
+- **Game reminders spotlight banner**: removed the white circular plate behind the Large desktop spotlight banner check button and centered the bare `20 px` check glyph cleanly inside a `28×28` hit box.
+
+## [0.3.0] - 2026-12-16
+
+### Features
+- **Independent widget surfaces**: widgets now toggle independently per surface (`Panel`, `Dock`, `Desktop`) under config schema v10 (`widgetSurfaces`) with inactive data retention — turning off all three surfaces stops polling (`0%` idle CPU) while keeping widget data intact, an explicit **Delete data** action in Settings › Widgets clears stored data, and dock/desktop context menus are scoped to their own surface.
+- **Dock widget well drag-to-reorder**: drag widget wells directly inside the dock (`5 px` threshold) with spring FLIP reflow, edge auto-scroll, and independent `dock.widgetOrder` persistence.
+- **Dock screen-width cap & horizontal scroll**: clamps the dock to the monitor width (`SCREEN_MARGIN`) with chrome-free horizontal scrolling over overflowing apps and widget wells, keeping the left cluster pinned and routing mouse wheel and touchpad gestures cleanly.
+- **Open apps process icons & auto-plating**: Task Manager-style process icon extraction via a lazy STA worker cached in `%LOCALAPPDATA%\Zuno\process-icons` (covering apps and background processes), with automatic opaque rounded plating (`Shape::PlateRounded`) for bare silhouette icons in the dock.
+- **Game reminders transition**: smooth clipped slide-from-top and crossfade transition when rotating through reminders in the dock well.
+- **Dock well context menus & dev workflow**: right-click context menus on dock widget wells, plus a fast debug iteration setup (`scripts/dev-run.ps1`, `rust-lld` linker, and debug-only live theme/locale hot-reload).
+
+### Fixes
+- **Window backdrop & caption buttons**: fixed window backgrounds getting stuck in Acrylic (`patches/gpui-pre-windows-backdrop.patch` uses Windows 11 `DWMWA_SYSTEMBACKDROP_TYPE` and clears legacy `WCA_ACCENT_POLICY`), unified Hub DWM material setup, and removed duplicate Windows 11 caption buttons.
+- **Adaptive theme surfaces**: added `control` / `controlHover` tokens and a translucent `backdropTop` so dropdowns, buttons, inputs, and chips adapt cleanly to window material and transparency.
+- **Dropdowns & popups**: anchored dropdown menus below their trigger without selected-index jumps, replaced the left accent bar with a right-aligned checkmark, and hardened dropdown/slider dismissal on focus loss.
+- **Hub search & widgets panel**: refined search bar focus styling (soft blurred glow, neutral unfocused state, blur on outside click and overlay close) and removed the empty-state placeholder card from the widgets panel.
+- **Widgets & dock polish**: fixed widget right-click context menus over text, rows, and controls across all surfaces (integrating **Edit reminder** / **Edit key** at the top of widget menus), fixed collapsed rail scrolling and menus, added a widget picker scrollbar gutter, standardized fixed-width 3-icon adaptive stacks for Open apps and Agent usage, and added a `28 px` drag-out dead-zone.
+
+## 0.2.1
+
+### Fixes
+- **Game reminders**: completing an energy reminder marks it done (instead of showing `0/240`) and removes it from the queue until full again; once everything is completed, every surface shows "All done" and rotates the game icons (including circularly clipped catalog icons in the rail).
+- **Subscriptions**: circular logos across all surfaces, removed the unwanted amber/accent ring behind panel and dock well icons, and stacked the catalog pane directly below the Subscriptions list in settings.
+- **Compact widget rail**: unified every widget into 48 px circular tiles/rings (Music, Open apps, Zuno actions, Agent usage, Agents, Game reminders).
+- **Hover consistency**: premultiplied color transitions prevent brightness spikes on dark themes, set folder inner boxes stay steady while only the outer tile highlights, and dark-theme buttons, dropdowns, and menus keep consistent hover fills.
+- **Hub**: opening the window no longer auto-focuses the search bar (typing anywhere or the Search action still focuses it); All apps opens as a right-hand column beside pinned folders without hiding them.
+
+## 0.2.0 — Native app
+
+### Highlights
+- **Native app**: Zuno is now a single native Rust app (GPUI) instead of Tauri + WebView2. It uses about half
+  the memory (22 MB instead of 44 MB with the hub never shown), runs as one process, starts faster and stays at
+  0 ms idle CPU. No WebView2 runtime is needed.
+- **New installer**: per-user, English and Spanish, no WebView2 download. It updates an existing Zuno in place
+  (closes it, keeps your settings, sets, shortcuts and "Start with Windows", starts it again) and removes the
+  old WebView2 data. The uninstaller can optionally delete your settings and app cache.
+
+### Features
+- **Agent usage widget**: tokens and cost per day, model and session for Claude Code, Codex, OpenCode and
+  Gemini CLI, read from their local logs; it shows the last reading at once, even right after a restart.
+- **GitHub widget**: reviews waiting for you, your pull requests with CI and review state, the latest workflow
+  run with re-run, and the contribution graph, in the dock, panel and desktop.
+- **Service status widget**: official status pages and your own URLs, with 30 days of history and alerts.
+- **Personalization**: accent color (theme default, 8 presets or any color), window material (Mica, Mica
+  Alt, Acrylic, Solid) and panel transparency, corner style (the dock follows), hub tile size, app names and
+  density, icon style and motion (follow Windows, full, reduced, off), all applied live.
+- **Custom themes**: save the current look as a theme, duplicate, delete, import and export themes as JSON.
+- Reset personalization in one click.
+- **Settings**: the gear opens quick settings (start with Windows, auto-hide, language) and
+  "All settings", a view inside the main window with General, Personalization, Dock, Apps, Backup and About.
+- **Widgets** reorder by dragging their cards (or the rail icons); Alt+Up / Alt+Down moves the focused one.
+- **Desktop widgets**: drag a widget out of the hub onto the desktop, or use "Place on
+  desktop" in its menu. It stays under your windows, survives Win+D, snaps gently to screen edges and other
+  widgets, remembers its place per monitor, and has its own menu: return to panel, lock, size, remove.
+- **Search** lights up when focused: accent edge and glow, a brighter field and an accent magnifier.
+- **Dock labels**: hovering an app shows just its name floating under it, readable on any wallpaper.
+- **Livelier dock**: the dock appears as a small capsule at the centre that stretches out to its full width
+  with a light bounce while its apps fade in, and hides by shrinking back quickly. Widget previews drop as a dot
+  from their well, bounce once and grow into the card; closing shrinks them back into the well. Both stay short
+  (about 0.2–0.4 s), lose the bounce with reduced motion and are instant with motion off.
+- **Motion**: the main window opens, minimizes and restores with Windows' own animations, and its taskbar
+  button minimizes and restores it like any app (so do the dock's Open Zuno button and the hotkey); menus,
+  dropdowns and flyouts grow
+  from their anchor; dialogs scale in over a dimmed, blurred backdrop; a set folder opens out of its tile
+  and folds back into it. All of it follows the Motion setting.
+
+### Fixes
+- Settings and every list scroll with a precision touchpad and a finger drag, not only the mouse wheel; the
+  dock switches sets with the wheel, touchpad or a swipe anywhere on it (one set per notch or per swipe).
+- Settings › Widgets has its own icon instead of the Apps one.
+- Dock widget previews open and close with a short fade, and moving between wells glides the open preview
+  to the next one instead of closing and reopening it; Discord and Agent usage previews stay while the pointer
+  travels into them.
+- No more dark rectangle behind dock previews and tooltips: shadows are as soft and short as designed, and the
+  dock window covers only the dock and what it shows, so a window capture holds just the dock.
+- Every dock preview opens at the same height under the dock, and switching wells moves and resizes one card
+  instead of showing two.
+- The dock's tooltips use the dock's own colours in every theme.
+- Everything in a widget that reacts to the pointer now shows hover and press feedback, with the hand cursor
+  only where a click does something.
+- Subscription logos and game art are sharp at every size instead of jagged when scaled down.
+- A desktop widget opened while Show desktop (Win+D) is active appears at once instead of staying hidden
+  until the desktop is toggled.
+- The main window could freeze ("Not responding") when the widgets panel was folded or expanded while
+  the app catalog refreshed in the background (a lock-order deadlock between the UI thread and the
+  catalog refresh).
+- Folding and expanding the widgets panel quickly no longer drifts the window width.
+- Lowering Transparency turned dark-theme cards near-white with unreadable titles; 0 % now gives opaque
+  cards in the theme's own color and 100 % lets the chosen material show through with readable text.
+  Transparency is disabled for a solid background.
+- Dragging the Settings scrollbar moved the window instead of scrolling.
+- The main window flashed one opaque, sometimes stale frame before its fade-in.
+- Opening and closing the main window in quick succession no longer creeps it upward.
+- Scrolling past the end of a list no longer drags the whole window content up or down.
+- Scrollbars: the thumb can be dragged, a click on the track scrolls, and a drag ends when the mouse is released
+  outside the window.
+- The mouse wheel scrolls over the theme card menu button and over the set overlay rows.
+- Counts read "1 item" in the singular, and the Spanish settings labels now consistently say "ajustes".
+- The app icon is the Zuno brand mark instead of a placeholder.
+- Widget cards show a hover state, keep their width within bounds and scale with the widget size.
+- Desktop widget menus open above the widget and track the pointer correctly; the widgets panel no longer clips
+  its cards.
+- The dock's section indicator is a column of small circular dots instead of a pill.
+- Dock labels stay inside the dock's edge; on narrow docks they fall back to a capsule.
+- Closing an overlay no longer blocks clicks behind it, and the title bar buttons respond to clicks reliably.
+- Arrow-key navigation in the hub, hover highlights in overlays, and the dialog and settings layouts were fixed.
+- Dock wells keep one width: a ticking countdown, a new cost, track or name no longer pushes the other wells
+  aside; long text ends with an ellipsis, numbers use tabular digits, and Spanish texts fit.
+- Every dock preview shares one surface, width set and corner radius, so the glide between wells no longer
+  changes colour or corners; previews fade in from clear and fade out fully, also when the dock hides.
+- The Sharp and Rounded corner styles now reach every widget card, in the panel and on the desktop.
+- Desktop widgets move frozen while dragged and update once on drop, and floating ones stay on top.
+- The Game reminders dock well is narrower: it dropped the divider and rotation marks, which stay in its
+  preview.
+
 ## 0.1.0 — MVP
 
 First usable version of Zuno Launcher for Windows 11.

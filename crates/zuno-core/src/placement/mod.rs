@@ -6,12 +6,14 @@
 pub mod layout;
 pub mod matching;
 
+use std::collections::HashMap;
+
 use crate::{
     catalog::lookup::Lookup,
-    config::{Item, Target},
+    config::{Item, Set, Target},
     window::identity::AppIdentity,
 };
-use matching::ItemProbe;
+use matching::{ItemProbe, OpenWindow};
 
 /// What an item's windows look like: apps by identity, folders as Explorer windows, scripts
 /// not at all (they are found through their console).
@@ -30,6 +32,27 @@ pub fn probe(item: &Item, lookup: &Lookup<'_>, windows_dir: &str, launched: Opti
         launched,
         title: matches!(item.target, Target::Folder { .. }).then(|| item.name.clone()),
     }
+}
+
+/// Probes for every item of `set`; `remembered` maps item ids to the windows Zuno opened for them.
+pub fn set_probes(
+    set: &Set,
+    lookup: &Lookup<'_>,
+    windows_dir: &str,
+    remembered: &HashMap<String, isize>,
+) -> Vec<ItemProbe> {
+    set.items.iter().map(|item| probe(item, lookup, windows_dir, remembered.get(&item.id).copied())).collect()
+}
+
+/// Each item's open window, if any (a set is running while one of them is `Some`).
+pub fn open_items(
+    set: &Set,
+    lookup: &Lookup<'_>,
+    windows_dir: &str,
+    remembered: &HashMap<String, isize>,
+    windows: &[OpenWindow],
+) -> Vec<Option<isize>> {
+    matching::assign(&set_probes(set, lookup, windows_dir, remembered), windows)
 }
 
 /// `%WINDIR%`, where Explorer lives.

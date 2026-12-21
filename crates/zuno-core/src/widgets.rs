@@ -3,93 +3,255 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::focus::FocusSettings;
+
+pub mod agent_usage;
+pub mod agents;
+pub mod desktop;
+pub mod discord;
+pub mod games;
+pub mod github;
+pub mod media;
+pub mod quiet;
+pub mod service_status;
+pub mod subs;
+pub mod zuno_actions;
+
+pub use agent_usage::AgentUsageSettings;
+pub use agents::AgentsSettings;
+pub use desktop::{DesktopWidget, WidgetSize};
+pub use discord::DiscordSettings;
+pub use github::GithubSettings;
+pub use media::MediaSettings;
+pub use quiet::QuietHours;
+pub use service_status::ServiceStatusSettings;
+pub use subs::{Repeat, Subscription};
+
 /// One widget of the panel with its settings. A kind appears at most once.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Widget {
-    /// The Windows media session (SMTC).
-    Media,
+    /// Music: the Windows media sessions (SMTC).
+    Media(MediaSettings),
     /// Sets with open windows.
     RunningSets,
-    /// Manual renewals, local only.
+    /// Manual renewals, local only ([`subs`]).
     Subscriptions {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::config::lenient::strict_list")]
         entries: Vec<Subscription>,
+        #[serde(default, skip_serializing_if = "subs::Options::is_default")]
+        options: subs::Options,
     },
+    /// Token and cost usage of coding agents, from their local logs.
+    AgentUsage(AgentUsageSettings),
+    /// CPU, memory and GPU use of the running apps.
+    OpenApps {
+        #[serde(default)]
+        options: crate::open_apps::Options,
+    },
+    /// A Pomodoro timer with a sky that follows the time of day.
+    Focus(FocusSettings),
+    /// Game energy, resets and custom reminders ([`games`]).
+    GameReminders(games::GameReminders),
+    /// Keys that mostly control the dock.
+    ZunoActions(zuno_actions::Settings),
+    /// Live coding-agent sessions and their permission requests.
+    Agents(AgentsSettings),
+    /// Direct messages and mentions read from Discord's Windows notifications.
+    Discord(DiscordSettings),
+    /// Pull requests, CI and the contribution graph of the user's GitHub account.
+    Github(GithubSettings),
+    /// Official status pages and the user's own URLs.
+    ServiceStatus(ServiceStatusSettings),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WidgetKind {
     Media,
     RunningSets,
     Subscriptions,
+    AgentUsage,
+    OpenApps,
+    Focus,
+    GameReminders,
+    ZunoActions,
+    Agents,
+    Discord,
+    Github,
+    ServiceStatus,
 }
 
 impl WidgetKind {
     /// The registry, in the order the add-widget picker lists it.
-    pub const ALL: [WidgetKind; 3] = [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions];
+    pub const ALL: [WidgetKind; 12] = [
+        WidgetKind::Media,
+        WidgetKind::RunningSets,
+        WidgetKind::Subscriptions,
+        WidgetKind::AgentUsage,
+        WidgetKind::OpenApps,
+        WidgetKind::Focus,
+        WidgetKind::GameReminders,
+        WidgetKind::ZunoActions,
+        WidgetKind::Agents,
+        WidgetKind::Discord,
+        WidgetKind::Github,
+        WidgetKind::ServiceStatus,
+    ];
+    /// The panel of a new install, in order; the other kinds are added from the picker.
+    pub const DEFAULT: [WidgetKind; 3] = [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions];
 
     pub fn create(self) -> Widget {
         match self {
-            WidgetKind::Media => Widget::Media,
+            WidgetKind::Media => Widget::Media(MediaSettings::default()),
             WidgetKind::RunningSets => Widget::RunningSets,
-            WidgetKind::Subscriptions => Widget::Subscriptions { entries: Vec::new() },
+            WidgetKind::Subscriptions => Widget::Subscriptions { entries: Vec::new(), options: Default::default() },
+            WidgetKind::AgentUsage => Widget::AgentUsage(AgentUsageSettings::default()),
+            WidgetKind::OpenApps => Widget::OpenApps { options: Default::default() },
+            WidgetKind::Focus => Widget::Focus(FocusSettings::default()),
+            WidgetKind::GameReminders => Widget::GameReminders(Default::default()),
+            WidgetKind::ZunoActions => Widget::ZunoActions(Default::default()),
+            WidgetKind::Agents => Widget::Agents(AgentsSettings::default()),
+            WidgetKind::Discord => Widget::Discord(Default::default()),
+            WidgetKind::Github => Widget::Github(Default::default()),
+            WidgetKind::ServiceStatus => Widget::ServiceStatus(Default::default()),
         }
     }
+}
+
+/// Default left-to-right order of widget wells in the dock.
+pub const DEFAULT_DOCK_ORDER: [WidgetKind; 12] = [
+    WidgetKind::Subscriptions,
+    WidgetKind::RunningSets,
+    WidgetKind::Focus,
+    WidgetKind::AgentUsage,
+    WidgetKind::OpenApps,
+    WidgetKind::Discord,
+    WidgetKind::GameReminders,
+    WidgetKind::Agents,
+    WidgetKind::Github,
+    WidgetKind::ServiceStatus,
+    WidgetKind::Media,
+    WidgetKind::ZunoActions,
+];
+
+/// Resolves a saved dock well order to all 12 kinds: every saved kind (deduped) followed by any
+/// missing kinds in [`DEFAULT_DOCK_ORDER`].
+pub fn resolved_dock_order(saved: &[WidgetKind]) -> Vec<WidgetKind> {
+    let mut out = Vec::with_capacity(DEFAULT_DOCK_ORDER.len());
+    for &kind in saved.iter().chain(&DEFAULT_DOCK_ORDER) {
+        if !out.contains(&kind) {
+            out.push(kind);
+        }
+    }
+    out
+}
+
+/// Reads a `Vec<WidgetKind>` leaving out unknown kinds, malformed items, and duplicates so an
+/// entry from a newer build never resets the enclosing config section.
+pub fn kind_list_lenient<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<WidgetKind>, D::Error> {
+    let raw = serde_json::Value::deserialize(deserializer)?;
+    let mut out = Vec::new();
+    if let Some(items) = raw.as_array() {
+        for item in items {
+            if let Ok(kind) = serde_json::from_value::<WidgetKind>(item.clone())
+                && !out.contains(&kind)
+            {
+                out.push(kind);
+            }
+        }
+    }
+    Ok(out)
 }
 
 impl Widget {
     pub fn kind(&self) -> WidgetKind {
         match self {
-            Widget::Media => WidgetKind::Media,
+            Widget::Media(_) => WidgetKind::Media,
             Widget::RunningSets => WidgetKind::RunningSets,
             Widget::Subscriptions { .. } => WidgetKind::Subscriptions,
+            Widget::AgentUsage(_) => WidgetKind::AgentUsage,
+            Widget::OpenApps { .. } => WidgetKind::OpenApps,
+            Widget::Focus(_) => WidgetKind::Focus,
+            Widget::GameReminders(_) => WidgetKind::GameReminders,
+            Widget::ZunoActions(_) => WidgetKind::ZunoActions,
+            Widget::Agents(_) => WidgetKind::Agents,
+            Widget::Discord(_) => WidgetKind::Discord,
+            Widget::Github(_) => WidgetKind::Github,
+            Widget::ServiceStatus(_) => WidgetKind::ServiceStatus,
         }
     }
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Which portable surfaces (hub panel, dock) show a configured widget.
+/// Desktop placement stays PC-local in `Config::desktop_widgets`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WidgetSurfaces {
+    #[serde(default = "yes")]
+    pub panel: bool,
+    #[serde(default = "yes")]
+    pub dock: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compact: bool,
+}
+
+impl Default for WidgetSurfaces {
+    fn default() -> Self {
+        Self { panel: true, dock: true, compact: false }
+    }
+}
+
+/// Reads the surface map leaving out unknown widget kinds and malformed entries.
+pub(crate) fn surfaces_lenient<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<std::collections::BTreeMap<WidgetKind, WidgetSurfaces>, D::Error> {
+    let raw = serde_json::Value::deserialize(deserializer)?;
+    let mut out = std::collections::BTreeMap::new();
+    if let Some(map) = raw.as_object() {
+        for (key, value) in map {
+            if let Ok(kind) = serde_json::from_value::<WidgetKind>(serde_json::Value::String(key.clone()))
+                && let Some(surfaces) = crate::config::lenient::repair::<WidgetSurfaces>(value, &[])
+            {
+                out.insert(kind, surfaces);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The panel shows a widget of `kind` (surfaces like the dock mirror only the widgets it shows).
+pub fn shows(widgets: &[Widget], kind: WidgetKind) -> bool {
+    widgets.iter().any(|w| w.kind() == kind)
 }
 
 /// The default panel: Media, Running sets, Subscriptions.
 pub fn defaults() -> Vec<Widget> {
-    WidgetKind::ALL.iter().map(|k| k.create()).collect()
+    WidgetKind::DEFAULT.iter().map(|k| k.create()).collect()
 }
 
-/// Reads the widget list skipping entries this build does not understand (a hand edit or a kind
-/// from a newer Zuno), so one bad entry never makes the whole config unreadable.
+/// A widget as stored. A bad scalar setting (an unknown option, a wrong type) falls back to its
+/// default; anything else this build cannot read (a kind from a newer Zuno, a damaged list) is
+/// `None`, and the config keeps the entry as raw JSON ([`crate::config::Unparsed`]).
+pub(crate) fn parse_widget(value: &serde_json::Value) -> Option<Widget> {
+    crate::config::lenient::repair(value, &["kind"])
+}
+
+/// Reads the widget list leaving out entries this build does not understand (a hand edit or a kind
+/// from a newer Zuno) and duplicates of a kind, so one bad entry never makes the whole config
+/// unreadable. The unreadable ones are kept raw by [`crate::config::Unparsed`], not dropped.
 pub(crate) fn lenient<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Widget>, D::Error> {
-    let raw = Vec::<serde_json::Value>::deserialize(deserializer)?;
     let mut widgets: Vec<Widget> = Vec::new();
-    for value in raw {
-        if let Ok(widget) = serde_json::from_value::<Widget>(value)
-            && widgets.iter().all(|w| w.kind() != widget.kind())
-        {
+    for widget in crate::config::lenient::list(deserializer, parse_widget)? {
+        if widgets.iter().all(|w| w.kind() != widget.kind()) {
             widgets.push(widget);
         }
     }
     Ok(widgets)
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Repeat {
-    #[default]
-    Monthly,
-    Yearly,
-}
-
-/// A renewal the user tracks by hand.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Subscription {
-    pub id: String,
-    pub name: String,
-    /// Catalog app id whose icon the entry shows.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub app: Option<String>,
-    /// A renewal date (`YYYY-MM-DD`); later renewals repeat from it.
-    pub date: Date,
-    #[serde(default)]
-    pub repeat: Repeat,
 }
 
 /// A calendar date, serialized as `YYYY-MM-DD`.
@@ -129,8 +291,29 @@ impl Date {
         era * 146_097 + doe - 719_468
     }
 
+    /// The date `days` after this one (before it when negative).
+    pub fn add_days(self, days: i64) -> Self {
+        // Howard Hinnant's civil_from_days.
+        let z = self.ordinal() + days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+        let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+        let year = (yoe + era * 400 + i64::from(month <= 2)) as i32;
+        Self { year, month, day }
+    }
+
+    /// Day of the week, 0 is Monday.
+    pub fn weekday(self) -> u32 {
+        // 1970-01-01 was a Thursday.
+        (self.ordinal() + 3).rem_euclid(7) as u32
+    }
+
     /// The same day `months` later, clamped to the length of the target month (Jan 31 → Feb 28).
-    fn add_months(self, months: i64, anchor_day: u32) -> Self {
+    pub fn add_months(self, months: i64, anchor_day: u32) -> Self {
         let index = i64::from(self.year) * 12 + i64::from(self.month) - 1 + months;
         let year = index.div_euclid(12) as i32;
         let month = (index.rem_euclid(12) + 1) as u32;
@@ -161,41 +344,12 @@ fn is_leap(year: i32) -> bool {
     (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
 }
 
-fn days_in_month(year: i32, month: u32) -> u32 {
+pub fn days_in_month(year: i32, month: u32) -> u32 {
     match month {
         2 if is_leap(year) => 29,
         2 => 28,
         4 | 6 | 9 | 11 => 30,
         _ => 31,
-    }
-}
-
-impl Subscription {
-    /// First renewal on or after `today`.
-    pub fn next_renewal(&self, today: Date) -> Date {
-        if self.date >= today {
-            return self.date;
-        }
-        let step = match self.repeat {
-            Repeat::Monthly => 1,
-            Repeat::Yearly => 12,
-        };
-        let months = (i64::from(today.year) - i64::from(self.date.year)) * 12 + i64::from(today.month)
-            - i64::from(self.date.month);
-        // Start one period before the estimate: the clamped day of that month may still be ahead.
-        let mut periods = (months / step - 1).max(0);
-        loop {
-            let candidate = self.date.add_months(periods * step, self.date.day);
-            if candidate >= today {
-                return candidate;
-            }
-            periods += 1;
-        }
-    }
-
-    /// Whole days from `today` to the next renewal (0: today).
-    pub fn days_until(&self, today: Date) -> i64 {
-        self.next_renewal(today).ordinal() - today.ordinal()
     }
 }
 
@@ -214,10 +368,6 @@ mod tests {
         Date::parse(text).unwrap()
     }
 
-    fn sub(date: &str, repeat: Repeat) -> Subscription {
-        Subscription { id: "s".into(), name: "S".into(), app: None, date: d(date), repeat }
-    }
-
     #[test]
     fn dates_parse_validate_and_print() {
         assert_eq!(d("2026-02-28").to_string(), "2026-02-28");
@@ -230,23 +380,15 @@ mod tests {
     }
 
     #[test]
-    fn monthly_renewals_roll_forward_and_clamp_the_day() {
-        let netflix = sub("2026-01-31", Repeat::Monthly);
-        assert_eq!(netflix.next_renewal(d("2026-01-10")), d("2026-01-31"));
-        assert_eq!(netflix.next_renewal(d("2026-02-01")), d("2026-02-28"));
-        // The anchor day comes back in longer months.
-        assert_eq!(netflix.next_renewal(d("2026-03-01")), d("2026-03-31"));
-        assert_eq!(netflix.next_renewal(d("2026-12-07")), d("2026-12-31"));
-        assert_eq!(netflix.days_until(d("2026-12-07")), 24);
-        assert_eq!(sub("2026-12-07", Repeat::Monthly).days_until(d("2026-12-07")), 0);
-    }
-
-    #[test]
-    fn yearly_renewals_keep_the_month() {
-        let domain = sub("2024-02-29", Repeat::Yearly);
-        assert_eq!(domain.next_renewal(d("2026-12-07")), d("2027-02-28"));
-        assert_eq!(domain.next_renewal(d("2027-03-01")), d("2028-02-29"));
-        assert_eq!(sub("2020-06-15", Repeat::Yearly).next_renewal(d("2026-06-15")), d("2026-06-15"));
+    fn days_are_added_across_months_years_and_leap_days() {
+        assert_eq!(d("2026-12-31").add_days(1), d("2027-01-01"));
+        assert_eq!(d("2028-02-28").add_days(1), d("2028-02-29"));
+        assert_eq!(d("2026-03-01").add_days(-1), d("2026-02-28"));
+        assert_eq!(d("2026-12-10").add_days(29), d("2027-01-08"));
+        assert_eq!(d("1970-01-01").add_days(0), d("1970-01-01"));
+        // December 2026 starts on a Tuesday; 2026-12-13 is a Sunday.
+        assert_eq!(d("2026-12-01").weekday(), 1);
+        assert_eq!(d("2026-12-13").weekday(), 6);
     }
 
     #[test]
@@ -262,7 +404,50 @@ mod tests {
         ] }"#;
         let holder: Holder = serde_json::from_str(json).unwrap();
         assert_eq!(holder.widgets.len(), 2);
-        let Widget::Subscriptions { entries } = &holder.widgets[1] else { panic!("subscriptions") };
+        let Widget::Subscriptions { entries, .. } = &holder.widgets[1] else { panic!("subscriptions") };
         assert_eq!(entries[0].repeat, Repeat::Monthly);
+    }
+
+    #[test]
+    fn surfaces_lenient_skips_unknown_kinds_and_repairs_bad_fields() {
+        #[derive(Deserialize)]
+        struct Holder {
+            #[serde(default, deserialize_with = "surfaces_lenient")]
+            surfaces: std::collections::BTreeMap<WidgetKind, WidgetSurfaces>,
+        }
+        let json = r#"{ "surfaces": {
+            "media": { "panel": false, "dock": true },
+            "weather": { "panel": true, "dock": false },
+            "focus": { "panel": "nope", "dock": false },
+            "github": "broken"
+        } }"#;
+        let holder: Holder = serde_json::from_str(json).unwrap();
+        assert_eq!(holder.surfaces.len(), 2);
+        assert_eq!(holder.surfaces[&WidgetKind::Media], WidgetSurfaces { panel: false, ..Default::default() });
+        assert_eq!(holder.surfaces[&WidgetKind::Focus], WidgetSurfaces { dock: false, ..Default::default() });
+
+        let broken: Holder = serde_json::from_str(r#"{ "surfaces": "not-an-object" }"#).unwrap();
+        assert!(broken.surfaces.is_empty());
+    }
+
+    #[test]
+    fn kind_list_lenient_skips_unknown_invalid_and_duplicate_entries() {
+        #[derive(Deserialize)]
+        struct Holder {
+            #[serde(default, deserialize_with = "kind_list_lenient")]
+            order: Vec<WidgetKind>,
+        }
+        let json = r#"{ "order": ["media", "weather", 42, null, "media", "focus", "github"] }"#;
+        let holder: Holder = serde_json::from_str(json).unwrap();
+        assert_eq!(holder.order, [WidgetKind::Media, WidgetKind::Focus, WidgetKind::Github]);
+
+        let non_array: Holder = serde_json::from_str(r#"{ "order": "media" }"#).unwrap();
+        assert!(non_array.order.is_empty());
+
+        let resolved = resolved_dock_order(&[WidgetKind::Media, WidgetKind::Focus, WidgetKind::Media]);
+        assert_eq!(resolved.len(), DEFAULT_DOCK_ORDER.len());
+        assert_eq!(resolved[0], WidgetKind::Media);
+        assert_eq!(resolved[1], WidgetKind::Focus);
+        assert_eq!(resolved[2], WidgetKind::Subscriptions);
     }
 }

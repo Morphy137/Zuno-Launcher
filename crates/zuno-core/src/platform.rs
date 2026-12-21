@@ -1,43 +1,34 @@
 //! Win32 helpers for shell windows. Handles are raw `HWND` values (`isize`) so callers do not
 //! need to share this crate's `windows` version.
-//!
-//! Non-activating windows (the dock) must only be shown and hidden through these functions:
-//! tao's own `show()` activates the window, and it rewrites `GWL_EXSTYLE` whenever one of its
-//! flags changes, dropping styles added here.
 
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
-        Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME},
+        Foundation::{FILETIME, HWND, POINT, SYSTEMTIME},
+        Globalization::{ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetUserPreferredUILanguages, MUI_LANGUAGE_NAME},
         Graphics::Dwm::{
-            DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_COLOR_NONE, DWMWA_NCRENDERING_POLICY,
-            DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
+            DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE,
+            DWMWCP_DONOTROUND, DWMWCP_ROUND, DwmSetWindowAttribute,
         },
         Graphics::Gdi::{
-            CombineRgn, CreateRectRgn, DeleteObject, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST,
-            MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, MonitorFromWindow, RGN_OR, SetWindowRgn,
+            GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
+            MonitorFromWindow,
         },
+        System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime},
         UI::{
-            Controls::SetWindowTheme,
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
-            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetCursorPos, GetWindowLongPtrW, GetWindowRect,
-                HWND_TOPMOST, LWA_ALPHA, MA_NOACTIVATE, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SWP_FRAMECHANGED,
-                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
-                ShowWindow, SystemParametersInfoW, WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_NCACTIVATE, WM_NCCALCSIZE,
-                WM_NCDESTROY, WM_NCPAINT, WS_BORDER, WS_CAPTION, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DLGFRAME,
-                WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
-                WS_SYSMENU, WS_THICKFRAME, WindowFromPoint,
+                GetCaretBlinkTime, GetCursorPos, GetWindowPlacement, GetWindowRect, IsIconic, IsZoomed,
+                SPI_GETCARETTIMEOUT, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_RESTORE, SWP_NOACTIVATE,
+                SWP_NOOWNERZORDER, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowPos, ShowWindow,
+                SystemParametersInfoW, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
             },
         },
     },
-    core::{BOOL, PWSTR, w},
+    core::HSTRING,
+    core::{BOOL, PWSTR},
 };
 
-use crate::geometry::{NotchSpec, Rect};
+use crate::geometry::Rect;
 
 fn hwnd(raw: isize) -> HWND {
     HWND(raw as *mut _)
@@ -58,6 +49,26 @@ pub fn user_ui_languages() -> Vec<String> {
         // Double-NUL-terminated list of NUL-separated names.
         buf.split(|&c| c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect()
     }
+}
+
+/// A Unix time as a local calendar date, in Windows' own month names: `format` is a
+/// `GetDateFormatEx` picture such as `MMM d, yyyy` and `locale` a tag such as `es-ES`.
+pub fn format_date(unix_seconds: u64, locale: &str, format: &str) -> Option<String> {
+    /// 1601-01-01 to 1970-01-01 in 100 ns steps.
+    const EPOCH: u64 = 116_444_736_000_000_000;
+    let ticks = unix_seconds.checked_mul(10_000_000)?.checked_add(EPOCH)?;
+    let file_time = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+    let (locale, format) = (HSTRING::from(locale), HSTRING::from(format));
+    let mut buffer = [0u16; 64];
+    // SAFETY: every pointer refers to a live local for the duration of its call.
+    let len = unsafe {
+        let (mut utc, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+        FileTimeToSystemTime(&file_time, &mut utc).ok()?;
+        SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).ok()?;
+        GetDateFormatEx(&locale, ENUM_DATE_FORMATS_FLAGS(0), Some(&local), &format, Some(&mut buffer), None)
+    };
+    // The length counts the terminating NUL.
+    (len > 1).then(|| String::from_utf16_lossy(&buffer[..len as usize - 1]))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -93,6 +104,21 @@ pub fn window_rect(raw: isize) -> Option<Rect> {
     })
 }
 
+/// Outer bounds (physical px, screen coordinates) a window has when not maximized or minimized.
+pub fn restore_rect(raw: isize) -> Option<Rect> {
+    unsafe {
+        let mut placement = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        GetWindowPlacement(hwnd(raw), &mut placement).ok()?;
+        // The restore position is in work-area coordinates: shift it by the work area's offset.
+        let monitor = MonitorFromWindow(hwnd(raw), MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(monitor, &mut info);
+        let (dx, dy) = (info.rcWork.left - info.rcMonitor.left, info.rcWork.top - info.rcMonitor.top);
+        let r = placement.rcNormalPosition;
+        Some(Rect { left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy })
+    }
+}
+
 /// Moves and sizes a window (outer bounds, physical px) without touching z-order or focus.
 pub fn move_window(raw: isize, r: Rect) {
     unsafe {
@@ -112,112 +138,6 @@ pub fn work_area(raw: isize) -> Rect {
     }
 }
 
-/// Whole-window opacity (backdrop included) for open / close motion. `None` drops the layered
-/// style again so the window renders normally at rest.
-pub fn set_window_alpha(raw: isize, alpha: Option<u8>) {
-    unsafe {
-        let ex = GetWindowLongPtrW(hwnd(raw), GWL_EXSTYLE) as u32;
-        match alpha {
-            Some(a) => {
-                if ex & WS_EX_LAYERED.0 == 0 {
-                    SetWindowLongPtrW(hwnd(raw), GWL_EXSTYLE, (ex | WS_EX_LAYERED.0) as isize);
-                }
-                let _ = SetLayeredWindowAttributes(hwnd(raw), Default::default(), a, LWA_ALPHA);
-            }
-            None if ex & WS_EX_LAYERED.0 != 0 => {
-                SetWindowLongPtrW(hwnd(raw), GWL_EXSTYLE, (ex & !WS_EX_LAYERED.0) as isize);
-            }
-            None => {}
-        }
-    }
-}
-
-const DOCK_SUBCLASS_ID: usize = 0x5A55_4E4F;
-// Undocumented uxtheme non-client frame/caption draw messages sent when DWM NC rendering is off.
-const WM_NCUAHDRAWCAPTION: u32 = 0x00AE;
-const WM_NCUAHDRAWFRAME: u32 = 0x00AF;
-
-// Swallows non-client paint/activation/erase messages so uxtheme/DefWindowProcW never draws a
-// classic Aero Basic caption onto the dock HWND's GDI redirection bitmap behind SetWindowRgn.
-unsafe extern "system" fn dock_subclass_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-    uid_subclass: usize,
-    _ref_data: usize,
-) -> LRESULT {
-    match msg {
-        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
-        WM_NCPAINT | WM_NCUAHDRAWCAPTION | WM_NCUAHDRAWFRAME => LRESULT(0),
-        WM_NCACTIVATE => LRESULT(1),
-        WM_ERASEBKGND => LRESULT(1),
-        WM_NCCALCSIZE => LRESULT(0),
-        WM_NCDESTROY => unsafe {
-            let _ = RemoveWindowSubclass(hwnd, Some(dock_subclass_proc), uid_subclass);
-            DefSubclassProc(hwnd, msg, wparam, lparam)
-        },
-        _ => unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) },
-    }
-}
-
-/// Prepares the dock WebView window as a bare `WS_POPUP` tool window without caption, frame, or
-/// uxtheme/DWM non-client rendering, preventing Windows from painting a classic non-client caption
-/// behind the concave shoulders when `SetWindowRgn` is set.
-pub fn prepare_dock_window(raw: isize) {
-    let target = hwnd(raw);
-    unsafe {
-        let style = GetWindowLongPtrW(target, GWL_STYLE) as u32;
-        let strip =
-            (WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX).0;
-        let popup = (style & !strip) | (WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS).0;
-        SetWindowLongPtrW(target, GWL_STYLE, popup as isize);
-    }
-    make_shell_tool_window(raw);
-    unsafe {
-        let ex = GetWindowLongPtrW(target, GWL_EXSTYLE) as u32;
-        let strip_ex = (WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME).0;
-        SetWindowLongPtrW(target, GWL_EXSTYLE, (ex & !strip_ex) as isize);
-        let _ = SetWindowTheme(target, w!(""), w!(""));
-    }
-    hide_accent_border(raw);
-    unsafe {
-        let nc_policy = DWMNCRP_DISABLED;
-        let _ = DwmSetWindowAttribute(
-            target,
-            DWMWA_NCRENDERING_POLICY,
-            (&raw const nc_policy).cast(),
-            size_of_val(&nc_policy) as u32,
-        );
-        let corner = DWMWCP_DONOTROUND;
-        let _ = DwmSetWindowAttribute(
-            target,
-            DWMWA_WINDOW_CORNER_PREFERENCE,
-            (&raw const corner).cast(),
-            size_of::<u32>() as u32,
-        );
-        let no_transitions = BOOL(1);
-        let _ = DwmSetWindowAttribute(
-            target,
-            DWMWA_TRANSITIONS_FORCEDISABLED,
-            (&raw const no_transitions).cast(),
-            size_of::<BOOL>() as u32,
-        );
-        let _ = SetWindowSubclass(target, Some(dock_subclass_proc), DOCK_SUBCLASS_ID, 0);
-        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
-        let _ = SetWindowPos(target, None, 0, 0, 0, 0, flags);
-    }
-}
-
-/// Topmost, non-activating, hidden from Alt+Tab and the taskbar.
-pub fn make_shell_tool_window(raw: isize) {
-    unsafe {
-        let ex = GetWindowLongPtrW(hwnd(raw), GWL_EXSTYLE) as u32;
-        let ex = (ex | (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST).0) & !WS_EX_APPWINDOW.0;
-        SetWindowLongPtrW(hwnd(raw), GWL_EXSTYLE, ex as isize);
-    }
-}
-
 /// Drops the 1 px DWM edge that Windows tints with the accent color when "Show accent color on
 /// title bars and window borders" is on. Undecorated tao windows keep `WS_CAPTION`, so the top
 /// row is caption, not border: both colors are cleared.
@@ -230,17 +150,40 @@ pub fn hide_accent_border(raw: isize) {
     }
 }
 
-pub fn set_topmost_bounds(raw: isize, r: Rect) {
+/// Windows 11 rounded window corners (`round`), or square ones.
+pub fn set_rounded_corners(raw: isize, round: bool) {
+    let preference = if round { DWMWCP_ROUND } else { DWMWCP_DONOTROUND };
     unsafe {
-        let _ = SetWindowPos(hwnd(raw), Some(HWND_TOPMOST), r.left, r.top, r.width(), r.height(), SWP_NOACTIVATE);
+        let _ = DwmSetWindowAttribute(
+            hwnd(raw),
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&raw const preference).cast(),
+            size_of_val(&preference) as u32,
+        );
     }
 }
 
-/// Shows a topmost window without taking focus from the foreground app.
-pub fn show_no_activate(raw: isize) {
+pub fn is_minimized(raw: isize) -> bool {
+    unsafe { IsIconic(hwnd(raw)).as_bool() }
+}
+
+/// The window is maximized, or minimized from maximized (it comes back maximized).
+pub fn restores_maximized(raw: isize) -> bool {
     unsafe {
-        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
-        let _ = SetWindowPos(hwnd(raw), Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+        if IsZoomed(hwnd(raw)).as_bool() {
+            return true;
+        }
+        let mut placement = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        IsIconic(hwnd(raw)).as_bool()
+            && GetWindowPlacement(hwnd(raw), &mut placement).is_ok()
+            && placement.flags.contains(WPF_RESTORETOMAXIMIZED)
+    }
+}
+
+/// Restores a minimized window (and shows it).
+pub fn restore(raw: isize) {
+    unsafe {
+        let _ = ShowWindow(hwnd(raw), SW_RESTORE);
     }
 }
 
@@ -250,52 +193,9 @@ pub fn hide(raw: isize) {
     }
 }
 
-/// Clips hit-testing (and painting) to `spec` dilated by `margin`, offset by `offset_x` physical px,
-/// plus an optional extra rectangle. Outside the region clicks reach the window underneath.
-pub fn apply_notch_region(raw: isize, spec: &NotchSpec, offset_x: i32, scale: f64, margin: f64, extra: Option<Rect>) {
-    unsafe {
-        let region = CreateRectRgn(0, 0, 0, 0);
-        let add = |left: i32, top: i32, right: i32, bottom: i32| {
-            let part = CreateRectRgn(left, top, right, bottom);
-            CombineRgn(Some(region), Some(region), Some(part), RGN_OR);
-            let _ = DeleteObject(part.into());
-        };
-        for (row, x0, x1) in spec.region_spans(scale, margin) {
-            add(offset_x + x0, row, offset_x + x1, row + 1);
-        }
-        if let Some(r) = extra {
-            add(r.left, r.top, r.right, r.bottom);
-        }
-        // The system owns the region after a successful call. Pass `false` for `bRedraw` so
-        // region updates never trigger synchronous GDI non-client painting over WebView2.
-        if SetWindowRgn(hwnd(raw), Some(region), false) == 0 {
-            let _ = DeleteObject(region.into());
-        }
-    }
-}
-
-/// Clips the window to nothing: it stays shown (its webview keeps rendering) but draws nothing
-/// and lets every click through.
-pub fn clear_region(raw: isize) {
-    unsafe {
-        let region = CreateRectRgn(0, 0, 0, 0);
-        if SetWindowRgn(hwnd(raw), Some(region), true) == 0 {
-            let _ = DeleteObject(region.into());
-        }
-    }
-}
-
 pub fn cursor_pos() -> Option<(i32, i32)> {
     let mut pt = POINT::default();
     unsafe { GetCursorPos(&mut pt).ok().map(|_| (pt.x, pt.y)) }
-}
-
-/// True when the cursor is over `raw` (or one of its children), honouring window regions.
-pub fn cursor_over(raw: isize) -> bool {
-    unsafe {
-        let mut pt = POINT::default();
-        GetCursorPos(&mut pt).is_ok() && GetAncestor(WindowFromPoint(pt), GA_ROOT) == hwnd(raw)
-    }
 }
 
 /// The Windows "Animation effects" setting (Settings > Accessibility > Visual effects).
@@ -310,6 +210,22 @@ pub fn animations_enabled() -> bool {
         );
     }
     enabled.as_bool()
+}
+
+/// The text caret's blink interval in ms (`None`: it does not blink) and the idle time in ms after
+/// which it stops blinking (Settings › Accessibility › Text cursor; Windows' default is 5000).
+pub fn caret_blink() -> (Option<u32>, u32) {
+    let interval = unsafe { GetCaretBlinkTime() };
+    let mut timeout: u32 = 5000;
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_GETCARETTIMEOUT,
+            0,
+            Some(&mut timeout as *mut _ as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+    }
+    ((interval != 0 && interval != u32::MAX).then_some(interval), timeout)
 }
 
 /// Windows light/dark mode: `apps` is the app mode (windows), otherwise the system mode (taskbar,
