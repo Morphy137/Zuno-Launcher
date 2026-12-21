@@ -40,7 +40,7 @@ impl Art {
         opacity: f32,
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<impl IntoElement> {
+    ) -> Option<impl IntoElement + use<>> {
         let Some((decoration, path)) = decoration.and_then(|d| d.local_path().map(|path| (d, path))) else {
             self.ready = None;
             return None;
