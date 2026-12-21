@@ -508,12 +508,14 @@ fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<
                 |hub, (path, valid), _, cx| {
                     if valid {
                         hub.decoration_art.invalidate(cx);
+                        hub.settings.decoration_draft = None;
                         edit(cx, |c| {
                             let mut decoration = c.appearance.decoration.clone().unwrap_or_default();
                             decoration.path = path;
                             c.appearance.decoration = Some(decoration);
                         });
                         hub.settings.decoration_notice = None;
+                        cx.notify();
                     } else {
                         hub.settings.decoration_notice =
                             Some(Notice { text: t(cx, "settings.decoration.error"), error: true });
