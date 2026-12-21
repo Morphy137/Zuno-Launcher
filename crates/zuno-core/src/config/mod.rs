@@ -321,6 +321,16 @@ mod tests {
     }
 
     #[test]
+    fn legacy_icon_styles_preserve_other_appearance_settings() {
+        for style in ["highlight", "color", "mono"] {
+            let input = format!(r#"{{"version": 9, "appearance": {{"icons": "{style}", "theme": "midnight"}}}}"#);
+            let config = parse(&input).unwrap();
+            assert_eq!(config.appearance.icons, IconStyle::Phosphor);
+            assert_eq!(config.appearance.theme, "midnight");
+        }
+    }
+
+    #[test]
     fn legacy_interface_scale_migrates_to_each_surface() {
         let cfg = parse(r#"{ "version": 10, "appearance": { "uiScale": 125 } }"#).unwrap();
         assert_eq!((cfg.appearance.ui_scale, cfg.appearance.dock_scale, cfg.appearance.widget_scale), (125, 125, 125));
@@ -484,7 +494,16 @@ mod tests {
     fn migrates_v8_appearance_to_the_default_personalization() {
         let cfg = parse(r#"{ "version": 8, "appearance": { "theme": "graphite", "uiScale": 125 } }"#).unwrap();
         assert_eq!(cfg.version, CURRENT_VERSION);
-        assert_eq!(cfg.appearance, Appearance { theme: "graphite".into(), ui_scale: 125, dock_scale: 125, widget_scale: 125, ..Appearance::default() });
+        assert_eq!(
+            cfg.appearance,
+            Appearance {
+                theme: "graphite".into(),
+                ui_scale: 125,
+                dock_scale: 125,
+                widget_scale: 125,
+                ..Appearance::default()
+            }
+        );
         assert!(cfg.appearance.labels && cfg.appearance.accent.is_none());
     }
 
@@ -502,7 +521,7 @@ mod tests {
             (a.corners, a.dock_shape, a.tile_size, a.labels),
             (Corners::Rounded, DockShape::FloatingIsland, TileSize::Medium, true)
         );
-        assert_eq!((a.density, a.icons, a.motion), (Density::Compact, IconStyle::Mono, MotionPref::Off));
+        assert_eq!((a.density, a.icons, a.motion), (Density::Compact, IconStyle::Phosphor, MotionPref::Off));
         let mut reset = a.clone();
         reset.reset_personalization();
         assert_eq!(reset, Appearance { theme: "frost".into(), ..Appearance::default() });
@@ -581,8 +600,13 @@ mod tests {
         assert!(local(r"C:\Pictures\cat.png"));
         assert!(local(r"\\?\D:\Pictures\cat.png"));
         for path in [
-            "", "cat.png", "https://example.com/cat.png", "file:///C:/cat.png", r"C:cat.png",
-            r"\\server\cat.png", r"\\?\UNC\server\cat.png",
+            "",
+            "cat.png",
+            "https://example.com/cat.png",
+            "file:///C:/cat.png",
+            r"C:cat.png",
+            r"\\server\cat.png",
+            r"\\?\UNC\server\cat.png",
         ] {
             assert!(!local(path), "{path}");
         }

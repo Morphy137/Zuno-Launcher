@@ -1,0 +1,1028 @@
+[
+  {
+    "g": "solar",
+    "id": "app",
+    "a": "app-window",
+    "b": "app-window-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "apps",
+    "a": "apps",
+    "b": "squares-four-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "arrowDown",
+    "a": "arrow-down",
+    "b": "arrow-down-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "arrowUp",
+    "a": "arrow-up",
+    "b": "arrow-up-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "arrowUpRight",
+    "a": "arrow-up-right",
+    "b": "arrow-up-right-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "back",
+    "a": "arrow-left",
+    "b": "arrow-left-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "backup",
+    "a": "database-export",
+    "b": "database-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "boltLine",
+    "a": "bolt",
+    "b": "lightning-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "calendar",
+    "a": "calendar",
+    "b": "calendar-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "calendarLine",
+    "a": "calendar",
+    "b": "calendar-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "cancel",
+    "a": "x",
+    "b": "x-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "check",
+    "a": "check",
+    "b": "check-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "checkCircleFilled",
+    "a": "circle-check",
+    "b": "check-circle-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "checkCircleLine",
+    "a": "circle-check",
+    "b": "check-circle-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "chevronDown",
+    "a": "chevron-down",
+    "b": "caret-down-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "chevronLeft",
+    "a": "chevron-left",
+    "b": "caret-left-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "chevronRight",
+    "a": "chevron-right",
+    "b": "caret-right-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "clockLine",
+    "a": "clock",
+    "b": "clock-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "close",
+    "a": "x",
+    "b": "x-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "corners",
+    "a": "border-corners",
+    "b": "corners-out-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "cpu",
+    "a": "cpu",
+    "b": "cpu-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "cursorHover",
+    "a": "pointer",
+    "b": "cursor-click-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "density",
+    "a": "line-height",
+    "b": "rows-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "dock",
+    "a": "layout-bottombar",
+    "b": "layout-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "dragHandle",
+    "a": "grip-vertical",
+    "b": "dots-six-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "dragLines",
+    "a": "menu",
+    "b": "list-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "edit",
+    "a": "pencil",
+    "b": "pencil-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "export",
+    "a": "file-export",
+    "b": "export-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "eye",
+    "a": "eye",
+    "b": "eye-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "eyeOff",
+    "a": "eye-off",
+    "b": "eye-slash-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "flagLine",
+    "a": "flag",
+    "b": "flag-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "focusCloud",
+    "a": "cloud",
+    "b": "cloud-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "focusCup",
+    "a": "cup",
+    "b": "coffee-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "focusDiscord",
+    "a": "brand-discord",
+    "b": "discord-logo-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "focusMoon",
+    "a": "moon",
+    "b": "moon-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "focusStop",
+    "a": "square",
+    "b": "stop-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "folder",
+    "a": "folder",
+    "b": "folder-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "fullScreen",
+    "a": "maximize",
+    "b": "arrows-out-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "imageEditLine",
+    "a": "photo-edit",
+    "b": "image-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "import",
+    "a": "file-import",
+    "b": "download-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "info",
+    "a": "info-circle",
+    "b": "info-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "keyboard",
+    "a": "keyboard",
+    "b": "keyboard-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "language",
+    "a": "language",
+    "b": "translate-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "layers",
+    "a": "stack",
+    "b": "stack-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "layout",
+    "a": "layout-dashboard",
+    "b": "squares-four-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "link",
+    "a": "link",
+    "b": "link-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "lock",
+    "a": "lock",
+    "b": "lock-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "monitor",
+    "a": "device-desktop",
+    "b": "monitor-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "moon",
+    "a": "moon",
+    "b": "moon-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "more",
+    "a": "dots",
+    "b": "dots-three-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "motion",
+    "a": "transition-right",
+    "b": "wind-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "mouseLine",
+    "a": "mouse",
+    "b": "mouse-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "music",
+    "a": "music",
+    "b": "music-notes-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "next",
+    "a": "player-skip-forward",
+    "b": "skip-forward-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "palette",
+    "a": "palette",
+    "b": "palette-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "panel",
+    "a": "layout-sidebar",
+    "b": "sidebar-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "pause",
+    "a": "player-pause",
+    "b": "pause-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "pipette",
+    "a": "color-picker",
+    "b": "eyedropper-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "play",
+    "a": "player-play",
+    "b": "play-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "playFilled",
+    "a": "player-play",
+    "b": "play-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "plus",
+    "a": "plus",
+    "b": "plus-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "power",
+    "a": "power",
+    "b": "power-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "previous",
+    "a": "player-skip-back",
+    "b": "skip-back-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "refreshCircleLine",
+    "a": "refresh",
+    "b": "arrows-clockwise-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "repeat",
+    "a": "repeat",
+    "b": "repeat-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "repeatOne",
+    "a": "repeat-once",
+    "b": "repeat-once-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "reset",
+    "a": "restore",
+    "b": "arrow-counter-clockwise-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "save",
+    "a": "device-floppy",
+    "b": "floppy-disk-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "script",
+    "a": "terminal",
+    "b": "terminal-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "search",
+    "a": "search",
+    "b": "magnifying-glass-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "server",
+    "a": "server",
+    "b": "hard-drives-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "settings",
+    "a": "settings",
+    "b": "gear-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "shield",
+    "a": "shield",
+    "b": "shield-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "shuffle",
+    "a": "arrows-shuffle",
+    "b": "shuffle-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "sparkle",
+    "a": "sparkles",
+    "b": "sparkle-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "sunLine",
+    "a": "sun",
+    "b": "sun-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "sync",
+    "a": "refresh",
+    "b": "arrows-clockwise-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "text",
+    "a": "text-size",
+    "b": "text-t-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "textSize",
+    "a": "text-size",
+    "b": "text-aa-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "ticketLine",
+    "a": "ticket",
+    "b": "ticket-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "tiles",
+    "a": "layout-grid",
+    "b": "grid-four-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "trash",
+    "a": "trash",
+    "b": "trash-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "uploadLine",
+    "a": "upload",
+    "b": "upload-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "volume",
+    "a": "volume",
+    "b": "speaker-high-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "wandLine",
+    "a": "wand",
+    "b": "magic-wand-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "warningLine",
+    "a": "alert-triangle",
+    "b": "warning-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "widgets",
+    "a": "category",
+    "b": "shapes-duotone"
+  },
+  {
+    "g": "solar",
+    "id": "widgetsLine",
+    "a": "category",
+    "b": "shapes-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "addCircle",
+    "a": "circle-plus",
+    "b": "plus-circle-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "alignBottom",
+    "a": "layout-align-bottom",
+    "b": "align-bottom-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "alignLeft",
+    "a": "layout-align-left",
+    "b": "align-left-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "alignRight",
+    "a": "layout-align-right",
+    "b": "align-right-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "alignTop",
+    "a": "layout-align-top",
+    "b": "align-top-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "checkRead",
+    "a": "checks",
+    "b": "checks-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "code",
+    "a": "code",
+    "b": "code-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "eyeClosed",
+    "a": "eye-closed",
+    "b": "eye-closed-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "folder",
+    "a": "folder",
+    "b": "folder-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "fullScreen",
+    "a": "maximize",
+    "b": "arrows-out-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "hand",
+    "a": "hand-stop",
+    "b": "hand-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "home",
+    "a": "home",
+    "b": "house-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "keyboard",
+    "a": "keyboard",
+    "b": "keyboard-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "layers",
+    "a": "stack",
+    "b": "stack-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "link",
+    "a": "link",
+    "b": "link-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "lock",
+    "a": "lock",
+    "b": "lock-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "maximize",
+    "a": "square",
+    "b": "square-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "minimize",
+    "a": "minus",
+    "b": "minus-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "moon",
+    "a": "moon",
+    "b": "moon-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "search",
+    "a": "search",
+    "b": "magnifying-glass-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "settings",
+    "a": "settings",
+    "b": "gear-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "shapes",
+    "a": "triangle-square-circle",
+    "b": "shapes-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "sidebar",
+    "a": "layout-sidebar",
+    "b": "sidebar-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "transfer",
+    "a": "transfer",
+    "b": "arrows-left-right-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "trash",
+    "a": "trash",
+    "b": "trash-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "undo",
+    "a": "arrow-back-up",
+    "b": "arrow-u-up-left-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "widgets",
+    "a": "category",
+    "b": "shapes-duotone"
+  },
+  {
+    "g": "agents",
+    "id": "check",
+    "a": "check",
+    "b": "check-duotone"
+  },
+  {
+    "g": "agents",
+    "id": "checkCircle",
+    "a": "circle-check",
+    "b": "check-circle-duotone"
+  },
+  {
+    "g": "agents",
+    "id": "clock",
+    "a": "clock",
+    "b": "clock-duotone"
+  },
+  {
+    "g": "agents",
+    "id": "close",
+    "a": "x",
+    "b": "x-duotone"
+  },
+  {
+    "g": "agents",
+    "id": "console",
+    "a": "terminal",
+    "b": "terminal-duotone"
+  },
+  {
+    "g": "agents",
+    "id": "destructive",
+    "a": "alert-triangle",
+    "b": "warning-duotone"
+  },
+  {
+    "g": "agents",
+    "id": "files",
+    "a": "files",
+    "b": "files-duotone"
+  },
+  {
+    "g": "agents",
+    "id": "folder",
+    "a": "folder",
+    "b": "folder-duotone"
+  },
+  {
+    "g": "agents",
+    "id": "handshake",
+    "a": "heart-handshake",
+    "b": "handshake-duotone"
+  },
+  {
+    "g": "agents",
+    "id": "minusCircle",
+    "a": "circle-minus",
+    "b": "minus-circle-duotone"
+  },
+  {
+    "g": "agents",
+    "id": "network",
+    "a": "network",
+    "b": "globe-duotone"
+  },
+  {
+    "g": "agents",
+    "id": "open",
+    "a": "external-link",
+    "b": "arrow-square-out-duotone"
+  },
+  {
+    "g": "agents",
+    "id": "otherCommands",
+    "a": "terminal-2",
+    "b": "terminal-window-duotone"
+  },
+  {
+    "g": "agents",
+    "id": "pen",
+    "a": "ballpen",
+    "b": "pen-duotone"
+  },
+  {
+    "g": "agents",
+    "id": "readFiles",
+    "a": "file-text",
+    "b": "file-text-duotone"
+  },
+  {
+    "g": "agents",
+    "id": "restart",
+    "a": "refresh",
+    "b": "arrows-clockwise-duotone"
+  },
+  {
+    "g": "agents",
+    "id": "runTests",
+    "a": "test-pipe",
+    "b": "test-tube-duotone"
+  },
+  {
+    "g": "agents",
+    "id": "search",
+    "a": "search",
+    "b": "magnifying-glass-duotone"
+  },
+  {
+    "g": "agents",
+    "id": "shield",
+    "a": "shield",
+    "b": "shield-duotone"
+  },
+  {
+    "g": "agents",
+    "id": "tick",
+    "a": "check",
+    "b": "check-duotone"
+  },
+  {
+    "g": "usage",
+    "id": "bars",
+    "a": "chart-bar",
+    "b": "chart-bar-duotone"
+  },
+  {
+    "g": "usage",
+    "id": "cache",
+    "a": "database",
+    "b": "database-duotone"
+  },
+  {
+    "g": "usage",
+    "id": "calendar",
+    "a": "calendar",
+    "b": "calendar-duotone"
+  },
+  {
+    "g": "usage",
+    "id": "chat",
+    "a": "message-circle",
+    "b": "chat-duotone"
+  },
+  {
+    "g": "usage",
+    "id": "fire",
+    "a": "flame",
+    "b": "fire-duotone"
+  },
+  {
+    "g": "usage",
+    "id": "folder",
+    "a": "folder",
+    "b": "folder-duotone"
+  },
+  {
+    "g": "usage",
+    "id": "folders",
+    "a": "folders",
+    "b": "folders-duotone"
+  },
+  {
+    "g": "usage",
+    "id": "handle",
+    "a": "grip-vertical",
+    "b": "dots-six-duotone"
+  },
+  {
+    "g": "usage",
+    "id": "layers",
+    "a": "stack",
+    "b": "stack-duotone"
+  },
+  {
+    "g": "usage",
+    "id": "leaf",
+    "a": "leaf",
+    "b": "leaf-duotone"
+  },
+  {
+    "g": "usage",
+    "id": "mix",
+    "a": "circles-relation",
+    "b": "intersect-duotone"
+  },
+  {
+    "g": "usage",
+    "id": "pie",
+    "a": "chart-pie",
+    "b": "chart-pie-duotone"
+  },
+  {
+    "g": "usage",
+    "id": "trendDown",
+    "a": "trending-down",
+    "b": "trend-down-duotone"
+  },
+  {
+    "g": "usage",
+    "id": "trendUp",
+    "a": "trending-up",
+    "b": "trend-up-duotone"
+  },
+  {
+    "g": "usage",
+    "id": "wallet",
+    "a": "wallet",
+    "b": "wallet-duotone"
+  },
+  {
+    "g": "usage",
+    "id": "widgets",
+    "a": "category",
+    "b": "shapes-duotone"
+  },
+  {
+    "g": "logos",
+    "id": "branch",
+    "a": "git-branch",
+    "b": "git-branch-duotone"
+  },
+  {
+    "g": "logos",
+    "id": "comment",
+    "a": "message",
+    "b": "chat-duotone"
+  },
+  {
+    "g": "logos",
+    "id": "edit",
+    "a": "pencil",
+    "b": "pencil-duotone"
+  },
+  {
+    "g": "logos",
+    "id": "eye",
+    "a": "eye",
+    "b": "eye-duotone"
+  },
+  {
+    "g": "logos",
+    "id": "failed",
+    "a": "circle-x",
+    "b": "x-circle-duotone"
+  },
+  {
+    "g": "logos",
+    "id": "github",
+    "a": "brand-github",
+    "b": "github-logo-duotone"
+  },
+  {
+    "g": "logos",
+    "id": "globe",
+    "a": "world",
+    "b": "globe-duotone"
+  },
+  {
+    "g": "logos",
+    "id": "issue",
+    "a": "circle-dot",
+    "b": "circle-dashed-duotone"
+  },
+  {
+    "g": "logos",
+    "id": "merge",
+    "a": "git-merge",
+    "b": "git-merge-duotone"
+  },
+  {
+    "g": "logos",
+    "id": "passed",
+    "a": "circle-check",
+    "b": "check-circle-duotone"
+  },
+  {
+    "g": "logos",
+    "id": "pulse",
+    "a": "activity",
+    "b": "pulse-duotone"
+  },
+  {
+    "g": "logos",
+    "id": "rerun",
+    "a": "refresh",
+    "b": "arrows-clockwise-duotone"
+  },
+  {
+    "g": "logos",
+    "id": "users",
+    "a": "users",
+    "b": "users-duotone"
+  },
+  {
+    "g": "discord",
+    "id": "discord",
+    "a": "brand-discord",
+    "b": "discord-logo-duotone"
+  },
+  {
+    "g": "discord",
+    "id": "dots",
+    "a": "dots",
+    "b": "dots-three-duotone"
+  },
+  {
+    "g": "discord",
+    "id": "gallery",
+    "a": "photo",
+    "b": "image-duotone"
+  },
+  {
+    "g": "discord",
+    "id": "hashtag",
+    "a": "hash",
+    "b": "hash-duotone"
+  },
+  {
+    "g": "discord",
+    "id": "letter",
+    "a": "mail",
+    "b": "envelope-duotone"
+  },
+  {
+    "g": "discord",
+    "id": "mention",
+    "a": "at",
+    "b": "at-duotone"
+  },
+  {
+    "g": "actions",
+    "id": "restore",
+    "a": "squares",
+    "b": "copy-simple-duotone"
+  }
+]
