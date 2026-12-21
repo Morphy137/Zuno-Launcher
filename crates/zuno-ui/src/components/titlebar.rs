@@ -20,6 +20,8 @@ use crate::{
     theme::{TextSize, Theme, hsla},
 };
 
+pub const TITLE_BAR_HEIGHT: f32 = 34.0;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Caption {
     Minimize,
@@ -161,7 +163,7 @@ impl RenderOnce for TitleBar {
         let s = |v: f32| theme.px(v);
         div()
             .flex_none()
-            .h(s(34.0))
+            .h(s(TITLE_BAR_HEIGHT))
             .w_full()
             .flex()
             .child(
