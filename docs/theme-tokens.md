@@ -87,9 +87,4 @@ exists, else `<key>.other`, else `<key>`, with `{count}` always available. Tests
 
 ## Icons
 
-`resources/icons/{solar,fluent-color}/<name>.svg` are the source (Solar Bold Duotone, CC BY 4.0; Fluent
-Color, MIT; generated until phase 8 by the removed `app/scripts/gen-icons.mjs` from the Iconify sets). A new
-glyph is a new SVG file plus its line in `crates/zuno-core/src/icons/table.rs` (the `include_bytes!` table). Rust API (`zuno_core::icons`):
-`svg(set, name)`, `names(set)`, `has_lit`, `glyph_look`, and `asset(path)` / `list(dir)` over paths like
-`icons/solar/search.svg`, shaped for a GPUI `AssetSource` (`load` → `asset`, `list` → `list`). Glyphs
-use `currentColor`, so a UI tints them as a mask; Fluent Color glyphs keep their own colors.
+Bundled Phosphor Duotone and Tabler Outline glyphs live under `resources/icons/{phosphor,tabler}/<group>/<name>.svg`. The core icon table exposes assets through `asset` and `list`, and `style_path` resolves the selected family. Glyphs use `currentColor`; active glyphs take the accent.

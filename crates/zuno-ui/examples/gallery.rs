@@ -435,13 +435,14 @@ impl Render for Gallery {
                 ),
             );
 
-        let glyphs =
-            div().flex().flex_wrap().gap(s(10.)).children(icons::names(IconSet::Solar).enumerate().map(|(i, name)| {
+        let glyphs = div().flex().flex_wrap().gap(s(10.)).children(icons::names(IconSet::Phosphor).enumerate().map(
+            |(i, name)| {
                 div()
                     .id(("glyph", i))
                     .tooltip(Tooltip::text(name))
                     .child(Glyph::new(name).size(20.0).on(i % 5 == 0).color(hsla(c.glyph)))
-            }));
+            },
+        ));
 
         let titles = [
             "gallery.buttons",
