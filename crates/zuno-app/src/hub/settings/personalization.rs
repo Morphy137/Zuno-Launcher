@@ -7,8 +7,9 @@ use zuno_core::{
     tokens::Rgba,
 };
 use zuno_shell::gpui::{
-    self, AnyElement, App, Context, ElementId, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, img,
+    self, AnyElement, App, Context, ElementId, Focusable as _, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window,
+    div, img,
 };
 use zuno_ui::{
     Theme,
@@ -17,6 +18,7 @@ use zuno_ui::{
         SwatchStyle, ThemeCard,
     },
     i18n::{t, t_with},
+    style::{bounds_state, measured},
     theme::hsla,
 };
 
@@ -471,7 +473,7 @@ fn decoration_slider_conversion() {
     assert_eq!(decoration_from_slider(100, 0, 100), 100);
 }
 
-fn decoration(hub: &Hub, window: &Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
+fn decoration(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
     let selected = Store::of(cx).config.appearance.decoration.clone();
     let mut items = vec![group_title("settings.decoration.group", cx)];
     let mut controls = div().flex().items_center().gap(Theme::of(cx).px(8.0));
@@ -534,7 +536,7 @@ fn decoration(hub: &Hub, window: &Window, cx: &mut Context<Hub>) -> Vec<AnyEleme
         .as_ref()
         .and_then(|d| std::path::Path::new(&d.path).file_name())
         .map(|n| n.to_string_lossy().into_owned());
-    let header = SettingCard::new("settings-decoration", "palette", t(cx, "settings.decoration"))
+    let header = SettingCard::new("settings-decoration", "imageEditLine", t(cx, "settings.decoration"))
         .description(description.map(SharedString::from).unwrap_or_else(|| t(cx, "settings.decoration.desc")));
     items.push(header.control(controls).into_any_element());
     if let Some(notice) = &hub.settings.decoration_notice {
@@ -547,11 +549,37 @@ fn decoration(hub: &Hub, window: &Window, cx: &mut Context<Hub>) -> Vec<AnyEleme
             let viewport = window.viewport_size();
             let width = theme.px(240.0);
             let height = width * (f32::from(viewport.height) / f32::from(viewport.width));
-            let side = width.min(height) * (f32::from(current.size) / 100.0);
-            let left = (width - side) * (f32::from(current.x) / 100.0);
-            let top = (height - side) * (f32::from(current.y) / 100.0);
+            let rect = crate::hub::decoration::bounds(gpui::size(width, height), current);
+            let side = rect.size.width;
+            let left = rect.origin.x;
+            let top = rect.origin.y;
+            let bounds = bounds_state(&"decoration-preview".into(), window, cx);
+            let click_bounds = bounds.clone();
+            let view = cx.entity().downgrade();
             let colors = &theme.tokens().colors;
             let preview = div()
+                .id("decoration-preview")
+                .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                    let Some(bounds) = *click_bounds.read(cx) else { return };
+                    let x = ((f32::from(event.position.x - bounds.origin.x - side / 2.0) / f32::from(width - side))
+                        * 100.0)
+                        .round()
+                        .clamp(0.0, 100.0) as u8;
+                    let y = ((f32::from(event.position.y - bounds.origin.y - side / 2.0) / f32::from(height - side))
+                        * 100.0)
+                        .round()
+                        .clamp(0.0, 100.0) as u8;
+                    let _ = view.update(cx, |hub, cx| {
+                        hub.settings.decoration_draft = None;
+                        edit(cx, |c| {
+                            if let Some(d) = c.appearance.decoration.as_mut() {
+                                d.x = x;
+                                d.y = y;
+                            }
+                        });
+                        cx.notify();
+                    });
+                })
                 .relative()
                 .w(width)
                 .h(height)
@@ -560,14 +588,30 @@ fn decoration(hub: &Hub, window: &Window, cx: &mut Context<Hub>) -> Vec<AnyEleme
                 .bg(hsla(colors.card_solid))
                 .shadow(vec![theme.ring(colors.card_stroke)])
                 .child(
-                    img(picture::file(path, gpui::size(side, side), Fit::Contain))
+                    img(picture::file(path, gpui::size(theme.px(180.0), theme.px(180.0)), Fit::Contain))
                         .absolute()
                         .left(left)
                         .top(top)
                         .size(side)
+                        .object_fit(gpui::ObjectFit::Contain)
                         .opacity(f32::from(current.opacity) / 100.0),
                 );
-            items.push(div().flex().justify_center().py(theme.px(8.0)).child(preview).into_any_element());
+            items.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(theme.px(6.0))
+                    .py(theme.px(8.0))
+                    .child(measured(preview, &bounds))
+                    .child(
+                        div()
+                            .text_size(theme.px(12.0))
+                            .text_color(hsla(colors.text_secondary))
+                            .child(t(cx, "settings.decoration.previewHint")),
+                    )
+                    .into_any_element(),
+            );
         }
         for (field, title, desc, min, max) in [
             (DecorationField::X, "settings.decoration.x", "settings.decoration.x.desc", 0, 100),
