@@ -242,6 +242,9 @@ impl RenderOnce for Button {
         }
         if self.square {
             el = el.w(theme.px(32.0)).px_0();
+            if self.variant == ButtonVariant::Icon {
+                el = el.h(theme.px(32.0));
+            }
         }
 
         if let Some(glyph) = self.glyph.clone() {

@@ -223,6 +223,7 @@ pub fn dock(cx: &mut Context<Hub>) -> Vec<AnyElement> {
                     .gap(Theme::of(cx).px(8.0))
                     .child(
                         Button::icon("hidden-color-reset", "reset", t(cx, "settings.dock.hiddenColor.reset"))
+                            .square()
                             .on_click(|_, cx| edit(cx, |c| c.dock.hidden_color = None)),
                     )
                     .child(ColorPicker::new(
