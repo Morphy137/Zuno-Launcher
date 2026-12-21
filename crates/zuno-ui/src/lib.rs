@@ -19,6 +19,7 @@ pub mod components;
 pub mod i18n;
 pub mod motion;
 pub mod style;
+pub mod surface;
 pub mod theme;
 
 pub use gpui_base::input::InputState;

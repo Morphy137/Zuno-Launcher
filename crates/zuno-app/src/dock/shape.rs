@@ -66,6 +66,15 @@ impl Outline {
         (self.left + self.shoulder, self.right() - self.shoulder)
     }
 
+    /// A rectangle wholly inside the live outline, with room for thin ornamental strokes.
+    pub fn decoration_bounds(&self) -> Option<[f32; 4]> {
+        let (left, right) = self.body();
+        let inset = self.corner.max(self.top_corner) + 2.0;
+        let width = right - left - 2.0 * inset;
+        let height = self.height - 4.0;
+        (width > 12.0 && height > 4.0).then_some([left + inset, self.top + 2.0, width, height])
+    }
+
     /// Keeps the outline inside `[0.0, screen_w]` centred on the same axis so reveal spring
     /// overshoot never clips shoulders outside the monitor.
     pub fn clamp_to_screen(self, screen_w: f32) -> Self {
@@ -264,6 +273,22 @@ mod tests {
         assert_eq!(detached.top_corner, 8.0);
         assert_eq!(detached.shoulder, 5.0);
         assert_eq!(detached.corner, 13.0);
+    }
+
+    #[test]
+    fn decoration_bounds_stay_inside_the_morphing_outline() {
+        let notch = Outline::new(272.0, &MICRO);
+        for expanded in [dock(), island(), flush()] {
+            for step in 0..=10 {
+                let outline = Outline::lerp(&notch, &expanded, step as f32 / 10.0);
+                if let Some([left, top, width, height]) = outline.decoration_bounds() {
+                    let (body_left, body_right) = outline.body();
+                    let corner = outline.corner.max(outline.top_corner);
+                    assert!(left > body_left + corner && left + width < body_right - corner);
+                    assert!(top > outline.top && top + height < outline.bottom());
+                }
+            }
+        }
     }
 
     #[test]

@@ -7,7 +7,7 @@ use zuno_core::{
     widgets::{WidgetKind, agents::DockShows},
 };
 use zuno_shell::gpui::{
-    App, Div, Hsla, ParentElement as _, SharedString, Styled as _, div, prelude::FluentBuilder as _, rgb,
+    App, Div, Hsla, ParentElement as _, SharedString, Styled as _, div, prelude::FluentBuilder as _,
 };
 use zuno_ui::{Theme, i18n::t, theme::hsla};
 
@@ -107,8 +107,7 @@ pub const BUTTON_SIZE: f32 = BUTTON;
 pub fn well(theme: Theme, session: &Session, total: usize, height: f32, hot: Option<usize>, cx: &App) -> Div {
     let look = Look::of(theme);
     let well_w = width(cx);
-    let well: Hsla =
-        if look.theme.is_dark() { hsla(look.theme.tokens().colors.surface_solid) } else { rgb(0xE0E5EC).into() };
+    let well: Hsla = hsla(look.theme.tokens().dock.well);
     let mut ring = div().flex_none().relative().child(ui::ring(&look, session.agent, session.state, RING));
     if total > 1 && session.request.is_none() {
         ring = ring

@@ -467,6 +467,7 @@ impl Render for Dock {
         let slab = shape::slab(c.surface_solid, c.surface_top, outline.height, full.height);
         let sheen = shape::sheen(c.sheen, outline.height, full.height);
         let rim = look.rim;
+        let decoration_theme = theme.clone();
         children.push(
             canvas(
                 |_, _, _| (),
@@ -483,6 +484,13 @@ impl Render for Dock {
                         if let Ok(path) = fill.build() {
                             window.paint_path(path, gradient(sheen, alpha));
                         }
+                    }
+                    if let Some(interior) = outline.decoration_bounds() {
+                        let [left, top, width, height] = interior;
+                        let mut artwork = rect(left, top, width, height);
+                        artwork.origin += bounds.origin;
+                        let opacity = (outline.height / full.height.max(1.0)).clamp(0.0, 1.0);
+                        zuno_ui::surface::paint_dock(window, artwork, decoration_theme.tokens(), alpha * opacity);
                     }
                     let mut stroke = PathBuilder::stroke(px(1.0));
                     stroke.add_polygon(&points(&outline.rim(), bounds.origin), outline.rim_closed());
