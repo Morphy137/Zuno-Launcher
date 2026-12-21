@@ -89,6 +89,27 @@ impl Look {
         .into()
     }
 
+    /// Related model tiers share a hue; higher-capability tiers are brighter.
+    pub fn model(&self, model: &ModelUse) -> Hsla {
+        let name = model.name.to_ascii_lowercase();
+        let color = match model.family {
+            Family::Fable | Family::Opus => 0xFFB17E,
+            Family::Sonnet => 0xE57B54,
+            Family::Haiku => 0xA64C31,
+            Family::Gpt if name.contains("nano") || name.contains("luna") => 0x2850A0,
+            Family::Gpt if name.contains("mini") || name.contains("terra") => 0x3973CE,
+            Family::Gpt if name.contains("pro") || name.contains("astra") => 0xA5D0FF,
+            Family::Gpt if name.contains("sol") => 0x85B8F6,
+            Family::Gpt => 0x6CA9F4,
+            Family::Gemini if name.contains("flash-lite") => 0x6651A5,
+            Family::Gemini if name.contains("flash") => 0x8D72C9,
+            Family::Gemini if name.contains("pro") => 0xC9ADFF,
+            Family::Gemini => 0xAA8BE3,
+            Family::Other => 0x8A92A0,
+        };
+        rgb(color).into()
+    }
+
     pub fn semibold(&self) -> FontWeight {
         self.theme.semibold()
     }
@@ -229,6 +250,17 @@ pub fn trend(look: &Look, percent: i64, label: Option<SharedString>) -> Div {
 
 /// Legend of the families: square, name and value, two to a row.
 pub fn model_grid(look: &Look, models: &[ModelUse], value: impl Fn(&ModelUse) -> String, size: f32, cx: &App) -> Div {
+    model_grid_colored(look, models, value, size, cx, |model| look.family(model.family))
+}
+
+pub fn model_grid_colored(
+    look: &Look,
+    models: &[ModelUse],
+    value: impl Fn(&ModelUse) -> String,
+    size: f32,
+    cx: &App,
+    color: impl Fn(&ModelUse) -> Hsla,
+) -> Div {
     let mut grid = div().w_full().flex().flex_wrap().justify_between().gap_y(look.px(size - 5.0));
     for model in models {
         grid = grid.child(
@@ -237,7 +269,7 @@ pub fn model_grid(look: &Look, models: &[ModelUse], value: impl Fn(&ModelUse) ->
                 .flex()
                 .items_center()
                 .gap(look.px(5.0))
-                .child(square(look, size - 3.0, look.family(model.family)))
+                .child(square(look, size - 3.0, color(model)))
                 .child(
                     look.text(
                         if model.name.is_empty() { family_name(model.family, cx) } else { model.name.clone().into() },
