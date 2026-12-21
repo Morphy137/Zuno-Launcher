@@ -755,6 +755,7 @@
   "settings.focus.while": "Mientras te concentras",
   "settings.focus.hideDiscord": "Ocultar vistas previas de Discord",
   "settings.focus.lowerMusic": "Bajar el volumen de la música",
+
   "widgets.gameReminders": "Recordatorios de juegos",
   "widgets.gameReminders.desc": "Energía, reinicios diarios y semanales y eventos de tus juegos",
   "widgets.gameReminders.menu.editReminder": "Editar recordatorio",
@@ -1280,7 +1281,7 @@
   "widgets.discord.settings.opens": "El clic abre",
   "widgets.discord.settings.opens.app": "Aplicación de Discord",
   "widgets.discord.settings.note": "Sin controles de voz; cualquier clic abre Discord.",
-  "settings.decoration.group": "Imagen decorativa",
+  "settings.decoration.group": "Decoración de ventana",
   "settings.decoration": "Imagen decorativa",
   "settings.decoration.desc": "Coloca una imagen detrás de los controles de la ventana.",
   "settings.decoration.choose": "Elegir imagen",
