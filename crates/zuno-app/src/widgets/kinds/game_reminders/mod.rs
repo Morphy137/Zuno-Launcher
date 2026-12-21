@@ -508,7 +508,7 @@ fn empty(data: &GameReminders, window: &mut Window, cx: &mut App) -> AnyElement 
     let key = if data.games.is_empty() { "games.empty" } else { "games.nothingOn" };
     let id: ElementId = "games-empty".into();
     let (el, _) = interactive(id.clone(), t(cx, key), Some(handler(|_, cx| open_settings(cx, None))), window, cx);
-    let theme = Theme::of(cx);
+    let theme = Theme::for_window(window, cx);
     let c = &theme.tokens().colors;
     let el = el
         .w_full()
@@ -521,8 +521,8 @@ fn empty(data: &GameReminders, window: &mut Window, cx: &mut App) -> AnyElement 
     ui::measure(&id, el, window, cx).into_any_element()
 }
 
-fn title(cx: &App) -> AnyElement {
-    let theme = Theme::of(cx);
+fn title(window: &Window, cx: &App) -> AnyElement {
+    let theme = Theme::for_window(window, cx);
     div()
         .text_size(theme.px(12.0))
         .font_weight(theme.semibold())
@@ -555,7 +555,7 @@ pub fn body(
         if size == WidgetSize::Medium {
             let next = next_rows(&key, &now, on_menu, window, cx);
             if desktop && !next.is_empty() {
-                let theme = Theme::of(cx);
+                let theme = Theme::for_window(window, cx);
                 let s = |v: f32| theme.px(v);
                 out.push(
                     div()
@@ -580,12 +580,12 @@ pub fn body(
         out
     } else if let Some(game) = now.resting {
         center = desktop;
-        vec![all_done(Theme::of(cx), game, 30.0, 14.0, cx)]
+        vec![all_done(Theme::for_window(window, cx), game, 30.0, 14.0, cx)]
     } else {
         center = desktop;
-        vec![title(cx), empty(data, window, cx)]
+        vec![title(window, cx), empty(data, window, cx)]
     };
-    let theme = Theme::of(cx);
+    let theme = Theme::for_window(window, cx);
     let gap = theme.px(if size == WidgetSize::Large { 14.0 } else { 10.0 });
     let root = div()
         .id(id)
@@ -607,7 +607,7 @@ fn hero(
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
-    let theme = Theme::of(cx).clone();
+    let theme = Theme::for_window(window, cx).clone();
     let check = check(&theme, &format!("{key}:hero"), entry, 14.0, (18.0, 14.0), entry.energy.is_some(), window, cx);
     let icon = game_icon(&theme, entry.game, 30.0, 8.0, cx);
     let sub: SharedString = detail(cx, entry).unwrap_or_else(|| entry.game.name.clone().into());
@@ -697,7 +697,7 @@ fn next_rows(
     if next.is_empty() {
         return Vec::new();
     }
-    let theme = Theme::of(cx).clone();
+    let theme = Theme::for_window(window, cx).clone();
     let marks = marks(&theme, now.rotation.len(), now.index, 6.0, 3.0);
     let c = &theme.tokens().colors;
     let heading = div()
