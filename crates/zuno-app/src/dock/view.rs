@@ -1292,16 +1292,24 @@ impl Render for Dock {
                 well.origin.y += px(full.top);
             }
             self.hits = hits;
+            if self.gate == Gate::Open && !drag_active && self.window_hovered {
+                let at = super::platform::cursor_pos().map_or_else(
+                    || self.on_screen(window.mouse_position()),
+                    |(x, y)| {
+                        let scale = window.scale_factor();
+                        point(
+                            px((x - self.monitor.rect.left) as f32 / scale),
+                            px((y - self.monitor.rect.top) as f32 / scale),
+                        )
+                    },
+                );
+                if self.hit(at) != self.pointer_on {
+                    self.hide_tooltip(cx);
+                    self.pointer_moved(at, cx);
+                }
+            }
             if (scroll_x - self.last_scroll_x).abs() > 0.01 {
                 self.last_scroll_x = scroll_x;
-                if self.gate == Gate::Open && !drag_active && self.window_hovered {
-                    let hit = self.hit(self.on_screen(window.mouse_position()));
-                    if hit.and_then(Kind::of) != self.pending_preview {
-                        self.cancel_preview_intent();
-                    }
-                    self.pointer_on = hit;
-                    self.hovered = hit;
-                }
             }
         } else {
             self.hits = Vec::new();

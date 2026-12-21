@@ -363,6 +363,10 @@ impl Dock {
             cx.notify();
             return;
         }
+        if !matches!(control, Control::Item(_)) {
+            self.hide_tooltip(cx);
+            return;
+        }
         let was_visible = self.tip.visible;
         self.tip.tip = Some(Tip { control, anchor_x });
         self.notch.kill_timer(TIMER_TIP);
