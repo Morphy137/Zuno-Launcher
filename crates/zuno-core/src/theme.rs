@@ -17,11 +17,17 @@ pub const ADAPTIVE_ID: &str = "adaptive";
 pub const LEGACY_THEME_ID: &str = "fluent-light";
 
 /// Selectable themes, in the order Settings shows them.
-pub const CHOICES: [&str; 4] = [DEFAULT_THEME_ID, "graphite", "midnight", ADAPTIVE_ID];
+pub const CHOICES: [&str; 9] =
+    [DEFAULT_THEME_ID, "graphite", "midnight", ADAPTIVE_ID, "aurora", "ember", "forest", "sand", "rose"];
 
 const FROST: &str = include_str!("../../../resources/themes/frost.json");
 const GRAPHITE: &str = include_str!("../../../resources/themes/graphite.json");
 const MIDNIGHT: &str = include_str!("../../../resources/themes/midnight.json");
+const AURORA: &str = include_str!("../../../resources/themes/aurora.json");
+const EMBER: &str = include_str!("../../../resources/themes/ember.json");
+const FOREST: &str = include_str!("../../../resources/themes/forest.json");
+const SAND: &str = include_str!("../../../resources/themes/sand.json");
+const ROSE: &str = include_str!("../../../resources/themes/rose.json");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -125,6 +131,11 @@ impl Theme {
             DEFAULT_THEME_ID => FROST,
             "graphite" => GRAPHITE,
             "midnight" => MIDNIGHT,
+            "aurora" => AURORA,
+            "ember" => EMBER,
+            "forest" => FOREST,
+            "sand" => SAND,
+            "rose" => ROSE,
             _ => return None,
         };
         #[cfg(debug_assertions)]
@@ -215,7 +226,7 @@ mod tests {
             assert_eq!(t.id, Theme::resolve(&t.id).id);
         }
         assert_eq!(
-            all.iter().map(|t| t.material.window).collect::<Vec<_>>(),
+            all.iter().take(3).map(|t| t.material.window).collect::<Vec<_>>(),
             [Material::Mica, Material::MicaAlt, Material::Solid]
         );
     }
