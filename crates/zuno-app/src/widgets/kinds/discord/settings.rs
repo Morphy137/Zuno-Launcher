@@ -169,7 +169,10 @@ fn check(
         .justify_center()
         .when(on, |el| {
             el.bg(hsla(c.accent)).child(
-                svg().path("icons/actions/checkRead.svg").size(paint.px(12.0)).text_color(hsla(c.text_on_accent)),
+                svg()
+                    .path(zuno_core::icons::style_path(theme.tokens().icons, "actions", "checkRead"))
+                    .size(paint.px(12.0))
+                    .text_color(hsla(c.text_on_accent)),
             )
         })
         .when(!on, |el| el.border_1().border_color(hsla(c.stroke_strong)));

@@ -41,7 +41,11 @@ pub const COLUMNS: usize = 4;
 
 /// A glyph of the widget's own set, `size` logical px.
 pub fn glyph(name: &str, size: f32, color: Hsla, theme: &Theme) -> Svg {
-    svg().path(format!("icons/actions/{name}.svg")).flex_none().size(theme.px(size)).text_color(color)
+    svg()
+        .path(zuno_core::icons::style_path(theme.tokens().icons, "actions", name))
+        .flex_none()
+        .size(theme.px(size))
+        .text_color(color)
 }
 
 /// Asks the app to run a command (any surface, any thread of the UI).

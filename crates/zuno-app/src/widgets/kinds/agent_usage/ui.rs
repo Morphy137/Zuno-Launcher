@@ -153,7 +153,12 @@ pub fn agent_name(agent: Agent) -> &'static str {
 
 /// A glyph of `icons/usage/` in `color`.
 pub fn icon(look: &Look, name: &str, size: f32, color: Hsla) -> AnyElement {
-    svg().flex_none().path(format!("icons/usage/{name}.svg")).size(look.px(size)).text_color(color).into_any_element()
+    svg()
+        .flex_none()
+        .path(zuno_core::icons::style_path(look.theme.tokens().icons, "usage", name))
+        .size(look.px(size))
+        .text_color(color)
+        .into_any_element()
 }
 
 /// The agent's app icon (Claude, ChatGPT / Codex, OpenCode, Gemini) cut to `shape`.
