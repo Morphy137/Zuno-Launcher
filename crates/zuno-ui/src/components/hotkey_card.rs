@@ -78,7 +78,7 @@ impl RenderOnce for HotkeyCard {
         );
         let recording_text = t(cx, "settings.hotkey.recording");
         let edit_text = t(cx, "settings.hotkey.edit");
-        let theme = Theme::of(cx);
+        let theme = Theme::for_window(window, cx);
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
         let radius = theme.radius_control();

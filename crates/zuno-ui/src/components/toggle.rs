@@ -66,7 +66,7 @@ impl RenderOnce for Toggle {
             animate(child_id(&id, "stretch"), f32::from(u8::from(p.pressed)), Transition::hover(cx), window, cx);
         let state_text = self.label.then(|| t(cx, if self.checked { "settings.on" } else { "settings.off" }));
 
-        let theme = Theme::of(cx);
+        let theme = Theme::for_window(window, cx);
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
         // Knob: 12 px, 15 px wide while pressed (sliding 17 instead of 20 when on, so it grows

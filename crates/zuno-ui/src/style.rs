@@ -274,7 +274,7 @@ pub fn press_clock(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<
 
 /// The current press scale of `clock`, requesting frames while it plays.
 pub fn press_bounce(clock: &Entity<Option<Instant>>, window: &mut Window, cx: &mut App) -> f32 {
-    let theme = Theme::of(cx);
+    let theme = Theme::for_window(window, cx);
     let normal =
         Transition::token(cx, zuno_core::tokens::DurationToken::Normal, zuno_core::tokens::EasingToken::Enter).duration;
     let Some(start) = *clock.read(cx) else { return 1.0 };

@@ -110,7 +110,7 @@ impl RenderOnce for Slider {
         );
         let value = drag.unwrap_or(self.value);
 
-        let theme = Theme::of(cx);
+        let theme = Theme::for_window(window, cx);
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
         let travel = WIDTH - THUMB;

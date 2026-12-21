@@ -82,7 +82,7 @@ impl RenderOnce for SearchInput {
             shown_placeholder.update(cx, |p, _| *p = self.placeholder.clone());
         }
         let t = animate(child_id(&self.id, "focus"), f32::from(u8::from(focused)), Transition::enter(cx), window, cx);
-        let theme = Theme::of(cx).clone();
+        let theme = Theme::for_window(window, cx).clone();
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
 
