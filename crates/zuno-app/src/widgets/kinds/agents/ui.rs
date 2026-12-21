@@ -117,7 +117,12 @@ pub fn agent_color(look: &Look, agent: Agent) -> Hsla {
 
 /// A glyph of `icons/agents/` in `color`.
 pub fn icon(look: &Look, name: &str, size: f32, color: Hsla) -> AnyElement {
-    svg().flex_none().path(format!("icons/agents/{name}.svg")).size(look.px(size)).text_color(color).into_any_element()
+    svg()
+        .flex_none()
+        .path(zuno_core::icons::style_path(look.theme.tokens().icons, "agents", name))
+        .size(look.px(size))
+        .text_color(color)
+        .into_any_element()
 }
 
 /// The agent's app icon (Claude, ChatGPT / Codex, Gemini) cut to `shape`.

@@ -369,15 +369,14 @@ pub enum Density {
     Comfortable,
 }
 
-/// UI glyphs: Solar Duotone that lights up in Fluent Color (default), always Fluent Color, or
-/// monochrome (a lit glyph only takes the accent).
+/// The bundled UI icon style.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IconStyle {
     #[default]
-    Highlight,
-    Color,
-    Mono,
+    #[serde(alias = "highlight", alias = "color", alias = "mono")]
+    Phosphor,
+    Tabler,
 }
 
 /// `System` follows the Windows "Animation effects" setting.
@@ -482,7 +481,7 @@ impl Default for Appearance {
             tile_size: TileSize::Medium,
             labels: true,
             density: Density::Comfortable,
-            icons: IconStyle::Highlight,
+            icons: IconStyle::Phosphor,
             motion: MotionPref::System,
             decoration: None,
         }

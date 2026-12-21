@@ -70,10 +70,10 @@ mod tests {
     #[test]
     fn serves_glyphs_and_lists_them() {
         let assets = Assets::new(None);
-        let svg = assets.load("icons/solar/search.svg").unwrap().unwrap();
+        let svg = assets.load("icons/phosphor/solar/search.svg").unwrap().unwrap();
         assert!(svg.starts_with(b"<svg"));
-        assert!(assets.load("icons/solar/nope.svg").unwrap().is_none());
-        assert!(assets.list("icons/solar").unwrap().iter().any(|p| p == "icons/solar/search.svg"));
+        assert!(assets.load("icons/phosphor/solar/nope.svg").unwrap().is_none());
+        assert!(assets.list("icons/phosphor/solar").unwrap().iter().any(|p| p == "icons/phosphor/solar/search.svg"));
     }
 
     #[test]

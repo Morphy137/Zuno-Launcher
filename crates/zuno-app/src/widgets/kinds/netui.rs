@@ -144,7 +144,16 @@ impl Look {
 
 /// A glyph or brand mark of `icons/logos/` in `color`.
 pub fn icon(look: &Look, name: &str, size: f32, color: Hsla) -> AnyElement {
-    svg().flex_none().path(format!("icons/logos/{name}.svg")).size(look.px(size)).text_color(color).into_any_element()
+    svg()
+        .flex_none()
+        .path(if name == "github" {
+            format!("icons/logos/{name}.svg")
+        } else {
+            zuno_core::icons::style_path(look.theme.tokens().icons, "logos", name)
+        })
+        .size(look.px(size))
+        .text_color(color)
+        .into_any_element()
 }
 
 /// A person's initial in a coloured circle (no avatar is downloaded).

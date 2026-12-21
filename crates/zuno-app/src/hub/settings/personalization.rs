@@ -14,7 +14,7 @@ use zuno_shell::gpui::{
 use zuno_ui::{
     Theme,
     components::{
-        Button, ContextMenu, Dialog, Dropdown, InfoBar, MenuEntry, ScrollArea, SettingCard, Slider, Swatch,
+        Button, ContextMenu, Dialog, Dropdown, Glyph, InfoBar, MenuEntry, ScrollArea, SettingCard, Slider, Swatch,
         SwatchStyle, ThemeCard,
     },
     i18n::{t, t_with},
@@ -55,11 +55,6 @@ const TILE_SIZES: [(TileSize, &str); 3] = [
 ];
 const DENSITIES: [(Density, &str); 2] =
     [(Density::Compact, "settings.density.compact"), (Density::Comfortable, "settings.density.comfortable")];
-const ICON_STYLES: [(IconStyle, &str); 3] = [
-    (IconStyle::Highlight, "settings.icons.highlight"),
-    (IconStyle::Color, "settings.icons.color"),
-    (IconStyle::Mono, "settings.icons.mono"),
-];
 const MOTIONS: [(MotionPref, &str); 4] = [
     (MotionPref::System, "settings.motion.system"),
     (MotionPref::Full, "settings.motion.full"),
@@ -404,18 +399,48 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
     items.push(ui_scale(appearance.widget_scale, "widget", cx));
 
     items.push(group_title("settings.personalization.icons", cx));
-    items.push(
-        card("settings-icons", "sparkle", "settings.icons", "settings.icons.desc", cx)
-            .control(config_dropdown(
-                "settings-icons-list",
-                "settings.icons",
-                &ICON_STYLES,
-                appearance.icons,
-                |c, v| c.appearance.icons = v,
-                cx,
-            ))
-            .into_any_element(),
-    );
+    for (style, key, description, id, button_id) in [
+        (
+            IconStyle::Phosphor,
+            "settings.icons.phosphor",
+            "settings.icons.phosphor.desc",
+            "icons-phosphor",
+            "icons-phosphor-button",
+        ),
+        (
+            IconStyle::Tabler,
+            "settings.icons.tabler",
+            "settings.icons.tabler.desc",
+            "icons-tabler",
+            "icons-tabler-button",
+        ),
+    ] {
+        let selected = appearance.icons == style;
+        let theme = Theme::for_window(window, cx);
+        let preview = div().flex().items_center().gap(theme.px(8.0)).children(
+            ["search", "settings", "folder"].into_iter().map(|name| Glyph::new(name).style(style).size(20.0)),
+        );
+        let button = Button::secondary(
+            button_id,
+            t(cx, if selected { "settings.icons.selected" } else { "settings.icons.use" }),
+        )
+        .wide()
+        .disabled(selected)
+        .on_click(move |_, cx| edit(cx, |c| c.appearance.icons = style));
+        items.push(
+            SettingCard::new(id, "sparkle", t(cx, key))
+                .description(t(cx, description))
+                .control(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.px(12.0))
+                        .child(preview)
+                        .child(div().flex().flex_none().w(theme.px(80.0)).child(button)),
+                )
+                .into_any_element(),
+        );
+    }
 
     items.push(group_title("settings.personalization.motion", cx));
     items.push(

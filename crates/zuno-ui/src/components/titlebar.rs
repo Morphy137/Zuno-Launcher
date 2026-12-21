@@ -1,6 +1,6 @@
 //! The hub title bar (`.titlebar` in `Main.svelte`): the Zuno mark and title on a drag area,
 //! and the Windows 11 caption buttons. The buttons are native caption hit-test areas (Snap
-//! layouts, double-click maximize), drawn like the Svelte ones: 1 px glyphs, subtle hover, and a
+//! layouts, double-click maximize), drawn with theme glyphs, subtle hover, and a
 //! red close button with a white glyph.
 
 use std::rc::Rc;
@@ -19,11 +19,6 @@ use crate::{
     style::{focus_handle, focus_ring, focus_visible, mix, pointer, track_pointer},
     theme::{TextSize, Theme, hsla},
 };
-
-const MINIMIZE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M1 5h8" stroke="#000" stroke-width="1" stroke-linecap="round"/></svg>"##;
-const MAXIMIZE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7" rx="0.8" fill="none" stroke="#000" stroke-width="1"/></svg>"##;
-const RESTORE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect x="1.5" y="3" width="5.5" height="5.5" rx="0.8" fill="none" stroke="#000" stroke-width="1"/><path d="M3 3V1.8c0-.44.36-.8.8-.8H8.2c.44 0 .8.36.8.8v4.4c0 .44-.36.8-.8.8H7" fill="none" stroke="#000" stroke-width="1"/></svg>"##;
-const CLOSE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2L2 8" stroke="#000" stroke-width="1.1" stroke-linecap="round"/></svg>"##;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Caption {
@@ -73,11 +68,11 @@ fn caption_button(
     let focus = focus_handle(&id, window, cx);
     let ring = focus_visible(&focus, window);
     let hover = animate(child_id(&id, "hover"), f32::from(u8::from(p.hovered)), Transition::hover(cx), window, cx);
-    let (label, glyph, area) = match kind {
-        Caption::Minimize => ("window.minimize", MINIMIZE, WindowControlArea::Min),
-        Caption::Maximize if maximized => ("window.restore", RESTORE, WindowControlArea::Max),
-        Caption::Maximize => ("window.maximize", MAXIMIZE, WindowControlArea::Max),
-        Caption::Close => ("window.close", CLOSE, WindowControlArea::Close),
+    let (label, group, glyph, area) = match kind {
+        Caption::Minimize => ("window.minimize", "actions", "minimize", WindowControlArea::Min),
+        Caption::Maximize if maximized => ("window.restore", "actions", "restore", WindowControlArea::Max),
+        Caption::Maximize => ("window.maximize", "actions", "maximize", WindowControlArea::Max),
+        Caption::Close => ("window.close", "solar", "close", WindowControlArea::Close),
     };
     let label = t(cx, label);
     let theme = Theme::for_window(window, cx);
@@ -113,7 +108,12 @@ fn caption_button(
         .key_context(CONTEXT)
         .role(Role::Button)
         .aria_label(label)
-        .child(svg().data(glyph).size(theme.px(10.0)).text_color(ink))
+        .child(
+            svg()
+                .path(zuno_core::icons::style_path(theme.tokens().icons, group, glyph))
+                .size(theme.px(14.0))
+                .text_color(ink),
+        )
         .when(ring, |el| el.child(focus_ring(theme, gpui::px(0.), -2.0)))
         .on_click(move |_, window, cx| {
             match kind {

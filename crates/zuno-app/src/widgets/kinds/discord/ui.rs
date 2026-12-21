@@ -104,7 +104,7 @@ impl Paint {
     pub fn icon(&self, name: &str, size: f32, color: Hsla) -> AnyElement {
         svg()
             .flex_none()
-            .path(format!("icons/discord/{name}.svg"))
+            .path(zuno_core::icons::style_path(self.theme.tokens().icons, "discord", name))
             .size(self.px(size))
             .text_color(color)
             .into_any_element()
