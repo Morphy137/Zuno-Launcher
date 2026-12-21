@@ -216,26 +216,27 @@ pub fn dock(cx: &mut Context<Hub>) -> Vec<AnyElement> {
             ))
             .into_any_element(),
         card("settings-hidden-color", "pipette", "settings.dock.hiddenColor", "settings.dock.hiddenColor.desc", cx)
-            .control(ColorPicker::new(
-                "hidden-color-picker",
-                dock.hidden_color.as_deref().and_then(zuno_core::personalize::parse_rgb).unwrap_or([
-                    default_color.r,
-                    default_color.g,
-                    default_color.b,
-                ]),
-                t(cx, "settings.dock.hiddenColor"),
-                |[r, g, b], _, cx| edit(cx, |c| c.dock.hidden_color = Some(format!("#{r:02X}{g:02X}{b:02X}"))),
-            ))
+            .control(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(Theme::of(cx).px(8.0))
+                    .child(
+                        Button::icon("hidden-color-reset", "reset", t(cx, "settings.dock.hiddenColor.reset"))
+                            .on_click(|_, cx| edit(cx, |c| c.dock.hidden_color = None)),
+                    )
+                    .child(ColorPicker::new(
+                        "hidden-color-picker",
+                        dock.hidden_color.as_deref().and_then(zuno_core::personalize::parse_rgb).unwrap_or([
+                            default_color.r,
+                            default_color.g,
+                            default_color.b,
+                        ]),
+                        t(cx, "settings.dock.hiddenColor"),
+                        |[r, g, b], _, cx| edit(cx, |c| c.dock.hidden_color = Some(format!("#{r:02X}{g:02X}{b:02X}"))),
+                    )),
+            )
             .into_any_element(),
-        card(
-            "settings-hidden-color-reset",
-            "dock",
-            "settings.dock.hiddenColor.reset",
-            "settings.dock.hiddenColor.reset.desc",
-            cx,
-        )
-        .on_click(on_hub(cx, |_, _, cx| edit(cx, |c| c.dock.hidden_color = None)))
-        .into_any_element(),
         card("settings-tooltip", "text", "settings.dock.tooltip", "settings.dock.tooltip.desc", cx)
             .control(config_dropdown(
                 "settings-tooltip-list",
