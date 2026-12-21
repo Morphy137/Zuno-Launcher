@@ -1,4 +1,4 @@
-//! Windows 11 settings card (`SettingCard.svelte`, 60 px): glyph, title and description, and a
+//! Windows 11 settings card (`SettingCard.svelte`, 48 or 60 px): glyph, title and description, and a
 //! trailing control. With `on_click` the whole card is a button (drill-in cards).
 
 use std::rc::Rc;
@@ -128,7 +128,7 @@ impl RenderOnce for SettingCard {
             .id(id.clone())
             .relative()
             .w_full()
-            .h(s(60.0))
+            .h(s(if self.description.is_some() { 60.0 } else { 48.0 }))
             .flex_none()
             .flex()
             .items_center()

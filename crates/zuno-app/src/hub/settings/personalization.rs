@@ -779,11 +779,11 @@ fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<
                     .into_any_element(),
             );
         }
-        for (field, title, desc, min, max) in [
-            (DecorationField::X, "settings.decoration.x", "settings.decoration.x.desc", 0, 100),
-            (DecorationField::Y, "settings.decoration.y", "settings.decoration.y.desc", 0, 100),
-            (DecorationField::Size, "settings.decoration.size", "settings.decoration.size.desc", 10, 70),
-            (DecorationField::Opacity, "settings.decoration.opacity", "settings.decoration.opacity.desc", 5, 60),
+        for (field, title, min, max) in [
+            (DecorationField::X, "settings.decoration.x", 0, 100),
+            (DecorationField::Y, "settings.decoration.y", 0, 100),
+            (DecorationField::Size, "settings.decoration.size", 10, 70),
+            (DecorationField::Opacity, "settings.decoration.opacity", 5, 60),
         ] {
             let current = hub.settings.decoration_draft.as_ref().unwrap_or(&saved);
             let value = match field {
@@ -839,7 +839,7 @@ fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<
                 .child(summary(text, cx))
                 .child(slider);
             items.push(
-                card(
+                SettingCard::new(
                     match field {
                         DecorationField::X => "decoration-x",
                         DecorationField::Y => "decoration-y",
@@ -847,9 +847,7 @@ fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<
                         DecorationField::Opacity => "decoration-opacity",
                     },
                     "palette",
-                    title,
-                    desc,
-                    cx,
+                    t(cx, title),
                 )
                 .control(control)
                 .into_any_element(),
