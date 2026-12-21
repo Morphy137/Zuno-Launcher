@@ -177,6 +177,8 @@ pub struct SettingsUi {
     hex: Entity<InputState>,
     /// The transparency slider while it is dragged (saved on release).
     transparency_draft: Option<u8>,
+    pub(super) decoration_draft: Option<zuno_core::config::Decoration>,
+    decoration_notice: Option<Notice>,
     recording: Option<Recording>,
     hotkey_failure: [Option<HotkeyFailure>; 2],
     pub quick: quick::QuickUi,
@@ -228,6 +230,8 @@ impl SettingsUi {
             startup_failed: false,
             hex,
             transparency_draft: None,
+            decoration_draft: None,
+            decoration_notice: None,
             recording: None,
             hotkey_failure: [None, None],
             quick: quick::QuickUi::new(cx.focus_handle()),
@@ -351,6 +355,7 @@ impl Hub {
         ui.theme_dialog_open = false;
         ui.theme_menu = None;
         ui.transparency_draft = None;
+        ui.decoration_draft = None;
         ui.quick.close();
         #[cfg(feature = "game-reminders")]
         ui.games.reset();

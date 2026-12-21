@@ -264,6 +264,42 @@ pub struct Appearance {
     pub icons: IconStyle,
     #[serde(deserialize_with = "lenient")]
     pub motion: MotionPref,
+    /// Optional image behind the hub interface, independent of the active theme.
+    #[serde(deserialize_with = "lenient_decoration", skip_serializing_if = "Option::is_none")]
+    pub decoration: Option<Decoration>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Decoration {
+    pub path: String,
+    /// Position as a percentage of the image box's available travel.
+    pub x: u8,
+    pub y: u8,
+    /// Image box size relative to the shorter side of the viewport.
+    pub size: u8,
+    pub opacity: u8,
+}
+
+impl Default for Decoration {
+    fn default() -> Self {
+        Self { path: String::new(), x: 16, y: 82, size: 35, opacity: 24 }
+    }
+}
+
+impl Decoration {
+    /// The drive-qualified local file to read, after portable paths have been expanded.
+    pub fn local_path(&self) -> Option<&std::path::Path> {
+        use std::path::{Component, Path, Prefix};
+        let path = Path::new(&self.path);
+        let drive = matches!(path.components().next(), Some(Component::Prefix(p))
+            if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)));
+        (drive && path.is_absolute()).then_some(path)
+    }
+}
+
+fn lenient_decoration<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Decoration>, D::Error> {
+    Ok(lenient::repair(&serde_json::Value::deserialize(deserializer)?, &[]))
 }
 
 /// An unusable value (unknown option, wrong type) falls back to the default instead of making the
@@ -378,6 +414,15 @@ impl Appearance {
             self.accent = None;
         }
         self.transparency = self.transparency.map(|t| t.min(100));
+        if let Some(d) = self.decoration.as_mut() {
+            d.x = d.x.min(100);
+            d.y = d.y.min(100);
+            d.size = d.size.clamp(10, 70);
+            d.opacity = d.opacity.clamp(5, 60);
+            if d.path.trim().is_empty() {
+                self.decoration = None;
+            }
+        }
     }
 }
 
@@ -388,7 +433,7 @@ impl Appearance {
 pub struct AppearancePatch(serde_json::Map<String, serde_json::Value>);
 
 impl AppearancePatch {
-    const KEYS: [&'static str; 10] = [
+    const KEYS: [&'static str; 11] = [
         "accent",
         "material",
         "transparency",
@@ -399,6 +444,7 @@ impl AppearancePatch {
         "density",
         "icons",
         "motion",
+        "decoration",
     ];
 
     /// `appearance` with the patch applied; unknown keys and unusable accents are refused.
@@ -438,6 +484,7 @@ impl Default for Appearance {
             density: Density::Comfortable,
             icons: IconStyle::Highlight,
             motion: MotionPref::System,
+            decoration: None,
         }
     }
 }
@@ -630,5 +677,6 @@ impl Config {
                 Target::Win32App { path, .. } | Target::Folder { path } | Target::Script { path } => Some(path),
             })
             .chain(widget_paths)
+            .chain(self.appearance.decoration.iter_mut().map(|d| &mut d.path))
     }
 }

@@ -132,6 +132,17 @@ pub fn file_dressed(path: &Path, size: Size<Pixels>, fit: Fit, dress: Dress) -> 
     ImageSource::Custom(Arc::new(move |window, cx| load(&id, &bytes, size, fit, dress, window, cx)))
 }
 
+/// A file with a caller-owned cache identity. The caller may evict all of its sizes together.
+pub fn scoped_file(id: SharedString, path: &Path, size: Size<Pixels>, fit: Fit) -> ImageSource {
+    source(id, Bytes::Files(Arc::new([path.to_path_buf()])), size, fit)
+}
+
+pub fn evict(id: &SharedString, cx: &mut App) {
+    if cx.has_global::<Pictures>() {
+        cx.global_mut::<Pictures>().entries.retain(|key, _| &key.id != id);
+    }
+}
+
 fn source(id: SharedString, bytes: Bytes, size: Size<Pixels>, fit: Fit) -> ImageSource {
     ImageSource::Custom(Arc::new(move |window, cx| load(&id, &bytes, size, fit, Dress::PLAIN, window, cx)))
 }
@@ -187,9 +198,12 @@ pub fn load(
         let baked = task.await;
         cx.update(|cx| {
             let entry = baked.map_or(Entry::Failed, Entry::Ready);
-            let Some(Entry::Pending(waiting)) = cx.default_global::<Pictures>().entries.insert(key, entry) else {
+            let pictures = cx.default_global::<Pictures>();
+            let Some(Entry::Pending(waiting)) = pictures.entries.get_mut(&key) else {
                 return;
             };
+            let waiting = std::mem::take(waiting);
+            pictures.entries.insert(key, entry);
             for window in waiting {
                 let _ = window.update(cx, |_, window, _| window.refresh());
             }
