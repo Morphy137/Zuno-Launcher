@@ -566,6 +566,17 @@ mod tests {
         assert_eq!(imported.appearance.decoration.unwrap(), Decoration { path: r"E:\Home\bob\Pictures\cat.png".into(), ..Decoration::default() });
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn decoration_reads_only_drive_qualified_files() {
+        let local = |path: &str| Decoration { path: path.into(), ..Decoration::default() }.local_path().is_some();
+        assert!(local(r"C:\Pictures\cat.png"));
+        assert!(local(r"\\?\D:\Pictures\cat.png"));
+        for path in ["", "cat.png", "https://example.com/cat.png", "file:///C:/cat.png", r"C:cat.png", r"\\server\cat.png", r"\\?\UNC\server\cat.png"] {
+            assert!(!local(path), "{path}");
+        }
+    }
+
     #[test]
     fn the_main_window_placement_stays_on_this_pc() {
         let mut cfg = sample();
