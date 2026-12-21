@@ -28,7 +28,6 @@ use super::{
 };
 use crate::{
     hub::{home::on_hub, ui},
-    picture::{self, Fit},
     state::Store,
 };
 
@@ -473,7 +472,7 @@ fn decoration_slider_conversion() {
     assert_eq!(decoration_from_slider(100, 0, 100), 100);
 }
 
-fn decoration(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
+fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
     let selected = Store::of(cx).config.appearance.decoration.clone();
     let mut items = vec![group_title("settings.decoration.group", cx)];
     let mut controls = div().flex().items_center().gap(Theme::of(cx).px(8.0));
@@ -508,6 +507,7 @@ fn decoration(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyE
                 },
                 |hub, (path, valid), _, cx| {
                     if valid {
+                        hub.decoration_art.invalidate(cx);
                         edit(cx, |c| {
                             let mut decoration = c.appearance.decoration.clone().unwrap_or_default();
                             decoration.path = path;
@@ -544,8 +544,8 @@ fn decoration(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyE
     }
     if let Some(saved) = selected {
         let current = hub.settings.decoration_draft.as_ref().unwrap_or(&saved);
-        if let Some(path) = current.local_path() {
-            let theme = Theme::of(cx).clone();
+        let theme = Theme::of(cx).clone();
+        if let Some(source) = hub.decoration_art.preview(current, theme.px(180.0), window, cx) {
             let viewport = window.viewport_size();
             let width = theme.px(240.0);
             let height = width * (f32::from(viewport.height) / f32::from(viewport.width));
@@ -588,7 +588,7 @@ fn decoration(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyE
                 .bg(hsla(colors.card_solid))
                 .shadow(vec![theme.ring(colors.card_stroke)])
                 .child(
-                    img(picture::file(path, gpui::size(theme.px(180.0), theme.px(180.0)), Fit::Contain))
+                    img(source)
                         .absolute()
                         .left(left)
                         .top(top)
