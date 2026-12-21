@@ -7,7 +7,7 @@ use zuno_core::{
 };
 use zuno_shell::gpui::{
     self, App, ElementId, Hsla, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Transformation,
-    Window, div, radians, size, svg,
+    Window, div, radians, svg,
 };
 
 use crate::{
@@ -85,11 +85,13 @@ impl RenderOnce for Glyph {
         };
         let path = icons::style_path(style, "solar", &self.name);
         let root = div().flex_none().relative().size(box_size);
-        let k = 1.0 + 0.08 * t;
+        // Rasterize at the animated size instead of scaling the atlas sprite into its neighbors.
+        let glyph_size = box_size * (1.0 + 0.08 * t);
+        let offset = (box_size - glyph_size) / 2.0;
         root.child(
-            svg().path(path).absolute().size(box_size).text_color(mix(base, accent, t)).with_transformation(
-                Transformation::scale(size(k, k)).with_rotation(radians(self.rotation.to_radians())),
-            ),
+            svg().path(path).absolute().left(offset).top(offset).size(glyph_size)
+                .text_color(mix(base, accent, t))
+                .with_transformation(Transformation::rotate(radians(self.rotation.to_radians()))),
         )
     }
 }
