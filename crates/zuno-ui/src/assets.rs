@@ -77,6 +77,27 @@ mod tests {
     }
 
     #[test]
+    fn bare_control_glyphs_have_no_translucent_backplates() {
+        let assets = Assets::new(None);
+        let glyphs = [
+            "actions/minimize", "agents/close", "solar/cancel", "solar/close", "solar/plus",
+            "actions/checkRead", "solar/dragHandle", "usage/handle", "actions/fullScreen",
+            "solar/corners", "solar/fullScreen", "agents/check", "agents/tick", "solar/check",
+            "agents/restart", "logos/rerun", "solar/power", "solar/refreshCircleLine", "solar/reset",
+            "solar/sync", "discord/dots", "solar/more",
+        ];
+        for family in ["phosphor", "tabler"] {
+            for glyph in glyphs {
+                let path = format!("icons/{family}/{glyph}.svg");
+                let svg = assets.load(&path).unwrap().unwrap();
+                let svg = std::str::from_utf8(&svg).unwrap();
+                assert!(svg.contains("<path"), "{path} has no glyph");
+                assert!(!svg.contains("opacity="), "{path} has a translucent backplate");
+            }
+        }
+    }
+
+    #[test]
     fn catalog_icons_come_from_the_cache_dir_only() {
         let dir = std::env::temp_dir().join(format!("zuno-ui-assets-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
