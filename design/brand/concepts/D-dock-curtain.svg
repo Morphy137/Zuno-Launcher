@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><defs><linearGradient id="plate" x1="0.15" y1="0" x2="0.85" y2="1"><stop offset="0" stop-color="#6CB2FF"/><stop offset="0.55" stop-color="#2F6BEB"/><stop offset="1" stop-color="#4A3BD8"/></linearGradient>
+<linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.35"/><stop offset="0.45" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient>
+<linearGradient id="glyph" gradientUnits="userSpaceOnUse" x1="0" y1="20" x2="0" y2="210"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#DCE8FF"/></linearGradient>
+<filter id="drop" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#0B1640" flood-opacity="0.28"/></filter>
+<filter id="gdrop" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#14205A" flood-opacity="0.35"/></filter><clipPath id="clip"><rect x="16" y="20" width="224" height="220" rx="56"/></clipPath></defs><rect x="16" y="20" width="224" height="220" rx="56" fill="url(#plate)" filter="url(#drop)"/><rect x="16" y="20" width="224" height="220" rx="56" fill="url(#sheen)"/><rect x="17" y="21" width="222" height="218" rx="55" fill="none" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="2"/>
+<g clip-path="url(#clip)"><g filter="url(#gdrop)"><path fill="url(#glyph)" d="M60 20 Q76 20 76 38 L76 68 Q76 92 100 92 L156 92 Q180 92 180 68 L180 38 Q180 20 196 20 Z"/></g></g>
+<circle cx="100" cy="58" r="12" fill="#2F6BEB"/><circle cx="128" cy="58" r="12" fill="#E5489B"/><circle cx="156" cy="58" r="12" fill="#F0A21E"/>
+<rect x="58" y="118" width="140" height="40" rx="14" fill="#FFFFFF" fill-opacity="0.55"/><rect x="58" y="170" width="92" height="40" rx="14" fill="#FFFFFF" fill-opacity="0.35"/><rect x="160" y="170" width="38" height="40" rx="14" fill="#FFFFFF" fill-opacity="0.35"/>
+</svg>
