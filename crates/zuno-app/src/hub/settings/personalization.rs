@@ -3,12 +3,12 @@
 
 use zuno_core::{
     config::{Corners, Density, DockShape, IconStyle, MaterialPref, MotionPref, TileSize, UI_SCALES},
-    personalize, dialog,
+    dialog, personalize,
     tokens::Rgba,
 };
 use zuno_shell::gpui::{
     self, AnyElement, App, Context, ElementId, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, img,
 };
 use zuno_ui::{
     Theme,
@@ -21,10 +21,12 @@ use zuno_ui::{
 };
 
 use super::{
-    Hub, Notice, ThemeDialog, ThemeMenu, ThemeOption, action, config_dropdown, config_toggle, edit, gap, group_title, summary,
+    Hub, Notice, ThemeDialog, ThemeMenu, ThemeOption, action, config_dropdown, config_toggle, edit, gap, group_title,
+    summary,
 };
 use crate::{
     hub::{home::on_hub, ui},
+    picture::{self, Fit},
     state::Store,
 };
 
@@ -318,7 +320,7 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
         items.push(InfoBar::new("settings-theme-notice", notice.text.clone()).error(notice.error).into_any_element());
     }
 
-    items.extend(decoration(hub, cx));
+    items.extend(decoration(hub, window, cx));
 
     items.push(group_title("settings.personalization.colors", cx));
     items.push(colors(hub, window, cx));
@@ -448,34 +450,79 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
     items
 }
 
-fn decoration(hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {
+#[derive(Clone, Copy, Debug)]
+enum DecorationField {
+    X,
+    Y,
+    Size,
+    Opacity,
+}
+
+fn decoration_from_slider(input: u8, min: u8, max: u8) -> u8 {
+    min + ((u16::from(input.min(100)) * u16::from(max - min) + 50) / 100) as u8
+}
+
+#[cfg(test)]
+#[test]
+fn decoration_slider_conversion() {
+    assert_eq!(decoration_from_slider(0, 10, 70), 10);
+    assert_eq!(decoration_from_slider(100, 10, 70), 70);
+    assert_eq!(decoration_from_slider(50, 5, 60), 33);
+    assert_eq!(decoration_from_slider(100, 0, 100), 100);
+}
+
+fn decoration(hub: &Hub, window: &Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
     let selected = Store::of(cx).config.appearance.decoration.clone();
     let mut items = vec![group_title("settings.decoration.group", cx)];
     let mut controls = div().flex().items_center().gap(Theme::of(cx).px(8.0));
-    controls = controls.child(action("decoration-pick", if selected.is_some() { "settings.decoration.replace" } else { "settings.decoration.choose" }, cx, |hub, window, cx| {
-        let (title, label) = (t(cx, "settings.decoration.dialog"), t(cx, "settings.decoration.type"));
-        hub.ask(move |owner| {
-            dialog::pick_image(owner, &title, &label).map(|path| {
-                let valid = if std::path::Path::new(&path).extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")) {
-                    std::fs::read(&path).ok().is_some_and(|data| gpui::SvgRenderer::new(std::sync::Arc::new(())).parse_svg(&data).is_ok())
-                } else {
-                    image::ImageReader::open(&path).ok().and_then(|r| r.with_guessed_format().ok()).and_then(|r| r.decode().ok()).is_some()
-                };
-                (path, valid)
-            })
-        }, |hub, (path, valid), _, cx| {
-            if valid {
-                edit(cx, |c| {
-                    let mut decoration = c.appearance.decoration.clone().unwrap_or_default();
-                    decoration.path = path;
-                    c.appearance.decoration = Some(decoration);
-                });
-                hub.settings.decoration_notice = None;
-            } else {
-                hub.settings.decoration_notice = Some(Notice { text: t(cx, "settings.decoration.error"), error: true });
-            }
-        }, window, cx);
-    }));
+    controls = controls.child(action(
+        "decoration-pick",
+        if selected.is_some() { "settings.decoration.replace" } else { "settings.decoration.choose" },
+        cx,
+        |hub, window, cx| {
+            let (title, label) = (t(cx, "settings.decoration.dialog"), t(cx, "settings.decoration.type"));
+            hub.ask(
+                move |owner| {
+                    dialog::pick_image(owner, &title, &label).map(|path| {
+                        let valid = if (zuno_core::config::Decoration { path: path.clone(), ..Default::default() })
+                            .local_path()
+                            .is_none()
+                        {
+                            false
+                        } else if std::path::Path::new(&path).extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+                        {
+                            std::fs::read(&path).ok().is_some_and(|data| {
+                                gpui::SvgRenderer::new(std::sync::Arc::new(())).parse_svg(&data).is_ok()
+                            })
+                        } else {
+                            image::ImageReader::open(&path)
+                                .ok()
+                                .and_then(|r| r.with_guessed_format().ok())
+                                .and_then(|r| r.decode().ok())
+                                .is_some()
+                        };
+                        (path, valid)
+                    })
+                },
+                |hub, (path, valid), _, cx| {
+                    if valid {
+                        edit(cx, |c| {
+                            let mut decoration = c.appearance.decoration.clone().unwrap_or_default();
+                            decoration.path = path;
+                            c.appearance.decoration = Some(decoration);
+                        });
+                        hub.settings.decoration_notice = None;
+                    } else {
+                        hub.settings.decoration_notice =
+                            Some(Notice { text: t(cx, "settings.decoration.error"), error: true });
+                        cx.notify();
+                    }
+                },
+                window,
+                cx,
+            );
+        },
+    ));
     if selected.is_some() {
         controls = controls.child(action("decoration-remove", "settings.decoration.remove", cx, |hub, _, cx| {
             hub.settings.decoration_draft = None;
@@ -483,41 +530,120 @@ fn decoration(hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {
             edit(cx, |c| c.appearance.decoration = None);
         }));
     }
-    items.push(card("settings-decoration", "image", "settings.decoration", "settings.decoration.desc", cx).control(controls).into_any_element());
+    let description = selected
+        .as_ref()
+        .and_then(|d| std::path::Path::new(&d.path).file_name())
+        .map(|n| n.to_string_lossy().into_owned());
+    let header = SettingCard::new("settings-decoration", "palette", t(cx, "settings.decoration"))
+        .description(description.map(SharedString::from).unwrap_or_else(|| t(cx, "settings.decoration.desc")));
+    items.push(header.control(controls).into_any_element());
     if let Some(notice) = &hub.settings.decoration_notice {
         items.push(InfoBar::new("decoration-notice", notice.text.clone()).error(notice.error).into_any_element());
     }
     if let Some(saved) = selected {
+        let current = hub.settings.decoration_draft.as_ref().unwrap_or(&saved);
+        if let Some(path) = current.local_path() {
+            let theme = Theme::of(cx).clone();
+            let viewport = window.viewport_size();
+            let width = theme.px(240.0);
+            let height = width * (f32::from(viewport.height) / f32::from(viewport.width));
+            let side = width.min(height) * (f32::from(current.size) / 100.0);
+            let left = (width - side) * (f32::from(current.x) / 100.0);
+            let top = (height - side) * (f32::from(current.y) / 100.0);
+            let colors = &theme.tokens().colors;
+            let preview = div()
+                .relative()
+                .w(width)
+                .h(height)
+                .overflow_hidden()
+                .rounded(theme.radius_control())
+                .bg(hsla(colors.card_solid))
+                .shadow(vec![theme.ring(colors.card_stroke)])
+                .child(
+                    img(picture::file(path, gpui::size(side, side), Fit::Contain))
+                        .absolute()
+                        .left(left)
+                        .top(top)
+                        .size(side)
+                        .opacity(f32::from(current.opacity) / 100.0),
+                );
+            items.push(div().flex().justify_center().py(theme.px(8.0)).child(preview).into_any_element());
+        }
         for (field, title, desc, min, max) in [
-            (0, "settings.decoration.x", "settings.decoration.x.desc", 0, 100),
-            (1, "settings.decoration.y", "settings.decoration.y.desc", 0, 100),
-            (2, "settings.decoration.size", "settings.decoration.size.desc", 10, 70),
-            (3, "settings.decoration.opacity", "settings.decoration.opacity.desc", 5, 60),
+            (DecorationField::X, "settings.decoration.x", "settings.decoration.x.desc", 0, 100),
+            (DecorationField::Y, "settings.decoration.y", "settings.decoration.y.desc", 0, 100),
+            (DecorationField::Size, "settings.decoration.size", "settings.decoration.size.desc", 10, 70),
+            (DecorationField::Opacity, "settings.decoration.opacity", "settings.decoration.opacity.desc", 5, 60),
         ] {
             let current = hub.settings.decoration_draft.as_ref().unwrap_or(&saved);
-            let value = match field { 0 => current.x, 1 => current.y, 2 => current.size, _ => current.opacity };
+            let value = match field {
+                DecorationField::X => current.x,
+                DecorationField::Y => current.y,
+                DecorationField::Size => current.size,
+                DecorationField::Opacity => current.opacity,
+            };
             let scaled = ((u16::from(value.saturating_sub(min)) * 100) / u16::from(max - min)) as u8;
             let update = move |decoration: &mut zuno_core::config::Decoration, input: u8| {
-                let value = min + ((u16::from(input) * u16::from(max - min) + 50) / 100) as u8;
-                match field { 0 => decoration.x = value, 1 => decoration.y = value, 2 => decoration.size = value, _ => decoration.opacity = value }
+                let value = decoration_from_slider(input, min, max);
+                match field {
+                    DecorationField::X => decoration.x = value,
+                    DecorationField::Y => decoration.y = value,
+                    DecorationField::Size => decoration.size = value,
+                    DecorationField::Opacity => decoration.opacity = value,
+                }
             };
             let draft_view = cx.entity().downgrade();
             let commit_view = draft_view.clone();
-            let slider = Slider::new(format!("decoration-slider-{field}"), scaled, t(cx, title))
-                .on_input(move |value, _, cx| { let _ = draft_view.update(cx, |hub, cx| {
-                    let mut draft = hub.settings.decoration_draft.clone().or_else(|| Store::of(cx).config.appearance.decoration.clone());
-                    if let Some(d) = draft.as_mut() { update(d, value); }
-                    hub.settings.decoration_draft = draft;
-                    cx.notify();
-                }); })
-                .on_commit(move |value, _, cx| { let _ = commit_view.update(cx, |hub, cx| {
-                    hub.settings.decoration_draft = None;
-                    edit(cx, |c| { if let Some(d) = c.appearance.decoration.as_mut() { update(d, value); } });
-                    cx.notify();
-                }); });
+            let slider = Slider::new(format!("decoration-slider-{field:?}"), scaled, t(cx, title))
+                .on_input(move |value, _, cx| {
+                    let _ = draft_view.update(cx, |hub, cx| {
+                        let mut draft = hub
+                            .settings
+                            .decoration_draft
+                            .clone()
+                            .or_else(|| Store::of(cx).config.appearance.decoration.clone());
+                        if let Some(d) = draft.as_mut() {
+                            update(d, value);
+                        }
+                        hub.settings.decoration_draft = draft;
+                        cx.notify();
+                    });
+                })
+                .on_commit(move |value, _, cx| {
+                    let _ = commit_view.update(cx, |hub, cx| {
+                        hub.settings.decoration_draft = None;
+                        edit(cx, |c| {
+                            if let Some(d) = c.appearance.decoration.as_mut() {
+                                update(d, value);
+                            }
+                        });
+                        cx.notify();
+                    });
+                });
             let text = t_with(cx, "settings.transparency.value", &[("percent", &value)]);
-            let control = div().flex_none().flex().items_center().gap(Theme::of(cx).px(14.0)).child(summary(text, cx)).child(slider);
-            items.push(card(match field { 0 => "decoration-x", 1 => "decoration-y", 2 => "decoration-size", _ => "decoration-opacity" }, "image", title, desc, cx).control(control).into_any_element());
+            let control = div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(Theme::of(cx).px(14.0))
+                .child(summary(text, cx))
+                .child(slider);
+            items.push(
+                card(
+                    match field {
+                        DecorationField::X => "decoration-x",
+                        DecorationField::Y => "decoration-y",
+                        DecorationField::Size => "decoration-size",
+                        DecorationField::Opacity => "decoration-opacity",
+                    },
+                    "palette",
+                    title,
+                    desc,
+                    cx,
+                )
+                .control(control)
+                .into_any_element(),
+            );
         }
     }
     items
