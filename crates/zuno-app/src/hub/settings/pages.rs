@@ -209,6 +209,27 @@ pub fn dock(cx: &mut Context<Hub>) -> Vec<AnyElement> {
                 cx,
             ))
             .into_any_element(),
+        card("settings-hidden-color", "pipette", "settings.dock.hiddenColor", "settings.dock.hiddenColor.desc", cx)
+            .on_click(on_hub(cx, move |hub, window, cx| {
+                let color = Store::of(cx)
+                    .config
+                    .dock
+                    .hidden_color
+                    .as_deref()
+                    .and_then(zuno_core::personalize::parse_rgb)
+                    .unwrap_or([120, 160, 220]);
+                hub.pick_hidden_color(color, window, cx);
+            }))
+            .into_any_element(),
+        card(
+            "settings-hidden-color-reset",
+            "dock",
+            "settings.dock.hiddenColor.reset",
+            "settings.dock.hiddenColor.reset.desc",
+            cx,
+        )
+        .on_click(on_hub(cx, |_, _, cx| edit(cx, |c| c.dock.hidden_color = None)))
+        .into_any_element(),
         card("settings-tooltip", "text", "settings.dock.tooltip", "settings.dock.tooltip.desc", cx)
             .control(config_dropdown(
                 "settings-tooltip-list",

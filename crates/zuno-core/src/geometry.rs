@@ -475,6 +475,32 @@ pub fn marker_bitmap(
     Bitmap { left: 0, top: 0, width, height, pixels }
 }
 
+/// A shaded bubble with a soft highlight; pixels remain premultiplied for layered windows.
+pub fn bubble_bitmap(scale: f64, band_width: f64, color: [u8; 4]) -> Bitmap {
+    let mut bmp = marker_bitmap(scale, band_width, color, 14.0, 14.0, 1.0);
+    let cx = f64::from(bmp.width) / 2.0;
+    for y in 0..bmp.height {
+        for x in 0..bmp.width {
+            let dx = (f64::from(x) + 0.5 - cx) / (7.0 * scale);
+            let dy = (f64::from(y) + 0.5 - 8.0 * scale) / (7.0 * scale);
+            if dx.abs() > 1.0 || dy.abs() > 1.0 {
+                continue;
+            }
+            let pixel = &mut bmp.pixels[((y * bmp.width + x) * 4) as usize..][..4];
+            if pixel[3] <= 1 {
+                continue;
+            }
+            let glow = (1.0 - ((dx + 0.35).powi(2) + (dy + 0.4).powi(2)).sqrt() / 0.55).clamp(0.0, 1.0) * 0.8;
+            let shade = (0.84 - 0.16 * dy).clamp(0.65, 1.0);
+            let alpha = f64::from(pixel[3]);
+            for channel in &mut pixel[..3] {
+                *channel = (f64::from(*channel) * shade * (1.0 - glow) + alpha * glow).round() as u8;
+            }
+        }
+    }
+    bmp
+}
+
 /// `bmp` at `opacity` (0–1). Every pixel that caught the mouse still does: Windows hit-tests a
 /// layered window on its final alpha, so the invisible edge band must stay at alpha >= 1 rather
 /// than fade through a constant window alpha.
@@ -524,6 +550,17 @@ mod tests {
             assert_eq!(px(0, 0)[3], 1);
             // Outside the 44 px line nothing is drawn below the band.
             assert_eq!(px(bmp.width / 2 - phys(30.0, s), phys(4.5, s))[3], 0);
+        }
+    }
+
+    #[test]
+    fn bubble_has_shading_and_preserves_premultiplied_alpha() {
+        for scale in SCALES {
+            let bubble = bubble_bitmap(scale, 468.0, [40, 100, 200, 220]);
+            let plain = marker_bitmap(scale, 468.0, [40, 100, 200, 220], 14.0, 14.0, 1.0);
+            assert_ne!(bubble.pixels, plain.pixels);
+            assert!(bubble.pixels.chunks_exact(4).all(|p| p[..3].iter().all(|&c| c <= p[3])));
+            assert!(bubble.pixels.chunks_exact(4).zip(plain.pixels.chunks_exact(4)).all(|(a, b)| a[3] == b[3]));
         }
     }
 

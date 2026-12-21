@@ -131,6 +131,8 @@ pub struct DockConfig {
     pub hotkey: String,
     /// What stays on screen while the dock is collapsed.
     pub hidden_style: HiddenStyle,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden_color: Option<String>,
     /// Reveal the dock when the pointer reaches the screen edge (the hotkey always works).
     pub edge_reveal: bool,
     /// How a hovered dock control shows its label (v12).
@@ -158,6 +160,7 @@ impl Default for DockConfig {
             hide_on_fullscreen: true,
             hotkey: "ctrl+alt+d".into(),
             hidden_style: HiddenStyle::default(),
+            hidden_color: None,
             edge_reveal: true,
             tooltip_style: TooltipStyle::default(),
             preview_mode: PreviewMode::default(),

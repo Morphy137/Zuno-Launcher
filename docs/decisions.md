@@ -1033,3 +1033,5 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Agent usage reports exact model IDs from local agent logs; when prices are unknown, the dock preview charts tokens instead of an empty cost graph. ChatGPT web usage is not available from these logs.
 
 - The hidden dock marker offers micro notch, hairline, sphere, beacon and invisible. Visible markers remain legible at rest; they fade in briefly when the dock hides, respecting motion preferences. Invisible preserves only the edge reveal band.
+
+- Hidden dock indicators can use a custom color or the theme default; the sphere has a shaded bubble highlight.

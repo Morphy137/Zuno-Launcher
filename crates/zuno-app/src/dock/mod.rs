@@ -832,6 +832,12 @@ impl Dock {
         let style = Store::of(cx).config.dock.hidden_style;
         let c = &self.theme(cx).tokens().colors;
         let mut colors = [bytes(c.surface_notch), bytes(c.shadow_notch), bytes(c.notch_hairline)];
+        if let Some([r, g, b]) =
+            Store::of(cx).config.dock.hidden_color.as_deref().and_then(zuno_core::personalize::parse_rgb)
+        {
+            colors[0] = [r, g, b, 255];
+            colors[2] = [r, g, b, 255];
+        }
         colors[0][3] = colors[0][3].max(220);
         colors[2][3] = colors[2][3].max(220);
         let flat: [u8; 12] = std::array::from_fn(|i| colors[i / 4][i % 4]);
@@ -847,7 +853,7 @@ impl Dock {
                 geometry::micro_notch_bitmap(scale, band, colors[0], &shadow)
             }
             HiddenStyle::Hairline => geometry::hairline_bitmap(scale, band, colors[2]),
-            HiddenStyle::Orb => geometry::marker_bitmap(scale, band, colors[2], 14.0, 14.0, 1.0),
+            HiddenStyle::Orb => geometry::bubble_bitmap(scale, band, colors[2]),
             HiddenStyle::Beacon => geometry::marker_bitmap(scale, band, colors[2], 58.0, 8.0, 2.0),
             HiddenStyle::Invisible => geometry::edge_band_bitmap(scale, band),
         };

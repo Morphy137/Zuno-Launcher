@@ -82,6 +82,17 @@ impl Hub {
         );
     }
 
+    pub(super) fn pick_hidden_color(&mut self, initial: [u8; 3], window: &mut Window, cx: &mut Context<Self>) {
+        self.ask(
+            move |owner| dialog::pick_color(owner, initial),
+            |_, [r, g, b], _, cx| {
+                edit(cx, |c| c.dock.hidden_color = Some(format!("#{r:02X}{g:02X}{b:02X}")));
+            },
+            window,
+            cx,
+        );
+    }
+
     // ---- Backup ---------------------------------------------------------------------------------
 
     pub(super) fn export_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
