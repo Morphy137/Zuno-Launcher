@@ -99,7 +99,7 @@ impl RenderOnce for Swatch {
         let ring = focus_visible(&focus, window);
         let grow = animate(child_id(&id, "grow"), f32::from(u8::from(p.hovered)), Transition::enter(cx), window, cx);
 
-        let theme = Theme::of(cx);
+        let theme = Theme::for_window(window, cx);
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
         let size = 24.0 * (1.0 + 0.1 * grow);

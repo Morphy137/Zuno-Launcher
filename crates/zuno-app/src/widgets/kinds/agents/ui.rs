@@ -43,8 +43,8 @@ impl Look {
         Self { theme: Theme::of(cx).clone(), k: 1.0 }
     }
 
-    pub fn scaled(cx: &App, k: f32) -> Self {
-        Self { theme: Theme::of(cx).clone(), k }
+    pub fn scaled(theme: Theme, k: f32) -> Self {
+        Self { theme, k }
     }
 
     /// With another theme (the dock has its own).

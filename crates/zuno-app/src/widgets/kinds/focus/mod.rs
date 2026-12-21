@@ -34,7 +34,7 @@ pub fn own_card(place: CardPlace, on_menu: MenuAction, window: &mut Window, cx: 
     };
     let snapshot = snapshot(cx);
     let body = card(&snapshot, Place::Widget(size), key, window, cx);
-    let theme = Theme::of(cx).clone();
+    let theme = Theme::for_window(window, cx).clone();
     let id: ElementId = SharedString::from(format!("{key}:focus")).into();
     let focus = focus_handle(&id, window, cx);
     let ring = focus_visible(&focus, window);

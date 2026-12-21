@@ -148,7 +148,7 @@ pub fn square(
 ) -> Div {
     let id: ElementId = id.into();
     let (el, i) = interactive(id.clone(), label, Some(handler), window, cx);
-    let theme = Theme::of(cx);
+    let theme = Theme::for_window(window, cx);
     let c = &theme.tokens().colors;
     let radius = theme.radius_control();
     let rest = if on { hsla(c.card) } else { hsla(c.subtle_hover).opacity(0.0) };
@@ -185,7 +185,7 @@ pub fn row(
     let id: ElementId = id.into();
     let (el, i) = interactive(id.clone(), label, Some(handler), window, cx);
     let highlight = if active { 1.0 } else { i.hover };
-    let theme = Theme::of(cx);
+    let theme = Theme::for_window(window, cx);
     let c = &theme.tokens().colors;
     let radius = theme.radius_control();
     let el = el
@@ -213,7 +213,7 @@ pub fn ellipsis(text: impl Into<SharedString>) -> Div {
 /// screen readers and shows while empty.
 pub fn field(state: &Entity<InputState>, label: SharedString, height: f32, window: &mut Window, cx: &mut App) -> Div {
     let focused = state.read(cx).focus_handle(cx).contains_focused(window, cx);
-    let theme = Theme::of(cx).clone();
+    let theme = Theme::for_window(window, cx).clone();
     let c = &theme.tokens().colors;
     let style = InputEditorStyle {
         foreground: hsla(c.text_primary),

@@ -44,18 +44,18 @@ pub fn own_card(place: CardPlace, on_menu: MenuAction, window: &mut Window, cx: 
     let data = feed::data(cx);
     match place {
         CardPlace::Panel => {
-            let paint = Paint::of(cx);
+            let paint = Paint::new(Theme::for_window(window, cx).clone(), 1.0);
             let content = compact(&paint, &data, false, cx);
             shell("discord-panel-card", content, 8.0, false, &paint, &data, on_menu, window, cx)
         }
         CardPlace::Desktop(WidgetSize::Small) => {
-            let paint = Paint::of(cx);
+            let paint = Paint::new(Theme::for_window(window, cx).clone(), 1.0);
             let content = compact(&paint, &data, true, cx);
             shell("discord-panel-card", content, 8.0, true, &paint, &data, on_menu, window, cx)
         }
         CardPlace::Desktop(size) => {
             let k = if size == WidgetSize::Large { LARGE } else { 1.0 };
-            let paint = Paint::new(Theme::of(cx).clone(), k);
+            let paint = Paint::new(Theme::for_window(window, cx).clone(), k);
             let content = full(&paint, &data, size, cx);
             shell("discord-card", content, 14.0, true, &paint, &data, on_menu, window, cx)
         }

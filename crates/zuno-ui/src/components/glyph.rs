@@ -65,7 +65,7 @@ impl Glyph {
 
 impl RenderOnce for Glyph {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = Theme::of(cx);
+        let theme = Theme::for_window(window, cx);
         let style = theme.tokens().icons;
         let colors = &theme.tokens().colors;
         let base = self.color.unwrap_or_else(|| hsla(colors.glyph));

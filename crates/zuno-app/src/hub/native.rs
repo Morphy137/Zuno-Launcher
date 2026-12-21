@@ -110,6 +110,14 @@ mod tests {
     }
 
     #[test]
+    fn dock_scale_can_move_an_anchored_window_without_resizing_it() {
+        let from = Rect { left: 500, top: 60, right: 1360, bottom: 534 };
+        let result = rescaled(from, (0, 0), 1.0, (1.0, 1.0), (60, 75), WORK);
+        assert_eq!((result.width(), result.height()), (from.width(), from.height()));
+        assert_eq!(result.top, 75);
+    }
+
+    #[test]
     fn inside_moves_before_it_shrinks() {
         let r = inside(Rect { left: 1800, top: -20, right: 2660, bottom: 454 }, WORK);
         assert_eq!(r, Rect { left: 1060, top: 0, right: 1920, bottom: 474 });

@@ -298,7 +298,7 @@ pub fn card(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let theme = Theme::of(cx).clone();
+    let theme = Theme::for_window(window, cx).clone();
     let c = theme.tokens().colors.clone();
     let s = |v: f32| theme.px(v);
     let large = size == WidgetSize::Large;

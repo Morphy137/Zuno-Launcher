@@ -28,8 +28,8 @@ impl InfoBar {
 }
 
 impl RenderOnce for InfoBar {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = Theme::of(cx);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = Theme::for_window(window, cx);
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
         let mut shadows = vec![theme.ring(c.card_stroke)];

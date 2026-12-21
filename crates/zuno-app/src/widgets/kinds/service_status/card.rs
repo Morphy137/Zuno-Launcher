@@ -35,7 +35,7 @@ pub fn desktop_card(
     if size == WidgetSize::Small {
         return panel::desktop_small_card(on_menu, window, cx);
     }
-    let look = Look::new(cx);
+    let look = Look::of(zuno_ui::Theme::for_window(window, cx).clone());
     let overview = feed::overview(cx).unwrap_or_default();
     let theme = &look.theme;
     let c = &theme.tokens().colors;

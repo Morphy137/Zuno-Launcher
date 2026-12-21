@@ -37,7 +37,7 @@ fn card(desktop: bool, on_menu: OnMenu, window: &mut Window, cx: &mut App) -> An
     let id = if desktop { "usage-small-card" } else { "usage-panel-card" };
     let focus = focus_handle(&ElementId::from(id), window, cx);
     let ring = focus_visible(&focus, window);
-    let look = Look::new(cx);
+    let look = Look::of(zuno_ui::Theme::for_window(window, cx).clone());
     let data = feed::data(cx);
     let theme = &look.theme;
     let c = &theme.tokens().colors;

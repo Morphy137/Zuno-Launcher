@@ -149,7 +149,7 @@ impl RenderOnce for Tile {
         let bounds = bounds_state(&id, window, cx);
         let missing_text = t(cx, "item.missing");
 
-        let theme = Theme::of(cx);
+        let theme = Theme::for_window(window, cx);
         let layout = theme.tokens().layout;
         let m = self.metrics.unwrap_or(layout.tile);
         let labelled = self.labels.unwrap_or(layout.labels);

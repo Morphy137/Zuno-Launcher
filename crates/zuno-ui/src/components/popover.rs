@@ -89,7 +89,7 @@ impl RenderOnce for Popover {
         let Some(t) = presence(&id, self.open, window, cx) else {
             return div().into_any_element();
         };
-        let theme = Theme::of(cx);
+        let theme = Theme::for_window(window, cx);
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
         let below = matches!(self.anchor, Anchor::TopLeft | Anchor::TopRight | Anchor::TopCenter);

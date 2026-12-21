@@ -180,7 +180,7 @@ impl RenderOnce for Dropdown {
             .collect();
         let ctl = Rc::new(Ctl { open: open_state.clone(), highlight: highlight.clone(), button: button_focus.clone() });
 
-        let theme = Theme::of(cx);
+        let theme = Theme::for_window(window, cx);
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
         let radius = theme.radius_control();

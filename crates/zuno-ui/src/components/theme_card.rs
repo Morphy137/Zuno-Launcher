@@ -174,7 +174,7 @@ impl RenderOnce for ThemeCard {
         let anchor = bounds_state(&more_id, window, cx);
         let menu_text = t(cx, "settings.theme.menu");
 
-        let theme = Theme::of(cx);
+        let theme = Theme::for_window(window, cx);
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
         let radius = theme.radius_window();

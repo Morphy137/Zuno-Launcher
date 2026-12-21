@@ -207,7 +207,8 @@ pub fn desktop_card(
 ) -> AnyElement {
     let focus = focus_handle(&ElementId::from("agents-desktop-card"), window, cx);
     let ring = focus_visible(&focus, window);
-    let look = Look::scaled(cx, size.width_for(WidgetKind::Agents) / DESIGN_WIDTH);
+    let look =
+        Look::scaled(zuno_ui::Theme::for_window(window, cx).clone(), size.width_for(WidgetKind::Agents) / DESIGN_WIDTH);
     let theme = &look.theme;
     let c = &theme.tokens().colors;
     let list: Vec<Session> = feed::sessions(cx)

@@ -44,17 +44,17 @@ pub fn render(
     if let Some(entry) = spotlight {
         out.push(hero(key, &entry, view.rotation.len(), view.index, now, on_menu, window, cx));
     } else if let Some(game) = view.resting {
-        out.push(done_banner(game, cx));
+        out.push(done_banner(game, window, cx));
     }
-    out.extend(energy_tiles(&view.entries, on_menu, cx));
+    out.extend(energy_tiles(&view.entries, on_menu, window, cx));
     out.extend(agenda(key, &view.entries, now, on_menu, window, cx));
-    vec![frame(spotlight.map(|e| e.game).or(view.resting), out, cx)]
+    vec![frame(spotlight.map(|e| e.game).or(view.resting), out, window, cx)]
 }
 
 /// The board's own margin inside the card, and the soft wash of the spotlit game's colour behind
 /// its top-left corner.
-fn frame(game: Option<&Game>, content: Vec<AnyElement>, cx: &App) -> AnyElement {
-    let theme = Theme::of(cx);
+fn frame(game: Option<&Game>, content: Vec<AnyElement>, window: &Window, cx: &App) -> AnyElement {
+    let theme = Theme::for_window(window, cx);
     let s = |v: f32| theme.px(v);
     let color = game.map_or_else(|| hsla(theme.tokens().colors.accent), |g| accent(g, theme));
     // The card's own padding, which the wash reaches across.
@@ -90,8 +90,8 @@ fn frame(game: Option<&Game>, content: Vec<AnyElement>, cx: &App) -> AnyElement 
 
 /// All-done spotlight banner sharing the exact 112 px height of [`hero`] so switching between
 /// active and completed games never shifts the sections below.
-fn done_banner(game: &Game, cx: &App) -> AnyElement {
-    let theme = Theme::of(cx);
+fn done_banner(game: &Game, window: &Window, cx: &App) -> AnyElement {
+    let theme = Theme::for_window(window, cx);
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let color = accent(game, theme);
@@ -142,7 +142,7 @@ fn header(
     .join(" · ");
     let mut chips = vec![chip(key, None, filter.is_none(), window, cx)];
     chips.extend(games.iter().take(5).map(|g| chip(key, Some(g), filter == Some(g.id.as_str()), window, cx)));
-    let theme = Theme::of(cx);
+    let theme = Theme::for_window(window, cx);
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     div()
@@ -180,7 +180,7 @@ fn chip(key: &str, game: Option<&Game>, on: bool, window: &mut Window, cx: &mut 
         window,
         cx,
     );
-    let theme = Theme::of(cx).clone();
+    let theme = Theme::for_window(window, cx).clone();
     let icon = match game {
         Some(g) => game_icon(&theme, g, 18.0, 5.0, cx),
         None => div()
@@ -229,7 +229,7 @@ fn hero(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let theme = Theme::of(cx).clone();
+    let theme = Theme::for_window(window, cx).clone();
     let id = super::row_id("games-spotlight", key, entry);
     let done = check(&theme, &format!("{key}:hero"), entry, 20.0, (28.0, 28.0), true, window, cx);
     let icon = game_icon(&theme, entry.game, 40.0, 10.0, cx);
@@ -380,7 +380,12 @@ fn hero(
 }
 
 /// One tile per game with an energy reminder, up to four.
-fn energy_tiles(entries: &[Entry<'_>], on_menu: &TargetMenuAction, cx: &mut App) -> Option<AnyElement> {
+fn energy_tiles(
+    entries: &[Entry<'_>],
+    on_menu: &TargetMenuAction,
+    window: &Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
     let mut games: Vec<&str> = Vec::new();
     let tiles: Vec<AnyElement> = entries
         .iter()
@@ -392,7 +397,7 @@ fn energy_tiles(entries: &[Entry<'_>], on_menu: &TargetMenuAction, cx: &mut App)
         })
         .take(4)
         .map(|(entry, energy)| {
-            let theme = Theme::of(cx);
+            let theme = Theme::for_window(window, cx);
             let icon = game_icon(theme, entry.game, 18.0, 5.0, cx);
             let state: SharedString = if energy.full() {
                 t(cx, "games.fullNow")
@@ -449,8 +454,9 @@ fn energy_tiles(entries: &[Entry<'_>], on_menu: &TargetMenuAction, cx: &mut App)
             menu_on_right_click(tile, entry, on_menu).into_any_element()
         })
         .collect();
-    (!tiles.is_empty())
-        .then(|| div().flex_none().w_full().flex().gap(Theme::of(cx).px(8.0)).children(tiles).into_any_element())
+    (!tiles.is_empty()).then(|| {
+        div().flex_none().w_full().flex().gap(Theme::for_window(window, cx).px(8.0)).children(tiles).into_any_element()
+    })
 }
 
 /// "Daily · 05:00", "Weekly · Mon 04:00", "Every 14 days", "Event · ends Dec 13".
@@ -494,7 +500,7 @@ fn agenda(
         }
         // By time left; completed ones keep their place in the day.
         in_span.sort_by_key(|e| e.remaining);
-        let theme = Theme::of(cx);
+        let theme = Theme::for_window(window, cx);
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
         rows.push(
@@ -517,7 +523,7 @@ fn agenda(
         );
         rows.extend(in_span.into_iter().map(|e| agenda_row(key, e, now, on_menu, window, cx)));
     }
-    let theme = Theme::of(cx);
+    let theme = Theme::for_window(window, cx);
     let s = |v: f32| theme.px(v);
     (!rows.is_empty()).then(|| {
         ScrollArea::new("game-reminders-agenda-scroll")
@@ -525,16 +531,7 @@ fn agenda(
             .min_h_0()
             .mx(s(-4.0))
             .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .pl(s(4.0))
-                    .pr(s(18.0))
-                    .pb(s(2.0))
-                    .flex()
-                    .flex_col()
-                    .gap(s(6.0))
-                    .children(rows),
+                div().w_full().min_w_0().pl(s(4.0)).pr(s(18.0)).pb(s(2.0)).flex().flex_col().gap(s(6.0)).children(rows),
             )
             .into_any_element()
     })
@@ -548,7 +545,7 @@ fn agenda_row(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let theme = Theme::of(cx).clone();
+    let theme = Theme::for_window(window, cx).clone();
     let done = check(&theme, &format!("{key}:agenda"), entry, 16.0, (16.0, 16.0), false, window, cx);
     let icon = game_icon(&theme, entry.game, 20.0, 6.0, cx);
     let line = schedule_line(cx, entry, now);

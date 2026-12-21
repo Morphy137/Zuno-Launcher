@@ -45,7 +45,10 @@ pub fn desktop_card(
     if size == WidgetSize::Small {
         return desktop_small_card(on_menu, window, cx);
     }
-    let look = Look::scaled(cx, if size == WidgetSize::Large { LARGE } else { 1.0 });
+    let look = Look::scaled(
+        zuno_ui::Theme::for_window(window, cx).clone(),
+        if size == WidgetSize::Large { LARGE } else { 1.0 },
+    );
     // The card's own range, until the default changes.
     let default = settings.range;
     let choice: Entity<(Range, Range)> =

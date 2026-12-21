@@ -45,7 +45,7 @@ struct Data {
 
 pub fn body(size: WidgetSize, host: Host, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let desktop = matches!(host, Host::Desktop(_));
-    let theme = Theme::of(cx).clone();
+    let theme = Theme::for_window(window, cx).clone();
     let options = Store::of(cx).config.open_apps();
     let Some(snapshot) = Monitor::snapshot(cx) else {
         let c = &theme.tokens().colors;
@@ -577,4 +577,3 @@ fn large_row(
     .child(div().flex_none().w(s(COL_END)).flex().justify_end().child(button))
     .into_any_element()
 }
-

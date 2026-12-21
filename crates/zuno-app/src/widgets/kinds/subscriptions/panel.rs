@@ -40,7 +40,7 @@ pub fn frame(
 ) -> AnyElement {
     let focus = focus_handle(&ElementId::from(id), window, cx);
     let ring = focus_visible(&focus, window);
-    let theme = Theme::of(cx).clone();
+    let theme = Theme::for_window(window, cx).clone();
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v * scale);
     let mut shadows = vec![theme.ring(c.card_stroke)];
@@ -80,7 +80,7 @@ pub fn empty(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let theme = Theme::of(cx).clone();
+    let theme = Theme::for_window(window, cx).clone();
     let c = &theme.tokens().colors;
     let element: ElementId = SharedString::from(format!("{id}:add")).into();
     let (el, _) = interactive(
@@ -238,7 +238,7 @@ pub fn desktop_small_card(data: &Data, on_menu: OnMenu, window: &mut Window, cx:
 }
 
 fn card(data: &Data, desktop: bool, on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
-    let theme = Theme::of(cx).clone();
+    let theme = Theme::for_window(window, cx).clone();
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let id = if desktop { "subs-card" } else { "subs-panel-card" };

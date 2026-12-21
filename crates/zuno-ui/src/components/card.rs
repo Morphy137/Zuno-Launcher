@@ -86,7 +86,7 @@ impl RenderOnce for WidgetCard {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
         let focus = self.on_menu.is_some().then(|| focus_handle(&id, window, cx));
-        let theme = Theme::of(cx);
+        let theme = Theme::for_window(window, cx);
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
         let radius = self.radius.unwrap_or_else(|| theme.card_radius());

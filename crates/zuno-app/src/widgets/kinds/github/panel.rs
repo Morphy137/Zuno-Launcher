@@ -100,7 +100,7 @@ pub fn desktop_small_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) ->
 }
 
 fn card(desktop: bool, on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
-    let look = Look::new(cx);
+    let look = Look::of(zuno_ui::Theme::for_window(window, cx).clone());
     let data = feed::data(cx);
     let problem = feed::problem(cx).filter(|_| data.is_none());
     let id = if desktop { "github-desktop-small-card" } else { "github-panel-card" };

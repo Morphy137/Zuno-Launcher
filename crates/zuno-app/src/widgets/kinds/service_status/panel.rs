@@ -64,7 +64,7 @@ fn card(desktop: bool, on_menu: OnMenu, window: &mut Window, cx: &mut App) -> An
     let id = if desktop { "status-desktop-small-card" } else { "status-panel-card" };
     let focus = focus_handle(&ElementId::from(id), window, cx);
     let ring = focus_visible(&focus, window);
-    let look = Look::new(cx);
+    let look = Look::of(zuno_ui::Theme::for_window(window, cx).clone());
     let overview = feed::overview(cx).unwrap_or_default();
     let theme = &look.theme;
     let c = &theme.tokens().colors;

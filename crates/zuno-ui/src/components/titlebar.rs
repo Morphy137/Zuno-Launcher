@@ -80,7 +80,7 @@ fn caption_button(
         Caption::Close => ("window.close", CLOSE, WindowControlArea::Close),
     };
     let label = t(cx, label);
-    let theme = Theme::of(cx);
+    let theme = Theme::for_window(window, cx);
     let c = &theme.tokens().colors;
     let (hover_bg, hover_ink) = match kind {
         Caption::Close => (hsla(c.danger), hsla(c.text_on_accent)),
@@ -156,7 +156,7 @@ impl RenderOnce for TitleBar {
                 .into_any_element()
             })
             .collect();
-        let theme = Theme::of(cx);
+        let theme = Theme::for_window(window, cx);
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
         div()

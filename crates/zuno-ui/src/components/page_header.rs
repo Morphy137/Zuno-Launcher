@@ -74,7 +74,7 @@ impl RenderOnce for PageHeader {
         let focus = focus_handle(&id, window, cx);
         let ring = focus_visible(&focus, window);
         let hover = animate(child_id(&id, "hover"), f32::from(u8::from(p.hovered)), Transition::hover(cx), window, cx);
-        let theme = Theme::of(cx);
+        let theme = Theme::for_window(window, cx);
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
         let small = theme.text_size(TextSize::Small);

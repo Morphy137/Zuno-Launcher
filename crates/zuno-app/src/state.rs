@@ -101,7 +101,13 @@ impl Store {
             let palette = personalize::apply(&choice.resolve(dark, &self.user_themes), prefs, windows_animations);
             ResolvedTheme::new(&palette, prefs, animations)
         };
-        Themes { window: resolve(platform::uses_dark_mode(true)), dock: resolve(platform::uses_dark_mode(false)) }
+        let mut dock = resolve(platform::uses_dark_mode(false));
+        dock.ui_scale = if zuno_core::config::UI_SCALES.contains(&prefs.dock_scale) {
+            prefs.dock_scale as f32 / 100.0
+        } else {
+            1.0
+        };
+        Themes { window: resolve(platform::uses_dark_mode(true)), dock }
     }
 
     pub fn theme_store(&self) -> &ThemeStore {

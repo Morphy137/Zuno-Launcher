@@ -19,7 +19,10 @@ use crate::hub::ui::{self, handler, interactive};
 pub const SPEC: Spec = Spec { key: "runningSets", label: "widgets.kind.runningSets", glyph: "layers" };
 
 pub fn dot(live: bool, size: f32, cx: &App) -> AnyElement {
-    let theme = Theme::of(cx);
+    dot_with_theme(live, size, Theme::of(cx))
+}
+
+fn dot_with_theme(live: bool, size: f32, theme: &Theme) -> AnyElement {
     let c = &theme.tokens().colors;
     div()
         .flex_none()
@@ -96,19 +99,24 @@ pub fn body(
 ) -> Vec<AnyElement> {
     let desktop = matches!(host, Host::Desktop(_));
     let m = RunningMetrics::of(size);
-    let theme = Theme::of(cx).clone();
+    let theme = Theme::for_window(window, cx).clone();
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let title_size = m.title_px.map(&s).unwrap_or_else(|| theme.text_size(m.title_token));
     let detail_size = m.detail_px.map(&s).unwrap_or_else(|| theme.text_size(m.detail_token));
-    let head = |live: bool, name: SharedString, muted: bool, cx: &App| {
-        div().flex().items_center().gap(s(m.head_gap)).min_w_0().pr(s(m.menu_clear)).child(dot(live, m.dot, cx)).child(
-            ui::ellipsis(name).text_size(title_size).font_weight(theme.semibold()).text_color(hsla(if muted {
+    let head = |live: bool, name: SharedString, muted: bool, _cx: &App| {
+        div()
+            .flex()
+            .items_center()
+            .gap(s(m.head_gap))
+            .min_w_0()
+            .pr(s(m.menu_clear))
+            .child(dot_with_theme(live, m.dot, &theme))
+            .child(ui::ellipsis(name).text_size(title_size).font_weight(theme.semibold()).text_color(hsla(if muted {
                 c.text_secondary
             } else {
                 c.text_primary
-            })),
-        )
+            })))
     };
     let detail = |text: SharedString| ui::ellipsis(text).text_size(detail_size).text_color(hsla(c.text_secondary));
     if sets.is_empty() {

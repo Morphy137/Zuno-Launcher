@@ -20,8 +20,8 @@ impl Tooltip {
 }
 
 impl Render for Tooltip {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        Label::new(self.text.clone()).render_chip(Theme::of(cx))
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        Label::new(self.text.clone()).render_chip(Theme::for_window(window, cx))
     }
 }
 
@@ -53,7 +53,7 @@ impl Label {
 }
 
 impl gpui::RenderOnce for Label {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        self.render_chip(Theme::of(cx))
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.render_chip(Theme::for_window(window, cx))
     }
 }

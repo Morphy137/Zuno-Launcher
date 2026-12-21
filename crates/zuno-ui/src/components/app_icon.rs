@@ -55,7 +55,7 @@ impl AppIcon {
 
 impl RenderOnce for AppIcon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = Theme::of(cx);
+        let theme = Theme::for_window(window, cx);
         let px = theme.px(self.size);
         match (self.kind, self.icon) {
             (ItemKind::App, Some(stem)) => {
