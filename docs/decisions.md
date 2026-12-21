@@ -916,7 +916,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - **Reset personalization** puts every option back to its default and keeps the theme and interface size.
   - **Decoration** is an optional local image in the hub, drawn over its material behind the interface. It
     preserves aspect ratio and transparency in a square box whose side is 10–70% of the shorter viewport
-    dimension. Horizontal and vertical positions cover the box's available travel (0–100%); opacity is
+    dimension. The preview supports clicking or dragging the image, with live position updates saved on release. Horizontal and vertical positions cover the box's available travel (0–100%); opacity is
     limited to 5–60% and reduced further in settings and dense app views. The built-in artwork is muted
     when the image is visible. The dock and desktop remain independent. The image is decoded off the UI
     thread and painted from a small set of device-size buckets to keep resizing inexpensive. Choosing

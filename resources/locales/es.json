@@ -1282,7 +1282,7 @@
   "widgets.discord.settings.opens": "El clic abre",
   "widgets.discord.settings.opens.app": "Aplicación de Discord",
   "widgets.discord.settings.note": "Sin controles de voz; cualquier clic abre Discord.",
-  "settings.decoration.previewHint": "Haz clic en la vista previa para colocar la imagen.",
+  "settings.decoration.previewHint": "Haz clic o arrastra la imagen para colocarla.",
   "settings.decoration.group": "Decoración de ventana",
   "settings.decoration": "Imagen decorativa",
   "settings.decoration.desc": "Coloca una imagen detrás de los controles de la ventana.",
