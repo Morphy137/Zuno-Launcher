@@ -30,9 +30,11 @@ const LANGUAGES: [(LanguagePref, &str); 3] = [
     (LanguagePref::Es, "settings.language.es"),
 ];
 
-const HIDDEN_STYLES: [(HiddenStyle, &str); 3] = [
+const HIDDEN_STYLES: [(HiddenStyle, &str); 5] = [
     (HiddenStyle::MicroNotch, "settings.dock.hiddenStyle.microNotch"),
     (HiddenStyle::Hairline, "settings.dock.hiddenStyle.hairline"),
+    (HiddenStyle::Orb, "settings.dock.hiddenStyle.orb"),
+    (HiddenStyle::Beacon, "settings.dock.hiddenStyle.beacon"),
     (HiddenStyle::Invisible, "settings.dock.hiddenStyle.invisible"),
 ];
 

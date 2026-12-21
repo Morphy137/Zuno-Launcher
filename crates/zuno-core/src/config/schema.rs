@@ -178,6 +178,10 @@ pub enum HiddenStyle {
     MicroNotch,
     /// 44 × 3 px line, like a phone home indicator.
     Hairline,
+    /// A circular marker.
+    Orb,
+    /// A wide, rounded marker.
+    Beacon,
     /// Nothing drawn; only the edge hot zone remains.
     Invisible,
 }

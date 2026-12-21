@@ -251,6 +251,8 @@
   "settings.dock.hiddenStyle.desc": "What stays on screen while the dock is hidden",
   "settings.dock.hiddenStyle.microNotch": "Micro notch",
   "settings.dock.hiddenStyle.hairline": "Hairline",
+  "settings.dock.hiddenStyle.orb": "Sphere",
+  "settings.dock.hiddenStyle.beacon": "Beacon",
   "settings.dock.hiddenStyle.invisible": "Invisible",
   "settings.dock.tooltip": "Hover label",
   "settings.dock.tooltip.desc": "How dock controls show their name when you point at them",

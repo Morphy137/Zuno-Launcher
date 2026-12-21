@@ -251,6 +251,8 @@
   "settings.dock.hiddenStyle.desc": "Lo que queda en pantalla con el dock oculto",
   "settings.dock.hiddenStyle.microNotch": "Micro muesca",
   "settings.dock.hiddenStyle.hairline": "Línea fina",
+  "settings.dock.hiddenStyle.orb": "Esfera",
+  "settings.dock.hiddenStyle.beacon": "Faro",
   "settings.dock.hiddenStyle.invisible": "Invisible",
   "settings.dock.tooltip": "Etiqueta al señalar",
   "settings.dock.tooltip.desc": "Cómo muestran su nombre los controles del dock al señalarlos",

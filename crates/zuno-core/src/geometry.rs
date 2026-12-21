@@ -425,9 +425,21 @@ pub fn micro_notch_bitmap(scale: f64, band_width: f64, fill: [u8; 4], shadow: &S
 /// Hairline hidden state (H2): a rounded `color` line centred in a band `band_width` wide whose
 /// top `EDGE_BAND` rows stay hit-testable.
 pub fn hairline_bitmap(scale: f64, band_width: f64, color: [u8; 4]) -> Bitmap {
-    let width = phys(band_width, scale);
-    let height = phys(HAIRLINE_TOP + HAIRLINE_HEIGHT, scale).max(phys(EDGE_BAND, scale)) + 1;
-    let (w, h, top) = (HAIRLINE_WIDTH * scale, HAIRLINE_HEIGHT * scale, HAIRLINE_TOP * scale);
+    marker_bitmap(scale, band_width, color, HAIRLINE_WIDTH, HAIRLINE_HEIGHT, HAIRLINE_TOP)
+}
+
+/// Rounded marker centered in the hit-testable edge band.
+pub fn marker_bitmap(
+    scale: f64,
+    band_width: f64,
+    color: [u8; 4],
+    marker_width: f64,
+    marker_height: f64,
+    marker_top: f64,
+) -> Bitmap {
+    let width = phys(band_width, scale).max(phys(marker_width, scale));
+    let height = phys(marker_top + marker_height, scale).max(phys(EDGE_BAND, scale)) + 1;
+    let (w, h, top) = (marker_width * scale, marker_height * scale, marker_top * scale);
     let left = (f64::from(width) - w) / 2.0;
     let radius = h / 2.0;
     // Distance-based coverage of a capsule, sampled 4 × 4 per pixel.
@@ -512,6 +524,22 @@ mod tests {
             assert_eq!(px(0, 0)[3], 1);
             // Outside the 44 px line nothing is drawn below the band.
             assert_eq!(px(bmp.width / 2 - phys(30.0, s), phys(4.5, s))[3], 0);
+        }
+    }
+
+    #[test]
+    fn new_markers_preserve_the_edge_band_at_multiple_scales() {
+        for scale in SCALES {
+            for (width, height, top) in [(14.0, 14.0, 1.0), (58.0, 8.0, 2.0)] {
+                let bmp = marker_bitmap(scale, 468.0, [50, 100, 200, 220], width, height, top);
+                let pixel = |x: i32, y: i32| &bmp.pixels[((y * bmp.width + x) * 4) as usize..][..4];
+                assert_eq!(pixel(0, 0)[3], 1);
+                assert_eq!(pixel(bmp.width / 2, phys(top + height / 2.0, scale))[3], 220);
+                let faded = faded(&bmp, 0.3);
+                assert!(
+                    faded.pixels.chunks_exact(4).zip(bmp.pixels.chunks_exact(4)).all(|(a, b)| b[3] == 0 || a[3] > 0)
+                );
+            }
         }
     }
 

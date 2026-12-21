@@ -106,9 +106,9 @@ impl DockTheme {
 const DWELL_MS: u32 = 60;
 /// Pointer left the dock: collapse after this delay unless it came back.
 const LEAVE_DELAY_MS: u32 = 400;
-/// The micro notch fades to 40 % after this long collapsed.
+/// The visible marker fades to 85 % after this long collapsed.
 const IDLE_FADE_MS: u32 = 3000;
-const IDLE_OPACITY: f64 = 0.4;
+const IDLE_OPACITY: f64 = 0.85;
 /// Shadow fade-in / fade-out: 8 steps of ~16 ms.
 const SHADOW_FADE_STEP_MS: u32 = 16;
 const SHADOW_FADE_STEPS: u8 = 8;
@@ -127,6 +127,7 @@ const SCROLL_PX_PER_LINE: f32 = 28.0;
 
 const TIMER_LEAVE: usize = 1;
 const TIMER_IDLE_FADE: usize = 2;
+const TIMER_NOTCH_ENTER: usize = 26;
 const TIMER_SHADOW_FADE: usize = 3;
 const TIMER_EXIT: usize = 4;
 const TIMER_RESCAN: usize = 5;
@@ -340,6 +341,7 @@ pub struct Dock {
     layout_key: Option<(Rect, u64, u32)>,
     notch_bitmaps: Option<(Bitmap, Bitmap)>,
     notch_idle: bool,
+    notch_enter: Option<(Instant, Duration)>,
     /// Cursor position when the notch reappeared: Windows sends a synthetic mouse move to a
     /// window that appears under a still cursor, which must not reveal the dock again.
     parked_cursor: Option<(i32, i32)>,
@@ -439,6 +441,7 @@ impl Dock {
             layout_key: None,
             notch_bitmaps: None,
             notch_idle: false,
+            notch_enter: None,
             parked_cursor: None,
             dwelling: false,
             pending_frame_mark: None,
@@ -828,7 +831,9 @@ impl Dock {
         let band = f64::from(self.full_outline(&row, window, cx).width) / z;
         let style = Store::of(cx).config.dock.hidden_style;
         let c = &self.theme(cx).tokens().colors;
-        let colors = [bytes(c.surface_notch), bytes(c.shadow_notch), bytes(c.notch_hairline)];
+        let mut colors = [bytes(c.surface_notch), bytes(c.shadow_notch), bytes(c.notch_hairline)];
+        colors[0][3] = colors[0][3].max(220);
+        colors[2][3] = colors[2][3].max(220);
         let flat: [u8; 12] = std::array::from_fn(|i| colors[i / 4][i % 4]);
         let key = (band.to_bits(), self.monitor.scale.to_bits(), style, flat);
         if self.notch_key == Some(key) {
@@ -842,6 +847,8 @@ impl Dock {
                 geometry::micro_notch_bitmap(scale, band, colors[0], &shadow)
             }
             HiddenStyle::Hairline => geometry::hairline_bitmap(scale, band, colors[2]),
+            HiddenStyle::Orb => geometry::marker_bitmap(scale, band, colors[2], 14.0, 14.0, 1.0),
+            HiddenStyle::Beacon => geometry::marker_bitmap(scale, band, colors[2], 58.0, 8.0, 2.0),
             HiddenStyle::Invisible => geometry::edge_band_bitmap(scale, band),
         };
         let idle = geometry::faded(&bmp, IDLE_OPACITY);
@@ -855,6 +862,11 @@ impl Dock {
     fn present_notch(&self) {
         let Some((full, idle)) = &self.notch_bitmaps else { return };
         let bmp = if self.notch_idle { idle } else { full };
+        let entering = self.notch_enter.map(|(start, duration)| {
+            let progress = (start.elapsed().as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0);
+            geometry::faded(bmp, 0.3 + 0.7 * (1.0 - (1.0 - progress).powi(3)))
+        });
+        let bmp = entering.as_ref().unwrap_or(bmp);
         let m = self.monitor.rect;
         let x = m.left + (m.width() - bmp.width) / 2;
         if let Err(e) = self.notch.window().update(x, m.top, bmp, 255) {
@@ -862,7 +874,7 @@ impl Dock {
         }
     }
 
-    fn show_notch(&mut self, _cx: &mut Context<Self>) {
+    fn show_notch(&mut self, cx: &mut Context<Self>) {
         if self.suppressed {
             return;
         }
@@ -870,12 +882,21 @@ impl Dock {
         if std::mem::replace(&mut self.notch_idle, false) {
             self.present_notch();
         }
+        let motion = &self.theme(cx).tokens().motion;
+        let duration = motion.duration_faster();
+        self.notch_enter = if motion.enabled && !duration.is_zero() { Some((Instant::now(), duration)) } else { None };
+        self.present_notch();
         self.notch.window().show(None);
+        if self.notch_enter.is_some() {
+            self.notch.set_timer(TIMER_NOTCH_ENTER, 16);
+        }
         self.notch.set_timer(TIMER_IDLE_FADE, IDLE_FADE_MS);
     }
 
     fn hide_notch(&mut self) {
         self.notch.kill_timer(TIMER_IDLE_FADE);
+        self.notch.kill_timer(TIMER_NOTCH_ENTER);
+        self.notch_enter = None;
         self.notch.kill_timer(TIMER_DWELL);
         self.dwelling = false;
         self.notch.window().hide();
@@ -1446,6 +1467,15 @@ impl Dock {
             }
             NotchEvent::Timer(TIMER_IDLE_FADE) => {
                 self.notch_idle = true;
+                self.present_notch();
+            }
+            NotchEvent::Timer(TIMER_NOTCH_ENTER) => {
+                if !self.theme(cx).tokens().motion.enabled
+                    || self.notch_enter.is_some_and(|(start, duration)| start.elapsed() >= duration)
+                {
+                    self.notch_enter = None;
+                    self.notch.kill_timer(TIMER_NOTCH_ENTER);
+                }
                 self.present_notch();
             }
             NotchEvent::Timer(TIMER_SHADOW_FADE) => self.step_shadow_fade(),
