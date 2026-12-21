@@ -4,7 +4,10 @@
 
 use std::rc::Rc;
 
-use zuno_core::tokens::{Colors, Shadow};
+use zuno_core::{
+    theme::Material,
+    tokens::{Colors, Shadow},
+};
 use zuno_shell::gpui::{
     self, App, Bounds, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
     Pixels, Point, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Toggled, Window, div,
@@ -17,6 +20,7 @@ use crate::{
     i18n::t,
     motion::{Transition, animate, child_id},
     style::{bounds_state, focus_handle, focus_ring, focus_visible, measured, mix, pointer, track_pointer},
+    surface::{dock_decoration, window_decoration},
     theme::{TextSize, Theme, hsla},
 };
 
@@ -25,8 +29,8 @@ pub struct ThemeCard {
     id: ElementId,
     name: SharedString,
     description: SharedString,
-    light: Colors,
-    dark: Option<Colors>,
+    light: Theme,
+    dark: Option<Theme>,
     selected: bool,
     on_select: Handler,
     on_menu: Option<ContextHandler>,
@@ -37,7 +41,7 @@ impl ThemeCard {
         id: impl Into<ElementId>,
         name: impl Into<SharedString>,
         description: impl Into<SharedString>,
-        light: Colors,
+        light: Theme,
         on_select: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
@@ -53,7 +57,7 @@ impl ThemeCard {
     }
 
     /// The second palette of a theme that follows Windows.
-    pub fn dark(mut self, dark: Option<Colors>) -> Self {
+    pub fn dark(mut self, dark: Option<Theme>) -> Self {
         self.dark = dark;
         self
     }
@@ -76,10 +80,12 @@ fn vertical(top: Hsla, bottom: Hsla) -> gpui::Background {
 
 /// One miniature window. `half`: `Some(false)` is the left half of a split preview, `Some(true)`
 /// the right one; halves drop the widgets column.
-fn mini(theme: &Theme, p: &Colors, half: Option<bool>) -> Div {
+fn mini(theme: &Theme, preview: &Theme, half: Option<bool>) -> Div {
+    let p: &Colors = &preview.tokens().colors;
+    let radii = preview.tokens().radii;
     let s = |v: f32| theme.px(v);
     let card = || vertical(hsla(p.card_top), hsla(p.card_bottom));
-    let tile = |lit: bool| {
+    let tile = |lit: bool, color: Hsla| {
         div()
             .flex_1()
             .h(s(22.0))
@@ -88,7 +94,7 @@ fn mini(theme: &Theme, p: &Colors, half: Option<bool>) -> Div {
             .justify_center()
             .rounded(s(3.0))
             .when(lit, |el| el.bg(card()).shadow(vec![theme.ring(p.card_stroke)]))
-            .child(div().size(s(12.0)).rounded(s(3.0)).bg(vertical(hsla(p.mark_start), hsla(p.mark_end))))
+            .child(div().size(s(12.0)).rounded(s(3.0)).bg(color))
     };
     let line = |width: f32, color: Hsla| div().h(s(4.0)).w(relative(width)).rounded(s(2.0)).bg(color);
     let main = div()
@@ -97,10 +103,17 @@ fn mini(theme: &Theme, p: &Colors, half: Option<bool>) -> Div {
         .flex()
         .flex_col()
         .gap(s(5.0))
-        .pt(s(8.0))
+        .pt(s(6.0))
         .px(s(9.0))
         .child(div().h(s(10.0)).rounded(s(3.0)).bg(hsla(p.card_top)).shadow(vec![theme.ring(p.stroke)]))
-        .child(div().flex().gap(s(4.0)).child(tile(true)).child(tile(false)).child(tile(false)))
+        .child(
+            div()
+                .flex()
+                .gap(s(4.0))
+                .child(tile(true, hsla(p.accent)))
+                .child(tile(false, hsla(p.icon_folder)))
+                .child(tile(false, hsla(p.icon_script))),
+        )
         .child(line(0.7, hsla(p.text_primary).opacity(0.55)))
         .child(line(0.4, hsla(p.text_tertiary).opacity(0.55)));
     let widget = || {
@@ -129,17 +142,57 @@ fn mini(theme: &Theme, p: &Colors, half: Option<bool>) -> Div {
             .child(widget())
     });
     let (left, right) = (half != Some(true), half != Some(false));
+    let tokens = preview.tokens();
+    let backdrop = if tokens.materials.window == Material::Solid {
+        &tokens.gradients.window_solid
+    } else {
+        &tokens.gradients.window_backdrop
+    };
     let window = div()
+        .relative()
         .flex_1()
         .min_w_0()
         .flex()
         .overflow_hidden()
-        .bg(vertical(hsla(p.surface_top), hsla(p.surface)))
-        .when(left, |el| el.rounded_tl(s(6.0)))
-        .when(right, |el| el.rounded_tr(s(6.0)))
+        .bg(theme.gradient(backdrop))
+        .when(left, |el| el.rounded_tl(s(radii.window * 0.5)))
+        .when(right, |el| el.rounded_tr(s(radii.window * 0.5)))
         .shadow(vec![theme.ring(p.window_stroke)])
+        .child(window_decoration(preview))
         .child(main)
         .children(side);
+    // The dock uses its own solid slab and recessed well, just like the real surface.
+    let dock = div()
+        .relative()
+        .h(s(22.0))
+        .w_full()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(s(3.0))
+        .px(s(5.0))
+        .rounded(s(5.0))
+        .bg(vertical(hsla(p.surface_solid), hsla(p.surface_top)))
+        .shadow(vec![theme.ring(p.highlight), theme.shadow(&Shadow::new(0.0, 2.0, 5.0, p.shadow_dock))])
+        .child(dock_decoration(preview))
+        .child(div().size(s(11.0)).rounded(s(3.0)).bg(vertical(hsla(p.mark_start), hsla(p.mark_end))))
+        .child(div().size(s(3.0)).rounded_full().bg(hsla(p.section_dot)))
+        .child(div().size(s(10.0)).rounded(s(3.0)).bg(hsla(p.icon_folder)))
+        .child(div().size(s(10.0)).rounded(s(3.0)).bg(hsla(p.accent)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .h(s(14.0))
+                .rounded(s(tokens.dock.well_radius * 14.0 / tokens.dock.well_height))
+                .bg(hsla(p.well))
+                .flex()
+                .items_center()
+                .gap(s(3.0))
+                .px(s(3.0))
+                .child(div().size(s(8.0)).rounded(s(2.0)).bg(vertical(hsla(p.mark_start), hsla(p.mark_end))))
+                .child(div().flex_1().h(s(2.0)).rounded_full().bg(hsla(p.text_secondary).opacity(0.6))),
+        );
     // The preview's corners clip nothing in GPUI, so each backdrop rounds its own outer ones.
     let corner = theme.radius_control();
     div()
@@ -147,10 +200,13 @@ fn mini(theme: &Theme, p: &Colors, half: Option<bool>) -> Div {
         .min_w_0()
         .h_full()
         .flex()
-        .pt(s(10.0))
+        .flex_col()
+        .gap(s(4.0))
+        .pt(s(6.0))
         .when(left, |el| el.pl(s(12.0)).rounded_l(corner))
         .when(right, |el| el.pr(s(12.0)).rounded_r(corner))
         .bg(linear_gradient(160., linear_color_stop(hsla(p.accent), 0.), linear_color_stop(hsla(p.mark_end), 1.)))
+        .child(dock)
         .child(window)
 }
 
@@ -178,7 +234,7 @@ impl RenderOnce for ThemeCard {
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
         let radius = theme.radius_window();
-        let preview = div().h(s(80.0)).w_full().flex().map(|el| match &self.dark {
+        let preview = div().h(s(100.0)).w_full().flex().map(|el| match &self.dark {
             Some(dark) => el.child(mini(theme, &self.light, Some(false))).child(mini(theme, dark, Some(true))),
             None => el.child(mini(theme, &self.light, None)),
         });

@@ -23,7 +23,7 @@ use zuno_core::{
     config::Config,
     personalize, platform,
     theme::{self, Material, ThemeChoice},
-    tokens::{Colors, ResolvedTheme, Rgba},
+    tokens::{ResolvedTheme, Rgba},
     user_themes::UserTheme,
     widgets::WidgetKind,
 };
@@ -134,8 +134,8 @@ struct ThemeOption {
     id: String,
     /// A user theme's name and base; built-ins are named by the dictionaries.
     user: Option<(String, String)>,
-    light: Colors,
-    dark: Option<Colors>,
+    light: Theme,
+    dark: Option<Theme>,
 }
 
 /// What the view reads from outside the config, rebuilt when the hub refreshes.
@@ -269,20 +269,20 @@ impl SettingsUi {
 
 fn theme_options(users: &[UserTheme]) -> Vec<ThemeOption> {
     let plain = Config::default().appearance;
-    let colors = |palette: &theme::Theme| ResolvedTheme::new(palette, &plain, true).colors;
+    let preview = |palette: &theme::Theme| Theme::new(ResolvedTheme::new(palette, &plain, true), &[]);
     let builtins = theme::CHOICES.iter().map(|&id| {
         let choice = ThemeChoice::parse(id, &[]);
         ThemeOption {
             id: id.to_string(),
             user: None,
-            light: colors(&choice.resolve(false, &[])),
-            dark: choice.follows_system().then(|| colors(&choice.resolve(true, &[]))),
+            light: preview(&choice.resolve(false, &[])),
+            dark: choice.follows_system().then(|| preview(&choice.resolve(true, &[]))),
         }
     });
     let made = users.iter().map(|u| ThemeOption {
         id: u.id.clone(),
         user: Some((u.name.clone(), u.base.clone())),
-        light: colors(&u.theme()),
+        light: preview(&u.theme()),
         dark: None,
     });
     builtins.chain(made).collect()

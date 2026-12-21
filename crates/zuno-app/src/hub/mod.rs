@@ -1782,6 +1782,8 @@ impl Render for Hub {
         } else {
             &tokens.gradients.window_backdrop
         };
+        let ornament_opacity =
+            if self.searching() || self.page == Page::AllApps { 0.4 } else { 1.0 - 0.6 * shown.clamp(0.0, 1.0) };
         let stage = div().relative().size_full().flex().flex_col().child(titlebar).child(workspace);
         div()
             .id("hub-root")
@@ -1820,6 +1822,7 @@ impl Render for Hub {
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .child(zuno_ui::surface::window_decoration_with_opacity(&theme, ornament_opacity))
             .child(stage)
             // A widget dragged out of the window is still followed (see `drag_widget_out`).
             .when(self.widget_drag.is_some(), |el| {

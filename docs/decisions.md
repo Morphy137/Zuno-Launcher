@@ -867,19 +867,14 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - **Themes are a core feature**: the UI reads only theme tokens (surface, text, accent, border,
   radius, material, font, icon mode); no hardcoded colors. Users can switch, create, import
   and export themes.
-- Themes are JSON token files (`resources/themes`); Rust serves them and the UI applies them as
-  `--zuno-*` CSS custom properties (`color`, `shadow`, `font`, `radius`, `motion` groups).
-- v9 built-ins (owner picked all four): **Frost** (default, light, Mica), **Graphite** (dark, Mica Alt),
-  **Midnight** (navy + violet, solid) and **Adaptive** (Frost when Windows is light, Graphite when dark;
-  the hub window follows the app mode and the dock the system/taskbar mode, live). `fluent-light` is
-  retired; config v6 migrates it to Frost.
+- Themes are JSON token files in `resources/themes`. Rust resolves their color, shadow, font, radius and motion tokens for the native GPUI interface.
+- The original v9 choices were Frost, Graphite, Midnight and Adaptive. Frost remains the default. The retired `fluent-light` migrates to Frost in config v6.
+- Built-in themes give the dock and window coordinated, distinct palettes. Frost uses glacier glass, Graphite machined charcoal, Midnight indigo, Aurora polar light, Ember black cherry and copper, Forest pine, Sand parchment and terracotta, and Rose porcelain. Adaptive follows Windows mode with a lavender dawn finish over Frost and a blue and gold evening finish over Graphite. The hub follows the app mode and the dock follows the system or taskbar mode live. Saved themes retain the resolved finish. Static native treatments per palette are shared by the dock and previews and inherited by custom themes.
 - v9 depth: surfaces are a vertical gradient (`surfaceTop` → `surface`) with a 1 px top `highlight`;
   cards are a `cardTop` → `cardBottom` gradient with a `cardStroke` and restrained layered shadows
   (`shadow.*`) for subtle depth rather than heavy glow (`accentGlow` and popup/hover shadows stay muted);
   key chips are keycaps (bottom inner edge).
-- Settings › **Personalization** (between General and Dock) holds the theme: four preview cards drawn in
-  each theme's own colors. Picking one applies it live to the window (material and DWM dark mode
-  included), the dock, the notch and the dock shadow; pages crossfade with a view transition.
+- Settings › **Personalization** opens a scrollable gallery of built-in and user themes. Each preview uses its theme's colors. Selection applies live to the window, material, DWM dark mode, dock, notch and dock shadow. Pages crossfade with a view transition.
 - Personalization options (config v9, owner request after round 3), below the theme cards and applied live
   to the window, settings, quick flyout, dock and notch. Rust applies them on top of the resolved theme
   (`personalize::apply`), so every surface still reads only theme tokens and the defaults leave the look of
@@ -899,9 +894,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     and interactive controls use adaptive `control` / `controlHover` fills scaled by `personalize::apply` so they
     follow the active material and transparency. The slider is disabled for a solid window, which has
     no material behind it.
-  - **Shape**: corners Sharp / Default / Rounded set the radius tokens for windows and cards (window 0 / 8 /
-    12 px, controls 2 / 4 / 8 px); a 0 px window radius also turns off the Windows 11 corner rounding. The main
-    window's corners are always Windows' own (the window radius token shapes popups and cards).
+  - **Shape** offers Sharp, Default and Rounded corners. Default retains each theme's window and control radius tokens. Sharp uses 0 and 2 px, while Rounded uses 12 and 8 px. A 0 px window radius also turns off Windows 11 corner rounding. The main window uses Windows' own corners. The window radius token shapes popups and cards.
     `appearance.dockShape` (`tightNotch` E1 default `10/10`, `floatingIsland` E5 `gap 6 / r16`, `flushTab` E6
     `0/16`) is selectable in Settings › Personalization › Shape and updates the GPUI outline, hit-test region,
     and shadow live with snapped edges.
@@ -1038,6 +1031,3 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - The hidden dock indicator color uses an in-app saturation/brightness plane, hue strip and editable hexadecimal value, with the selected color shown on its control.
 
 - Interface size is configured independently for the main window, dock, and desktop widgets. Existing setups retain their former size on all three surfaces.
-
-- Theme selection opens a scrollable gallery from Personalization; built-in and user themes remain selectable there.
-- Built-in themes include Aurora, Ember, Forest, Sand and Rose alongside the existing palettes.

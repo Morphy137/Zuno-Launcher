@@ -146,7 +146,7 @@ fn themes(_hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {
     vec![header.control(button).into_any_element()]
 }
 
-fn theme_grid(hub: &Hub, cx: &mut Context<Hub>) -> AnyElement {
+fn theme_grid(hub: &Hub, width: f32, cx: &mut Context<Hub>) -> AnyElement {
     let selected = Store::of(cx).config.appearance.theme.clone();
     let options = &hub.settings.data.themes;
     let theme = Theme::of(cx).clone();
@@ -186,7 +186,7 @@ fn theme_grid(hub: &Hub, cx: &mut Context<Hub>) -> AnyElement {
         }
         cards.push(card.into_any_element());
     }
-    // Two equal columns.
+    // Dialog adds 20 px of padding on either side.
     let mut grid = div()
         .id("settings-themes")
         .flex_none()
@@ -196,11 +196,14 @@ fn theme_grid(hub: &Hub, cx: &mut Context<Hub>) -> AnyElement {
         .mt(theme.px(4.0))
         .role(Role::RadioGroup)
         .aria_label(t(cx, "settings.theme"));
+    let two_columns = width >= 480.0;
     let mut cards = cards.into_iter().peekable();
     while cards.peek().is_some() {
         let cell = |card: Option<AnyElement>| div().flex_1().flex_basis(gpui::px(0.)).min_w_0().children(card);
-        let (first, second) = (cards.next(), cards.next());
-        grid = grid.child(div().flex().gap(theme.px(8.0)).child(cell(first)).child(cell(second)));
+        let first = cards.next();
+        let second = if two_columns { cards.next() } else { None };
+        let row = div().flex().gap(theme.px(8.0)).child(cell(first));
+        grid = grid.child(if two_columns { row.child(cell(second)) } else { row });
     }
     grid.into_any_element()
 }
@@ -519,7 +522,7 @@ pub fn overlays(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
                 .clamp(100.0, f32::from(Theme::of(cx).px(480.0)));
             let width = ((f32::from(window.viewport_size().width) / Theme::of(cx).tokens().ui_scale) - 32.0)
                 .clamp(240.0, 620.0);
-            let grid = theme_grid(hub, cx);
+            let grid = theme_grid(hub, width, cx);
             overlays.push(
                 Dialog::new(
                     "settings-theme-gallery",

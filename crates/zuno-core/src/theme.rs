@@ -49,10 +49,27 @@ pub struct Materials {
     pub dock: Material,
 }
 
+/// Native backdrop and dock ornament shared by a palette and its user-made derivatives.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SurfaceTreatment {
+    #[default]
+    Frost,
+    Graphite,
+    Midnight,
+    Aurora,
+    Ember,
+    Forest,
+    Sand,
+    Rose,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Theme {
     pub id: String,
+    #[serde(default)]
+    pub treatment: SurfaceTreatment,
     /// `light` or `dark`; drives CSS `color-scheme` and the DWM dark mode.
     pub scheme: String,
     pub material: Materials,
@@ -102,7 +119,7 @@ impl ThemeChoice {
     pub fn resolve(&self, dark: bool, users: &[UserTheme]) -> Theme {
         match self {
             Self::Fixed(id) => Theme::resolve(id),
-            Self::Adaptive => Theme::resolve(if dark { "graphite" } else { DEFAULT_THEME_ID }),
+            Self::Adaptive => adaptive_palette(dark),
             Self::User(id) => {
                 users.iter().find(|u| &u.id == id).map_or_else(|| Theme::resolve(DEFAULT_THEME_ID), |u| u.theme())
             }
@@ -123,6 +140,58 @@ impl ThemeChoice {
     pub fn follows_system(&self) -> bool {
         *self == Self::Adaptive
     }
+}
+
+const ADAPTIVE_FINISHES: &str = include_str!("../../../resources/themes/adaptive.json");
+
+#[derive(Clone, Deserialize)]
+struct AdaptiveFinishes {
+    light: BTreeMap<String, String>,
+    dark: BTreeMap<String, String>,
+}
+
+fn embedded_adaptive_finishes() -> &'static AdaptiveFinishes {
+    static FINISHES: std::sync::LazyLock<AdaptiveFinishes> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(ADAPTIVE_FINISHES).expect("bundled adaptive finishes are valid")
+    });
+    &FINISHES
+}
+
+#[cfg(debug_assertions)]
+fn load_adaptive_from(dev_dir: Option<&std::path::Path>) -> AdaptiveFinishes {
+    let embedded = embedded_adaptive_finishes();
+    if let Some(dir) = dev_dir {
+        let path = dir.join("themes").join("adaptive.json");
+        match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                let parsed = serde_json::from_str::<AdaptiveFinishes>(&text);
+                if let Ok(finishes) = parsed {
+                    let valid = |actual: &BTreeMap<String, String>, expected: &BTreeMap<String, String>| {
+                        actual.len() == expected.len()
+                            && actual.keys().eq(expected.keys())
+                            && actual.values().all(|v| crate::geometry::parse_hex_color(v).is_some())
+                    };
+                    if valid(&finishes.light, &embedded.light) && valid(&finishes.dark, &embedded.dark) {
+                        return finishes;
+                    }
+                }
+                eprintln!("dev theme {} invalid, using bundled", path.display());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => eprintln!("dev theme {} unreadable, using bundled: {e}", path.display()),
+        }
+    }
+    embedded.clone()
+}
+
+fn adaptive_palette(dark: bool) -> Theme {
+    let mut theme = Theme::resolve(if dark { "graphite" } else { DEFAULT_THEME_ID });
+    #[cfg(debug_assertions)]
+    let finishes = load_adaptive_from(crate::dev_resources_dir().as_deref());
+    #[cfg(not(debug_assertions))]
+    let finishes = embedded_adaptive_finishes();
+    theme.color.extend(if dark { &finishes.dark } else { &finishes.light }.clone());
+    theme
 }
 
 impl Theme {
@@ -204,12 +273,12 @@ mod tests {
     fn frost_matches_the_v9_tokens() {
         let t = Theme::resolve(DEFAULT_THEME_ID);
         assert_eq!(t.material, Materials { window: Material::Mica, dock: Material::Solid });
-        assert_eq!(t.color["surface"], "#ECEFF3F2");
-        assert_eq!(t.color["surfaceTop"], "#F6F7F9");
+        assert_eq!(t.color["surface"], "#E4F2F8F2");
+        assert_eq!(t.color["surfaceTop"], "#F6FCFF");
         assert_eq!(t.color["highlight"], "#FFFFFFCC");
         assert_eq!(t.color["accent"], "#2F6BEB");
-        assert_eq!(t.color["accentGlow"], "#2F6BEB1A");
-        assert_eq!(t.radius["window"], "8px");
+        assert_eq!(t.color["accentGlow"], "#2F6BEB24");
+        assert_eq!(t.radius["window"], "10px");
         assert!(!t.is_dark());
     }
 
@@ -234,8 +303,8 @@ mod tests {
     #[test]
     fn css_variables_are_kebab_case() {
         let vars = crate::tokens::ResolvedTheme::of_palette(&Theme::resolve(DEFAULT_THEME_ID)).css_variables();
-        assert!(vars.contains(&("--zuno-color-text-primary".into(), "#141922".into())));
-        assert!(vars.contains(&("--zuno-radius-control".into(), "4px".into())));
+        assert!(vars.contains(&("--zuno-color-text-primary".into(), "#102A39".into())));
+        assert!(vars.contains(&("--zuno-radius-control".into(), "5px".into())));
         assert!(vars.iter().any(|(k, _)| k == "--zuno-shadow-card-raised"));
         assert!(vars.iter().any(|(k, _)| k == "--zuno-font-size-body"));
     }
@@ -254,6 +323,13 @@ mod tests {
         assert!(adaptive.follows_system());
         assert_eq!(adaptive.resolve(false, &[]).id, "frost");
         assert_eq!(adaptive.resolve(true, &[]).id, "graphite");
+        for dark in [false, true] {
+            let resolved = adaptive.resolve(dark, &[]);
+            let base = adaptive.base(dark, &[]);
+            assert_ne!(resolved.color["well"], Theme::resolve(&base).color["well"]);
+            let saved = UserTheme::capture("user-adaptive", "Adaptive", &base, &resolved);
+            assert_eq!(saved.theme().color, resolved.color);
+        }
         assert!(!ThemeChoice::parse("graphite", &[]).follows_system());
     }
 
@@ -270,6 +346,30 @@ mod tests {
             ("user-ember", "#E5583E", "dark")
         );
         assert_eq!(choice.base(false, &[user]), "graphite");
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn adaptive_disk_override_requires_complete_valid_variants() {
+        let dir = std::env::temp_dir().join(format!("zuno-dev-adaptive-test-{}", std::process::id()));
+        let themes = dir.join("themes");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&themes).unwrap();
+        let embedded = embedded_adaptive_finishes();
+        assert_eq!(load_adaptive_from(Some(&dir)).light, embedded.light);
+        let file = themes.join("adaptive.json");
+        std::fs::write(&file, ADAPTIVE_FINISHES.replace("#714DB0", "#FF3366")).unwrap();
+        assert_eq!(load_adaptive_from(Some(&dir)).light["accent"], "#FF3366");
+        for invalid in ["{ invalid", r#"{"light":{},"dark":{}}"#, r#"{"light":{}}"#] {
+            std::fs::write(&file, invalid).unwrap();
+            let recovered = load_adaptive_from(Some(&dir));
+            assert_eq!(recovered.light, embedded.light);
+            assert_eq!(recovered.dark, embedded.dark);
+        }
+        let invalid_color = ADAPTIVE_FINISHES.replace("#714DB0", "invalid");
+        std::fs::write(&file, invalid_color).unwrap();
+        assert_eq!(load_adaptive_from(Some(&dir)).light, embedded.light);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(debug_assertions)]
@@ -296,5 +396,40 @@ mod tests {
         assert_eq!(recovered.color["accent"], "#2F6BEB");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod treatment_tests {
+    use super::*;
+    use crate::{config::Appearance, tokens::ResolvedTheme};
+
+    #[test]
+    fn surface_treatments_follow_built_in_and_user_palettes() {
+        use SurfaceTreatment::*;
+        let expected = [
+            ("frost", Frost),
+            ("graphite", Graphite),
+            ("midnight", Midnight),
+            ("aurora", Aurora),
+            ("ember", Ember),
+            ("forest", Forest),
+            ("sand", Sand),
+            ("rose", Rose),
+        ];
+        for (id, treatment) in expected {
+            let palette = Theme::resolve(id);
+            assert_eq!(palette.treatment, treatment);
+            let user = UserTheme::capture("user-test", "Test", id, &palette);
+            let resolved = ResolvedTheme::resolve(&user.theme(), &Appearance::default(), true);
+            assert_eq!(resolved.treatment, treatment);
+            assert_eq!(resolved.dock.well_radius, resolved.radii.window);
+        }
+        let adaptive = ThemeChoice::Adaptive;
+        assert_eq!(adaptive.resolve(false, &[]).treatment, Frost);
+        assert_eq!(adaptive.resolve(true, &[]).treatment, Graphite);
+        let mut old: serde_json::Value = serde_json::from_str(FROST).unwrap();
+        old.as_object_mut().unwrap().remove("treatment");
+        assert_eq!(serde_json::from_value::<Theme>(old).unwrap().treatment, Frost);
     }
 }

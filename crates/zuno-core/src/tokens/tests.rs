@@ -127,10 +127,10 @@ fn frost_resolves_to_the_v11_values() {
     assert_eq!(t.materials, Materials { window: Material::Mica, dock: Material::Solid });
     assert_eq!(t.colors.accent, Rgba::new(0x2F, 0x6B, 0xEB, 255));
     assert_eq!(t.colors.highlight, Rgba::new(255, 255, 255, 0xCC));
-    assert_eq!(t.colors.sheen, Rgba::new(255, 255, 255, 0x2E));
-    assert_eq!(t.colors.well, Rgba::new(0xE0, 0xE5, 0xEC, 255));
+    assert_eq!(t.colors.sheen, Rgba::new(0x62, 0xBE, 0xED, 0x24));
+    assert_eq!(t.colors.well, Rgba::new(0xCB, 0xE3, 0xEF, 255));
     assert_eq!(t.colors.well_glow, 0.45);
-    assert_eq!((t.radii.window, t.radii.control), (8.0, 4.0));
+    assert_eq!((t.radii.window, t.radii.control), (10.0, 5.0));
     assert_eq!(t.fonts.families, ["Segoe UI Variable Text", "Segoe UI", "system-ui", "sans-serif"]);
     assert_eq!((t.fonts.size_body, t.fonts.weight_semibold), (14.0, 600));
     assert_eq!(t.shadows.card_raised.layers().len(), 3);
@@ -144,8 +144,8 @@ fn frost_resolves_to_the_v11_values() {
 fn midnight_dock_look_uses_its_own_tokens() {
     let t = ResolvedTheme::of_palette(&Theme::resolve("midnight"));
     assert_eq!(t.scheme, Scheme::Dark);
-    assert_eq!(t.dock.well, Rgba::new(0x0A, 0x0F, 0x1F, 255));
-    assert_eq!(t.dock.sheen.bottom(), Rgba::new(0xC7, 0xD2, 0xFE, 0x14));
+    assert_eq!(t.dock.well, Rgba::new(0x09, 0x0C, 0x1C, 255));
+    assert_eq!(t.dock.sheen.bottom(), Rgba::new(0xC9, 0xB8, 0xFF, 0x18));
     assert_eq!(t.dock.well_glow, 0.6);
     assert_eq!(t.dock.slab.top(), t.colors.surface_solid);
     assert_eq!(t.dock.slab.bottom(), t.colors.surface_top);
@@ -156,11 +156,10 @@ fn midnight_dock_look_uses_its_own_tokens() {
 
 #[test]
 fn the_dock_edge_is_surface_top_under_the_full_sheen() {
-    // Graphite: #27272C under #FFFFFF0F; Frost: #F6F7F9 under #FFFFFF2E.
     let graphite = ResolvedTheme::of_palette(&Theme::resolve("graphite"));
-    assert_eq!(graphite.dock.edge, Rgba::new(52, 52, 56, 255));
+    assert_eq!(graphite.dock.edge, Rgba::new(74, 83, 85, 255));
     let frost = ResolvedTheme::of_palette(&Theme::resolve("frost"));
-    assert_eq!(frost.dock.edge, Rgba::new(248, 248, 250, 255));
+    assert_eq!(frost.dock.edge, Rgba::new(225, 243, 252, 255));
     let mixed = Rgba::new(255, 0, 0, 255).mix(0.5, Rgba::new(0, 0, 255, 0));
     assert_eq!(mixed, Rgba::new(255, 0, 0, 128), "premultiplied: the transparent side adds no color");
 }
@@ -350,4 +349,13 @@ fn every_theme_and_option_resolves_to_sane_values() {
 fn app_icons_follow_the_scheme() {
     assert_eq!(Scheme::Light.app_icon_file("ab12", 32), "ab12-32-light.png");
     assert_eq!(Scheme::Dark.app_icon_file("ab12", 64), "ab12-64.png");
+}
+
+#[test]
+fn built_in_palettes_have_distinct_surfaces_and_wells() {
+    let ids = ["frost", "graphite", "midnight", "aurora", "ember", "forest", "sand", "rose"];
+    for key in ["surfaceSolid", "surfaceTop", "well", "panel", "markStart", "popup"] {
+        let values: std::collections::HashSet<_> = ids.iter().map(|id| Theme::resolve(id).color[key].clone()).collect();
+        assert_eq!(values.len(), ids.len(), "{key} should distinguish every theme");
+    }
 }
