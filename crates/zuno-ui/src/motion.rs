@@ -91,7 +91,7 @@ impl Tween {
 
     /// Heads for `target` from wherever it is now, so an interrupted move never jumps.
     pub fn retarget(&mut self, target: f32, transition: Transition, now: Instant) {
-        if target == self.to {
+        if target == self.to && (!transition.duration.is_zero() || self.transition.duration.is_zero()) {
             return;
         }
         self.from = self.value_at(now);
@@ -197,6 +197,21 @@ mod tests {
         let mut tween = Tween::settled(0.0);
         let now = Instant::now();
         tween.retarget(1.0, Transition::of(&m, DurationToken::Slow, EasingToken::Enter), now);
+        assert_eq!(tween.value_at(now), 1.0);
+        assert!(!tween.is_running(now));
+    }
+
+    #[test]
+    fn disabling_motion_settles_an_active_tween_with_the_same_target() {
+        let start = Instant::now();
+        let mut tween = Tween::settled(0.0);
+        let full = Transition::of(&motion(MotionPref::Full), DurationToken::Slow, EasingToken::Enter);
+        tween.retarget(1.0, full, start);
+        let now = start + MS(20);
+        assert!(tween.is_running(now));
+
+        let off = Transition::of(&motion(MotionPref::Off), DurationToken::Slow, EasingToken::Enter);
+        tween.retarget(1.0, off, now);
         assert_eq!(tween.value_at(now), 1.0);
         assert!(!tween.is_running(now));
     }
