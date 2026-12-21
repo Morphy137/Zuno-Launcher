@@ -218,6 +218,7 @@ pub struct Hub {
     settings: settings::SettingsUi,
     /// The interface size the window is sized for.
     zoom_applied: f64,
+    dock_zoom_applied: f64,
     windows_task: Option<Task<()>>,
     root_focus: FocusHandle,
     apps_focus: FocusHandle,
@@ -267,6 +268,7 @@ impl Hub {
         let hwnd = surface.raw_handle();
         let settings = settings::SettingsUi::new(window, cx);
         let zoom_applied = f64::from(Theme::of(cx).tokens().ui_scale);
+        let dock_zoom_applied = f64::from(crate::dock::DockTheme::of(cx).tokens().ui_scale);
         let restore_maximized = Store::of(cx).config.main_window.is_some_and(|m| m.maximized);
         let mut hub = Self {
             surface,
@@ -316,6 +318,7 @@ impl Hub {
             motion: Motion { restore_maximized, ..Motion::default() },
             settings,
             zoom_applied,
+            dock_zoom_applied,
             windows_task: None,
             root_focus: cx.focus_handle(),
             apps_focus: cx.focus_handle(),
@@ -373,7 +376,8 @@ impl Hub {
         let at = if Store::of(cx).config.main_window.is_some() {
             rect
         } else {
-            let (left, top) = native::dock_anchor(rect.width(), self.zoom(cx));
+            let (left, top) =
+                native::dock_anchor(rect.width(), f64::from(crate::dock::DockTheme::of(cx).tokens().ui_scale));
             Rect { left, top, right: left + rect.width(), bottom: top + rect.height() }
         };
         let at = native::inside(at, platform::work_area(self.hwnd));
@@ -593,8 +597,10 @@ impl Hub {
         self.apply_min_size(cx);
         let zoom = self.zoom(cx);
         let from = std::mem::replace(&mut self.zoom_applied, zoom);
-        if (zoom - from).abs() > f64::EPSILON {
-            self.rescale(from, zoom, window, cx);
+        let dock_zoom = f64::from(crate::dock::DockTheme::of(cx).tokens().ui_scale);
+        let dock_from = std::mem::replace(&mut self.dock_zoom_applied, dock_zoom);
+        if (zoom - from).abs() > f64::EPSILON || (dock_zoom - dock_from).abs() > f64::EPSILON {
+            self.rescale(from, zoom, (dock_from, dock_zoom), window, cx);
         }
         self.settings.refresh(cx);
         cx.notify();
@@ -608,7 +614,7 @@ impl Hub {
     }
 
     /// Resizes the window for a new interface size, live.
-    fn rescale(&mut self, from: f64, to: f64, window: &mut Window, cx: &mut Context<Self>) {
+    fn rescale(&mut self, from: f64, to: f64, dock_zoom: (f64, f64), window: &mut Window, cx: &mut Context<Self>) {
         if window.is_maximized() {
             return;
         }
@@ -618,7 +624,7 @@ impl Hub {
         let (dx, dy) = self.surface.client_offset();
         let scale = f64::from(self.surface.scale());
         let width = native::rescaled_width(base, 2 * dx, scale, (from, to), platform::work_area(self.hwnd));
-        let anchor = (native::dock_anchor(base.width(), from).1, native::dock_anchor(width, to).1);
+        let anchor = (native::dock_anchor(base.width(), dock_zoom.0).1, native::dock_anchor(width, dock_zoom.1).1);
         let target =
             native::rescaled(base, (2 * dx, dy + dx), scale, (from, to), anchor, platform::work_area(self.hwnd));
         let transition = if self.is_shown() {
