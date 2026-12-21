@@ -1040,3 +1040,4 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Interface size is configured independently for the main window, dock, and desktop widgets. Existing setups retain their former size on all three surfaces.
 
 - Theme selection opens a scrollable gallery from Personalization; built-in and user themes remain selectable there.
+- Built-in themes include Aurora, Ember, Forest, Sand and Rose alongside the existing palettes.
