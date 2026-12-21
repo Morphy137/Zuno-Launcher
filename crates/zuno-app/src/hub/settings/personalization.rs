@@ -386,7 +386,9 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
             ))
             .into_any_element(),
     );
-    items.push(ui_scale(appearance.ui_scale, cx));
+    items.push(ui_scale(appearance.ui_scale, "window", cx));
+    items.push(ui_scale(appearance.dock_scale, "dock", cx));
+    items.push(ui_scale(appearance.widget_scale, "widget", cx));
 
     items.push(group_title("settings.personalization.icons", cx));
     items.push(
@@ -474,7 +476,7 @@ fn transparency(hub: &Hub, saved: Option<u8>, cx: &mut Context<Hub>) -> AnyEleme
     .into_any_element()
 }
 
-fn ui_scale(current: u32, cx: &mut Context<Hub>) -> AnyElement {
+fn ui_scale(current: u32, surface: &'static str, cx: &mut Context<Hub>) -> AnyElement {
     let current = if UI_SCALES.contains(&current) { current } else { 100 };
     let labels: Vec<SharedString> = UI_SCALES
         .iter()
@@ -484,16 +486,23 @@ fn ui_scale(current: u32, cx: &mut Context<Hub>) -> AnyElement {
         })
         .collect();
     let selected = UI_SCALES.iter().position(|p| *p == current).unwrap_or(0);
-    let dropdown = Dropdown::new("settings-ui-scale-list", labels, selected, t(cx, "settings.uiScale")).on_change(
-        |index, _, cx| {
-            if let Some(percent) = UI_SCALES.get(index).copied() {
-                edit(cx, |c| c.appearance.ui_scale = percent);
-            }
-        },
-    );
-    card("settings-ui-scale", "textSize", "settings.uiScale", "settings.uiScale.desc", cx)
-        .control(dropdown)
-        .into_any_element()
+    let (id, list, title, desc) = match surface {
+        "dock" => ("settings-dock-scale", "settings-dock-scale-list", "settings.dockScale", "settings.dockScale.desc"),
+        "widget" => {
+            ("settings-widget-scale", "settings-widget-scale-list", "settings.widgetScale", "settings.widgetScale.desc")
+        }
+        _ => ("settings-ui-scale", "settings-ui-scale-list", "settings.uiScale", "settings.uiScale.desc"),
+    };
+    let dropdown = Dropdown::new(list, labels, selected, t(cx, title)).on_change(move |index, _, cx| {
+        if let Some(percent) = UI_SCALES.get(index).copied() {
+            edit(cx, |c| match surface {
+                "dock" => c.appearance.dock_scale = percent,
+                "widget" => c.appearance.widget_scale = percent,
+                _ => c.appearance.ui_scale = percent,
+            });
+        }
+    });
+    card(id, "textSize", title, desc, cx).control(dropdown).into_any_element()
 }
 
 pub fn overlays(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {

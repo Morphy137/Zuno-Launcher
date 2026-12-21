@@ -103,6 +103,17 @@ fn migrate(mut value: serde_json::Value) -> Result<serde_json::Value, ConfigErro
     if found < 10 {
         migrate_v9_to_v10(&mut value);
     }
+    if found < 11 {
+        if let Some(appearance) = value.get_mut("appearance").and_then(|a| a.as_object_mut()) {
+            let scale = appearance
+                .get("uiScale")
+                .and_then(|v| v.as_u64())
+                .filter(|v| u32::try_from(*v).ok().is_some_and(|n| UI_SCALES.contains(&n)))
+                .unwrap_or(100);
+            appearance.entry("dockScale").or_insert_with(|| scale.into());
+            appearance.entry("widgetScale").or_insert_with(|| scale.into());
+        }
+    }
     // Future steps go here as `if found < N { ... }`, each rewriting `value` from N-1 to N.
     if let Some(obj) = value.as_object_mut() {
         obj.insert("version".into(), CURRENT_VERSION.into());
@@ -310,6 +321,14 @@ mod tests {
     }
 
     #[test]
+    fn legacy_interface_scale_migrates_to_each_surface() {
+        let cfg = parse(r#"{ "version": 10, "appearance": { "uiScale": 125 } }"#).unwrap();
+        assert_eq!((cfg.appearance.ui_scale, cfg.appearance.dock_scale, cfg.appearance.widget_scale), (125, 125, 125));
+        let cfg = parse(r#"{ "version": 10, "appearance": { "uiScale": 130, "dockScale": 75 } }"#).unwrap();
+        assert_eq!((cfg.appearance.dock_scale, cfg.appearance.widget_scale), (75, 100));
+    }
+
+    #[test]
     fn json_round_trip() {
         let cfg = sample();
         let json = serde_json::to_string_pretty(&cfg).unwrap();
@@ -465,7 +484,7 @@ mod tests {
     fn migrates_v8_appearance_to_the_default_personalization() {
         let cfg = parse(r#"{ "version": 8, "appearance": { "theme": "graphite", "uiScale": 125 } }"#).unwrap();
         assert_eq!(cfg.version, CURRENT_VERSION);
-        assert_eq!(cfg.appearance, Appearance { theme: "graphite".into(), ui_scale: 125, ..Appearance::default() });
+        assert_eq!(cfg.appearance, Appearance { theme: "graphite".into(), ui_scale: 125, dock_scale: 125, widget_scale: 125, ..Appearance::default() });
         assert!(cfg.appearance.labels && cfg.appearance.accent.is_none());
     }
 
@@ -614,11 +633,9 @@ mod tests {
         assert_eq!(missing.dock.preview_mode, PreviewMode::Normal);
         assert!(!missing.dock.auto_hide);
 
-        for (mode, expected) in [
-            (PreviewMode::Fast, "fast"),
-            (PreviewMode::Normal, "normal"),
-            (PreviewMode::Click, "click"),
-        ] {
+        for (mode, expected) in
+            [(PreviewMode::Fast, "fast"), (PreviewMode::Normal, "normal"), (PreviewMode::Click, "click")]
+        {
             let mut cfg = Config::default();
             cfg.dock.preview_mode = mode;
             let json = serde_json::to_value(&cfg).unwrap();

@@ -419,12 +419,14 @@ fn apply_themes(modules: &Modules, cx: &mut App) -> (bool, bool) {
     let hub_changed = Theme::of(cx).tokens() != &themes.window;
     if hub_changed {
         Theme::set(themes.window, cx);
-        modules.hub(cx, |h, w, cx| h.theme_changed(w, cx));
     }
     let dock_changed = DockTheme::of(cx).tokens() != &themes.dock;
     if dock_changed {
         DockTheme::set(themes.dock, cx);
         modules.dock(cx, |d, w, cx| d.theme_changed(w, cx));
+    }
+    if hub_changed || dock_changed {
+        modules.hub(cx, |h, w, cx| h.theme_changed(w, cx));
     }
     (hub_changed, dock_changed)
 }

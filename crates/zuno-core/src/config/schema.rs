@@ -12,7 +12,7 @@ use crate::{
 };
 
 /// Bump when a change needs a migration step in [`super::migrate`].
-pub const CURRENT_VERSION: u32 = 10;
+pub const CURRENT_VERSION: u32 = 11;
 
 /// Reading is tolerant (see [`lenient`]): a section or list entry this build cannot use never makes
 /// the file unreadable. The entries it leaves out stay in [`Config::unparsed`] and are written back
@@ -235,6 +235,8 @@ pub struct Appearance {
     pub theme: String,
     /// Interface size in percent (one of [`UI_SCALES`]), on top of the Windows display scaling.
     pub ui_scale: u32,
+    pub dock_scale: u32,
+    pub widget_scale: u32,
     /// Accent color `#RRGGBB`; `None` keeps the theme's accent (v9).
     #[serde(deserialize_with = "lenient")]
     pub accent: Option<String>,
@@ -358,7 +360,13 @@ impl Appearance {
 
     /// Back to the default look, keeping the theme and the interface size.
     pub fn reset_personalization(&mut self) {
-        *self = Self { theme: std::mem::take(&mut self.theme), ui_scale: self.ui_scale, ..Self::default() };
+        *self = Self {
+            theme: std::mem::take(&mut self.theme),
+            ui_scale: self.ui_scale,
+            dock_scale: self.dock_scale,
+            widget_scale: self.widget_scale,
+            ..Self::default()
+        };
     }
 
     /// Drops values a hand-edited or imported file could carry but Zuno cannot use.
@@ -415,6 +423,8 @@ impl Default for Appearance {
         Self {
             theme: crate::theme::DEFAULT_THEME_ID.into(),
             ui_scale: 100,
+            dock_scale: 100,
+            widget_scale: 100,
             accent: None,
             material: MaterialPref::Theme,
             transparency: None,
