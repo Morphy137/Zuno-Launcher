@@ -7,9 +7,9 @@ use zuno_core::{
     tokens::Rgba,
 };
 use zuno_shell::gpui::{
-    self, AnyElement, App, Context, ElementId, Focusable as _, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window,
-    canvas, div, img, DispatchPhase, MouseMoveEvent, MouseUpEvent,
+    self, AnyElement, App, Context, DispatchPhase, ElementId, Focusable as _, InteractiveElement as _, IntoElement,
+    MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, Window, canvas, div, img,
 };
 use zuno_ui::{
     Theme,
@@ -594,21 +594,30 @@ fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<
             let bounds = bounds_state(&"decoration-preview".into(), window, cx);
             let dragging = window.use_keyed_state("decoration-preview-drag", cx, |window, cx| {
                 cx.observe_window_activation(window, |drag: &mut Option<(f32, f32, u8, u8)>, window, cx| {
-                    if !window.is_window_active() && drag.is_some() { cx.notify(); }
-                }).detach();
+                    if !window.is_window_active() && drag.is_some() {
+                        cx.notify();
+                    }
+                })
+                .detach();
                 None::<(f32, f32, u8, u8)>
             });
             if !window.is_window_active() {
                 if let Some((_, _, x, y)) = dragging.update(cx, |d, _| d.take()) {
                     let view = cx.entity().downgrade();
-                    window.defer(cx, move |_, cx| { let _ = view.update(cx, |hub, cx| {
-                        hub.settings.decoration_draft = None;
-                        edit(cx, |c| if let Some(d) = c.appearance.decoration.as_mut() { d.x = x; d.y = y; });
-                        cx.notify();
-                    }); });
+                    window.defer(cx, move |_, cx| {
+                        let _ = view.update(cx, |hub, cx| {
+                            hub.settings.decoration_draft = None;
+                            edit(cx, |c| {
+                                if let Some(d) = c.appearance.decoration.as_mut() {
+                                    d.x = x;
+                                    d.y = y;
+                                }
+                            });
+                            cx.notify();
+                        });
+                    });
                 }
             }
-            let active = dragging.read(cx).is_some();
             let down_bounds = bounds.clone();
             let down_drag = dragging.clone();
             let view = cx.entity().downgrade();
@@ -624,10 +633,20 @@ fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<
                     let (gx, gy) = if inside { (px - left, py - top) } else { (side / 2.0, side / 2.0) };
                     let x = decoration_position(px, 0.0, gx, f32::from(width) - side);
                     let y = decoration_position(py, 0.0, gy, f32::from(height) - side);
-                    down_drag.update(cx, |d, cx| { *d = Some((gx, gy, x, y)); cx.notify(); });
+                    down_drag.update(cx, |d, cx| {
+                        *d = Some((gx, gy, x, y));
+                        cx.notify();
+                    });
                     let _ = view.update(cx, |hub, cx| {
-                        let mut draft = hub.settings.decoration_draft.clone().or_else(|| Store::of(cx).config.appearance.decoration.clone());
-                        if let Some(d) = draft.as_mut() { d.x = x; d.y = y; }
+                        let mut draft = hub
+                            .settings
+                            .decoration_draft
+                            .clone()
+                            .or_else(|| Store::of(cx).config.appearance.decoration.clone());
+                        if let Some(d) = draft.as_mut() {
+                            d.x = x;
+                            d.y = y;
+                        }
                         hub.settings.decoration_draft = draft;
                         cx.notify();
                     });
@@ -649,37 +668,99 @@ fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<
                         .object_fit(gpui::ObjectFit::Contain)
                         .opacity(f32::from(current.opacity) / 100.0),
                 );
-            if active {
+            {
                 let drag = dragging.clone();
                 let move_bounds = bounds.clone();
                 let view = cx.entity().downgrade();
                 let commit_view = view.clone();
-                preview = preview.child(canvas(|_, _, _| {}, move |_, _, window, _| {
-                    let drag_move = drag.clone();
-                    let bounds = move_bounds.clone();
-                    window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
-                        if phase != DispatchPhase::Bubble { return; }
-                        let (Some(b), Some((gx, gy, old_x, old_y))) = (*bounds.read(cx), *drag_move.read(cx)) else { return };
-                        let x = decoration_position(f32::from(e.position.x), f32::from(b.origin.x), gx, f32::from(width - side));
-                        let y = decoration_position(f32::from(e.position.y), f32::from(b.origin.y), gy, f32::from(height - side));
-                        if (x, y) == (old_x, old_y) { return; }
-                        drag_move.update(cx, |d, cx| { *d = Some((gx, gy, x, y)); cx.notify(); });
-                        let _ = view.update(cx, |hub, cx| {
-                            if let Some(d) = hub.settings.decoration_draft.as_mut() { d.x = x; d.y = y; }
-                            cx.notify();
-                        });
-                    });
-                    window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
-                        if phase != DispatchPhase::Capture || e.button != MouseButton::Left { return; }
-                        if let Some((_, _, x, y)) = drag.update(cx, |d, cx| { cx.notify(); d.take() }) {
-                            let _ = commit_view.update(cx, |hub, cx| {
-                                hub.settings.decoration_draft = None;
-                                edit(cx, |c| if let Some(d) = c.appearance.decoration.as_mut() { d.x = x; d.y = y; });
-                                cx.notify();
+                preview = preview.child(
+                    canvas(
+                        |_, _, _| {},
+                        move |_, _, window, _| {
+                            let drag_move = drag.clone();
+                            let bounds = move_bounds.clone();
+                            let up_bounds = move_bounds.clone();
+                            window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                                if phase != DispatchPhase::Bubble {
+                                    return;
+                                }
+                                let (Some(b), Some((gx, gy, old_x, old_y))) = (*bounds.read(cx), *drag_move.read(cx))
+                                else {
+                                    return;
+                                };
+                                let x = decoration_position(
+                                    f32::from(e.position.x),
+                                    f32::from(b.origin.x),
+                                    gx,
+                                    f32::from(width - side),
+                                );
+                                let y = decoration_position(
+                                    f32::from(e.position.y),
+                                    f32::from(b.origin.y),
+                                    gy,
+                                    f32::from(height - side),
+                                );
+                                if (x, y) == (old_x, old_y) {
+                                    return;
+                                }
+                                drag_move.update(cx, |d, cx| {
+                                    *d = Some((gx, gy, x, y));
+                                    cx.notify();
+                                });
+                                let _ = view.update(cx, |hub, cx| {
+                                    if let Some(d) = hub.settings.decoration_draft.as_mut() {
+                                        d.x = x;
+                                        d.y = y;
+                                    }
+                                    cx.notify();
+                                });
                             });
-                        }
-                    });
-                }).absolute().size_full());
+                            window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                                if phase != DispatchPhase::Capture || e.button != MouseButton::Left {
+                                    return;
+                                }
+                                if drag.read(cx).is_none() {
+                                    return;
+                                }
+                                if let Some((gx, gy, last_x, last_y)) = drag.update(cx, |d, cx| {
+                                    cx.notify();
+                                    d.take()
+                                }) {
+                                    let (x, y) = if let Some(b) = *up_bounds.read(cx) {
+                                        (
+                                            decoration_position(
+                                                f32::from(e.position.x),
+                                                f32::from(b.origin.x),
+                                                gx,
+                                                f32::from(width - side),
+                                            ),
+                                            decoration_position(
+                                                f32::from(e.position.y),
+                                                f32::from(b.origin.y),
+                                                gy,
+                                                f32::from(height - side),
+                                            ),
+                                        )
+                                    } else {
+                                        (last_x, last_y)
+                                    };
+                                    let _ = commit_view.update(cx, |hub, cx| {
+                                        hub.settings.decoration_draft = None;
+                                        edit(cx, |c| {
+                                            if let Some(d) = c.appearance.decoration.as_mut() {
+                                                d.x = x;
+                                                d.y = y;
+                                            }
+                                        });
+                                        cx.notify();
+                                    });
+                                }
+                            });
+                        },
+                    )
+                    .absolute()
+                    .size_full(),
+                );
             }
             items.push(
                 div()
