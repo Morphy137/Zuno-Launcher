@@ -9,6 +9,7 @@
 //! and are saved on hide and quit. Nothing runs while it is hidden: data is rebuilt on show and on
 //! changes while shown.
 
+mod decoration;
 mod home;
 pub(crate) mod launch;
 mod native;
@@ -194,6 +195,7 @@ pub struct Hub {
     media: Option<MediaInfo>,
     /// Decoded artwork of the current media session: generation and image.
     art: crate::widgets::Artwork,
+    decoration_art: decoration::Art,
     search: Entity<InputState>,
     query: String,
     results: Vec<SearchResult>,
@@ -286,6 +288,7 @@ impl Hub {
             runtime: SetRuntime::default(),
             media: None,
             art: Default::default(),
+            decoration_art: Default::default(),
             search,
             query: String::new(),
             results: Vec::new(),
@@ -1784,6 +1787,9 @@ impl Render for Hub {
         };
         let ornament_opacity =
             if self.searching() || self.page == Page::AllApps { 0.4 } else { 1.0 - 0.6 * shown.clamp(0.0, 1.0) };
+        let decoration = self.settings.decoration_draft.as_ref().or(Store::of(cx).config.appearance.decoration.as_ref()).cloned();
+        let decoration = self.decoration_art.render(decoration.as_ref(), ornament_opacity, window, cx);
+        let ornament_opacity = if decoration.is_some() { ornament_opacity * 0.2 } else { ornament_opacity };
         let stage = div().relative().size_full().flex().flex_col().child(titlebar).child(workspace);
         div()
             .id("hub-root")
@@ -1823,6 +1829,7 @@ impl Render for Hub {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .child(zuno_ui::surface::window_decoration_with_opacity(&theme, ornament_opacity))
+            .children(decoration)
             .child(stage)
             // A widget dragged out of the window is still followed (see `drag_widget_out`).
             .when(self.widget_drag.is_some(), |el| {
