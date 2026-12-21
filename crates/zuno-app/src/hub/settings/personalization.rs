@@ -399,17 +399,29 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
     items.push(ui_scale(appearance.widget_scale, "widget", cx));
 
     items.push(group_title("settings.personalization.icons", cx));
-    for (style, key, id) in [
-        (IconStyle::Phosphor, "settings.icons.phosphor", "icons-phosphor"),
-        (IconStyle::Tabler, "settings.icons.tabler", "icons-tabler"),
+    for (style, key, description, id, button_id) in [
+        (
+            IconStyle::Phosphor,
+            "settings.icons.phosphor",
+            "settings.icons.phosphor.desc",
+            "icons-phosphor",
+            "icons-phosphor-button",
+        ),
+        (
+            IconStyle::Tabler,
+            "settings.icons.tabler",
+            "settings.icons.tabler.desc",
+            "icons-tabler",
+            "icons-tabler-button",
+        ),
     ] {
         let selected = appearance.icons == style;
-        let theme = Theme::of(cx).clone();
+        let theme = Theme::for_window(window, cx);
         let preview = div().flex().items_center().gap(theme.px(8.0)).children(
             ["search", "settings", "folder"].into_iter().map(|name| Glyph::new(name).style(style).size(20.0)),
         );
         let button = Button::secondary(
-            format!("{id}-button"),
+            button_id,
             t(cx, if selected { "settings.icons.selected" } else { "settings.icons.use" }),
         )
         .wide()
@@ -417,8 +429,15 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
         .on_click(move |_, cx| edit(cx, |c| c.appearance.icons = style));
         items.push(
             SettingCard::new(id, "sparkle", t(cx, key))
-                .description(t(cx, if selected { "settings.icons.selected" } else { "settings.icons.desc" }))
-                .control(div().flex().items_center().gap(theme.px(12.0)).child(preview).child(button))
+                .description(t(cx, description))
+                .control(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.px(12.0))
+                        .child(preview)
+                        .child(div().flex().flex_none().w(theme.px(80.0)).child(button)),
+                )
                 .into_any_element(),
         );
     }

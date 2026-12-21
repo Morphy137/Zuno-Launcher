@@ -6,7 +6,7 @@ use zuno_core::{
     tokens::{DurationToken, EasingToken},
 };
 use zuno_shell::gpui::{
-    App, ElementId, Hsla, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Transformation,
+    self, App, ElementId, Hsla, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Transformation,
     Window, div, radians, size, svg,
 };
 
