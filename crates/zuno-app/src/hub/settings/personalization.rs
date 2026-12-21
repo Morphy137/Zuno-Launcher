@@ -587,7 +587,15 @@ fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<
             let viewport = window.viewport_size();
             let width = theme.px(240.0);
             let height = width * (f32::from(viewport.height) / f32::from(viewport.width));
-            let rect = crate::hub::decoration::bounds(gpui::size(width, height), current);
+            let scale = f32::from(width / viewport.width);
+            let actual_safe = hub.decoration_safe_area(window, cx);
+            let safe = gpui::Bounds::new(
+                actual_safe.origin * scale,
+                gpui::size(actual_safe.size.width * scale, actual_safe.size.height * scale),
+            );
+            let reference = hub.decoration_reference(window, actual_safe, cx);
+            let reference = gpui::size(reference.width * scale, reference.height * scale);
+            let rect = crate::hub::decoration::bounds(reference, safe, current);
             let side = rect.size.width;
             let left = rect.origin.x;
             let top = rect.origin.y;
@@ -631,8 +639,8 @@ fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<
                     let (left, top, side) = (f32::from(left), f32::from(top), f32::from(side));
                     let inside = px >= left && px <= left + side && py >= top && py <= top + side;
                     let (gx, gy) = if inside { (px - left, py - top) } else { (side / 2.0, side / 2.0) };
-                    let x = decoration_position(px, 0.0, gx, f32::from(width) - side);
-                    let y = decoration_position(py, 0.0, gy, f32::from(height) - side);
+                    let x = decoration_position(px, f32::from(safe.origin.x), gx, f32::from(safe.size.width) - side);
+                    let y = decoration_position(py, f32::from(safe.origin.y), gy, f32::from(safe.size.height) - side);
                     down_drag.update(cx, |d, cx| {
                         *d = Some((gx, gy, x, y));
                         cx.notify();
@@ -659,6 +667,15 @@ fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<
                 .rounded(theme.radius_control())
                 .bg(hsla(colors.card_solid))
                 .shadow(vec![theme.ring(colors.card_stroke)])
+                .child(div().absolute().left_0().top_0().w(width).h(safe.origin.y).bg(hsla(colors.subtle_hover)))
+                .child(
+                    div().absolute().left(safe.size.width).top_0().w(width - safe.size.width).h(height)
+                        .bg(hsla(colors.subtle_hover)),
+                )
+                .child(
+                    div().absolute().left_0().top(safe.origin.y + safe.size.height).w(safe.size.width)
+                        .h(height - safe.origin.y - safe.size.height).bg(hsla(colors.subtle_hover)),
+                )
                 .child(
                     img(source)
                         .absolute()
@@ -690,15 +707,15 @@ fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<
                                 };
                                 let x = decoration_position(
                                     f32::from(e.position.x),
-                                    f32::from(b.origin.x),
+                                    f32::from(b.origin.x + safe.origin.x),
                                     gx,
-                                    f32::from(width - side),
+                                    f32::from(safe.size.width - side),
                                 );
                                 let y = decoration_position(
                                     f32::from(e.position.y),
-                                    f32::from(b.origin.y),
+                                    f32::from(b.origin.y + safe.origin.y),
                                     gy,
-                                    f32::from(height - side),
+                                    f32::from(safe.size.height - side),
                                 );
                                 if (x, y) == (old_x, old_y) {
                                     return;
@@ -730,15 +747,15 @@ fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<
                                         (
                                             decoration_position(
                                                 f32::from(e.position.x),
-                                                f32::from(b.origin.x),
+                                                f32::from(b.origin.x + safe.origin.x),
                                                 gx,
-                                                f32::from(width - side),
+                                                f32::from(safe.size.width - side),
                                             ),
                                             decoration_position(
                                                 f32::from(e.position.y),
-                                                f32::from(b.origin.y),
+                                                f32::from(b.origin.y + safe.origin.y),
                                                 gy,
-                                                f32::from(height - side),
+                                                f32::from(safe.size.height - side),
                                             ),
                                         )
                                     } else {

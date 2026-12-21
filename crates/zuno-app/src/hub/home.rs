@@ -28,7 +28,7 @@ use crate::state::Store;
 
 /// Recent shows about four rows; the rest scrolls.
 const RECENT_MAX: f32 = 164.0;
-const COLUMN_GAP: f32 = 8.0;
+pub(super) const COLUMN_GAP: f32 = 8.0;
 /// The All apps column: its share of the left column, its widest, and the gutter left for its
 /// scrollbar (logical px). The Home layer keeps at least one tile beside it.
 const APPS_SHARE: f32 = 0.45;
@@ -584,8 +584,8 @@ fn recent_drawer(hub: &mut Hub, open: bool, window: &mut Window, cx: &mut Contex
         .into_any_element()
 }
 
-const FOOTER_INSET: f32 = 12.0;
-const ACTION_SIZE: f32 = 34.0;
+pub(super) const FOOTER_INSET: f32 = 12.0;
+pub(super) const ACTION_SIZE: f32 = 34.0;
 
 pub(super) fn footer_overlay_bottom(open: f32) -> f32 {
     FOOTER_INSET + ACTION_SIZE + 8.0 * open

@@ -950,6 +950,30 @@ impl Hub {
         .detach();
     }
 
+    fn decoration_safe_area(&self, window: &Window, cx: &App) -> Bounds<Pixels> {
+        let viewport = window.viewport_size();
+        let zoom = self.zoom(cx) as f32;
+        let maximized = window.is_maximized();
+        let panel = if maximized || !self.widgets_collapsed(cx) { PANEL_WIDTH } else { RAIL_WIDTH };
+        let left = self.motion.held_left.map(px).unwrap_or(viewport.width - px(panel * zoom + 1.0));
+        let left = if maximized {
+            left
+        } else {
+            let (frame, _) = self.surface.client_offset();
+            decoration::stable_left(left, platform::work_area(self.hwnd).width(), 2 * frame, self.surface.scale(), zoom)
+        };
+        decoration::safe_area(viewport, left, zoom)
+    }
+
+    fn decoration_reference(&self, window: &Window, safe: Bounds<Pixels>, cx: &App) -> zuno_shell::gpui::Size<Pixels> {
+        let viewport = window.viewport_size();
+        if window.is_maximized() {
+            viewport
+        } else {
+            size(safe.size.width + px(PANEL_WIDTH * self.zoom(cx) as f32 + 1.0), viewport.height)
+        }
+    }
+
     fn set_section(&mut self, recent: bool, f: impl FnOnce(&mut SectionPrefs), cx: &mut Context<Self>) {
         edit(cx, |c| f(if recent { &mut c.hub.recent } else { &mut c.hub.all_apps }));
     }
@@ -1789,7 +1813,13 @@ impl Render for Hub {
             if self.searching() || self.page == Page::AllApps { 0.4 } else { 1.0 - 0.6 * shown.clamp(0.0, 1.0) };
         let decoration = self.settings.decoration_draft.as_ref()
             .or(Store::of(cx).config.appearance.decoration.as_ref()).cloned();
-        let decoration = self.decoration_art.render(decoration.as_ref(), ornament_opacity, window, cx);
+        let decoration = if decoration.is_some() {
+            let safe = self.decoration_safe_area(window, cx);
+            let reference = self.decoration_reference(window, safe, cx);
+            self.decoration_art.render(decoration.as_ref(), ornament_opacity, safe, reference, window, cx)
+        } else {
+            self.decoration_art.render(None, ornament_opacity, Bounds::default(), size(px(0.0), px(0.0)), window, cx)
+        };
         let ornament_opacity = if decoration.is_some() { ornament_opacity * 0.2 } else { ornament_opacity };
         let stage = div().relative().size_full().flex().flex_col().child(titlebar).child(workspace);
         div()
