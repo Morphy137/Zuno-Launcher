@@ -302,7 +302,6 @@ fn drag_end(hub: &mut Hub, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Hu
 
 fn players(hub: &mut Hub, settings: &MediaSettings, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
     let theme = Theme::of(cx).clone();
-    let c = &theme.tokens().colors;
     let sessions = media::players();
     let session = |p: Player| sessions.iter().find(|(x, _)| *x == p).map(|(_, playing)| *playing);
     let mut rows = Vec::new();
