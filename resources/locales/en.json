@@ -1281,6 +1281,7 @@
   "widgets.discord.settings.opens": "Click opens",
   "widgets.discord.settings.opens.app": "Discord app",
   "widgets.discord.settings.note": "No voice controls; any click opens Discord.",
+  "settings.decoration.previewHint": "Click the preview to position the image.",
   "settings.decoration.group": "Window decoration",
   "settings.decoration": "Decorative image",
   "settings.decoration.desc": "Place an image behind the window controls.",

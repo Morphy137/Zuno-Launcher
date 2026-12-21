@@ -705,7 +705,10 @@ pub(super) fn surface_toggles(prefix: &str, kind: WidgetKind, theme: &Theme, cx:
     let idle_border = hsla(c.stroke);
     let idle_text = hsla(c.text_secondary);
 
-    let pill = |suffix: &'static str, label_key: &'static str, active: bool, on_toggle: Box<dyn Fn(&mut App)>| {
+    let pill = |suffix: &'static str,
+                label_key: &'static str,
+                active: bool,
+                on_toggle: Box<dyn Fn(&mut App)>| {
         let label = t(cx, label_key);
         let id = ElementId::from(SharedString::from(format!("{prefix}-{suffix}")));
         div()
@@ -816,12 +819,12 @@ fn widget_header(
     )
     .on_back(on_hub(cx, |hub, window, cx| hub.set_widget_page(None, window, cx)));
     let gap_px = theme.px(8.0);
-    let mut actions = div().flex_none().flex().items_center().gap(gap_px).child(surface_toggles(
-        "widget-header-surface",
-        kind,
-        &theme,
-        cx,
-    ));
+    let mut actions = div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(gap_px)
+        .child(surface_toggles("widget-header-surface", kind, &theme, cx));
     if has_entry {
         actions = actions.child(
             action("widget-header-delete", "widgets.deleteData", cx, move |hub, window, cx| {
