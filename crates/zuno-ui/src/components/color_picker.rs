@@ -6,11 +6,12 @@ use crate::{
     style::{bounds_state, focus_handle, measured},
     theme::Theme,
 };
+use gpui_base::input::{Input, InputAccessibility, InputEditorStyle, InputEvent, InputState};
 use std::rc::Rc;
 use zuno_shell::gpui::{
-    self, Anchor, App, Bounds, DispatchPhase, ElementId, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, hsla, linear_color_stop,
+    self, Anchor, App, Bounds, DispatchPhase, ElementId, Focusable as _, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, RenderOnce,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, hsla, linear_color_stop,
     linear_gradient, point, rgb,
 };
 
@@ -89,6 +90,28 @@ impl RenderOnce for ColorPicker {
         let id = self.id.clone();
         let state = window.use_keyed_state(child_id(&id, "state"), cx, |_, _| State::default());
         let anchor = bounds_state(&id, window, cx);
+        let hex = window.use_keyed_state(child_id(&id, "hex"), cx, |window, cx| InputState::new(window, cx));
+        let hex_subscription = hex.clone();
+        let hex_state = state.clone();
+        let hex_commit = self.on_change.clone();
+        window.use_keyed_state(child_id(&id, "hex-subscription"), cx, move |window, cx| {
+            window
+                .subscribe(&hex_subscription, cx, move |input, event: &InputEvent, window, cx| {
+                    if !matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                        return;
+                    }
+                    let value = input.read(cx).value().trim().to_owned();
+                    if let Some(rgb) = parse_hex(&value) {
+                        hex_state.update(cx, |st, cx| {
+                            st.value = from_rgb(rgb);
+                            cx.notify();
+                        });
+                        hex_commit(rgb, window, cx);
+                    }
+                })
+                .detach();
+            ()
+        });
         let plane_bounds = bounds_state(&child_id(&id, "plane"), window, cx);
         let hue_bounds = bounds_state(&child_id(&id, "hue"), window, cx);
         let current = *state.read(cx);
@@ -96,6 +119,11 @@ impl RenderOnce for ColorPicker {
         let colors = &theme.tokens().colors;
         let s = |v| theme.px(v);
         let shown = if current.open { to_rgb(current.value) } else { self.value };
+        let text = format!("#{:02X}{:02X}{:02X}", shown[0], shown[1], shown[2]);
+        if !hex.read(cx).focus_handle(cx).is_focused(window) && hex.read(cx).value() != text.as_str() {
+            let next = text.clone();
+            hex.update(cx, |input, cx| input.set_value(next, window, cx));
+        }
         let toggle = state.clone();
         let key_toggle = state.clone();
         let initial = self.value;
@@ -117,7 +145,7 @@ impl RenderOnce for ColorPicker {
             .border_color(crate::theme::hsla(colors.stroke_strong))
             .cursor_pointer()
             .child(div().size(s(14.0)).rounded_full().bg(color(shown)))
-            .child(format!("#{:02X}{:02X}{:02X}", shown[0], shown[1], shown[2]))
+            .child(text)
             .on_click(move |_, _, cx| {
                 toggle.update(cx, |st, cx| {
                     st.open = !st.open;
@@ -286,6 +314,31 @@ impl RenderOnce for ColorPicker {
                 hue_commit(value, window, cx);
             });
         popup = popup.child(measured(plane, &plane_bounds)).child(measured(hue, &hue_bounds));
+        let hex_label = crate::i18n::t(cx, "settings.accent.hex");
+        hex.update(cx, |input, _| {
+            input.set_editor_style(InputEditorStyle {
+                foreground: crate::theme::hsla(colors.text_primary),
+                muted_foreground: crate::theme::hsla(colors.text_tertiary),
+                background: gpui::transparent_black(),
+                border: gpui::transparent_black(),
+                selection: crate::theme::hsla(colors.accent).opacity(0.35),
+                caret: crate::theme::hsla(colors.text_primary),
+                ..InputEditorStyle::default()
+            });
+            input.set_accessibility(InputAccessibility::new(Some(Role::TextInput)).with_label(Some(hex_label)));
+        });
+        popup = popup.child(
+            div()
+                .mt(s(8.0))
+                .h(s(30.0))
+                .flex()
+                .items_center()
+                .px(s(8.0))
+                .rounded(theme.radius_control())
+                .bg(crate::theme::hsla(colors.subtle))
+                .shadow(vec![theme.ring(colors.stroke_strong)])
+                .child(div().flex_1().child(Input::new(&hex))),
+        );
         let drag = state.clone();
         let commit = self.on_change.clone();
         let monitor = canvas(
@@ -348,6 +401,18 @@ fn apply(state: &mut State, p: gpui::Point<Pixels>, b: Bounds<Pixels>) {
     }
 }
 
+fn parse_hex(value: &str) -> Option<[u8; 3]> {
+    let raw = value.strip_prefix('#').unwrap_or(value);
+    if raw.len() != 6 || !raw.is_ascii() {
+        return None;
+    }
+    Some([
+        u8::from_str_radix(&raw[0..2], 16).ok()?,
+        u8::from_str_radix(&raw[2..4], 16).ok()?,
+        u8::from_str_radix(&raw[4..6], 16).ok()?,
+    ])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,5 +421,13 @@ mod tests {
         for c in [[255, 0, 88], [0, 0, 0], [255, 255, 255], [80, 120, 210]] {
             assert_eq!(to_rgb(from_rgb(c)), c);
         }
+    }
+
+    #[test]
+    fn hexadecimal_input_accepts_six_digits_and_rejects_invalid_values() {
+        assert_eq!(parse_hex("#FF0058"), Some([255, 0, 88]));
+        assert_eq!(parse_hex("aabbcc"), Some([170, 187, 204]));
+        assert_eq!(parse_hex("#FF0"), None);
+        assert_eq!(parse_hex("#FF00GG"), None);
     }
 }

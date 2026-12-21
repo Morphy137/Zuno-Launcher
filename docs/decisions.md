@@ -1035,6 +1035,6 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - The hidden dock marker offers micro notch, hairline, sphere, beacon and invisible. Visible markers remain legible at rest; they fade in briefly when the dock hides, respecting motion preferences. Invisible preserves only the edge reveal band.
 
 - Hidden dock indicators can use a custom color or the theme default; the sphere has a shaded bubble highlight.
-- The hidden dock indicator color uses an in-app saturation/brightness plane and hue strip, with the selected hexadecimal color shown on its control.
+- The hidden dock indicator color uses an in-app saturation/brightness plane, hue strip and editable hexadecimal value, with the selected color shown on its control.
 
 - Interface size is configured independently for the main window, dock, and desktop widgets. Existing setups retain their former size on all three surfaces.
