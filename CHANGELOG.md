@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.0] - 2026-12-21
+
+### Features
+- **Agent usage**: added quota windows, optional local telemetry imports, consumption and cost views, and dock and desktop widget improvements.
+- **Personalization**: added five built-in themes, a redesigned theme gallery, configurable window artwork with interactive positioning, and independent interface and desktop widget scales.
+- **Dock and widgets**: improved hidden dock indicators with a custom color picker, added compact widget summaries and desktop return actions, and refined navigation and set management.
+
+### Fixes
+- Improved open apps resource reporting, agent usage refresh and model reporting, decoration image cache invalidation, and disabled-motion behavior.
+- Fixed set folder sizing, label clipping, dock hover updates and set deletion and undo workflows.
+
 ## [0.3.3] - 2026-12-17
 
 ### Fixes

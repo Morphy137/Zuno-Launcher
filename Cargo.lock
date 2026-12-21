@@ -7122,7 +7122,7 @@ dependencies = [
 
 [[package]]
 name = "zuno-app"
-version = "0.3.3"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -7137,7 +7137,7 @@ dependencies = [
 
 [[package]]
 name = "zuno-core"
-version = "0.3.3"
+version = "0.4.0"
 dependencies = [
  "png",
  "roxmltree",
@@ -7151,7 +7151,7 @@ dependencies = [
 
 [[package]]
 name = "zuno-shell"
-version = "0.3.3"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -7164,7 +7164,7 @@ dependencies = [
 
 [[package]]
 name = "zuno-ui"
-version = "0.3.3"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "gpui-base",
