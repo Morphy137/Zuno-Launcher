@@ -543,12 +543,16 @@ mod tests {
 
     #[test]
     fn decoration_repairs_options_and_clamps_percentages() {
-        let cfg = parse(r#"{"version": 11, "appearance": {"decoration": {
-            "path": "C:/Art/cat.png", "x": 180, "y": "bad", "size": 5, "opacity": 120
-        }}}"#).unwrap();
-        assert_eq!(cfg.appearance.decoration, Some(Decoration {
-            path: "C:/Art/cat.png".into(), x: 100, y: 82, size: 10, opacity: 60
-        }));
+        let cfg = parse(
+            r#"{"version": 11, "appearance": {"decoration": {
+                "path": "C:/Art/cat.png", "x": 180, "y": "bad", "size": 5, "opacity": 120
+            }}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.appearance.decoration,
+            Some(Decoration { path: "C:/Art/cat.png".into(), x: 100, y: 82, size: 10, opacity: 60 })
+        );
         let clear = serde_json::from_str::<AppearancePatch>(r#"{"decoration": null}"#).unwrap();
         assert_eq!(clear.apply(&cfg.appearance).unwrap().decoration, None);
         assert_eq!(parse(r#"{"appearance": {"decoration": {"path": " "}}}"#).unwrap().appearance.decoration, None);
@@ -559,11 +563,15 @@ mod tests {
         let ana = PathEnv::from_pairs([("USERPROFILE".into(), r"C:\Users\ana".into())]);
         let bob = PathEnv::from_pairs([("USERPROFILE".into(), r"E:\Home\bob".into())]);
         let mut cfg = Config::default();
-        cfg.appearance.decoration = Some(Decoration { path: r"C:\Users\ana\Pictures\cat.png".into(), ..Decoration::default() });
+        cfg.appearance.decoration =
+            Some(Decoration { path: r"C:\Users\ana\Pictures\cat.png".into(), ..Decoration::default() });
         let exported = cfg.to_portable(&ana);
         assert_eq!(exported.appearance.decoration.as_ref().unwrap().path, r"%USERPROFILE%\Pictures\cat.png");
         let imported = parse(&serde_json::to_string(&exported).unwrap()).unwrap().from_portable(&bob);
-        assert_eq!(imported.appearance.decoration.unwrap(), Decoration { path: r"E:\Home\bob\Pictures\cat.png".into(), ..Decoration::default() });
+        assert_eq!(
+            imported.appearance.decoration.unwrap(),
+            Decoration { path: r"E:\Home\bob\Pictures\cat.png".into(), ..Decoration::default() }
+        );
     }
 
     #[cfg(windows)]
@@ -572,7 +580,10 @@ mod tests {
         let local = |path: &str| Decoration { path: path.into(), ..Decoration::default() }.local_path().is_some();
         assert!(local(r"C:\Pictures\cat.png"));
         assert!(local(r"\\?\D:\Pictures\cat.png"));
-        for path in ["", "cat.png", "https://example.com/cat.png", "file:///C:/cat.png", r"C:cat.png", r"\\server\cat.png", r"\\?\UNC\server\cat.png"] {
+        for path in [
+            "", "cat.png", "https://example.com/cat.png", "file:///C:/cat.png", r"C:cat.png",
+            r"\\server\cat.png", r"\\?\UNC\server\cat.png",
+        ] {
             assert!(!local(path), "{path}");
         }
     }
