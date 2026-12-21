@@ -1787,7 +1787,8 @@ impl Render for Hub {
         };
         let ornament_opacity =
             if self.searching() || self.page == Page::AllApps { 0.4 } else { 1.0 - 0.6 * shown.clamp(0.0, 1.0) };
-        let decoration = self.settings.decoration_draft.as_ref().or(Store::of(cx).config.appearance.decoration.as_ref()).cloned();
+        let decoration = self.settings.decoration_draft.as_ref()
+            .or(Store::of(cx).config.appearance.decoration.as_ref()).cloned();
         let decoration = self.decoration_art.render(decoration.as_ref(), ornament_opacity, window, cx);
         let ornament_opacity = if decoration.is_some() { ornament_opacity * 0.2 } else { ornament_opacity };
         let stage = div().relative().size_full().flex().flex_col().child(titlebar).child(workspace);

@@ -1,11 +1,17 @@
 //! User-selected artwork in the hub's background layer.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use zuno_core::config::Decoration;
 use zuno_shell::gpui::{
-    App, Bounds, ImageSource, IntoElement, ObjectFit, Pixels, RenderImage, Size, Styled as _, StyledImage as _, Window,
-    img, point, px, size,
+    App, Bounds, ImageSource, IntoElement, ObjectFit, Pixels, RenderImage, SharedString, Size, Styled as _,
+    StyledImage as _, Window, img, point, px, size,
 };
 
 use crate::picture::{self, Fit};
@@ -29,11 +35,49 @@ fn bake_size(side: Pixels, scale: f32) -> Size<Pixels> {
 
 #[derive(Default)]
 pub(super) struct Art {
+    active: Option<Active>,
+}
+
+struct Active {
+    path: PathBuf,
+    id: SharedString,
     /// Keep the last ready size while a new size of the same picture is being baked.
-    ready: Option<(PathBuf, Arc<RenderImage>)>,
+    ready: Option<Arc<RenderImage>>,
 }
 
 impl Art {
+    /// Evict the removed image and its pending bakes. Reselecting the same file gets a new identity.
+    pub(super) fn invalidate(&mut self, cx: &mut App) {
+        if let Some(active) = self.active.take() {
+            picture::evict(&active.id, cx);
+        }
+    }
+
+    fn select(&mut self, decoration: Option<&Decoration>, cx: &mut App) -> Option<&mut Active> {
+        let path = decoration.and_then(Decoration::local_path);
+        if self.active.as_ref().map(|a| a.path.as_path()) != path {
+            self.invalidate(cx);
+            self.active = path.map(|path| {
+                static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+                let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+                Active { path: path.to_path_buf(), id: format!("hub-decoration:{id}").into(), ready: None }
+            });
+        }
+        self.active.as_mut()
+    }
+
+    /// The settings thumbnail uses the same scoped cache and the same device-size buckets.
+    pub(super) fn preview(
+        &mut self,
+        decoration: &Decoration,
+        side: Pixels,
+        window: &Window,
+        cx: &mut App,
+    ) -> Option<ImageSource> {
+        let active = self.select(Some(decoration), cx)?;
+        Some(picture::scoped_file(active.id.clone(), &active.path, bake_size(side, window.scale_factor()), Fit::Contain))
+    }
+
     pub(super) fn render(
         &mut self,
         decoration: Option<&Decoration>,
@@ -41,24 +85,24 @@ impl Art {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<impl IntoElement + use<>> {
-        let Some((decoration, path)) = decoration.and_then(|d| d.local_path().map(|path| (d, path))) else {
-            self.ready = None;
-            return None;
-        };
+        let active = self.select(decoration, cx)?;
+        let decoration = decoration?;
         let rect = bounds(window.viewport_size(), decoration);
         if rect.size.width <= px(0.0) {
             return None;
         }
-        if self.ready.as_ref().is_some_and(|(previous, _)| previous != path) {
-            self.ready = None;
-        }
-        let source = picture::file(path, bake_size(rect.size.width, window.scale_factor()), Fit::Contain);
+        let source = picture::scoped_file(
+            active.id.clone(),
+            &active.path,
+            bake_size(rect.size.width, window.scale_factor()),
+            Fit::Contain,
+        );
         if let ImageSource::Custom(load) = source
             && let Some(Ok(image)) = load(window, cx)
         {
-            self.ready = Some((path.to_path_buf(), image));
+            active.ready = Some(image);
         }
-        let image = self.ready.as_ref()?.1.clone();
+        let image = active.ready.as_ref()?.clone();
         Some(
             img(image)
                 .absolute()
@@ -80,7 +124,10 @@ mod tests {
     fn position_spans_the_available_travel() {
         let viewport = size(px(800.0), px(400.0));
         let mut decoration = Decoration { x: 0, y: 0, size: 50, ..Default::default() };
-        assert_eq!(bounds(viewport, &decoration), Bounds::new(point(px(0.0), px(0.0)), size(px(200.0), px(200.0))));
+        assert_eq!(
+            bounds(viewport, &decoration),
+            Bounds::new(point(px(0.0), px(0.0)), size(px(200.0), px(200.0)))
+        );
         decoration.x = 100;
         decoration.y = 100;
         assert_eq!(bounds(viewport, &decoration).origin, point(px(600.0), px(200.0)));
