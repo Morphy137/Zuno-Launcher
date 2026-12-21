@@ -287,6 +287,17 @@ impl Default for Decoration {
     }
 }
 
+impl Decoration {
+    /// The drive-qualified local file to read, after portable paths have been expanded.
+    pub fn local_path(&self) -> Option<&std::path::Path> {
+        use std::path::{Component, Path, Prefix};
+        let path = Path::new(&self.path);
+        let drive = matches!(path.components().next(), Some(Component::Prefix(p))
+            if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)));
+        (drive && path.is_absolute()).then_some(path)
+    }
+}
+
 fn lenient_decoration<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Decoration>, D::Error> {
     Ok(lenient::repair(&serde_json::Value::deserialize(deserializer)?, &[]))
 }
