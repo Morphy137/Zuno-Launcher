@@ -755,7 +755,6 @@
   "settings.focus.while": "While focusing",
   "settings.focus.hideDiscord": "Hide Discord previews",
   "settings.focus.lowerMusic": "Lower music volume",
-
   "widgets.gameReminders": "Game reminders",
   "widgets.gameReminders.desc": "Energy, daily and weekly resets and events of your games",
   "widgets.gameReminders.menu.editReminder": "Edit reminder",
@@ -1280,5 +1279,22 @@
   "widgets.discord.settings.focus": "Hide in Focus sessions",
   "widgets.discord.settings.opens": "Click opens",
   "widgets.discord.settings.opens.app": "Discord app",
-  "widgets.discord.settings.note": "No voice controls; any click opens Discord."
+  "widgets.discord.settings.note": "No voice controls; any click opens Discord.",
+  "settings.decoration.group": "Decorative image",
+  "settings.decoration": "Decorative image",
+  "settings.decoration.desc": "Place an image behind the window controls.",
+  "settings.decoration.choose": "Choose image",
+  "settings.decoration.replace": "Replace",
+  "settings.decoration.remove": "Remove",
+  "settings.decoration.dialog": "Choose a decorative image",
+  "settings.decoration.type": "Images",
+  "settings.decoration.error": "The image could not be opened. Choose a valid image.",
+  "settings.decoration.x": "Horizontal position",
+  "settings.decoration.x.desc": "Move the image left or right.",
+  "settings.decoration.y": "Vertical position",
+  "settings.decoration.y.desc": "Move the image up or down.",
+  "settings.decoration.size": "Image size",
+  "settings.decoration.size.desc": "Adjust the image size.",
+  "settings.decoration.opacity": "Image opacity",
+  "settings.decoration.opacity.desc": "Adjust how visible the image is."
 }
