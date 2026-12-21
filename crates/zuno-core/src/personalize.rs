@@ -422,6 +422,41 @@ mod tests {
     }
 
     #[test]
+    fn built_in_accent_text_contrasts_on_each_gradient_stop() {
+        for id in ["frost", "graphite", "midnight", "aurora", "ember", "forest", "sand", "rose"] {
+            let t = theme(id);
+            for key in ["accent", "accentTop", "accentBottom"] {
+                assert!(contrast(rgb(&t, "textOnAccent"), rgb(&t, key)) >= 4.5, "{id} {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn mark_glyph_contrasts_at_the_gradient_midpoint() {
+        let mut themes: Vec<_> = ["frost", "graphite", "midnight", "aurora", "ember", "forest", "sand", "rose"]
+            .iter()
+            .map(|id| theme(id))
+            .collect();
+        themes.extend([false, true].map(|dark| crate::theme::ThemeChoice::Adaptive.resolve(dark, &[])));
+        for t in themes {
+            let start = rgb(&t, "markStart");
+            let end = rgb(&t, "markEnd");
+            let midpoint = std::array::from_fn(|i| ((u16::from(start[i]) + u16::from(end[i])) / 2) as u8);
+            assert!(contrast(rgb(&t, "markGlyph"), midpoint) >= 4.5, "{}", t.id);
+        }
+    }
+
+    #[test]
+    fn adaptive_accent_text_contrasts_on_each_gradient_stop() {
+        for dark in [false, true] {
+            let t = crate::theme::ThemeChoice::Adaptive.resolve(dark, &[]);
+            for key in ["accent", "accentTop", "accentBottom"] {
+                assert!(contrast(rgb(&t, "textOnAccent"), rgb(&t, key)) >= 4.5, "adaptive {dark} {key}");
+            }
+        }
+    }
+
+    #[test]
     fn dock_geometry_matches_each_shape_and_fits_the_taskbar_body() {
         assert_eq!(
             dock_geometry(DockShape::TightNotch),

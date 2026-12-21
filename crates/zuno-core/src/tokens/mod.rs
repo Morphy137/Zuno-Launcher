@@ -25,7 +25,7 @@ pub use shadow::{Shadow, Shadows};
 use crate::{
     config::{Appearance, Density, IconStyle, TileSize},
     personalize::{self, DockGeometry},
-    theme::{DEFAULT_THEME_ID, Material, Materials, Theme},
+    theme::{DEFAULT_THEME_ID, Material, Materials, SurfaceTreatment, Theme},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -420,7 +420,7 @@ pub struct DockLook {
 }
 
 impl DockLook {
-    fn new(colors: &Colors, geometry: DockGeometry) -> Self {
+    fn new(colors: &Colors, geometry: DockGeometry, well_radius: f32) -> Self {
         let c = colors;
         let well_shadows =
             Shadows(vec![Shadow::inset(0.0, 2.0, 4.0, c.well_shadow), Shadow::inset(0.0, -1.0, 0.0, c.highlight)]);
@@ -442,7 +442,7 @@ impl DockLook {
             icon_shadow: [Shadow::new(0.0, 1.0, 1.0, c.shadow_menu), Shadow::new(0.0, 4.0, 6.0, c.shadow)],
             icon_shadow_hover: [Shadow::new(0.0, 1.0, 1.0, c.shadow_menu), Shadow::new(0.0, 6.0, 8.0, c.shadow)],
             well: c.well,
-            well_radius: 8.0,
+            well_radius,
             well_height: sizes::WELL_HEIGHT,
             well_shadows,
             well_glow: c.well_glow,
@@ -461,6 +461,7 @@ impl DockLook {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedTheme {
     pub id: String,
+    pub treatment: SurfaceTreatment,
     pub scheme: Scheme,
     pub materials: Materials,
     pub icon_mode: IconMode,
@@ -499,15 +500,16 @@ impl ResolvedTheme {
         };
         Self {
             id: theme.id.clone(),
+            treatment: theme.treatment,
             scheme: if theme.is_dark() { Scheme::Dark } else { Scheme::Light },
             materials: theme.material.clone(),
             icon_mode: if theme.icon_mode == "color" { IconMode::Color } else { IconMode::Mono },
             rounded_window: personalize::rounded_window(theme),
             fonts: Fonts::read(&src),
-            radii,
             shadows: ShadowTokens::read(&src),
             gradients,
-            dock: DockLook::new(&colors, personalize::dock_geometry(prefs.dock_shape)),
+            dock: DockLook::new(&colors, personalize::dock_geometry(prefs.dock_shape), radii.window),
+            radii,
             motion: Motion::read(&src, animations),
             layout: Layout::new(prefs),
             icons: prefs.icons,
