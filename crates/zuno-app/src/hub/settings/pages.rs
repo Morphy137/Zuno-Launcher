@@ -16,7 +16,7 @@ use zuno_shell::{
 };
 use zuno_ui::{
     I18n, Theme,
-    components::{AppIcon, Button, Dialog, Glyph, HotkeyCard, InfoBar, ItemKind, SettingCard, Toggle},
+    components::{AppIcon, Button, ColorPicker, Dialog, Glyph, HotkeyCard, InfoBar, ItemKind, SettingCard, Toggle},
     i18n::{t, t_with},
     theme::{TextSize, hsla},
 };
@@ -189,6 +189,12 @@ pub fn dock(cx: &mut Context<Hub>) -> Vec<AnyElement> {
         if enabled.is_empty() { t(cx, "settings.dock.sections.none") } else { enabled.join(", ").into() };
     let chevron_color = hsla(Theme::of(cx).tokens().colors.text_secondary);
     let gap_px = Theme::of(cx).px(14.0);
+    let theme_colors = &Theme::of(cx).tokens().colors;
+    let default_color = if dock.hidden_style == HiddenStyle::MicroNotch {
+        theme_colors.surface_notch
+    } else {
+        theme_colors.notch_hairline
+    };
     vec![
         toggle(
             ("settings-autohide", "settings-autohide-toggle"),
@@ -210,16 +216,16 @@ pub fn dock(cx: &mut Context<Hub>) -> Vec<AnyElement> {
             ))
             .into_any_element(),
         card("settings-hidden-color", "pipette", "settings.dock.hiddenColor", "settings.dock.hiddenColor.desc", cx)
-            .on_click(on_hub(cx, move |hub, window, cx| {
-                let color = Store::of(cx)
-                    .config
-                    .dock
-                    .hidden_color
-                    .as_deref()
-                    .and_then(zuno_core::personalize::parse_rgb)
-                    .unwrap_or([120, 160, 220]);
-                hub.pick_hidden_color(color, window, cx);
-            }))
+            .control(ColorPicker::new(
+                "hidden-color-picker",
+                dock.hidden_color.as_deref().and_then(zuno_core::personalize::parse_rgb).unwrap_or([
+                    default_color.r,
+                    default_color.g,
+                    default_color.b,
+                ]),
+                t(cx, "settings.dock.hiddenColor"),
+                |[r, g, b], _, cx| edit(cx, |c| c.dock.hidden_color = Some(format!("#{r:02X}{g:02X}{b:02X}"))),
+            ))
             .into_any_element(),
         card(
             "settings-hidden-color-reset",
