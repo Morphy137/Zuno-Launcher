@@ -121,6 +121,7 @@ pub fn sync(cx: &mut App) {
         }
     } else {
         feed.codex = None;
+        feed.scanning = false;
         feed.codex_timer = None;
         feed.sessions.remove_agent(Agent::Codex);
     }
@@ -335,6 +336,7 @@ fn scan_codex(cx: &mut App) {
     }
     feed.scanning = true;
     let notify_done = feed.settings.as_ref().is_some_and(|s| s.notify_done);
+    let scan_state = state.clone();
     cx.spawn(async move |cx| {
         let read = cx.background_spawn(async move {
             let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -345,6 +347,9 @@ fn scan_codex(cx: &mut App) {
         let (codex_sessions, finished) = read.await;
         cx.update(|cx| {
             let feed = cx.default_global::<Feed>();
+            if !feed.codex.as_ref().is_some_and(|current| Arc::ptr_eq(current, &scan_state)) {
+                return;
+            }
             feed.scanning = false;
             if feed.settings.as_ref().is_none_or(|s| !s.codex) {
                 return;
@@ -358,8 +363,8 @@ fn scan_codex(cx: &mut App) {
                     finished_codex(id, settings, cx);
                 }
             }
+            expire(cx);
             if changed {
-                expire(cx);
                 cx.refresh_windows();
             }
             schedule_codex(cx);

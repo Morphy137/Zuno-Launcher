@@ -33,21 +33,44 @@ struct File {
     id: Option<String>,
     /// A line cut at the end of the last read.
     partial: String,
+    replay: bool,
+    cwd: String,
 }
 
 /// Remembers how far each file was read.
 #[derive(Default)]
 pub struct Reader {
     files: HashMap<PathBuf, File>,
+    baseline: Option<SystemTime>,
 }
 
 impl Reader {
     /// Reads what was appended under `root` into `sessions`; returns the sessions that finished.
     pub fn scan(&mut self, root: &Path, sessions: &mut Sessions, now: i64) -> Vec<String> {
         let mut finished = Vec::new();
+        let baseline = self.baseline;
+        let scan_started = SystemTime::now();
         for path in recent_files(root) {
+            let metadata = match std::fs::metadata(&path) {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            let new_file = !self.files.contains_key(&path);
+            let live_file = baseline.is_some_and(|at| metadata.created().is_ok_and(|created| created >= at));
             let file = self.files.entry(path.clone()).or_default();
+            let truncated = metadata.len() < file.offset;
+            if truncated {
+                *file = File { replay: true, ..File::default() };
+            }
+            let replay = file.replay;
+            let live = !replay && (!new_file || live_file);
+            let fallback = metadata
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                .map_or(now, |t| t.as_secs() as i64);
             let Some(text) = read_from(&path, &mut file.offset) else { continue };
+            file.replay = false;
             let text = std::mem::take(&mut file.partial) + &text;
             let (complete, rest) = match text.rfind('\n') {
                 Some(end) => text.split_at(end + 1),
@@ -55,11 +78,41 @@ impl Reader {
             };
             file.partial = rest.to_string();
             for line in complete.lines() {
-                if let Some(id) = apply_line(line, &mut file.id, sessions, now) {
-                    finished.push(id);
+                let event_live = live;
+                if let Ok(value) = serde_json::from_str::<Value>(line) {
+                    if value.get("type").and_then(Value::as_str) == Some("session_meta") {
+                        file.cwd = value["payload"]["cwd"].as_str().unwrap_or_default().to_string();
+                    }
+                    let timestamp =
+                        value.get("timestamp").and_then(Value::as_str).and_then(crate::net::time::parse_iso8601);
+                    let at = timestamp.unwrap_or(if event_live { now } else { fallback });
+                    let notify = baseline.is_some()
+                        && !replay
+                        && timestamp.map_or(event_live, |at| {
+                            baseline
+                                .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                                .is_some_and(|start| at >= start.as_secs() as i64)
+                        });
+                    let active = matches!(
+                        (value["type"].as_str(), value["payload"]["type"].as_str()),
+                        (Some("event_msg"), Some("user_message" | "task_started" | "exec_command_begin"))
+                            | (Some("response_item"), Some("function_call" | "custom_tool_call"))
+                    );
+                    if active
+                        && let Some(id) = file.id.as_deref()
+                        && sessions.get(Agent::Codex, id).is_none()
+                    {
+                        sessions.entry(Agent::Codex, id, &file.cwd, at);
+                    }
+                    if let Some(id) = apply_value(&value, &mut file.id, sessions, at)
+                        && notify
+                    {
+                        finished.push(id);
+                    }
                 }
             }
         }
+        self.baseline.get_or_insert(scan_started);
         finished
     }
 }
@@ -118,6 +171,10 @@ fn recent_files(root: &Path) -> Vec<PathBuf> {
 /// Applies one rollout line; returns the session id when its task completed.
 pub fn apply_line(line: &str, id: &mut Option<String>, sessions: &mut Sessions, now: i64) -> Option<String> {
     let value: Value = serde_json::from_str(line).ok()?;
+    apply_value(&value, id, sessions, now)
+}
+
+fn apply_value(value: &Value, id: &mut Option<String>, sessions: &mut Sessions, now: i64) -> Option<String> {
     let payload = value.get("payload")?;
     let kind = value.get("type").and_then(Value::as_str)?;
     let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
@@ -232,5 +289,94 @@ mod tests {
         assert_eq!(reader.scan(&root, &mut sessions, 2), vec!["c2".to_string()]);
         assert!(reader.scan(&root, &mut sessions, 3).is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn historical_events_are_silent_and_use_their_timestamps() {
+        let root = std::env::temp_dir().join(format!("zuno-codex-history-{}", std::process::id()));
+        let day = root.join("2026/12/12");
+        std::fs::create_dir_all(&day).unwrap();
+        let path = day.join("rollout.jsonl");
+        std::fs::write(&path, concat!(
+            "{\"timestamp\":\"2020-01-01T00:00:00Z\",\"type\":\"session_meta\",\"payload\":{\"id\":\"s\",\"cwd\":\"/w/site\"}}\n",
+            "{\"timestamp\":\"2020-01-01T00:01:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\"}}\n"
+        )).unwrap();
+        let mut reader = Reader::default();
+        let mut sessions = Sessions::default();
+        assert!(reader.scan(&root, &mut sessions, 2_000_000_000).is_empty());
+        assert_eq!(sessions.get(Agent::Codex, "s").unwrap().finished, Some(1_577_836_860));
+        sessions.prune(2_000_000_000, 60);
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        writeln!(file, r#"{{"type":"event_msg","payload":{{"type":"token_count"}}}}"#).unwrap();
+        assert!(reader.scan(&root, &mut sessions, 2_000_000_001).is_empty());
+        assert!(sessions.get(Agent::Codex, "s").is_none());
+        writeln!(file, r#"{{"type":"event_msg","payload":{{"type":"task_started"}}}}"#).unwrap();
+        writeln!(file, r#"{{"type":"event_msg","payload":{{"type":"task_complete"}}}}"#).unwrap();
+        assert_eq!(reader.scan(&root, &mut sessions, 2_000_000_002), vec!["s"]);
+        assert_eq!(sessions.get(Agent::Codex, "s").unwrap().project, "site");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn new_files_notify_but_truncated_files_replay_silently() {
+        let root = std::env::temp_dir().join(format!(
+            "zuno-codex-new-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let day = root.join("2026/12/12");
+        std::fs::create_dir_all(&day).unwrap();
+        let mut reader = Reader::default();
+        let mut sessions = Sessions::default();
+        assert!(reader.scan(&root, &mut sessions, 1).is_empty());
+        let path = day.join("rollout.jsonl");
+        let log = concat!(
+            "{\"type\":\"session_meta\",\"payload\":{\"id\":\"new\",\"cwd\":\"/w/site\"}}\n",
+            "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n",
+            "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\"}}\n"
+        );
+        std::fs::write(&path, log).unwrap();
+        assert_eq!(reader.scan(&root, &mut sessions, 2), vec!["new"]);
+        std::fs::write(&path, "").unwrap();
+        assert!(reader.scan(&root, &mut sessions, 3).is_empty());
+        std::fs::write(&path, log).unwrap();
+        // A truncation observed on an empty file must not turn its replacement into a live event.
+        assert!(reader.scan(&root, &mut sessions, 4).is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn event_timestamp_filters_replayed_turns() {
+        let root = std::env::temp_dir().join(format!("zuno-codex-dates-{}", std::process::id()));
+        let day = root.join("2026/12/12");
+        std::fs::create_dir_all(&day).unwrap();
+        let path = day.join("rollout.jsonl");
+        std::fs::write(&path, "{\"type\":\"session_meta\",\"payload\":{\"id\":\"s\"}}\n").unwrap();
+        let mut reader = Reader::default();
+        let mut sessions = Sessions::default();
+        reader.scan(&root, &mut sessions, 1);
+        reader.baseline = Some(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_577_836_800));
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        writeln!(
+            file,
+            r#"{{"timestamp":"2019-01-01T00:00:00Z","type":"event_msg","payload":{{"type":"task_complete"}}}}"#
+        )
+        .unwrap();
+        assert!(reader.scan(&root, &mut sessions, 2).is_empty());
+        writeln!(
+            file,
+            r#"{{"timestamp":"2021-01-01T00:00:00Z","type":"event_msg","payload":{{"type":"task_started"}}}}"#
+        )
+        .unwrap();
+        writeln!(
+            file,
+            r#"{{"timestamp":"2021-01-01T00:00:01Z","type":"event_msg","payload":{{"type":"task_complete"}}}}"#
+        )
+        .unwrap();
+        assert_eq!(reader.scan(&root, &mut sessions, 3), vec!["s"]);
+        let _ = std::fs::remove_dir_all(root);
     }
 }
