@@ -251,6 +251,8 @@
   "settings.dock.hiddenColor.desc": "Choose a custom color for the hidden dock indicator",
   "settings.dock.hiddenColor.reset": "Use theme color",
   "settings.dock.hiddenColor.reset.desc": "Restore the indicator color from the current theme",
+  "colorPicker.saturationValue": "Saturation and brightness",
+  "colorPicker.hue": "Hue",
   "settings.dock.hiddenStyle": "Hidden style",
   "settings.dock.hiddenStyle.desc": "What stays on screen while the dock is hidden",
   "settings.dock.hiddenStyle.microNotch": "Micro notch",

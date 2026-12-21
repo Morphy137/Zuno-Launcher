@@ -251,6 +251,8 @@
   "settings.dock.hiddenColor.desc": "Elige un color para el indicador del dock oculto",
   "settings.dock.hiddenColor.reset": "Usar color del tema",
   "settings.dock.hiddenColor.reset.desc": "Restablece el color del indicador según el tema actual",
+  "colorPicker.saturationValue": "Saturación y brillo",
+  "colorPicker.hue": "Tono",
   "settings.dock.hiddenStyle": "Estilo oculto",
   "settings.dock.hiddenStyle.desc": "Lo que queda en pantalla con el dock oculto",
   "settings.dock.hiddenStyle.microNotch": "Micro muesca",
