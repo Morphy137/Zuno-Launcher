@@ -410,6 +410,7 @@
   "settings.music.scrollVolume": "Scroll on the well for volume",
   "settings.music.clickOpens": "Click opens the player",
   "widgets.media.openPlayer": "Open the player",
+  "widgets.media.seek": "Position in the track",
   "widgets.media.shuffle": "Shuffle",
   "widgets.media.repeat": "Repeat",
   "widgets.media.volume": "Volume",
