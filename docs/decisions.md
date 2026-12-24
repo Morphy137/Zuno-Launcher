@@ -103,8 +103,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   1080p monitor at 100 %); they must be checked before M3 (dock) and M4 (sets) are closed.
 - **Set folders** (1.0, design row «12 · Set folders»): the hub's **set folder overlay**, not a widget: it has no
   dock well, rail icon, panel or desktop card, or settings page. It shows **title, subtitle and apps — no Launch
-  set button, no Edit layout / ⋯ buttons, no footer**. The Running sets widget is a separate thing and is
-  unchanged.
+  set button, no Edit layout / ⋯ buttons, no footer**. The Running sets widget is a separate thing.
   - Launching a set is the Zuno actions key **Run a set** (no play button on the folder).
   - **Edit layout** moves to the right-click menu: on a set tile in the hub (Open, Edit layout, Delete set) and
     anywhere on the open folder (Edit layout, Delete set), also with the Menu key on the focused title. An
@@ -157,8 +156,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   `shape()` clip layer (inset box-shadow does not follow the clip-path corners). No `backdrop-filter`, no idle
   animation.
 - Dock widgets (v11): besides the media card, two compact wells: **next subscription renewal** (clean circular
-  logo without a cycle ring, name, days and price, then what is left this month; hover opens the calendar) and **running set** (2×2 set folder, name, live
-  dot + "N of M open"). They reuse the Subscriptions and Running sets data of the hub widgets.
+  logo without a cycle ring, name, days and price, then what is left this month; hover opens the calendar) and **running set** (emblem, name
+  and the icons of its apps, the open ones lit). They reuse the Subscriptions and Running sets data of the hub widgets.
   They show only while the hub has the matching widget; the running well shows the dock's own set when it is
   running, else the first running one. Data comes with the dock state (event-driven, only while visible).
   Tokens `sheen`, `well` and `wellGlow` (artwork glow opacity) exist in every theme.
@@ -415,8 +414,11 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - **Left out, no public Windows API:** like, lyrics, release year and output device switching.
   - Settings: Settings › Widgets › Music. Defaults are not written, so an untouched entry stays
     `{ "kind": "media" }`.
-- Running sets: one row per running set ("Dev set running · 5 of 7 apps open · 2 monitors"), computed with the
-  Running sets detection; kept current by window WinEvents only while the hub is visible. A click opens the set.
+- Running sets (redrawn 2026-12-24): one tile per running set in the set's own colour, with its emblem and the icons of
+  its apps, open ones lit and closed ones calm. No app counts: what does not fit is a "more" glyph. The dock's current
+  set has a stronger tint, a ring and a solid emblem. Clicking an app brings it forward or opens it, clicking the set
+  opens it in the hub, and "Open all" lives only in the right-click menu. Kept current by window WinEvents only while
+  a surface shows it. Desktop heights: S 132, M 200, L 264.
 - Subscriptions: manual, local entries; the 1.0 model and surfaces are described under "Subscriptions 1.0" below.
 - The expanded panel offers an independent compact view per widget saved in the optional
   `widgetSurfaces[kind].compact` flag (defaults to false). A title
@@ -447,7 +449,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   Win+D / Show desktop keeps it, no taskbar or Alt+Tab entry, never activated by a click. It shows the same
   card and body as the panel (one module per kind in `crates/zuno-app/src/widgets/kinds`), with Small (208 px),
   Medium (240 px, also used in the hub panel), and Large (300 px) scaling density, typography, icons, and
-  controls proportionally. Media buttons work in place without focus; a Running sets row opens the set and a
+  controls proportionally. Media buttons work in place without focus; a Running sets tile opens the set and a
   Subscriptions row opens its editor in **Settings › Widgets › Subscriptions**, which shows the hub and takes focus
   (text input needs an active window). The widget menu (right-click: target edit if any, Settings, Lock / Unlock
   position, the two other sizes S 208 / M 240 / L 300 px, Remove from desktop) is the only thing that brings the
@@ -553,9 +555,13 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     until the user selects a different range in that window. Limits shows current observations only.
     Settings opens the guides folder beside the executable, with a source-tree fallback for debug builds.
   - **Alerts** (off by default, never cap): daily cost over an amount; an hour costing over 3× the usual active
-    hour of the last 14 days (and over $2); a weekly summary. Each is sent once, as a Windows toast (shared
+    hour of the last 14 days (and over $2); a limit window reaching 75 % and 90 %; a weekly summary. Each is sent once, as a Windows toast (shared
     helper, see Delivery above).
   - **Card:** no ⋯ button; right click (or the Menu key) opens the widget menu, which includes its settings.
+  - **Look** (2026-12-24): limits are gauges, green, amber from 75 % and red from 90 %; costs and tokens are bars per
+    provider and per day. The Small card fits every provider without scrolling. The last tab is local state, not config.
+  - **Rescans** wait for 2 s without writes, 15 s at most (2026-12-24).
+  - **Prices:** a model version missing from the table stays unpriced; it never takes an older version's price.
   - **Dependency:** `ruzstd` (pure Rust), only with the `agent-usage` feature, because Codex compresses logs;
     kept for now, pending the owner's explicit yes.
   - **OpenCode and Gemini CLI** (2026-12-14), each with its own source toggle (on by default):
@@ -582,7 +588,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
       read as dashed, for both family and price. Gemini prices (Standard paid tier) are in the table; Gemini
       has no cache write fee.
     - **Dependency:** `rusqlite` with `bundled` (SQLite compiled in, no system library), only with the
-      `agent-usage` feature.
+      `agent-usage` and `agents` features.
   - **Last snapshot on disk** (2026-12-14): every changed snapshot is saved off the UI thread to
     `%LOCALAPPDATA%\Zuno\agent-usage-snapshot.json` (next to the other caches) and loaded when the widget's
     settings are first read, so the surfaces show the last numbers right after a restart instead of
@@ -619,6 +625,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - **Surfaces:** dock well and hover preview (up to 8 apps), rail icon (48 px CPU ring, heaviest app, app
     count), panel card and desktop S/M (compact list), desktop L (500 px: totals, table, sort switch). Its card
     has no ⋯ button: right click opens the menu, which also leads to **Settings › Widgets › Open apps**.
+  - **Clicking** a row or an icon of the dock well restores its window and brings it forward (2026-12-24).
+  - **Desktop sizes** (2026-12-24): S 208 × 176 (4 programs, CPU and RAM rings), M 240 × 236 (5, a chart and columns).
+    A covered card takes one first reading and then neither samples nor redraws. The usage order compares whole points
+    and small changes are not animated, so idle programs keep still.
 - **Focus** (feature `focus`; not added by default): a Pomodoro timer (focus, short break, long break every N
   sessions; +30 s / 1 min / 5 min, pause, stop; session dots and label) under a day, afternoon or night sky
   picked by configurable ranges, or by sunrise and sunset at the PC's location (Windows location, opt-in).
@@ -687,8 +697,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - Keys reuse what exists: Auto-hide, Show over fullscreen and Shape edit the dock settings; Next / Previous
     set (wrapping) and Hide dock now call the dock; Theme toggles light and dark and remembers the theme it left;
     Open Zuno, Search, Settings and Run a set call the hub; Open folder, URL (https) and script launch.
-  - **Move to edge, Lock and New dock are drawn but unavailable** (dimmed): the dock is single, top-only and has
-    no lock. Their options are stored, and "Confirm before New dock" waits for them.
+  - **Move to edge, Lock and New dock are neither drawn nor offered** (2026-12-24, before: drawn dimmed): the dock is
+    single, top-only and has no lock. A config that has them keeps them.
+  - **Default keys:** Auto-hide, Next set, Theme and Search (also in the dock well), then Shape, Show over fullscreen,
+    Hide dock and Settings. The grid leaves no holes.
   - Surfaces: panel card (right-click: widget menu; no menu button), rail 2 × 2, desktop card S/M/L, dock well
     (the first 2/3/4/6 keys marked for it) with a hover preview of every key, and Settings › Widgets › Zuno
     actions. Right-clicking anywhere on the card, dock well or preview opens the widget menu, with **Edit key** as
@@ -724,7 +736,13 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 
 - **Agents widget** (2026-12-12): live coding-agent sessions and their permission requests (feature `agents`;
   nothing starts until the widget is placed).
-  - **Claude Code through its hooks.** A hook runs `zuno.exe --agent-hook <Event>` in exec form (`command` +
+  - **Claude Code sessions come from its own files** (2026-12-24): `~/.claude/sessions` lists the open ones and their
+    transcripts say what they do, appended bytes only, every 4 s while a surface shows and 30 s otherwise. Hooks are
+    only needed for permission requests and instant changes. A session whose process is gone ends as interrupted.
+  - **OpenCode sessions** are read from its database, read-only (2026-12-24).
+  - **Permission requests** show every line of a command, never only the first, and a ring with the time left. In the
+    hub panel a waiting request takes the place of the rings and is answered by keyboard; desktop cards take no focus.
+  - **Claude Code hooks.** A hook runs `zuno.exe --agent-hook <Event>` in exec form (`command` +
     `args`, no shell quoting); the helper reads the hook JSON from stdin, sends one line to the running Zuno over
     the named pipe `\\.\pipe\zuno-agents[-<ZUNO_ISOLATED tag>]` (local clients only, first instance only) and
     prints the answer. Events: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest,
