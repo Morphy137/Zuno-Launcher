@@ -9,6 +9,8 @@
 - **Focus**: the sun or the moon crosses the sky with the phase, a notification tells when it ends (can be turned off), and the session survives a restart.
 - **Game reminders**: energy and time left are rings, the rotation and completing a reminder are animated, and every game can be reached in the large board.
 - **Subscriptions**: the month is a bar with every service in its colour, and logos of close charges no longer overlap.
+- **Discord**: mark one or all conversations as seen, in a redesigned and animated list. Reading the notifications costs about a fifth of what it did.
+- **GitHub**: counters open their lists, old data says why and can be retried, nothing is fetched needlessly while hidden, and the small and large cards no longer cut their content.
 - **Window artwork**: position the hub decoration by dragging it in the settings preview.
 
 ### Fixes

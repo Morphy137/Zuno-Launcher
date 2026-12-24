@@ -6,6 +6,8 @@
 //! `NotificationChanged` event does need identity (it fails with "Element not found"), so the
 //! feed asks again on a timer, only while the widget is placed.
 
+use std::path::PathBuf;
+
 use super::{Notice, parse};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -31,15 +33,31 @@ pub fn is_discord(aumid: &str) -> bool {
     aumid.to_lowercase().contains("discord")
 }
 
-/// Fixed messages (the ones of the design), for the layout and tests. Never talks to anything.
+/// Fixed messages (the ones of the design), for the layout and tests, plus the lines of an
+/// optional script file (`title<TAB>text`), so messages can arrive while it runs. Never talks to
+/// anything.
 pub struct Sample {
     /// When it was made: the messages keep their times between reads.
     base: i64,
+    script: Option<PathBuf>,
+    /// When each line of the script was first read.
+    arrived: Vec<i64>,
 }
 
-impl Default for Sample {
-    fn default() -> Self {
-        Self { base: unix_now() }
+impl Sample {
+    pub fn new(script: Option<PathBuf>) -> Self {
+        Self { base: unix_now(), script, arrived: Vec::new() }
+    }
+
+    fn scripted(&mut self) -> Vec<Notice> {
+        let text = self.script.as_ref().and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default();
+        let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+        self.arrived.resize(lines.len().max(self.arrived.len()), unix_now());
+        let notice = |(i, line): (usize, &&str)| {
+            let (title, body) = line.split_once('\t').unwrap_or((line, ""));
+            parse(1000 + i as u32, self.arrived[i], title, body)
+        };
+        lines.iter().enumerate().filter_map(notice).collect()
     }
 }
 
@@ -53,11 +71,13 @@ impl Source for Sample {
             ("Kai", "can you review my branch?", 260),
             ("Kai", "no rush", 240),
         ];
-        Ok(toasts
+        let mut notices: Vec<Notice> = toasts
             .iter()
             .enumerate()
             .filter_map(|(i, (title, body, ago))| parse(i as u32 + 1, self.base - ago, title, body))
-            .collect())
+            .collect();
+        notices.extend(self.scripted());
+        Ok(notices)
     }
 }
 
@@ -66,13 +86,16 @@ pub use windows_source::WindowsNotifications;
 
 #[cfg(windows)]
 mod windows_source {
+    use std::collections::HashMap;
+
     use windows::{
         UI::Notifications::{
             KnownNotificationBindings,
             Management::{UserNotificationListener, UserNotificationListenerAccessStatus},
-            NotificationKinds,
+            NotificationKinds, UserNotification,
         },
         Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize},
+        core::HSTRING,
     };
 
     use super::{Notice, Source, SourceError, is_discord, parse};
@@ -81,7 +104,12 @@ mod windows_source {
     const EPOCH_GAP: i64 = 11_644_473_600;
 
     /// The toasts Windows shows for Discord, through `UserNotificationListener`.
-    pub struct WindowsNotifications;
+    #[derive(Default)]
+    pub struct WindowsNotifications {
+        /// What each listed toast turned out to be (`None`: not a message of Discord). Asking which
+        /// app a toast is from takes several ms, so each is looked at once.
+        known: HashMap<(u32, i64), Option<Notice>>,
+    }
 
     fn failed(e: windows::core::Error) -> SourceError {
         SourceError::Failed(format!("{:#x}: {}", e.code().0, e.message()))
@@ -102,26 +130,35 @@ mod windows_source {
             let toasts =
                 listener.GetNotificationsAsync(NotificationKinds::Toast).map_err(failed)?.join().map_err(failed)?;
             let binding_name = KnownNotificationBindings::ToastGeneric().map_err(failed)?;
+            let mut seen = HashMap::new();
             let mut notices = Vec::new();
             for toast in toasts {
-                let Ok(app) = toast.AppInfo().and_then(|a| a.AppUserModelId()) else { continue };
-                if !is_discord(&app.to_string()) {
-                    continue;
-                }
-                let Ok(visual) = toast.Notification().and_then(|n| n.Visual()) else { continue };
-                let Ok(binding) = visual.GetBinding(&binding_name) else { continue };
-                let Ok(elements) = binding.GetTextElements() else { continue };
-                let texts: Vec<String> =
-                    elements.into_iter().filter_map(|t| t.Text().ok()).map(|t| t.to_string()).collect();
-                let Some((title, rest)) = texts.split_first() else { continue };
-                let ticks = toast.CreationTime().map_or(0, |t| t.UniversalTime);
-                let at = ticks / 10_000_000 - EPOCH_GAP;
-                if let Some(notice) = parse(toast.Id().unwrap_or(0), at, title, &rest.join("\n")) {
-                    notices.push(notice);
-                }
+                let (Ok(id), Ok(time)) = (toast.Id(), toast.CreationTime()) else { continue };
+                let at = time.UniversalTime / 10_000_000 - EPOCH_GAP;
+                let notice = match self.known.remove(&(id, at)) {
+                    Some(notice) => notice,
+                    None => match look(&toast, id, at, &binding_name) {
+                        Ok(notice) => notice,
+                        // Looked at again in the next read.
+                        Err(_) => continue,
+                    },
+                };
+                notices.extend(notice.clone());
+                seen.insert((id, at), notice);
             }
+            self.known = seen;
             Ok(notices)
         }
+    }
+
+    /// The message of a toast, or `None` when it is not one of Discord's.
+    fn look(toast: &UserNotification, id: u32, at: i64, binding: &HSTRING) -> windows::core::Result<Option<Notice>> {
+        if !is_discord(&toast.AppInfo()?.AppUserModelId()?.to_string()) {
+            return Ok(None);
+        }
+        let elements = toast.Notification()?.Visual()?.GetBinding(binding)?.GetTextElements()?;
+        let texts: Vec<String> = elements.into_iter().filter_map(|t| t.Text().ok()).map(|t| t.to_string()).collect();
+        Ok(texts.split_first().and_then(|(title, rest)| parse(id, at, title, &rest.join("\n"))))
     }
 }
 
@@ -133,8 +170,46 @@ mod tests {
     #[test]
     #[ignore = "reads the notifications of this PC"]
     fn the_windows_source_reads_discord_toasts() {
-        let notices = WindowsNotifications.read().expect("notification access");
+        let notices = WindowsNotifications::default().read().expect("notification access");
         let qa = notices.iter().find(|n| n.who == "Zuno QA");
         println!("discord notices: {}; test toast: {:?}", notices.len(), qa.map(|n| (&n.place, n.mention, &n.text)));
+    }
+
+    /// Times each part of a read without looking at any text.
+    #[test]
+    #[ignore = "reads the notification list of this PC"]
+    fn the_cost_of_a_read() {
+        use std::time::Instant;
+        use windows::{
+            UI::Notifications::{
+                Management::{UserNotificationListener, UserNotificationListenerAccessStatus},
+                NotificationKinds,
+            },
+            Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize},
+        };
+        let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
+        let mut source = WindowsNotifications::default();
+        let listener = UserNotificationListener::Current().unwrap();
+        if listener.GetAccessStatus().unwrap() != UserNotificationListenerAccessStatus::Allowed {
+            return println!("no notification access: nothing measured");
+        }
+        for _ in 0..8 {
+            let start = Instant::now();
+            let toasts = listener.GetNotificationsAsync(NotificationKinds::Toast).unwrap().join().unwrap();
+            let listed = start.elapsed();
+            let (mut all, mut discord) = (0, 0);
+            for toast in toasts {
+                all += 1;
+                let id = toast.AppInfo().and_then(|a| a.AppUserModelId()).map(|a| a.to_string());
+                discord += usize::from(id.is_ok_and(|id| is_discord(&id)));
+            }
+            println!("list {listed:?}, apps {:?}, {all} toasts, {discord} of Discord", start.elapsed() - listed);
+            // A whole read looks at the text of Discord's toasts: only while there are none.
+            if discord == 0 {
+                let start = Instant::now();
+                let _ = source.read();
+                println!("whole read {:?}", start.elapsed());
+            }
+        }
     }
 }

@@ -30,6 +30,10 @@ use zuno_ui::i18n::t_with;
 
 use crate::{state::Store, widgets::live};
 
+/// Seconds between two redraws of the ages while a surface shows them.
+const TICK: Duration = Duration::from_secs(60);
+/// Unseen, only the notifications need news, and not at once.
+const UNSEEN_EVERY: Duration = Duration::from_secs(300);
 const BACKOFF_CAP: Duration = Duration::from_secs(900);
 /// Repositories and the calendar change slowly.
 const EXTRAS_EVERY: i64 = 1800;
@@ -75,6 +79,14 @@ pub struct SignIn {
 
 #[derive(Default)]
 struct Feed {
+    /// A surface shows the widget.
+    visible: bool,
+    /// Unix seconds of the last try, of the last answer with everything the surfaces draw, and
+    /// until when GitHub asked not to come back.
+    tried: i64,
+    complete: i64,
+    hold: i64,
+    tick: Option<Task<()>>,
     settings: Option<GithubSettings>,
     token: Option<Arc<str>>,
     via: Option<Via>,
@@ -100,6 +112,17 @@ fn fixture() -> bool {
 #[cfg(not(debug_assertions))]
 fn fixture() -> bool {
     false
+}
+
+/// Why `data` is old, while there is some and the last refresh failed.
+pub fn stale(cx: &App) -> Option<(Problem, i64)> {
+    let fetched = data(cx)?.snapshot.fetched;
+    Some((problem(cx)?, fetched))
+}
+
+/// A refresh is on its way.
+pub fn busy(cx: &App) -> bool {
+    cx.try_global::<Feed>().is_some_and(|f| f.fetching)
 }
 
 pub fn data(cx: &App) -> Option<Arc<Data>> {
@@ -161,7 +184,7 @@ pub fn sync(cx: &mut App) {
     }
     let Some(new) = settings else {
         // Removed: forget everything (the stored token stays in Credential Manager until sign out).
-        *feed = Feed::default();
+        *feed = Feed { visible: feed.visible, ..Feed::default() };
         live::changed(WidgetKind::Github, cx);
         return;
     };
@@ -172,10 +195,11 @@ pub fn sync(cx: &mut App) {
         feed.token = None;
         feed.via = None;
         feed.login = None;
+        feed.problem = None;
         resolve_token(&new, cx);
     }
     if refetch {
-        refresh(cx);
+        refresh(true, cx);
     } else {
         schedule(cx);
         live::changed(WidgetKind::Github, cx);
@@ -226,7 +250,7 @@ fn use_cli_token(cx: &mut App) {
                     feed.via = Some(Via::Cli);
                     feed.login = Some(login);
                     feed.problem = None;
-                    refresh(cx);
+                    refresh(true, cx);
                 }
                 Err(key) => feed.sign_in.error = Some(key),
             }
@@ -274,7 +298,7 @@ pub fn sign_in(token: String, cx: &mut App) {
                     feed.login = Some(login);
                     feed.problem = None;
                     feed.errors = 0;
-                    refresh(cx);
+                    refresh(true, cx);
                 }
                 Err(key) => feed.sign_in.error = Some(key),
             }
@@ -297,16 +321,47 @@ pub fn use_cli(cx: &mut App) {
 pub fn sign_out(cx: &mut App) {
     credentials::delete(&credentials::target(github::CREDENTIAL));
     let feed = cx.default_global::<Feed>();
-    let settings = feed.settings.take();
-    *feed = Feed::default();
-    feed.settings = settings;
+    *feed = Feed { visible: feed.visible, settings: feed.settings.take(), ..Feed::default() };
     crate::hub::edit(cx, |c| c.edit_github(|s| s.auth = Auth::Token));
     live::changed(WidgetKind::Github, cx);
 }
 
 /// A refresh now (the interval restarts after it).
 pub fn refresh_now(cx: &mut App) {
-    refresh(cx);
+    refresh(true, cx);
+}
+
+/// The first surface showing the widget appeared, or the last one went.
+pub fn shown_changed(shown: bool, cx: &mut App) {
+    let feed = cx.default_global::<Feed>();
+    feed.visible = shown;
+    let now = unix_now();
+    // Someone looks at a failure of a while ago: the network may be back.
+    if shown && feed.errors > 0 && now >= feed.hold && now - feed.tried >= TICK.as_secs() as i64 {
+        refresh(true, cx);
+    } else {
+        schedule(cx);
+    }
+    keep_ages(cx);
+}
+
+/// Redraws the ages once a minute, only while they are on screen.
+fn keep_ages(cx: &mut App) {
+    let feed = cx.default_global::<Feed>();
+    if !feed.visible || feed.data.is_none() {
+        feed.tick = None;
+        return;
+    }
+    if feed.tick.is_some() {
+        return;
+    }
+    let tick = cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(TICK).await;
+            cx.update(|cx| live::changed(WidgetKind::Github, cx));
+        }
+    });
+    cx.default_global::<Feed>().tick = Some(tick);
 }
 
 // ---- Fetching -----------------------------------------------------------------------------------------
@@ -319,6 +374,8 @@ enum Failure {
 }
 
 struct Fetched {
+    /// Asked for everything, not only for what the notifications compare.
+    complete: bool,
     snapshot: Snapshot,
     extras: Option<Extras>,
     run: Option<Run>,
@@ -357,6 +414,7 @@ fn fetch_all(
     settings: &GithubSettings,
     cache: &Mutex<Cache>,
     previous: Option<&Extras>,
+    complete: bool,
     now: i64,
 ) -> Result<Fetched, Failure> {
     let response = http::send(&api::pulls_request(token, settings)).map_err(|_| Failure::Net)?;
@@ -364,6 +422,9 @@ fn fetch_all(
         return Err(Failure::Wait(wait));
     }
     let snapshot = api::parse_pulls(&response, settings, now).map_err(Failure::Api)?;
+    if !complete {
+        return Ok(Fetched { complete, snapshot, extras: None, run: None });
+    }
 
     // The repositories and the calendar: every half hour, and a failure keeps the old ones.
     let stale = previous.is_none_or(|e| now - e.fetched >= EXTRAS_EVERY);
@@ -395,10 +456,29 @@ fn fetch_all(
     } else {
         None
     };
-    Ok(Fetched { snapshot, extras, run })
+    Ok(Fetched { complete, snapshot, extras, run })
 }
 
-fn refresh(cx: &mut App) {
+/// The fixture's answer. `ZUNO_GITHUB_FIXTURE` may name a file whose text says what happens next:
+/// `offline`, `rejected`, `forbidden`, `limited` or `later` (the data moves on).
+#[cfg(debug_assertions)]
+fn recorded(settings: &GithubSettings) -> Result<Fetched, Failure> {
+    let script = std::env::var_os("ZUNO_GITHUB_FIXTURE").and_then(|path| std::fs::read_to_string(path).ok());
+    let now = unix_now();
+    let (snapshot, extras, run) = match script.as_deref().map(str::trim) {
+        Some("offline") => return Err(Failure::Net),
+        Some("rejected") => return Err(Failure::Api(ApiError::Unauthorized)),
+        Some("forbidden") => return Err(Failure::Api(ApiError::Forbidden)),
+        Some("limited") => return Err(Failure::Wait(Duration::from_secs(900))),
+        Some("later") => github::fixtures::load_later(now, settings),
+        _ => github::fixtures::load(now, settings),
+    };
+    Ok(Fetched { complete: true, snapshot, extras: Some(extras), run })
+}
+
+/// Asks GitHub now: for everything the surfaces draw, or (`complete` off) only for the pull
+/// requests the notifications compare.
+fn refresh(complete: bool, cx: &mut App) {
     let feed = cx.default_global::<Feed>();
     let Some(settings) = feed.settings.clone() else { return };
     if feed.fetching {
@@ -407,26 +487,33 @@ fn refresh(cx: &mut App) {
     feed.timer = None;
     #[cfg(debug_assertions)]
     if fixture() {
-        let now = unix_now();
-        let (snapshot, extras, run) = github::fixtures::load(now, &settings);
-        feed.problem = None;
-        feed.data = Some(Arc::new(Data { snapshot, extras, run }));
+        // Slow enough to see it work, except at the start.
+        let wait = Duration::from_millis(if feed.data.is_some() { 1400 } else { 0 });
+        feed.fetching = true;
         live::changed(WidgetKind::Github, cx);
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(wait).await;
+            let result = recorded(&settings);
+            cx.update(|cx| finish(result, cx));
+        })
+        .detach();
         return;
     }
     let Some(token) = feed.token.clone() else {
-        feed.problem = Some(Problem::NoToken);
+        // A refused token was let go: say so until there is another.
+        feed.problem.get_or_insert(Problem::NoToken);
         live::changed(WidgetKind::Github, cx);
         return;
     };
     feed.fetching = true;
     let cache = feed.cache.clone();
     let previous = feed.data.as_ref().map(|d| d.extras.clone());
+    live::changed(WidgetKind::Github, cx);
     cx.spawn(async move |cx| {
         let result = cx
             .background_spawn(async move {
-                let now = unix_now();
-                fetch_all(&token, &settings, &cache, previous.as_ref().filter(|e| e.fetched > 0), now)
+                let previous = previous.as_ref().filter(|e| e.fetched > 0);
+                fetch_all(&token, &settings, &cache, previous, complete, unix_now())
             })
             .await;
         cx.update(|cx| finish(result, cx));
@@ -438,78 +525,101 @@ fn finish(result: Result<Fetched, Failure>, cx: &mut App) {
     let feed = cx.default_global::<Feed>();
     feed.fetching = false;
     let Some(settings) = feed.settings.clone() else { return };
-    let base = Duration::from_secs(u64::from(settings.refresh_secs.clamp(60, 3600)));
-    let wait = match result {
+    let now = unix_now();
+    feed.tried = now;
+    feed.hold = 0;
+    match result {
         Ok(fetched) => {
             feed.errors = 0;
             feed.problem = None;
             let before = feed.data.take();
-            let extras = fetched.extras.or_else(|| before.as_ref().map(|d| d.extras.clone())).unwrap_or_default();
             let events = match (&before, settings.any_notification()) {
                 (Some(before), true) => notify::events(&before.snapshot, &fetched.snapshot, &settings, local_minute()),
                 _ => Vec::new(),
             };
+            let (mut extras, mut run) = (fetched.extras, fetched.run);
+            if let Some(before) = &before {
+                extras = extras.or_else(|| Some(before.extras.clone()));
+                if !fetched.complete {
+                    run = before.run.clone();
+                }
+            }
+            if fetched.complete {
+                feed.complete = now;
+            }
             feed.login = Some(fetched.snapshot.login.clone()).filter(|l| !l.is_empty()).or(feed.login.take());
-            feed.data = Some(Arc::new(Data { snapshot: fetched.snapshot, extras, run: fetched.run }));
+            feed.data = Some(Arc::new(Data { snapshot: fetched.snapshot, extras: extras.unwrap_or_default(), run }));
             for event in &events {
                 toast(event, cx);
             }
-            base
         }
         Err(failure) => {
             feed.errors += 1;
-            let step = backoff::delay(base, feed.errors, BACKOFF_CAP);
-            match failure {
+            feed.problem = Some(match failure {
                 Failure::Api(ApiError::Unauthorized) => {
-                    // A refused token is useless: stop until the user signs in again.
-                    feed.problem = Some(Problem::Unauthorized);
+                    // A refused token is useless: nothing more is asked until the user signs in again.
                     feed.token = None;
-                    live::changed(WidgetKind::Github, cx);
-                    return;
+                    Problem::Unauthorized
                 }
-                Failure::Api(ApiError::Forbidden) => {
-                    feed.problem = Some(Problem::Forbidden);
-                    step
-                }
-                Failure::Api(ApiError::RateLimited) => {
-                    feed.problem = Some(Problem::Limited);
-                    step
-                }
+                Failure::Api(ApiError::Forbidden) => Problem::Forbidden,
+                Failure::Api(ApiError::RateLimited) => Problem::Limited,
                 Failure::Wait(wait) => {
-                    feed.problem = Some(Problem::Limited);
-                    wait.min(Duration::from_secs(3600))
+                    feed.hold = now + wait.as_secs().min(3600) as i64;
+                    Problem::Limited
                 }
-                Failure::Api(other) => {
-                    feed.problem = Some(Problem::Other(other.to_string()));
-                    step
-                }
-                Failure::Net => {
-                    feed.problem = Some(Problem::Offline);
-                    step
-                }
-            }
+                Failure::Api(other) => Problem::Other(other.to_string()),
+                Failure::Net => Problem::Offline,
+            });
         }
-    };
+    }
     live::changed(WidgetKind::Github, cx);
-    arm(wait, cx);
+    schedule(cx);
+    keep_ages(cx);
 }
 
+/// How often GitHub is asked: as the settings say while a surface shows the widget, less often for
+/// the notifications alone, and never when nobody would hear.
+fn pace(settings: &GithubSettings, visible: bool) -> Option<Duration> {
+    let every = Duration::from_secs(u64::from(settings.refresh_secs.clamp(60, 3600)));
+    if visible { Some(every) } else { settings.any_notification().then(|| every.max(UNSEEN_EVERY)) }
+}
+
+impl Feed {
+    /// Seconds until the next refresh; `None` when none is due.
+    fn due_in(&self, now: i64) -> Option<i64> {
+        let every = pace(self.settings.as_ref()?, self.visible)?;
+        let next = if self.errors > 0 {
+            self.tried + backoff::delay(every, self.errors, BACKOFF_CAP).as_secs() as i64
+        } else {
+            // What the notifications asked for while unseen does not fill a surface.
+            (if self.visible { self.complete } else { self.tried }) + every.as_secs() as i64
+        };
+        Some((next.max(self.hold) - now).max(0))
+    }
+}
+
+/// Sets the next refresh, now when it is overdue.
 fn schedule(cx: &mut App) {
     let feed = cx.default_global::<Feed>();
-    let Some(settings) = &feed.settings else { return };
-    if feed.fetching || feed.token.is_none() && !fixture() {
+    if feed.fetching {
         return;
     }
-    let base = Duration::from_secs(u64::from(settings.refresh_secs.clamp(60, 3600)));
-    arm(backoff::delay(base, feed.errors, BACKOFF_CAP), cx);
-}
-
-fn arm(wait: Duration, cx: &mut App) {
-    let timer = cx.spawn(async move |cx| {
-        cx.background_executor().timer(wait).await;
-        cx.update(refresh);
-    });
-    cx.default_global::<Feed>().timer = Some(timer);
+    feed.timer = None;
+    if feed.token.is_none() && !fixture() {
+        return;
+    }
+    let complete = feed.visible;
+    match feed.due_in(unix_now()) {
+        None => {}
+        Some(0) => refresh(complete, cx),
+        Some(wait) => {
+            let timer = cx.spawn(async move |cx| {
+                cx.background_executor().timer(Duration::from_secs(wait as u64)).await;
+                cx.update(|cx| refresh(complete, cx));
+            });
+            cx.default_global::<Feed>().timer = Some(timer);
+        }
+    }
 }
 
 // ---- Re-run ---------------------------------------------------------------------------------------------
@@ -564,7 +674,7 @@ pub fn rerun(target: Target, cx: &mut App) {
                 // GitHub needs a moment to queue the run before it shows as running.
                 let timer = cx.spawn(async move |cx| {
                     cx.background_executor().timer(Duration::from_secs(5)).await;
-                    cx.update(refresh);
+                    cx.update(|cx| refresh(true, cx));
                 });
                 cx.default_global::<Feed>().timer = Some(timer);
             }
@@ -609,4 +719,46 @@ fn toast(event: &Event, cx: &mut App) {
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn silent() -> GithubSettings {
+        GithubSettings {
+            notify_ci_fails: false,
+            notify_review_requested: false,
+            notify_changes_requested: false,
+            notify_approved: false,
+            notify_merged: false,
+            ..GithubSettings::default()
+        }
+    }
+
+    #[test]
+    fn unseen_it_asks_only_for_the_notifications() {
+        let every = |settings: &GithubSettings, visible| pace(settings, visible).map(|d| d.as_secs());
+        let loud = GithubSettings::default();
+        assert_eq!((every(&loud, true), every(&loud, false)), (Some(120), Some(300)));
+        let slow = GithubSettings { refresh_secs: 900, ..loud };
+        assert_eq!(every(&slow, false), Some(900));
+        assert_eq!((every(&silent(), true), every(&silent(), false)), (Some(120), None));
+    }
+
+    #[test]
+    fn a_surface_that_appears_refreshes_only_old_data() {
+        let mut feed =
+            Feed { settings: Some(GithubSettings::default()), tried: 1000, complete: 1000, ..Feed::default() };
+        assert_eq!(feed.due_in(1060), Some(240), "unseen: the notifications' pace");
+        feed.visible = true;
+        assert_eq!(feed.due_in(1060), Some(60));
+        assert_eq!(feed.due_in(1500), Some(0), "old: now");
+        // Asked for the notifications a moment ago, but the run on screen is old.
+        feed.tried = 1490;
+        assert_eq!(feed.due_in(1500), Some(0));
+        // GitHub said when to come back.
+        (feed.errors, feed.hold) = (1, 2400);
+        assert_eq!(feed.due_in(1500), Some(900));
+    }
 }
