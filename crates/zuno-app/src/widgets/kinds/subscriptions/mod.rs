@@ -9,7 +9,7 @@ pub mod dock;
 pub mod panel;
 pub mod rail;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::picture::{self, Fit};
 use zuno_core::widgets::{
@@ -196,7 +196,9 @@ fn brand(theme: &Theme, row: &Row) -> Hsla {
             _ => hsla(c.text_secondary),
         },
         // Its tile is the letter on the accent.
-        None if row.logo.is_none() && row.icon.is_none() => hsla(c.accent),
+        None if row.icon.is_none() && !row.logo.as_ref().is_some_and(|l| picture::is_file(Path::new(l))) => {
+            hsla(c.accent)
+        }
         None => {
             let turn = row.name.bytes().fold(0u32, |sum, b| sum.wrapping_mul(31).wrapping_add(u32::from(b))) % 6;
             let accent = hsla(c.accent);

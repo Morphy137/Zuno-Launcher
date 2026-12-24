@@ -259,7 +259,8 @@ fn runway(look: &Look, data: &Data, window: &mut Window, cx: &mut App) -> Div {
                 div()
                     .absolute()
                     .right(look.s(-4.0))
-                    .top(look.s(-3.0))
+                    // On the side away from its neighbours, which stand at the other height.
+                    .map(|el| if mark.raised { el.top(look.s(-3.0)) } else { el.bottom(look.s(-3.0)) })
                     .h(look.s(11.0))
                     .min_w(look.s(11.0))
                     .px(look.s(2.0))
