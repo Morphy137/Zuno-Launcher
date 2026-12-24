@@ -70,6 +70,8 @@ pub fn set_shown(kind: WidgetKind, place: Place, shown: bool, cx: &mut App) {
         WidgetKind::Agents => super::kinds::agents::feed::shown_changed(now, cx),
         #[cfg(feature = "discord")]
         WidgetKind::Discord => super::kinds::discord::feed::shown_changed(now, cx),
+        #[cfg(feature = "github")]
+        WidgetKind::Github => super::kinds::github::feed::shown_changed(now, cx),
         _ => {}
     }
 }
