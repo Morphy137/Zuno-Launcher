@@ -33,9 +33,6 @@ impl Edge {
     pub const ALL: [Self; 4] = [Self::Bottom, Self::Top, Self::Left, Self::Right];
 }
 
-/// The only edge the dock can sit on today.
-pub const DOCK_EDGE: Edge = Edge::Top;
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EdgeMode {
@@ -92,17 +89,14 @@ pub enum Action {
 }
 
 impl Action {
-    /// Every action in library order, parameters empty.
+    /// Every action a key can be given, in library order and with empty parameters.
     pub fn library() -> Vec<Self> {
         vec![
             Self::AutoHide,
             Self::NextSet,
             Self::PreviousSet,
-            Self::MoveEdge,
             Self::Shape,
             Self::Fullscreen,
-            Self::Lock,
-            Self::NewDock,
             Self::HideDock,
             Self::Theme,
             Self::OpenZuno,
@@ -170,7 +164,7 @@ impl Action {
     }
 
     /// The dock has one place and one instance for now: moving it, locking it or adding another
-    /// one has nothing to call yet.
+    /// one has nothing to call yet. Such a key stays in the config, but no surface shows it.
     pub fn available(&self) -> bool {
         !matches!(self, Self::MoveEdge | Self::Lock | Self::NewDock)
     }
@@ -245,6 +239,11 @@ impl Key {
             .unwrap_or_else(|| self.action.icon())
     }
 
+    /// Whether the key switches something on and off.
+    pub fn is_toggle(&self) -> bool {
+        matches!(self.action, Action::AutoHide | Action::Fullscreen | Action::Theme)
+    }
+
     /// Whether the key shows as on. `dark` is the window theme's scheme.
     pub fn is_on(&self, state: &State, dark: bool) -> bool {
         match self.action {
@@ -266,7 +265,7 @@ pub struct Settings {
     pub well_keys: u8,
     /// Names under the keys.
     pub labels: bool,
-    /// The edge, shape and set line next to the title.
+    /// The shape and set line next to the title.
     pub status: bool,
     /// Keys that are on take the accent.
     pub highlight: bool,
@@ -297,12 +296,12 @@ impl Default for Settings {
             keys: vec![
                 key(Action::AutoHide, true),
                 key(Action::NextSet, true),
-                key(Action::MoveEdge, true),
+                key(Action::Theme, true),
+                key(Action::Search, true),
                 key(Action::Shape, false),
                 key(Action::Fullscreen, false),
-                key(Action::Lock, true),
-                key(Action::Theme, false),
-                key(Action::NewDock, false),
+                key(Action::HideDock, false),
+                key(Action::Settings, false),
             ],
             well_keys: 4,
             labels: true,
@@ -319,9 +318,14 @@ impl Settings {
         self.keys.iter().find(|k| k.id == id)
     }
 
+    /// The keys every surface shows, in grid order.
+    pub fn visible(&self) -> impl Iterator<Item = &Key> {
+        self.keys.iter().filter(|k| k.action.available())
+    }
+
     /// The keys of the dock well, in grid order.
     pub fn well(&self) -> impl Iterator<Item = &Key> {
-        self.keys.iter().filter(|k| k.well).take(usize::from(self.well_keys))
+        self.visible().filter(|k| k.well).take(usize::from(self.well_keys))
     }
 
     pub fn has(&self, action: &Action) -> bool {
@@ -353,10 +357,11 @@ impl Settings {
         self.keys.len() != before
     }
 
-    /// Moves a key to position `to` of the grid.
+    /// Moves a key to position `to` of the visible grid.
     pub fn move_to(&mut self, id: &str, to: usize) -> bool {
         let Some(from) = self.keys.iter().position(|k| k.id == id) else { return false };
-        let to = to.min(self.keys.len() - 1);
+        let places: Vec<usize> = (0..self.keys.len()).filter(|&i| self.keys[i].action.available()).collect();
+        let Some(&to) = places.get(to).or(places.last()) else { return false };
         if from == to {
             return false;
         }
@@ -493,7 +498,25 @@ mod tests {
     #[test]
     fn the_default_well_holds_the_designed_keys() {
         let well: Vec<_> = Settings::default().well().map(|k| k.action.slug()).collect();
-        assert_eq!(well, ["autoHide", "nextSet", "moveEdge", "lock"]);
+        assert_eq!(well, ["autoHide", "nextSet", "theme", "search"]);
+    }
+
+    #[test]
+    fn keys_the_dock_cannot_run_yet_stay_in_the_config_only() {
+        let mut settings = Settings::default();
+        let key = |action: Action| Key { well: true, ..Key::new(action.slug(), action) };
+        settings.keys =
+            [Action::MoveEdge, Action::AutoHide, Action::Lock, Action::NewDock, Action::Theme].map(key).to_vec();
+        let slugs = |keys: Vec<&Key>| keys.iter().map(|k| k.action.slug()).collect::<Vec<_>>();
+        assert_eq!(slugs(settings.visible().collect()), ["autoHide", "theme"]);
+        assert_eq!(slugs(settings.well().collect()), ["autoHide", "theme"]);
+        // Positions are the ones on screen.
+        assert!(settings.move_to("theme", 0));
+        assert_eq!(slugs(settings.visible().collect()), ["theme", "autoHide"]);
+        assert!(!settings.move_to("autoHide", 1));
+        let again: Settings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(again.keys.len(), 5);
+        assert!(Action::library().iter().all(Action::available));
     }
 
     #[test]
