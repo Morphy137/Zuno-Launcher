@@ -1222,13 +1222,13 @@ impl Dock {
         }
     }
 
-    pub fn set_media(&mut self, info: Option<MediaInfo>, _window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_media(&mut self, info: Option<MediaInfo>, window: &mut Window, cx: &mut Context<Self>) {
         if self.media == info {
             return;
         }
         if info.is_none() {
             self.close_preview();
-            self.music.art.clear();
+            self.music.art.clear(window);
         }
         self.media = info;
         self.rebuild_view(false, cx);

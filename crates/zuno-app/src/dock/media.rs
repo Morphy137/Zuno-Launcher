@@ -18,7 +18,7 @@ use zuno_core::{
 use zuno_shell::gpui::{
     App, Bounds, Context, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, MouseMoveEvent,
     ParentElement as _, Pixels, Point, Role, ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Window, canvas, div, img, point, prelude::FluentBuilder as _, px, size,
+    StyledImage as _, Window, canvas, div, img, point, prelude::FluentBuilder as _, px, relative, size,
 };
 use zuno_ui::{
     Theme,
@@ -48,7 +48,10 @@ pub struct State {
     pub art: Artwork,
     /// When the preview opened.
     preview: Option<Instant>,
+    /// The last level read; kept between previews so the slider never starts from zero.
     volume: Option<f32>,
+    /// The volume slider is held: it follows the pointer over the whole preview.
+    sliding: bool,
     writer: Option<mpsc::Sender<(String, f32)>>,
     /// The volume track as last painted.
     track: Rc<Cell<Bounds<Pixels>>>,
@@ -110,7 +113,6 @@ impl Dock {
         let Some(source) = self.media.as_ref().map(|m| m.source.clone()) else { return };
         self.notch.kill_timer(super::TIMER_GRACE);
         self.music.preview = Some(Instant::now());
-        self.music.volume = None;
         let level = cx.background_executor().spawn(async move { volume::get(&source) });
         cx.spawn(async move |this, cx| {
             let level = level.await;
@@ -129,6 +131,7 @@ impl Dock {
 
     pub(super) fn close_preview(&mut self) {
         self.music.preview = None;
+        self.music.sliding = false;
         // Ends the writer thread.
         self.music.writer = None;
     }
@@ -416,15 +419,18 @@ impl Dock {
                 window,
             )
         };
-        let title: SharedString =
-            if info.album.is_empty() { info.title.clone().into() } else { info.album.clone().into() };
-        let times = now.times();
-        let detail = match &times {
-            Some((elapsed, total)) if round => {
-                t_with(cx, "widgets.media.timeOf", &[("elapsed", elapsed), ("total", total)])
-            }
+        let title: SharedString = info.title.clone().into();
+        let detail: SharedString = match (info.artist.is_empty(), info.album.is_empty()) {
+            (false, false) => format!("{} · {}", info.artist, info.album).into(),
+            (true, false) => info.album.clone().into(),
             _ => now.artist(cx),
         };
+        let times = now.times();
+        // The ring shows the progress of a round cover, so its times go with the text.
+        let ring_times = times
+            .as_ref()
+            .filter(|_| round)
+            .map(|(elapsed, total)| t_with(cx, "widgets.media.timeOf", &[("elapsed", elapsed), ("total", total)]));
         let head = div()
             .flex()
             .items_center()
@@ -461,29 +467,55 @@ impl Dock {
                             .text_color(hsla(c.text_secondary))
                             .truncate()
                             .child(detail),
-                    ),
+                    )
+                    .children(ring_times.map(|text| {
+                        div()
+                            .text_size(u(10.0))
+                            .line_height(u(13.0))
+                            .text_color(hsla(c.text_tertiary))
+                            .truncate()
+                            .child(text)
+                    })),
             )
             .when(now.look != ArtworkLook::Vinyl, |el| {
                 el.child(crate::widgets::kinds::media::parts::source_icon(&kit, &now, 16.0))
             });
-        let progress = now.progress().filter(|_| !round).map(|p| {
+        // The rows come from the settings only: a track without a duration keeps their room.
+        let (bar_h, times_h) = (3.0, 13.0);
+        let rows = [(now.settings.progress, bar_h), (now.settings.times, times_h)];
+        let progress_h = if round || rows.iter().all(|r| !r.0) {
+            None
+        } else {
+            let shown = rows.iter().filter(|r| r.0);
+            Some(shown.clone().map(|r| r.1).sum::<f32>() + 4.0 * (shown.count() - 1) as f32)
+        };
+        let progress = progress_h.map(|h| {
             div()
+                .h(u(h))
                 .flex()
                 .flex_col()
                 .gap(u(4.0))
-                .child(crate::widgets::kinds::media::parts::bar(u(3.0), p, hsla(now.accent), hsla(c.track)))
+                .when(now.settings.progress, |el| {
+                    el.child(crate::widgets::kinds::media::parts::bar(
+                        u(bar_h),
+                        now.progress().unwrap_or(0.0),
+                        hsla(now.accent),
+                        hsla(c.track),
+                    ))
+                })
                 .children(times.map(|(elapsed, total)| {
                     div()
                         .flex()
                         .justify_between()
                         .text_size(u(10.0))
-                        .line_height(u(13.0))
+                        .line_height(u(times_h))
                         .text_color(hsla(c.text_tertiary))
                         .child(elapsed)
                         .child(total)
                 }))
         });
-        let level = self.music.volume.unwrap_or(0.0);
+        let level = self.music.volume;
+        let knob = 12.0;
         let track = self.music.track.clone();
         let white = zuno_shell::gpui::white();
         let volume_row = div()
@@ -504,35 +536,51 @@ impl Dock {
                     .pressable(theme)
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, e: &MouseDownEvent, _, cx| this.set_volume_at(e.position, cx)),
-                    )
-                    .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
-                        if e.pressed_button == Some(MouseButton::Left) {
+                        cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                            this.music.sliding = true;
                             this.set_volume_at(e.position, cx);
-                        }
-                    }))
+                        }),
+                    )
+                    // Half the knob passes the end of the track.
+                    .pr(u(knob / 2.0))
                     .child(
-                        crate::widgets::kinds::media::parts::bar(u(4.0), level, hsla(c.glyph), hsla(c.track))
-                            .relative()
-                            .w_full()
-                            .child(
-                                canvas(move |bounds, _, _| track.set(bounds), |_, _, _, _| {})
-                                    .absolute()
-                                    .left_0()
-                                    .top_0()
-                                    .size_full(),
-                            ),
+                        crate::widgets::kinds::media::parts::bar(
+                            u(4.0),
+                            level.unwrap_or(0.0),
+                            hsla(c.glyph),
+                            hsla(c.track),
+                        )
+                        .relative()
+                        .w_full()
+                        .child(
+                            canvas(move |bounds, _, _| track.set(bounds), |_, _, _, _| {})
+                                .absolute()
+                                .left_0()
+                                .top_0()
+                                .size_full(),
+                        )
+                        .children(level.map(|level| {
+                            div()
+                                .absolute()
+                                .left(relative(level))
+                                .ml(u(-knob / 2.0))
+                                .top(u((4.0 - knob) / 2.0))
+                                .size(u(knob))
+                                .rounded_full()
+                                .bg(white)
+                                .shadow(vec![
+                                    theme.ring(c.stroke_strong),
+                                    theme.shadow(&Shadow::new(0.0, 1.0, 2.0, c.shadow)),
+                                ])
+                        })),
                     ),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .size(u(12.0))
-                    .rounded_full()
-                    .bg(white)
-                    .shadow(vec![theme.ring(c.stroke_strong), theme.shadow(&Shadow::new(0.0, 1.0, 2.0, c.shadow))]),
             );
-        let height = 12.0 + 62.0 + 10.0 + if round { 0.0 } else { 20.0 + 10.0 } + 14.0 + 12.0;
+        let head_h = match now.look {
+            ArtworkLook::Vinyl => 48.0,
+            ArtworkLook::Square => 56.0,
+            _ => 62.0,
+        };
+        let height = 12.0 + head_h + 10.0 + progress_h.map_or(0.0, |h| h + 10.0) + 14.0 + 12.0;
         let at = flyout::slot(f32::from(well.center().x), PREVIEW_W * z, body_h, self.screen_width(window), z);
         let element = div()
             .id("media-preview")
@@ -544,6 +592,16 @@ impl Dock {
             .flex_col()
             .gap(u(10.0))
             .text_color(hsla(c.text_primary))
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                if !this.music.sliding {
+                    return;
+                }
+                if e.pressed_button == Some(MouseButton::Left) {
+                    this.set_volume_at(e.position, cx);
+                } else {
+                    this.music.sliding = false;
+                }
+            }))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if *hovered {
                     this.notch.kill_timer(super::TIMER_GRACE);
