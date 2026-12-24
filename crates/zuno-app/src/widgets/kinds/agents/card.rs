@@ -14,8 +14,8 @@ use zuno_core::{
 };
 use zuno_shell::gpui::{
     AnyElement, App, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
-    relative,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, linear_color_stop, linear_gradient,
+    prelude::FluentBuilder as _, relative,
 };
 use zuno_ui::{
     actions::{Activate, CONTEXT, ShowContextMenu},
@@ -358,6 +358,28 @@ struct Placed {
     height: f32,
 }
 
+fn list_height(fit: Fit, sessions: &[Session], show_command: bool) -> f32 {
+    let cards: f32 = sessions.iter().map(|s| fit.height(s, show_command) + fit.gap).sum();
+    (cards - fit.gap).max(0.0)
+}
+
+/// Height of the fade at the end of a list that goes on below; the list ends with as much room, so
+/// its last card is clear of it.
+const END_FADE: f32 = 18.0;
+
+/// Fades the end of the list into the card, whose colour is taken at `at` (0 top, 1 bottom).
+fn end_fade(look: &Look, at: f32) -> Div {
+    let tokens = look.theme.tokens();
+    let sheen = &tokens.gradients.card;
+    // The card is a see-through gradient over the solid colour of the widget's window.
+    let under = hsla(tokens.colors.card_solid).blend(hsla(sheen.bottom().mix(at, sheen.top())));
+    div().absolute().left_0().right_0().bottom_0().h(look.px(END_FADE)).bg(linear_gradient(
+        180.,
+        linear_color_stop(under.opacity(0.0), 0.0),
+        linear_color_stop(under, 1.0),
+    ))
+}
+
 /// The sessions one under another. Cards come and go fading, and slide when one above them grows,
 /// leaves or takes another place.
 fn list(
@@ -495,7 +517,12 @@ pub fn desktop_card(
     let empty = animate("agents-desktop-empty", if idle { 1.0 } else { 0.0 }, Transition::enter(cx), window, cx);
     let header = header(&look, small, window, cx);
     let notice = notice(&look, window, cx);
+    let content = list_height(fit, &sessions, settings.show_command);
     let list = list(&look, fit, sessions, settings, window, cx);
+    let card_h = size.height_for(WidgetKind::Agents) / scale;
+    let room = card_h - 2.0 * pad - if small { 34.0 } else { 44.0 };
+    let fade =
+        animate("agents-desktop-fade", if content > room { 1.0 } else { 0.0 }, Transition::enter(cx), window, cx);
     // The bar sits in the card's margin.
     let edge = look.px(pad);
     let body = div()
@@ -509,8 +536,9 @@ pub fn desktop_card(
                 .flex_1()
                 .min_h_0()
                 .mr(-edge)
-                .child(div().w_full().min_w_0().pr(edge).child(list)),
+                .child(div().w_full().min_w_0().pr(edge).pb(look.px(END_FADE * fade)).child(list)),
         )
+        .when(fade > 0.0, |el| el.child(end_fade(&look, 1.0 - pad / card_h).opacity(fade)))
         .when(empty > 0.0, |el| {
             el.child(
                 div()
