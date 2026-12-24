@@ -342,7 +342,8 @@ impl Sampler {
                     totals
                 }
                 None => {
-                    let (key, name, icon) = self.background_identity(&process.name, &nodes[i].path, aumids[i].as_deref());
+                    let (key, name, icon) =
+                        self.background_identity(&process.name, &nodes[i].path, aumids[i].as_deref());
                     let totals = background.entry(key).or_default();
                     if totals.name.is_empty() {
                         totals.name = name;
@@ -434,17 +435,19 @@ impl Sampler {
             let own_image =
                 installed.is_some_and(|a| a.target.exe.as_ref().is_some_and(|e| e.eq_ignore_ascii_case(&path)));
             if nodes[index].window.is_none() || own_image {
-                named.insert(
-                    key.clone(),
-                    WindowMeta { name, icon, exe: file, exe_path: path, aumid, hwnd },
-                );
+                named.insert(key.clone(), WindowMeta { name, icon, exe: file, exe_path: path, aumid, hwnd });
                 nodes[index].window = Some(key);
             }
         }
         named
     }
 
-    fn background_identity(&mut self, image: &str, path: &str, aumid: Option<&str>) -> (String, String, Option<String>) {
+    fn background_identity(
+        &mut self,
+        image: &str,
+        path: &str,
+        aumid: Option<&str>,
+    ) -> (String, String, Option<String>) {
         let lower = image.to_ascii_lowercase();
         let known = match lower.as_str() {
             "searchapp.exe"
@@ -704,9 +707,13 @@ pub fn spawn(
             pace(&woken, (WARM_UP, interval, IDLE_POLL), wanted, |step| {
                 let sampler = sampler.get_or_insert_with(|| {
                     let wake = icon_wake.clone();
-                    let icons = IconCache::new(IconCache::default_dir(), icon_cache.clone(), Arc::new(move || {
-                        let _ = wake.send(Wake::IconsReady);
-                    }));
+                    let icons = IconCache::new(
+                        IconCache::default_dir(),
+                        icon_cache.clone(),
+                        Arc::new(move || {
+                            let _ = wake.send(Wake::IconsReady);
+                        }),
+                    );
                     Sampler::with_icons(apps.take().unwrap_or_default(), gpu, icons)
                 });
                 match step {

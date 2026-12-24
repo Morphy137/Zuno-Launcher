@@ -587,7 +587,7 @@ fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<
             let viewport = window.viewport_size();
             let width = theme.px(240.0);
             let height = width * (f32::from(viewport.height) / f32::from(viewport.width));
-            let scale = f32::from(width / viewport.width);
+            let scale = width / viewport.width;
             let actual_safe = hub.decoration_safe_area(window, cx);
             let safe = gpui::Bounds::new(
                 actual_safe.origin * scale,
@@ -609,22 +609,22 @@ fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<
                 .detach();
                 None::<(f32, f32, u8, u8)>
             });
-            if !window.is_window_active() {
-                if let Some((_, _, x, y)) = dragging.update(cx, |d, _| d.take()) {
-                    let view = cx.entity().downgrade();
-                    window.defer(cx, move |_, cx| {
-                        let _ = view.update(cx, |hub, cx| {
-                            hub.settings.decoration_draft = None;
-                            edit(cx, |c| {
-                                if let Some(d) = c.appearance.decoration.as_mut() {
-                                    d.x = x;
-                                    d.y = y;
-                                }
-                            });
-                            cx.notify();
+            if !window.is_window_active()
+                && let Some((_, _, x, y)) = dragging.update(cx, |d, _| d.take())
+            {
+                let view = cx.entity().downgrade();
+                window.defer(cx, move |_, cx| {
+                    let _ = view.update(cx, |hub, cx| {
+                        hub.settings.decoration_draft = None;
+                        edit(cx, |c| {
+                            if let Some(d) = c.appearance.decoration.as_mut() {
+                                d.x = x;
+                                d.y = y;
+                            }
                         });
+                        cx.notify();
                     });
-                }
+                });
             }
             let down_bounds = bounds.clone();
             let down_drag = dragging.clone();
@@ -669,12 +669,22 @@ fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<
                 .shadow(vec![theme.ring(colors.card_stroke)])
                 .child(div().absolute().left_0().top_0().w(width).h(safe.origin.y).bg(hsla(colors.subtle_hover)))
                 .child(
-                    div().absolute().left(safe.size.width).top_0().w(width - safe.size.width).h(height)
+                    div()
+                        .absolute()
+                        .left(safe.size.width)
+                        .top_0()
+                        .w(width - safe.size.width)
+                        .h(height)
                         .bg(hsla(colors.subtle_hover)),
                 )
                 .child(
-                    div().absolute().left_0().top(safe.origin.y + safe.size.height).w(safe.size.width)
-                        .h(height - safe.origin.y - safe.size.height).bg(hsla(colors.subtle_hover)),
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(safe.origin.y + safe.size.height)
+                        .w(safe.size.width)
+                        .h(height - safe.origin.y - safe.size.height)
+                        .bg(hsla(colors.subtle_hover)),
                 )
                 .child(
                     img(source)

@@ -402,7 +402,11 @@ fn look_tiles(settings: &MediaSettings, window: &mut Window, cx: &mut Context<Hu
             .justify_center()
             .gap(s(8.0))
             .rounded(s(8.0))
-            .bg(if selected { hsla(c.accent).opacity(0.08) } else { mix(hsla(c.control), hsla(c.control_hover), i.hover) })
+            .bg(if selected {
+                hsla(c.accent).opacity(0.08)
+            } else {
+                mix(hsla(c.control), hsla(c.control_hover), i.hover)
+            })
             .shadow(vec![theme.ring(if selected { c.accent } else { c.card_stroke })])
             .child(sample(look, &theme))
             .child(

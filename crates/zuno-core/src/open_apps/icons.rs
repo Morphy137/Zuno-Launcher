@@ -115,8 +115,9 @@ impl IconCache {
         if !self.pending.insert(request.cache_key.clone()) {
             return None;
         }
-        let tx =
-            self.tx.get_or_insert_with(|| spawn_worker(dir.clone(), self.shared.resolved.clone(), self.on_ready.clone()));
+        let tx = self
+            .tx
+            .get_or_insert_with(|| spawn_worker(dir.clone(), self.shared.resolved.clone(), self.on_ready.clone()));
         let _ = tx.send(request);
         None
     }

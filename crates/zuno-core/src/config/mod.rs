@@ -103,16 +103,16 @@ fn migrate(mut value: serde_json::Value) -> Result<serde_json::Value, ConfigErro
     if found < 10 {
         migrate_v9_to_v10(&mut value);
     }
-    if found < 11 {
-        if let Some(appearance) = value.get_mut("appearance").and_then(|a| a.as_object_mut()) {
-            let scale = appearance
-                .get("uiScale")
-                .and_then(|v| v.as_u64())
-                .filter(|v| u32::try_from(*v).ok().is_some_and(|n| UI_SCALES.contains(&n)))
-                .unwrap_or(100);
-            appearance.entry("dockScale").or_insert_with(|| scale.into());
-            appearance.entry("widgetScale").or_insert_with(|| scale.into());
-        }
+    if found < 11
+        && let Some(appearance) = value.get_mut("appearance").and_then(|a| a.as_object_mut())
+    {
+        let scale = appearance
+            .get("uiScale")
+            .and_then(|v| v.as_u64())
+            .filter(|v| u32::try_from(*v).ok().is_some_and(|n| UI_SCALES.contains(&n)))
+            .unwrap_or(100);
+        appearance.entry("dockScale").or_insert_with(|| scale.into());
+        appearance.entry("widgetScale").or_insert_with(|| scale.into());
     }
     // Future steps go here as `if found < N { ... }`, each rewriting `value` from N-1 to N.
     if let Some(obj) = value.as_object_mut() {

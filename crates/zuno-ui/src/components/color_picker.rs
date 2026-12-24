@@ -90,7 +90,7 @@ impl RenderOnce for ColorPicker {
         let id = self.id.clone();
         let state = window.use_keyed_state(child_id(&id, "state"), cx, |_, _| State::default());
         let anchor = bounds_state(&id, window, cx);
-        let hex = window.use_keyed_state(child_id(&id, "hex"), cx, |window, cx| InputState::new(window, cx));
+        let hex = window.use_keyed_state(child_id(&id, "hex"), cx, InputState::new);
         let hex_subscription = hex.clone();
         let hex_state = state.clone();
         let hex_commit = self.on_change.clone();
@@ -110,7 +110,6 @@ impl RenderOnce for ColorPicker {
                     }
                 })
                 .detach();
-            ()
         });
         let plane_bounds = bounds_state(&child_id(&id, "plane"), window, cx);
         let hue_bounds = bounds_state(&child_id(&id, "hue"), window, cx);

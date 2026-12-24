@@ -1811,8 +1811,8 @@ impl Render for Hub {
         };
         let ornament_opacity =
             if self.searching() || self.page == Page::AllApps { 0.4 } else { 1.0 - 0.6 * shown.clamp(0.0, 1.0) };
-        let decoration = self.settings.decoration_draft.as_ref()
-            .or(Store::of(cx).config.appearance.decoration.as_ref()).cloned();
+        let decoration =
+            self.settings.decoration_draft.as_ref().or(Store::of(cx).config.appearance.decoration.as_ref()).cloned();
         let decoration = if decoration.is_some() {
             let safe = self.decoration_safe_area(window, cx);
             let reference = self.decoration_reference(window, safe, cx);
