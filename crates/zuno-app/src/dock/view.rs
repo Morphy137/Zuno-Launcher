@@ -1025,7 +1025,7 @@ impl Render for Dock {
         let mut agents_anchor = 0.0;
         #[cfg(feature = "agents")]
         if let Some((x, w)) = x_of(PartKind::Agents, self)
-            && let Some((inside, label, buttons)) = self.agents_well(&theme, WELL_HEIGHT, cx)
+            && let Some((inside, label, buttons)) = self.agents_well(&theme, WELL_HEIGHT, window, cx)
         {
             agents_anchor = x + w / 2.0;
             push_well(

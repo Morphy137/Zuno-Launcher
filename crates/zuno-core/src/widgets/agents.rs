@@ -138,6 +138,7 @@ pub struct AgentsSettings {
     pub claude: bool,
     pub codex: bool,
     pub gemini: bool,
+    pub open_code: bool,
     pub requests: Requests,
     pub dock: DockShows,
     pub sound: bool,
@@ -161,6 +162,7 @@ impl Default for AgentsSettings {
             claude: true,
             codex: true,
             gemini: false,
+            open_code: true,
             requests: Requests::Widget,
             dock: DockShows::MostUrgent,
             sound: true,
@@ -185,6 +187,35 @@ impl AgentsSettings {
     pub const KEEP: [u32; 5] = [1, 5, 10, 30, 60];
 }
 
+/// "Opus 5.6", "GPT-6.1 Terra": a model id as people say it.
+pub fn model_label(model: &str) -> String {
+    let name = model.rsplit('/').next().unwrap_or(model).split('[').next().unwrap_or(model);
+    let mut words: Vec<String> = Vec::new();
+    for part in name.trim_start_matches("claude-").split('-') {
+        let digits = part.bytes().all(|b| b.is_ascii_digit());
+        if digits && part.len() >= 6 {
+            // A release date.
+            continue;
+        }
+        match words.last_mut() {
+            Some(last) if digits && last.bytes().all(|b| b.is_ascii_digit()) => {
+                last.push('.');
+                last.push_str(part);
+            }
+            Some(last) if last == "GPT" => {
+                last.push('-');
+                last.push_str(part);
+            }
+            _ if part == "gpt" => words.push("GPT".into()),
+            _ => {
+                let mut chars = part.chars();
+                words.push(chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default());
+            }
+        }
+    }
+    words.join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,6 +237,21 @@ mod tests {
         for category in Category::ALL {
             rules.set(category, Rule::Deny);
             assert_eq!(rules.get(category), Rule::Deny);
+        }
+    }
+
+    #[test]
+    fn models_read_as_people_say_them() {
+        for (id, label) in [
+            ("claude-opus-5-6", "Opus 5.6"),
+            ("claude-opus-5-6[1m]", "Opus 5.6"),
+            ("claude-haiku-4-5-20251001", "Haiku 4.5"),
+            ("gpt-6.1-terra", "GPT-6.1 Terra"),
+            ("anthropic/claude-sonnet-5", "Sonnet 5"),
+            ("gemini-3.8-flash", "Gemini 3.8 Flash"),
+            ("", ""),
+        ] {
+            assert_eq!(model_label(id), label);
         }
     }
 }

@@ -12,6 +12,11 @@ use crate::widgets::agents::Category;
 
 /// Longest title kept, in characters.
 const TITLE_MAX: usize = 60;
+/// A session that works without a word for this long (seconds) and whose process is unknown is
+/// taken as closed; it comes back with its next event.
+const SILENT_FOR: i64 = 30 * 60;
+/// Two ends of a turn closer than this (seconds) are the same one, told by a hook and by a file.
+const SAME_END: i64 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -31,6 +36,22 @@ pub struct Request {
     /// The command, file or address.
     pub text: String,
     pub asked_at: i64,
+    /// Seconds it waits for an answer.
+    pub wait: u32,
+}
+
+impl Request {
+    /// Seconds left to answer.
+    pub fn left(&self, now: i64) -> i64 {
+        (self.asked_at + i64::from(self.wait) - now).clamp(0, i64::from(self.wait))
+    }
+
+    /// The text in one line; an ellipsis tells there is more.
+    pub fn headline(&self) -> String {
+        let mut lines = self.text.lines().filter(|line| !line.trim().is_empty());
+        let first = lines.next().unwrap_or_default().trim();
+        if lines.next().is_some() { format!("{first} …") } else { first.to_string() }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,20 +70,47 @@ pub struct Session {
     pub files: BTreeSet<String>,
     pub tokens: Option<u64>,
     pub started: i64,
+    /// When the current or last turn started.
+    pub turn: i64,
     pub updated: i64,
     pub finished: Option<i64>,
+    /// The turn did not reach its end: stopped by the user, or the agent was closed.
+    pub interrupted: bool,
+    pub model: String,
+    /// Sub-agents working for it now.
+    pub helpers: usize,
     /// Asked in the widget, waiting for the user.
     pub request: Option<Request>,
     /// Categories the user allowed for the rest of this session.
     pub allowed: Vec<Category>,
-    /// The agent's process and its ancestors (to bring its terminal to the front).
+    /// The agent's process and its ancestors: whether it is still there, and its terminal.
     pub pids: Vec<u32>,
     /// The session's transcript file, when the agent reports it.
     pub transcript: String,
 }
 
+/// A live session to look for ([`Sessions::watched`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Watched {
+    agent: Agent,
+    id: String,
+    pid: Option<u32>,
+    updated: i64,
+    asked: bool,
+}
+
+impl Watched {
+    /// Whether its agent is gone. `alive` tells if a process that was there at a time still is.
+    pub fn is_gone(&self, now: i64, alive: impl Fn(u32, i64) -> bool) -> bool {
+        match self.pid {
+            Some(pid) => !alive(pid, self.updated),
+            None => !self.asked && now - self.updated >= SILENT_FOR,
+        }
+    }
+}
+
 impl Session {
-    fn new(agent: Agent, id: &str, cwd: &str, now: i64) -> Self {
+    pub fn new(agent: Agent, id: &str, cwd: &str, now: i64) -> Self {
         let project = project_name(cwd);
         Self {
             agent,
@@ -77,8 +125,12 @@ impl Session {
             files: BTreeSet::new(),
             tokens: None,
             started: now,
+            turn: now,
             updated: now,
             finished: None,
+            interrupted: false,
+            model: String::new(),
+            helpers: 0,
             request: None,
             allowed: Vec::new(),
             pids: Vec::new(),
@@ -91,7 +143,7 @@ impl Session {
     }
 
     /// Whether the title came from a prompt (else it is the project's name).
-    fn titled(&self) -> bool {
+    pub fn titled(&self) -> bool {
         self.title != self.project
     }
 
@@ -113,23 +165,64 @@ impl Session {
         }
     }
 
+    /// Takes what the agent's files say about this session.
+    fn update(&mut self, read: &Session) {
+        self.set_cwd(&read.cwd);
+        if read.titled() {
+            self.title = read.title.clone();
+        }
+        (self.added, self.removed, self.files) = (read.added, read.removed, read.files.clone());
+        self.tokens = read.tokens.or(self.tokens);
+        self.started = self.started.min(read.started);
+        self.model.clone_from(&read.model);
+        self.helpers = read.helpers;
+        if self.pids.is_empty() {
+            self.pids.clone_from(&read.pids);
+        }
+        if read.updated < self.updated {
+            return;
+        }
+        self.updated = read.updated;
+        self.turn = read.turn;
+        if self.request.is_some() {
+            return;
+        }
+        (self.state, self.finished, self.interrupted) = (read.state, read.finished, read.interrupted);
+        self.doing.clone_from(&read.doing);
+    }
+
     pub fn add_diff(&mut self, added: u32, removed: u32, files: impl IntoIterator<Item = String>) {
         self.added += added;
         self.removed += removed;
         self.files.extend(files.into_iter().filter(|f| !f.is_empty()));
     }
 
+    /// The turn stopped before its end.
+    pub fn interrupt(&mut self, now: i64) {
+        self.finish(now);
+        self.interrupted = true;
+    }
+
     pub fn finish(&mut self, now: i64) {
         self.state = State::Done;
+        self.interrupted = false;
+        self.helpers = 0;
         self.finished = Some(now);
         self.updated = now;
         self.request = None;
         self.doing = None;
     }
 
+    /// Seconds the current turn has been going, or the last one took.
+    pub fn elapsed(&self, now: i64) -> i64 {
+        (self.finished.unwrap_or(now) - self.turn).max(0)
+    }
+
     pub fn work(&mut self, now: i64) {
         if self.state == State::Done {
             self.finished = None;
+            self.interrupted = false;
+            self.turn = now;
         }
         if self.request.is_none() {
             self.state = State::Working;
@@ -139,7 +232,7 @@ impl Session {
 }
 
 /// `text` without the project folder when it is a path inside it ("docs/decisions.md").
-fn relative(text: &str, cwd: &str) -> String {
+pub(super) fn relative(text: &str, cwd: &str) -> String {
     let base = cwd.trim_end_matches(['/', '\\']);
     let rest = (!base.is_empty() && text.len() > base.len() && text.is_char_boundary(base.len()))
         .then(|| (&text[..base.len()], &text[base.len()..]))
@@ -200,24 +293,67 @@ impl Sessions {
         session
     }
 
-    /// Takes the sessions of `agent` from `other` (a background read), keeping the requests, pids
-    /// and session allows this list holds.
-    pub fn merge_agent(&mut self, other: &Sessions, agent: Agent) {
-        for theirs in other.list.iter().filter(|s| s.agent == agent) {
-            match self.list.iter_mut().find(|s| s.key() == theirs.key()) {
-                Some(ours) if *ours == *theirs => {}
-                Some(ours) => {
-                    let (request, allowed, pids) =
-                        (ours.request.take(), std::mem::take(&mut ours.allowed), std::mem::take(&mut ours.pids));
-                    *ours = theirs.clone();
-                    if request.is_some() {
-                        ours.state = State::Waiting;
-                    }
-                    (ours.request, ours.allowed, ours.pids) = (request, allowed, pids);
-                }
+    /// Adds a session read from an agent's files.
+    pub fn push(&mut self, session: Session) {
+        self.list.push(session);
+    }
+
+    /// Ends the sessions `gone` picks: their agent was closed without a word, at their last one.
+    pub(super) fn close(&mut self, gone: impl Fn(&Session) -> bool) {
+        for session in self.list.iter_mut().filter(|s| gone(s)) {
+            session.interrupt(session.updated);
+        }
+    }
+
+    /// Takes the sessions of `agent` read from its files. The files know what was said, changed and
+    /// used; the state comes from whoever spoke last, a hook or the file. Returns the sessions
+    /// whose turn ended since `since` (`None`: the first read, all old news).
+    pub fn merge(&mut self, read: &Sessions, agent: Agent, since: Option<i64>) -> Vec<String> {
+        let mut ended = Vec::new();
+        for theirs in read.list.iter().filter(|s| s.agent == agent) {
+            let ours = self.list.iter_mut().find(|s| s.key() == theirs.key());
+            let known = ours.as_ref().and_then(|s| s.finished);
+            if let Some(at) = theirs.finished
+                && !theirs.interrupted
+                && since.is_some_and(|since| at >= since)
+                && known.is_none_or(|known| at > known + SAME_END)
+            {
+                ended.push(theirs.id.clone());
+            }
+            match ours {
+                Some(ours) => ours.update(theirs),
                 None => self.list.push(theirs.clone()),
             }
         }
+        ended
+    }
+
+    /// The live sessions to look for: the agent's process, when it is known, and the last event.
+    pub fn watched(&self) -> Vec<Watched> {
+        let live = self.list.iter().filter(|s| s.state != State::Done);
+        live.map(|s| Watched {
+            agent: s.agent,
+            id: s.id.clone(),
+            pid: s.pids.first().copied(),
+            updated: s.updated,
+            asked: s.request.is_some(),
+        })
+        .collect()
+    }
+
+    /// Ends the sessions whose agent is gone, unless they gave signs of life since they were
+    /// looked for. Returns the requests nobody waits for any more.
+    pub fn end_gone(&mut self, gone: &[Watched], now: i64) -> Vec<u64> {
+        let mut requests = Vec::new();
+        for lost in gone {
+            let Some(session) = self.get_mut(lost.agent, &lost.id) else { continue };
+            if session.updated != lost.updated || session.state == State::Done {
+                continue;
+            }
+            requests.extend(session.request.as_ref().map(|r| r.id));
+            session.interrupt(now);
+        }
+        requests
     }
 
     /// Forgets every session of `agent` (it was turned off).
@@ -276,16 +412,24 @@ impl Sessions {
         Change::Updated
     }
 
-    /// Opens a request in the widget; returns its id.
-    pub fn ask(&mut self, agent: Agent, event: &HookEvent, category: Category, pids: &[u32], now: i64) -> u64 {
+    /// Opens a request in the widget, to be answered in `wait` seconds; returns its id.
+    pub fn ask(
+        &mut self,
+        agent: Agent,
+        event: &HookEvent,
+        category: Category,
+        pids: &[u32],
+        wait: u32,
+        now: i64,
+    ) -> u64 {
         self.next_request += 1;
         let id = self.next_request;
-        let (_, text) = rules::describe(&event.tool_name, &event.tool_input);
+        let text = rules::request_text(&event.tool_name, &event.tool_input);
         let session = self.entry(agent, &event.session_id, &event.cwd, now);
         if !pids.is_empty() {
             session.pids = pids.to_vec();
         }
-        session.request = Some(Request { id, category, tool: event.tool_name.clone(), text, asked_at: now });
+        session.request = Some(Request { id, category, tool: event.tool_name.clone(), text, asked_at: now, wait });
         session.state = State::Waiting;
         session.finished = None;
         session.updated = now;
@@ -301,13 +445,12 @@ impl Sessions {
         Some(session)
     }
 
-    /// Drops finished sessions older than `keep` seconds and working ones silent for a day.
-    /// True when something was dropped.
+    /// Drops finished sessions older than `keep` seconds. True when something was dropped.
     pub fn prune(&mut self, now: i64, keep: i64) -> bool {
         let before = self.list.len();
         self.list.retain(|s| match s.finished {
             Some(at) => now - at < keep,
-            None => s.request.is_some() || now - s.updated < 24 * 3600,
+            None => true,
         });
         self.list.len() != before
     }
@@ -361,29 +504,6 @@ fn rank(session: &Session) -> u8 {
         State::Working => 1,
         State::Done => 2,
     }
-}
-
-/// Tokens a Claude Code transcript used: input, output and cache writes of each answer, counted
-/// once per message (cache reads are re-sent context, not new work).
-pub fn transcript_tokens(text: &str) -> u64 {
-    let mut seen = BTreeSet::new();
-    let mut total = 0;
-    for line in text.lines() {
-        if !line.contains("\"usage\"") {
-            continue;
-        }
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else { continue };
-        let message = &value["message"];
-        let Some(usage) = message.get("usage") else { continue };
-        if let Some(id) = message.get("id").and_then(|v| v.as_str())
-            && !seen.insert(id.to_string())
-        {
-            continue;
-        }
-        let n = |key: &str| usage.get(key).and_then(|v| v.as_u64()).unwrap_or(0);
-        total += n("input_tokens") + n("output_tokens") + n("cache_creation_input_tokens");
-    }
-    total
 }
 
 #[cfg(test)]
@@ -449,12 +569,13 @@ mod tests {
         let mut request = event(EventKind::PermissionRequest, "s1");
         request.tool_name = "Bash".into();
         request.tool_input = json!({ "command": "git push" });
-        let id = sessions.ask(Agent::Claude, &request, Category::Network, &[], 10);
+        let id = sessions.ask(Agent::Claude, &request, Category::Network, &[], 60, 10);
         let (session, asked) = sessions.first_request().unwrap();
         assert_eq!(
             (session.state, asked.text.as_str(), asked.category),
             (State::Waiting, "git push", Category::Network)
         );
+        assert_eq!((asked.left(10), asked.left(30), asked.left(99)), (60, 40, 0));
         // Tool events while it waits do not hide the request.
         sessions.apply(Agent::Claude, &event(EventKind::PreToolUse, "s1"), &[], 11);
         assert_eq!(sessions.get(Agent::Claude, "s1").unwrap().state, State::Waiting);
@@ -470,7 +591,7 @@ mod tests {
         sessions.apply(Agent::Claude, &event(EventKind::Stop, "done"), &[], 50);
         sessions.apply(Agent::Codex, &event(EventKind::SessionStart, "old"), &[], 2);
         sessions.apply(Agent::Claude, &event(EventKind::SessionStart, "new"), &[], 3);
-        sessions.ask(Agent::Claude, &event(EventKind::PermissionRequest, "wait"), Category::EditFiles, &[], 4);
+        sessions.ask(Agent::Claude, &event(EventKind::PermissionRequest, "wait"), Category::EditFiles, &[], 60, 4);
         let ids: Vec<&str> = sessions.ordered().iter().map(|s| s.id.as_str()).collect();
         assert_eq!(ids, ["wait", "new", "old", "done"]);
         assert_eq!(sessions.most_urgent().unwrap().id, "wait");
@@ -497,11 +618,105 @@ mod tests {
         assert_eq!(title_of(&long).unwrap().chars().count(), TITLE_MAX + 1);
     }
 
+    fn read(id: &str, updated: i64) -> Session {
+        Session::new(Agent::Claude, id, r"C:\code\zuno", updated)
+    }
+
     #[test]
-    fn transcript_tokens_count_each_message_once() {
-        let line = r#"{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":900,"cache_creation_input_tokens":20}}}"#;
-        let other = r#"{"type":"assistant","message":{"id":"m2","usage":{"input_tokens":1,"output_tokens":1}}}"#;
-        let text = format!("{line}\n{line}\n{other}\nnot json \"usage\"");
-        assert_eq!(transcript_tokens(&text), 37);
+    fn a_read_tells_which_turns_ended() {
+        let mut sessions = Sessions::default();
+        let merge = |sessions: &mut Sessions, session: &Session, since| {
+            let mut files = Sessions::default();
+            files.push(session.clone());
+            sessions.merge(&files, Agent::Claude, since)
+        };
+        let mut a = read("a", 100);
+        a.finish(100);
+        // The first read is old news; reading it again says nothing new.
+        assert!(merge(&mut sessions, &a, None).is_empty());
+        assert!(merge(&mut sessions, &a, Some(90)).is_empty());
+        // A whole turn between two reads, and a session never seen before.
+        a.finish(200);
+        assert_eq!(merge(&mut sessions, &a, Some(150)), ["a"]);
+        let mut b = read("b", 210);
+        b.finish(215);
+        assert_eq!(merge(&mut sessions, &b, Some(205)), ["b"]);
+        // A stopped turn is not a finished one, nor is one the hook already told.
+        a.interrupt(300);
+        assert!(merge(&mut sessions, &a, Some(250)).is_empty());
+        sessions.apply(Agent::Claude, &event(EventKind::UserPromptSubmit, "a"), &[], 400);
+        assert_eq!(sessions.apply(Agent::Claude, &event(EventKind::Stop, "a"), &[], 410), Change::Finished);
+        a.finish(412);
+        assert!(merge(&mut sessions, &a, Some(405)).is_empty());
+    }
+
+    #[test]
+    fn files_and_hooks_share_a_session() {
+        let mut sessions = Sessions::default();
+        let mut tool = event(EventKind::PreToolUse, "s");
+        tool.tool_name = "Bash".into();
+        tool.tool_input = json!({ "command": "cargo test" });
+        sessions.apply(Agent::Claude, &tool, &[7], 100);
+        let mut files = Sessions::default();
+        let mut old = read("s", 90);
+        old.set_title("Fix the parser");
+        old.tokens = Some(12);
+        old.add_diff(3, 1, ["a.rs".to_string()]);
+        files.push(old);
+        sessions.merge(&files, Agent::Claude, Some(80));
+        let s = sessions.get(Agent::Claude, "s").unwrap();
+        // The hook spoke last about the state; the file knows the rest.
+        assert_eq!((s.title.as_str(), s.tokens, s.added, s.started), ("Fix the parser", Some(12), 3, 90));
+        assert_eq!((s.doing.as_ref().map(|d| d.0), s.updated), (Some(Doing::Command), 100));
+        // A request stays open whatever the file says.
+        let id = sessions.ask(Agent::Claude, &tool, Category::OtherCommands, &[], 60, 110);
+        files.list[0].finish(120);
+        sessions.merge(&files, Agent::Claude, None);
+        assert_eq!(sessions.get(Agent::Claude, "s").unwrap().state, State::Waiting);
+        assert!(sessions.resolve(id, 121).is_some());
+    }
+
+    #[test]
+    fn sessions_end_with_their_agent() {
+        let mut sessions = Sessions::default();
+        let tool = event(EventKind::PermissionRequest, "asks");
+        sessions.apply(Agent::Claude, &event(EventKind::SessionStart, "here"), &[1], 100);
+        sessions.apply(Agent::Claude, &event(EventKind::SessionStart, "closed"), &[2], 100);
+        sessions.apply(Agent::Claude, &event(EventKind::SessionStart, "unknown"), &[], 100);
+        let request = sessions.ask(Agent::Claude, &tool, Category::EditFiles, &[3], 60, 100);
+        let gone = |sessions: &Sessions, now| {
+            let mut watched = sessions.watched();
+            watched.retain(|w| w.is_gone(now, |pid, _| pid == 1));
+            watched
+        };
+        let lost = gone(&sessions, 160);
+        assert_eq!(lost.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["closed", "asks"]);
+        // "closed" spoke meanwhile (its number was reused, say): it is looked for again later.
+        sessions.apply(Agent::Claude, &event(EventKind::PreToolUse, "closed"), &[1], 161);
+        assert_eq!(sessions.end_gone(&lost, 162), [request]);
+        let s = sessions.get(Agent::Claude, "asks").unwrap();
+        assert_eq!((s.state, s.interrupted, s.finished), (State::Done, true, Some(162)));
+        assert_eq!(sessions.get(Agent::Claude, "closed").unwrap().state, State::Working);
+        // Without a process to look for, silence ends it.
+        let lost = gone(&sessions, 100 + SILENT_FOR);
+        assert_eq!(lost.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["unknown"]);
+        sessions.end_gone(&lost, 3000);
+        sessions.apply(Agent::Claude, &event(EventKind::PreToolUse, "unknown"), &[], 3001);
+        let s = sessions.get(Agent::Claude, "unknown").unwrap();
+        assert_eq!((s.state, s.interrupted), (State::Working, false));
+    }
+
+    #[test]
+    fn a_request_keeps_every_line_of_its_command() {
+        let mut sessions = Sessions::default();
+        let event = HookEvent {
+            session_id: "s".into(),
+            tool_name: "Bash".into(),
+            tool_input: serde_json::json!({ "command": "echo ok\nrm -rf build\n" }),
+            ..HookEvent::default()
+        };
+        sessions.ask(Agent::Claude, &event, Category::Destructive, &[], 60, 1);
+        let request = sessions.get(Agent::Claude, "s").unwrap().request.as_ref().unwrap();
+        assert_eq!((request.text.as_str(), request.headline().as_str()), ("echo ok\nrm -rf build", "echo ok …"));
     }
 }

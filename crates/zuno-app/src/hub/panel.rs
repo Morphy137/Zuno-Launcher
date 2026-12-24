@@ -597,7 +597,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             #[cfg(feature = "agents")]
             WidgetView::Agents { .. } => {
                 live_icon = true;
-                vec![crate::widgets::kinds::agents::rail(cx)]
+                vec![crate::widgets::kinds::agents::rail(window, cx)]
             }
             #[cfg(not(feature = "agents"))]
             WidgetView::Agents { .. } => Vec::new(),
