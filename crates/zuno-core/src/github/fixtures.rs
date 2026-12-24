@@ -5,7 +5,7 @@
 
 use super::{
     api,
-    model::{Extras, Run, Snapshot},
+    model::{CheckState, Ci, Extras, Pr, Review, Run, Snapshot},
 };
 use crate::{
     net::{
@@ -160,13 +160,43 @@ pub fn load(now: i64, settings: &GithubSettings) -> (Snapshot, Extras, Option<Ru
     (snapshot, extras, run)
 }
 
+/// [`load`] a while later: a review done and another asked, the failing pull request fixed and the
+/// run almost over. For looking at how the surfaces move.
+pub fn load_later(now: i64, settings: &GithubSettings) -> (Snapshot, Extras, Option<Run>) {
+    let (mut snapshot, extras, mut run) = load(now, settings);
+    if let Some(done) = snapshot.reviews.pop() {
+        let asked = Pr {
+            id: "R3".into(),
+            number: 151,
+            title: "Snap widgets to the grid".into(),
+            url: "https://github.com/octo-dev/zuno-launcher/pull/151".into(),
+            author: "mira".into(),
+            updated: now - 40,
+            ..done
+        };
+        snapshot.reviews.insert(0, asked.clone());
+        snapshot.reviews.push(Pr { id: "R4".into(), number: 152, author: "leo".into(), ..asked });
+    }
+    if let Some(pr) = snapshot.mine.iter_mut().find(|p| p.id == "M1") {
+        (pr.ci, pr.review, pr.updated) = (Ci::Passing, Review::Approved, now - 30);
+        pr.checks.iter_mut().for_each(|c| c.state = CheckState::Passed);
+    }
+    snapshot.mine.rotate_left(1);
+    snapshot.issues += 1;
+    if let Some(run) = &mut run {
+        run.state = CheckState::Running;
+        for job in &mut run.jobs {
+            let running = job.name == "deploy";
+            (job.state, job.detail) = (if running { CheckState::Running } else { CheckState::Passed }, String::new());
+        }
+    }
+    (snapshot, extras, run)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::github::{
-        model::{Ci, Review},
-        streak,
-    };
+    use crate::github::streak;
 
     #[test]
     fn the_fixtures_match_the_designed_numbers() {
@@ -184,6 +214,16 @@ mod tests {
         assert_eq!(streak::current(&graph, now.div_euclid(DAY)), 14);
         assert!(graph.total > 200, "{}", graph.total);
         assert_eq!(extras.repos.len(), 5);
+    }
+
+    #[test]
+    fn the_later_fixture_moves_on() {
+        let settings = GithubSettings::default();
+        let (before, _, _) = load(1_797_000_000, &settings);
+        let (after, _, run) = load_later(1_797_000_120, &settings);
+        assert_eq!((before.reviews.len(), after.reviews.len()), (2, 3));
+        assert_eq!(after.ci_counts(), (2, 1, 0));
+        assert_eq!(run.unwrap().state, CheckState::Running);
     }
 
     #[test]
