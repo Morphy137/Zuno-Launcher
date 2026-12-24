@@ -39,7 +39,7 @@ const AVATAR_STEP: f32 = 14.0;
 const BARS_W: f32 = 36.0;
 const BUTTON: f32 = 20.0;
 /// The reviews column (`3 to review`, `#123 · #456`) and the CI column (bars, `2 failing`).
-const LEFT_W: f32 = 78.0;
+const LEFT_W: f32 = 74.0;
 const RIGHT_W: f32 = 48.0;
 /// Reviewers' avatars the well shows at most.
 const AVATARS: usize = 2;
@@ -413,10 +413,10 @@ mod tests {
 
     #[test]
     fn compact_well_widths_and_ci_passing_balance() {
-        assert_eq!(width(DockShows::Reviews, false), 156.0);
+        assert_eq!(width(DockShows::Reviews, false), 152.0);
         assert_eq!(width(DockShows::Ci, false), 86.0);
         assert_eq!(width(DockShows::Ci, true), 112.0);
-        assert_eq!(width(DockShows::ReviewsCi, false), 243.0);
-        assert_eq!(width(DockShows::ReviewsCi, true), 243.0);
+        assert_eq!(width(DockShows::ReviewsCi, false), 239.0);
+        assert_eq!(width(DockShows::ReviewsCi, true), 239.0);
     }
 }
