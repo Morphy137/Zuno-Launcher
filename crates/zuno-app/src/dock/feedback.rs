@@ -29,7 +29,6 @@ fn is_well(control: Control) -> bool {
             | Control::Agents
             | Control::Discord
             | Control::Github
-            | Control::Status
             | Control::Track
     )
 }
@@ -45,19 +44,8 @@ impl Dock {
             Control::AgentsAllow | Control::AgentsDeny | Control::GamesDone => true,
             Control::Previous | Control::PlayPause | Control::Next | Control::Shuffle | Control::Repeat => true,
             Control::FocusToggle | Control::FocusStop | Control::Action(_) => true,
-            Control::Status => self.status_has_problem(cx),
             Control::Track => self.track_opens(cx),
             _ => false,
-        }
-    }
-
-    fn status_has_problem(&self, cx: &App) -> bool {
-        #[cfg(feature = "service-status")]
-        return crate::widgets::kinds::service_status::dock::shows(cx).is_some_and(|o| o.worst().is_some());
-        #[cfg(not(feature = "service-status"))]
-        {
-            let _ = cx;
-            false
         }
     }
 

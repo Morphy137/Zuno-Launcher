@@ -10,12 +10,11 @@ pub mod game_reminders;
 pub mod github;
 #[cfg_attr(not(feature = "media"), path = "media_off.rs")]
 pub mod media;
-#[cfg(any(feature = "github", feature = "service-status"))]
+#[cfg(feature = "github")]
 pub mod netui;
 #[cfg_attr(not(feature = "open-apps"), path = "open_apps_off.rs")]
 pub mod open_apps;
 pub mod running_sets;
-pub mod service_status;
 pub mod subscriptions;
 #[cfg_attr(not(feature = "zuno-actions"), path = "zuno_actions_off.rs")]
 pub mod zuno_actions;

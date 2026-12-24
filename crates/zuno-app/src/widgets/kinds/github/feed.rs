@@ -28,7 +28,7 @@ use zuno_core::{
 use zuno_shell::gpui::{App, AppContext as _, Global, Task};
 use zuno_ui::i18n::t_with;
 
-use crate::state::Store;
+use crate::{state::Store, widgets::live};
 
 const BACKOFF_CAP: Duration = Duration::from_secs(900);
 /// Repositories and the calendar change slowly.
@@ -162,7 +162,7 @@ pub fn sync(cx: &mut App) {
     let Some(new) = settings else {
         // Removed: forget everything (the stored token stays in Credential Manager until sign out).
         *feed = Feed::default();
-        cx.refresh_windows();
+        live::changed(WidgetKind::Github, cx);
         return;
     };
     let before = feed.settings.replace(new.clone());
@@ -178,7 +178,7 @@ pub fn sync(cx: &mut App) {
         refresh(cx);
     } else {
         schedule(cx);
-        cx.refresh_windows();
+        live::changed(WidgetKind::Github, cx);
     }
 }
 
@@ -230,7 +230,7 @@ fn use_cli_token(cx: &mut App) {
                 }
                 Err(key) => feed.sign_in.error = Some(key),
             }
-            cx.refresh_windows();
+            live::changed(WidgetKind::Github, cx);
         });
     })
     .detach();
@@ -252,7 +252,7 @@ pub fn sign_in(token: String, cx: &mut App) {
         return;
     }
     cx.default_global::<Feed>().sign_in = SignIn { busy: true, error: None };
-    cx.refresh_windows();
+    live::changed(WidgetKind::Github, cx);
     cx.spawn(async move |cx| {
         let outcome = cx
             .background_spawn(async move {
@@ -278,7 +278,7 @@ pub fn sign_in(token: String, cx: &mut App) {
                 }
                 Err(key) => feed.sign_in.error = Some(key),
             }
-            cx.refresh_windows();
+            live::changed(WidgetKind::Github, cx);
         });
     })
     .detach();
@@ -301,7 +301,7 @@ pub fn sign_out(cx: &mut App) {
     *feed = Feed::default();
     feed.settings = settings;
     crate::hub::edit(cx, |c| c.edit_github(|s| s.auth = Auth::Token));
-    cx.refresh_windows();
+    live::changed(WidgetKind::Github, cx);
 }
 
 /// A refresh now (the interval restarts after it).
@@ -411,12 +411,12 @@ fn refresh(cx: &mut App) {
         let (snapshot, extras, run) = github::fixtures::load(now, &settings);
         feed.problem = None;
         feed.data = Some(Arc::new(Data { snapshot, extras, run }));
-        cx.refresh_windows();
+        live::changed(WidgetKind::Github, cx);
         return;
     }
     let Some(token) = feed.token.clone() else {
         feed.problem = Some(Problem::NoToken);
-        cx.refresh_windows();
+        live::changed(WidgetKind::Github, cx);
         return;
     };
     feed.fetching = true;
@@ -464,7 +464,7 @@ fn finish(result: Result<Fetched, Failure>, cx: &mut App) {
                     // A refused token is useless: stop until the user signs in again.
                     feed.problem = Some(Problem::Unauthorized);
                     feed.token = None;
-                    cx.refresh_windows();
+                    live::changed(WidgetKind::Github, cx);
                     return;
                 }
                 Failure::Api(ApiError::Forbidden) => {
@@ -490,7 +490,7 @@ fn finish(result: Result<Fetched, Failure>, cx: &mut App) {
             }
         }
     };
-    cx.refresh_windows();
+    live::changed(WidgetKind::Github, cx);
     arm(wait, cx);
 }
 

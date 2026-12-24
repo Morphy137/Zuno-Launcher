@@ -4,6 +4,7 @@
 
 mod desktop;
 pub mod kinds;
+pub mod live;
 mod window;
 
 use std::rc::Rc;
@@ -66,7 +67,6 @@ pub fn spec(kind: WidgetKind) -> Spec {
         WidgetKind::Agents => kinds::agents::SPEC,
         WidgetKind::Discord => kinds::discord::SPEC,
         WidgetKind::Github => kinds::github::SPEC,
-        WidgetKind::ServiceStatus => kinds::service_status::SPEC,
     }
 }
 
@@ -83,7 +83,6 @@ pub fn available(kind: WidgetKind) -> bool {
         WidgetKind::Agents => cfg!(feature = "agents"),
         WidgetKind::Discord => cfg!(feature = "discord"),
         WidgetKind::Github => cfg!(feature = "github"),
-        WidgetKind::ServiceStatus => cfg!(feature = "service-status"),
         WidgetKind::RunningSets | WidgetKind::Subscriptions => true,
     }
 }
@@ -130,11 +129,6 @@ pub fn own_card(
         WidgetView::Github { settings } => Some(match place {
             CardPlace::Panel => kinds::github::panel_card(plain(on_menu), window, cx),
             CardPlace::Desktop(size) => kinds::github::desktop_card(settings, size, plain(on_menu), window, cx),
-        }),
-        #[cfg(feature = "service-status")]
-        WidgetView::ServiceStatus { settings } => Some(match place {
-            CardPlace::Panel => kinds::service_status::panel_card(plain(on_menu), window, cx),
-            CardPlace::Desktop(size) => kinds::service_status::desktop_card(settings, size, plain(on_menu), window, cx),
         }),
         // The panel draws its own, with the hub's drag-aware press (`hub::panel`).
         WidgetView::ZunoActions(view) => match place {
@@ -252,7 +246,7 @@ pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window
         | WidgetView::Agents { .. }
         | WidgetView::Subscriptions { .. }
         | WidgetView::Discord { .. } => Vec::new(),
-        WidgetView::Github { .. } | WidgetView::ServiceStatus { .. } => Vec::new(),
+        WidgetView::Github { .. } => Vec::new(),
         WidgetView::OpenApps => kinds::open_apps::body(size, live.host, window, cx),
         #[cfg(feature = "game-reminders")]
         WidgetView::GameReminders { data } => {

@@ -92,6 +92,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   entry that shares the WT process) → new window with the item's identity → after 1 s, an existing window
   brought to the front; timeout 15 s; each placed window is watched for 2.5 s. Results: placed, clamped
   (the app kept its own size), opened without position, failed.
+- **What a set is for** (owner, 2026-12-24): keeping the dock organised. It is not a list of apps to keep open, so no
+  surface presents its closed apps as missing; opening them all is an occasional action, kept discreet.
 - A set is **running** while at least one item has an open window. The Running sets widget shows it; the hub
   section with "Re-arrange" strips was removed (owner feedback round 3) and the dock has no Launch action.
 - Chrome, Edge and VS Code may restore several session windows per launch: new windows of such an item
@@ -161,7 +163,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   running, else the first running one. Data comes with the dock state (event-driven, only while visible).
   Tokens `sheen`, `well` and `wellGlow` (artwork glow opacity) exist in every theme.
 - Well previews (every widget kind: Music, Focus, Open apps, Discord, Agent usage, Zuno actions, Game reminders, Agents,
-  Subscriptions, GitHub, Service status) share one lifecycle (`dock/flyout.rs`) and one unified trigger mode
+  Subscriptions, GitHub) share one lifecycle (`dock/flyout.rs`) and one unified trigger mode
   (`dock.previewMode`, configured in Settings › Dock): **Fast** (`120 ms`), **Normal** (`400 ms`, default — Windows 11
   taskbar standard), or **Click only** (`click`). In hover modes (`fast` / `normal`), hovering any preview-enabled well
   from cold waits the configured intent delay (`dock/tokens.rs` `PREVIEW_FAST_MS` / `PREVIEW_NORMAL_MS` on one shared
@@ -192,7 +194,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   clipped to the card, so two cards are never on screen. Each kind lays out only its content; the shared card draws
   its background (one preview surface for every kind, `gradients.preview`, since 2026-12-13; the Focus scene keeps
   its sky), 10 px corners (Focus too: its 16 px corners jumped during the glide), `cardStroke` ring, top highlight
-  and the popup shadow (0 10 28 `shadowPopup`). Previews are 260 (Music, Focus, Discord, GitHub, Service status) or
+  and the popup shadow (0 10 28 `shadowPopup`). Previews are 260 (Music, Focus, Discord, GitHub) or
   300 px wide with 12 px padding.
   Every preview sits one 8 px gap under the dock, centred on its well and kept 8 px inside the screen. While one is on
   screen in hover mode, moving to the next well uses the short warm-switch delay instead of the cold intent delay. Frames run only while a value moves; motion
@@ -360,6 +362,14 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   places every window at its saved position and shows per-item progress on the tiles.
 
 ## Widgets
+- **Visual direction** (owner, 2026-12-24): widgets inform graphically where they can (icons, rings, bars, charts) and
+  keep text to what a graphic cannot say. Designs are attractive, never a plain list of labels and values.
+- **Every visible change moves**: `zuno_ui::motion` has the shared pieces: `animate` with `Transition::data` for bars,
+  rings and figures, `swap` for content replaced by other content (fade out, then in) and `rows` for lists whose
+  entries come, go and change place. Motion off makes them instant; frames run only while something moves.
+- **Live data** (`widgets/live.rs`): a feed calls `live::changed(kind)` and only the views showing that kind redraw
+  (never `refresh_windows`). Surfaces report `live::set_shown(kind, place, …)`; a desktop widget covered by an app
+  window does not count as shown (looked up 400 ms after window events, no polling), so its feed pauses or slows down.
 - The widgets panel (v6 V1, restyled with the v9 tokens) shows widget cards from a registry; the config keeps
   which widgets show, their order and their settings (`widgets`, config v7). A kind appears at most once.
   Default: **Media, Running sets, Subscriptions**. The panel's + opens a picker of the registry; each card has
@@ -368,7 +378,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   slot stays as an accent drop indicator while the others reflow with the spring token, and the order is saved
   on drop. The rail's icons reorder the same way; Alt+Up / Alt+Down moves the focused widget. Collapsed to the rail (V4), the rail scrolls vertically, supports right-click widget menus on each tile, and renders each widget as a 48 × 48
   circular live tile with its hint as a tooltip (artwork in its progress ring, running dot + count, nearest renewal "3d");
-  widgets that draw their own 48 px circular ring (Music, Subscriptions, Open apps, Focus, GitHub, Service status, Agents, Game reminders) skip the round card behind it, while compact grids/summaries (Running sets, Agent usage, Zuno actions) sit inside the 48 px circular card (owner rule: every rail tile is
+  widgets that draw their own 48 px circular ring (Music, Subscriptions, Open apps, Focus, GitHub, Agents, Game reminders) skip the round card behind it, while compact grids/summaries (Running sets, Agent usage, Zuno actions) sit inside the 48 px circular card (owner rule: every rail tile is
   a 48 × 48 circle; Music always uses the circular cover/vinyl disc in the rail even when Look is Square; Open apps uses a circular center app tile; idle Agents and Subscriptions wrap their glyph in a 48 px circular track ring).
 - **Music** (1.0, config kind `media` for compatibility; shown as Music): the Windows media sessions (SMTC)
   shared with the dock, event-driven. One worker thread watches them only while the widget is added; removing
@@ -470,10 +480,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   local midnight (one timer); Running sets follows window events only while it is on the desktop.
 - **Widget model for 1.0** (owner, 2026-12-11): every widget ships **built in**, no marketplace. The 1.0 set is
   the `Widgets · 1.0.0 proposals` page of `design/zuno-launcher.fig` (Music, Discord, Agents, Agent usage, Game
-  reminders, Open apps, Subscriptions, Focus, Zuno actions, GitHub, Service status), each with its
+  reminders, Open apps, Subscriptions, Focus, Zuno actions, GitHub), each with its
   dock well, preview, rail icon, expanded panel, desktop card and settings screen. The page's row 12, Set folders,
   is not a widget but the hub's set folder overlay (see Sets).
-  - Why: release `zuno.exe` is 10.2 MB with three kinds; all twelve are estimated at ~12–14 MB. A plugin system
+  - Why: release `zuno.exe` is 10.2 MB with three kinds; all of them are estimated at ~12–14 MB. A plugin system
     would add more than it saves: Rust has no stable ABI and GPUI is pinned, so native DLL plugins break on
     every upgrade and run third-party code; a WASM runtime costs several MB and needs a declarative UI layer;
     hosting, signing and review become the project's job in a public repo.
@@ -776,19 +786,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - Differences from the design: no "Open links in" option (the default browser is the only choice), no
     "Add" for repositories outside the account, the run is labelled with its repository instead of a PR number.
   - Debug builds only: `ZUNO_GITHUB_FIXTURE=1` shows recorded answers, for screenshots without an account.
-- **Service status** (feature `service-status`): Statuspage pages (`/api/v2/summary.json`, `incidents.json` every
-  10 min) seeded with Claude, GitHub, Discord and OpenAI (Cloudflare off), more by address, plus the user's URLs
-  (method, expected status, timeout, interval, text to find).
-  - **Uptime is Zuno's estimate**: from the incidents' component changes, a major outage counts fully and a
-    partial one 30 %, degraded performance not at all, overlapping incidents once; pages that do not say which
-    components (OpenAI) count by impact. Statuspage does not publish its own figure in the API, so numbers can
-    differ from the page's. The header value averages the official pages only.
-  - A day is amber with any incident and red with a major outage. A URL's days come from Zuno's own checks,
-    kept in `%LOCALAPPDATA%\Zuno\service-status.json`, so they start empty.
-  - Alerts: down, degraded, recovered; URLs only after N failed checks; quiet hours.
-  - Logos are the services' app icons or bundled brand icons (see "App and service icons" below).
-- Both widgets: dock well with a hover preview (dock timer 31), rail ring, panel card, desktop S (the panel
-  card) / M / L and a settings page; their strings live in `resources/locales/net.{en,es}.json`.
+- **Service status was removed** (owner, 2026-12-24): not needed. Its config entries are dropped on load (schema v12).
+- Surfaces: dock well with a hover preview (dock timer 31), rail ring, panel card, desktop S (the panel
+  card) / M / L and a settings page; its strings live in `resources/locales/net.{en,es}.json`.
 
 ## Interface size
 - Settings › Personalization › Interface size: 50, 75, 100 (default), 125, 150 % (`appearance.uiScale`, config
@@ -839,7 +839,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   (unscaled px): Subscriptions 195, Running sets 135, Focus 126, Agent usage 119 (cost) / 240 (activity or quotas),
   Open apps 183, Discord 114 (room for three people, centering 1–2), Game reminders 115, Agents 135 (diff off) / 185 (diff on; the
   request pill flexes with Allow and Deny inside the same width), GitHub by what it shows (Reviews 152, CI 86
-  passing / 112 failing with re-run button, Both 239), Service status 155, Music by its settings (text column 98 and
+  passing / 112 failing with re-run button, Both 239), Music by its settings (text column 98 and
   the chosen buttons, e.g. 206 with 3 buttons; nothing playing spans the same width), Zuno actions by key count (118
   for 4 keys, 174 for 6 keys). The app card (T5) is one width (room for three window previews). Before, each well
   measured its live text, so a countdown, a cost or a new track moved every other well and resized the dock window.
@@ -963,18 +963,18 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   keeps one image per picture and size. A picture rounded inside a tile is rounded itself:
   `overflow_hidden` clips to a rectangle.
 - **App and service icons inside widgets are the apps' original icons** (owner, 2026-12-14: the Claude
-  mark tinted on a white disc was not Claude's icon). Agent usage, Agents, Discord and Service status
+  mark tinted on a white disc was not Claude's icon). Agent usage, Agents and Discord
   draw them through `zuno-app/src/brand.rs`: the installed app's own catalog icon (the same extraction
   as the dock's app slots; Claude → Claude desktop, OpenAI / Codex → ChatGPT or Codex, Gemini, Discord),
   else a bundled full-colour icon (`resources/icons/brands`, Simple Icons CC0 paths in the brands'
-  colours, `NOTICE.md`; GitHub and Cloudflare are services with no app and always use it). The app is
+  colours, `NOTICE.md`). The app is
   looked up when the icon is drawn, so the dock follows the catalog too. `picture.rs` cuts each icon
   to its slot's shape with an antialiased edge: a circle where the design draws discs (rings,
   stacks, the Discord rail), a rounded square with the theme's corners (`Theme::corners`) where it
   draws tiles (dock and card tiles, settings rows, service logos). **No white plate** (owner,
   2026-12-14): an icon with its own background or shape (Claude's square, Discord's disc with
   transparent corners) is drawn as it is, keeping its transparency; only a bare glyph (under 60 % of
-  its square covered: ChatGPT's, GitHub's, Gemini's, Cloudflare's) gets a plate in the theme's solid
+  its square covered: ChatGPT's, Gemini's) gets a plate in the theme's solid
   card colour, drawn at 62 % in the theme's version (packaged apps' `-light` file and black bundled
   marks on light themes, white ones on dark themes). Slot sizes and overlaps are unchanged. Music, Open apps and Game reminders already drew catalog icons
   as they are; the GitHub widget keeps GitHub's own one-colour mark.
@@ -1009,12 +1009,14 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - Config schema v9 adds the personalization options to `appearance` (`accent`, `material`, `transparency`,
   `corners`, `tileSize`, `labels`, `density`, `icons`, `motion`); their defaults are the v8 look, so v8 files
   load unchanged. An unusable value falls back to its default instead of making the file unreadable.
+- Config schema v12 drops the entries of the removed Service status widget (`widgets`, `desktopWidgets`,
+  `widgetSurfaces`, `dock.widgetOrder`).
 - Config schema v10 adds portable `widgetSurfaces` (`kind → { panel, dock, compact? }`, omitted
   with both surfaces enabled and the panel card expanded),
   decoupling hub panel, dock, and desktop (`desktopWidgets`, kept local) visibility per widget while retaining
   inactive widget settings in `widgets`. Migrating from v9 marks existing desktop widgets `panel: false` and
   folds legacy per-widget dock-off settings (`agentUsage.dock: "hidden"`, `agents.dock: "hidden"`,
-  `serviceStatus.dock: "never"`, `focus.dockTimer: false`) into `dock: false` while resetting those fields so
+  `focus.dockTimer: false`) into `dock: false` while resetting those fields so
   re-enabling Dock works immediately.
 - Config schema v8 drops `hub.runningSets` and `hub.pinned` and reduces `hub.widgets` to `{ collapsed }`; v7
   files with the panel hidden get the rail. It adds `mainWindow`, the local window placement.

@@ -502,10 +502,6 @@ fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
         WidgetView::Agents { .. } => crate::widgets::kinds::agents::hint(cx),
         #[cfg(not(feature = "agents"))]
         WidgetView::Agents { .. } => SharedString::default(),
-        #[cfg(feature = "service-status")]
-        WidgetView::ServiceStatus { .. } => crate::widgets::kinds::service_status::hint(cx),
-        #[cfg(not(feature = "service-status"))]
-        WidgetView::ServiceStatus { .. } => SharedString::default(),
         #[cfg(feature = "github")]
         WidgetView::Github { .. } => crate::widgets::kinds::github::hint(cx),
         #[cfg(not(feature = "github"))]
@@ -609,13 +605,6 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 live_icon = true;
                 open_apps::rail(cx)
             }
-            #[cfg(feature = "service-status")]
-            WidgetView::ServiceStatus { .. } => {
-                live_icon = true;
-                crate::widgets::kinds::service_status::rail(cx)
-            }
-            #[cfg(not(feature = "service-status"))]
-            WidgetView::ServiceStatus { .. } => Vec::new(),
             #[cfg(feature = "github")]
             WidgetView::Github { .. } => {
                 live_icon = true;

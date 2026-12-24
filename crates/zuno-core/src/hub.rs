@@ -11,8 +11,8 @@ use crate::{
     placement::layout::Display,
     recent::RecentList,
     widgets::{
-        AgentUsageSettings, Date, DiscordSettings, GithubSettings, ServiceStatusSettings, Widget, WidgetKind,
-        games::GameReminders, subs, zuno_actions,
+        AgentUsageSettings, Date, DiscordSettings, GithubSettings, Widget, WidgetKind, games::GameReminders, subs,
+        zuno_actions,
     },
 };
 
@@ -420,9 +420,6 @@ pub enum WidgetView {
     Github {
         settings: GithubSettings,
     },
-    ServiceStatus {
-        settings: ServiceStatusSettings,
-    },
 }
 
 impl WidgetView {
@@ -439,7 +436,6 @@ impl WidgetView {
             Self::Agents { .. } => WidgetKind::Agents,
             Self::Discord { .. } => WidgetKind::Discord,
             Self::Github { .. } => WidgetKind::Github,
-            Self::ServiceStatus { .. } => WidgetKind::ServiceStatus,
         }
     }
 }
@@ -484,7 +480,6 @@ fn view_of(
         }
         Widget::AgentUsage(settings) => WidgetView::AgentUsage { settings: settings.clone() },
         Widget::Github(settings) => WidgetView::Github { settings: settings.clone() },
-        Widget::ServiceStatus(settings) => WidgetView::ServiceStatus { settings: settings.clone() },
         Widget::GameReminders(data) => WidgetView::GameReminders { data: data.clone() },
         Widget::Agents(settings) => WidgetView::Agents { settings: settings.clone() },
         Widget::Discord(settings) => WidgetView::Discord { settings: settings.clone() },

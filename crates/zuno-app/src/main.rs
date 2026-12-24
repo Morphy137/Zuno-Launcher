@@ -4,7 +4,7 @@
 
 #[cfg(windows)]
 mod app;
-#[cfg(all(windows, any(feature = "agent-usage", feature = "agents", feature = "discord", feature = "service-status")))]
+#[cfg(all(windows, any(feature = "agent-usage", feature = "agents", feature = "discord")))]
 mod brand;
 #[cfg(windows)]
 mod catalog;

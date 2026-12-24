@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 const EN: &str = include_str!("../../../resources/locales/en.json");
 const ES: &str = include_str!("../../../resources/locales/es.json");
-// The GitHub and Service status widgets keep their strings apart (merged over the main ones).
+// The GitHub widget keeps its strings apart (merged over the main ones).
 const NET_EN: &str = include_str!("../../../resources/locales/net.en.json");
 const NET_ES: &str = include_str!("../../../resources/locales/net.es.json");
 

@@ -35,7 +35,6 @@ pub mod placement;
 #[cfg(windows)]
 pub mod platform;
 pub mod recent;
-pub mod service_status;
 pub mod theme;
 pub mod tokens;
 pub mod user_themes;

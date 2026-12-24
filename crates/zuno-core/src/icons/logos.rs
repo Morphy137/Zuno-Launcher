@@ -1,11 +1,9 @@
-//! The GitHub mark and small glyphs of the GitHub and Service status widgets, under `icons/logos/`.
+//! The GitHub mark and small glyphs of the GitHub widget, under `icons/logos/`.
 //! The mark comes from Simple Icons (CC0); the trademark belongs to its owner (see
 //! `resources/icons/logos/NOTICE.md`). Drawn with a flat tint.
 
 const GLYPHS: &[(&str, &[u8])] = &[
     ("github", include_bytes!("../../../../resources/icons/logos/github.svg")),
-    ("globe", include_bytes!("../../../../resources/icons/logos/globe.svg")),
-    ("pulse", include_bytes!("../../../../resources/icons/logos/pulse.svg")),
     ("merge", include_bytes!("../../../../resources/icons/logos/merge.svg")),
     ("branch", include_bytes!("../../../../resources/icons/logos/branch.svg")),
     ("rerun", include_bytes!("../../../../resources/icons/logos/rerun.svg")),

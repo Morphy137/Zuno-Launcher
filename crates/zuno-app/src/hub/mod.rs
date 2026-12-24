@@ -66,7 +66,7 @@ use self::{
 use crate::{
     app::{Input, Inputs},
     state::{Changes, Store},
-    widgets::{Desktop, kinds::open_apps},
+    widgets::{Desktop, kinds::open_apps, live},
 };
 
 /// Key context of the hub's root: its own bindings sit below every component's.
@@ -329,6 +329,9 @@ impl Hub {
         hub.apply_material(window, cx);
         hub.restore_placement(window, cx);
         open_apps::observe(|hub: &Hub| hub.surface.is_visible(), cx);
+        for kind in WidgetKind::ALL {
+            live::observe(kind, |hub: &Hub| hub.surface.is_visible(), cx);
+        }
         hub
     }
 
@@ -357,7 +360,7 @@ impl Hub {
         crate::catalog::reconcile_if_stale(cx);
         self.refresh(cx);
         winevents::watch_windows(Watcher::Hub, true);
-        self.watch_usage(true, cx);
+        self.watch_live(true, cx);
         self.place_for_show(window, cx);
         if std::mem::take(&mut self.motion.restore_maximized) {
             self.surface.show_maximized(window);
@@ -399,7 +402,7 @@ impl Hub {
         self.save_placement(window, cx);
         self.surface.hide();
         ui::clear_anchors(window, cx);
-        self.watch_usage(false, cx);
+        self.watch_live(false, cx);
         winevents::watch_windows(Watcher::Hub, false);
         self.reset_view(window, cx);
         self.sync_open_apps(cx);
@@ -691,28 +694,12 @@ impl Hub {
         }
     }
 
-    /// The usage logs are read while the hub shows that widget.
-    fn watch_usage(&self, shown: bool, cx: &mut Context<Self>) {
-        #[cfg(feature = "discord")]
-        {
-            use crate::widgets::kinds::discord::feed;
-            let placed = self.widgets.iter().any(|w| w.kind() == WidgetKind::Discord);
-            feed::set_visible(feed::Place::Hub, shown && placed, cx);
+    /// Feeds read while a surface shows their widget.
+    fn watch_live(&self, shown: bool, cx: &mut Context<Self>) {
+        for kind in WidgetKind::ALL {
+            let placed = shown && self.widgets.iter().any(|w| w.kind() == kind);
+            live::set_shown(kind, live::Place::Hub, placed, cx);
         }
-        #[cfg(feature = "agent-usage")]
-        {
-            use crate::widgets::kinds::agent_usage::feed;
-            let placed = self.widgets.iter().any(|w| w.kind() == WidgetKind::AgentUsage);
-            feed::set_visible(feed::Place::Hub, shown && placed, cx);
-        }
-        #[cfg(feature = "agents")]
-        {
-            use crate::widgets::kinds::agents::feed;
-            let placed = self.widgets.iter().any(|w| w.kind() == WidgetKind::Agents);
-            feed::set_visible(feed::Place::Hub, shown && placed, cx);
-        }
-        #[cfg(not(any(feature = "agent-usage", feature = "discord", feature = "agents")))]
-        let _ = (shown, cx);
     }
 
     // ---- Data -------------------------------------------------------------------------------------
@@ -764,7 +751,7 @@ impl Hub {
         }
         if self.surface.is_visible() {
             self.refresh(cx);
-            self.watch_usage(true, cx);
+            self.watch_live(true, cx);
         }
     }
 
@@ -1674,7 +1661,6 @@ pub(crate) fn has_settings(kind: WidgetKind) -> bool {
             | WidgetKind::ZunoActions
             | WidgetKind::Agents
             | WidgetKind::Github
-            | WidgetKind::ServiceStatus
     ) && crate::widgets::available(kind)
 }
 

@@ -114,6 +114,9 @@ fn migrate(mut value: serde_json::Value) -> Result<serde_json::Value, ConfigErro
         appearance.entry("dockScale").or_insert_with(|| scale.into());
         appearance.entry("widgetScale").or_insert_with(|| scale.into());
     }
+    if found < 12 {
+        migrate_v11_to_v12(&mut value);
+    }
     // Future steps go here as `if found < N { ... }`, each rewriting `value` from N-1 to N.
     if let Some(obj) = value.as_object_mut() {
         obj.insert("version".into(), CURRENT_VERSION.into());
@@ -218,10 +221,6 @@ fn migrate_v9_to_v10(value: &mut serde_json::Value) {
                     widget.remove("dock");
                     true
                 }
-                Some("serviceStatus") if widget.get("dock").and_then(serde_json::Value::as_str) == Some("never") => {
-                    widget.remove("dock");
-                    true
-                }
                 Some("focus") if widget.get("dockTimer").and_then(serde_json::Value::as_bool) == Some(false) => {
                     widget.remove("dockTimer");
                     true
@@ -241,6 +240,24 @@ fn migrate_v9_to_v10(value: &mut serde_json::Value) {
                 obj.insert(kind, serde_json::json!({ "panel": panel, "dock": dock }));
             }
         }
+    }
+}
+
+/// v12 removes the Service status widget: its entries would otherwise stay in the file as ones
+/// this build cannot read.
+fn migrate_v11_to_v12(value: &mut serde_json::Value) {
+    const GONE: &str = "serviceStatus";
+    let Some(root) = value.as_object_mut() else { return };
+    for list in ["widgets", "desktopWidgets"] {
+        if let Some(entries) = root.get_mut(list).and_then(|v| v.as_array_mut()) {
+            entries.retain(|e| e.get("kind").and_then(|k| k.as_str()) != Some(GONE));
+        }
+    }
+    if let Some(surfaces) = root.get_mut("widgetSurfaces").and_then(|v| v.as_object_mut()) {
+        surfaces.remove(GONE);
+    }
+    if let Some(order) = root.get_mut("dock").and_then(|d| d.get_mut("widgetOrder")).and_then(|v| v.as_array_mut()) {
+        order.retain(|k| k.as_str() != Some(GONE));
     }
 }
 
@@ -833,7 +850,6 @@ mod tests {
     fn migrates_v9_desktop_widgets_and_legacy_dock_off_flags() {
         use crate::widgets::{
             WidgetKind, WidgetSurfaces, agent_usage::DockShows as UsageDock, agents::DockShows as AgentsDock,
-            service_status::DockShows as StatusDock,
         };
         let v9 = r#"{
             "version": 9,
@@ -841,7 +857,6 @@ mod tests {
                 { "kind": "media" },
                 { "kind": "agentUsage", "dock": "hidden" },
                 { "kind": "agents", "dock": "hidden" },
-                { "kind": "serviceStatus", "dock": "never" },
                 { "kind": "focus", "dockTimer": false },
                 { "kind": "subscriptions", "entries": [] }
             ],
@@ -866,8 +881,6 @@ mod tests {
         assert_eq!(cfg.agent_usage().unwrap().dock, UsageDock::CostActivity);
         assert!(cfg.widget_in_panel(WidgetKind::Agents) && !cfg.widget_in_dock(WidgetKind::Agents));
         assert_eq!(cfg.agents().unwrap().dock, AgentsDock::MostUrgent);
-        assert!(cfg.widget_in_panel(WidgetKind::ServiceStatus) && !cfg.widget_in_dock(WidgetKind::ServiceStatus));
-        assert_eq!(cfg.service_status().unwrap().dock, StatusDock::Incidents);
         // Untouched widget stays panel=true, dock=true.
         assert_eq!(cfg.widget_surfaces(WidgetKind::Subscriptions), WidgetSurfaces::default());
         // Portable export preserves widget_surfaces while clearing desktop_widgets.
@@ -880,14 +893,11 @@ mod tests {
 
     #[test]
     fn migrates_v9_keeps_non_hidden_dock_settings_unchanged() {
-        use crate::widgets::{
-            WidgetKind, agent_usage::DockShows as UsageDock, service_status::DockShows as StatusDock,
-        };
+        use crate::widgets::{WidgetKind, agent_usage::DockShows as UsageDock};
         let v9 = r#"{
             "version": 9,
             "widgets": [
                 { "kind": "agentUsage", "dock": "cost" },
-                { "kind": "serviceStatus", "dock": "always" },
                 { "kind": "focus", "dockTimer": true }
             ]
         }"#;
@@ -895,9 +905,26 @@ mod tests {
         assert!(cfg.widget_surfaces.is_empty());
         assert!(cfg.widget_in_dock(WidgetKind::AgentUsage));
         assert_eq!(cfg.agent_usage().unwrap().dock, UsageDock::Cost);
-        assert!(cfg.widget_in_dock(WidgetKind::ServiceStatus));
-        assert_eq!(cfg.service_status().unwrap().dock, StatusDock::Always);
         assert!(cfg.widget_in_dock(WidgetKind::Focus));
         assert!(cfg.focus_settings().unwrap().dock_timer);
+    }
+
+    #[test]
+    fn migrates_v11_without_the_service_status_widget() {
+        use crate::widgets::WidgetKind;
+        let cfg = parse(
+            r#"{
+            "version": 11,
+            "dock": { "widgetOrder": ["github", "serviceStatus", "media"] },
+            "widgets": [{ "kind": "media" }, { "kind": "serviceStatus", "checkSecs": 60 }, { "kind": "github" }],
+            "desktopWidgets": [{ "kind": "serviceStatus", "x": 1.0, "y": 2.0 }],
+            "widgetSurfaces": { "serviceStatus": { "panel": true, "dock": false } }
+        }"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.widgets.iter().map(|w| w.kind()).collect::<Vec<_>>(), [WidgetKind::Media, WidgetKind::Github]);
+        assert_eq!(cfg.dock.widget_order, [WidgetKind::Github, WidgetKind::Media]);
+        assert!(cfg.unparsed.is_empty() && cfg.desktop_widgets.is_empty() && cfg.widget_surfaces.is_empty());
+        assert!(!serde_json::to_string(&cfg).unwrap().contains("serviceStatus"));
     }
 }

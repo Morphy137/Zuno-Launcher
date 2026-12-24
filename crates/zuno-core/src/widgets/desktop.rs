@@ -44,9 +44,6 @@ impl WidgetSize {
             (WidgetKind::Github, WidgetSize::Small) => 240.0,
             (WidgetKind::Github, WidgetSize::Medium) => 400.0,
             (WidgetKind::Github, WidgetSize::Large) => 520.0,
-            (WidgetKind::ServiceStatus, WidgetSize::Small) => 240.0,
-            (WidgetKind::ServiceStatus, WidgetSize::Medium) => 340.0,
-            (WidgetKind::ServiceStatus, WidgetSize::Large) => 400.0,
             _ => self.width(),
         }
     }
@@ -87,9 +84,6 @@ impl WidgetSize {
             (WidgetKind::Github, WidgetSize::Small) => 176.0,
             (WidgetKind::Github, WidgetSize::Medium) => 420.0,
             (WidgetKind::Github, WidgetSize::Large) => 540.0,
-            (WidgetKind::ServiceStatus, WidgetSize::Small) => 128.0,
-            (WidgetKind::ServiceStatus, WidgetSize::Medium) => 300.0,
-            (WidgetKind::ServiceStatus, WidgetSize::Large) => 420.0,
         }
     }
 
@@ -310,7 +304,6 @@ mod tests {
             );
         }
         assert_eq!(WidgetSize::Small.size_for(WidgetKind::Github), (240.0, 176.0));
-        assert_eq!(WidgetSize::Small.size_for(WidgetKind::ServiceStatus), (240.0, 128.0));
         assert_eq!(WidgetSize::Large.size_for(WidgetKind::GameReminders), (500.0, 480.0));
     }
 }

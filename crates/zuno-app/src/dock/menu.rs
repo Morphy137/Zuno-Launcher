@@ -85,7 +85,6 @@ pub fn widget_of(control: Control) -> Option<WidgetKind> {
         Control::Agents | Control::AgentsAllow | Control::AgentsDeny => Some(WidgetKind::Agents),
         Control::Games | Control::GamesDone => Some(WidgetKind::GameReminders),
         Control::Github | Control::GithubRerun => Some(WidgetKind::Github),
-        Control::Status => Some(WidgetKind::ServiceStatus),
         Control::Actions | Control::Action(_) => Some(WidgetKind::ZunoActions),
         _ => None,
     }
@@ -245,7 +244,6 @@ mod tests {
         assert_eq!(widget_of(Control::Agents), Some(WidgetKind::Agents));
         assert_eq!(widget_of(Control::Games), Some(WidgetKind::GameReminders));
         assert_eq!(widget_of(Control::Github), Some(WidgetKind::Github));
-        assert_eq!(widget_of(Control::Status), Some(WidgetKind::ServiceStatus));
         assert_eq!(widget_of(Control::Actions), Some(WidgetKind::ZunoActions));
         assert_eq!(widget_of(Control::Action(0)), Some(WidgetKind::ZunoActions));
         assert_eq!(widget_of(Control::Open), None);

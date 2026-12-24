@@ -37,13 +37,7 @@ pub enum Fit {
 #[derive(Clone, Copy, Debug, PartialEq)]
 // Each variant is drawn by some of the widgets' features.
 #[cfg_attr(
-    not(all(
-        feature = "agent-usage",
-        feature = "agents",
-        feature = "discord",
-        feature = "open-apps",
-        feature = "service-status"
-    )),
+    not(all(feature = "agent-usage", feature = "agents", feature = "discord", feature = "open-apps")),
     allow(dead_code)
 )]
 pub enum Shape {

@@ -406,8 +406,6 @@ fn sync_widget_services(cx: &mut App) {
     crate::widgets::kinds::discord::feed::sync(cx);
     #[cfg(feature = "github")]
     crate::widgets::kinds::github::feed::sync(cx);
-    #[cfg(feature = "service-status")]
-    crate::widgets::kinds::service_status::feed::sync(cx);
     #[cfg(feature = "open-apps")]
     crate::widgets::kinds::open_apps::sync(cx);
 }
