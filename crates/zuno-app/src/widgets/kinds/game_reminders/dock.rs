@@ -14,14 +14,12 @@ use zuno_shell::gpui::{
 use zuno_ui::{
     Theme,
     components::{AppIcon, Glyph, ItemKind},
-    i18n::{t, t_with},
+    i18n::t,
     style::Numeric as _,
     theme::hsla,
 };
 
-use super::{
-    Now, RowStyle, accent, all_done, bar, catalog_icon, check, fraction, game_icon, initials, marks, row, time_text,
-};
+use super::{Now, catalog_icon, initials, leading, marks, queue, time_text};
 use crate::picture::{self, Fit};
 
 const PAD_LEFT: f32 = sizes::WELL_PAD_COMPACT;
@@ -88,7 +86,7 @@ pub struct WellData {
 }
 
 fn resolve_icon(game: &Game, cx: &App) -> WellIcon {
-    if let Some(path) = game.icon.as_ref().map(PathBuf::from).filter(|p| p.is_file()) {
+    if let Some(path) = game.icon.as_ref().map(PathBuf::from).filter(|p| picture::is_file(p)) {
         return WellIcon::File(path);
     }
     if let Some(stem) = catalog_icon(game, cx) {
@@ -186,7 +184,7 @@ fn render_icon(theme: &Theme, icon: &WellIcon) -> AnyElement {
     }
 }
 
-fn render_layer(theme: &Theme, snap: &WellSnapshot, check_hot: bool) -> Div {
+fn render_layer(theme: &Theme, snap: &WellSnapshot, check_hot: bool, checked: f32) -> Div {
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let line = |size: f32, height: f32| div().h(s(height)).line_height(s(height)).text_size(s(size));
@@ -234,7 +232,25 @@ fn render_layer(theme: &Theme, snap: &WellSnapshot, check_hot: bool) -> Div {
     }
     let prominent = snap.energy || snap.done;
     let color = if prominent || check_hot { c.success } else { c.text_tertiary };
-    let glyph = if snap.done { "checkCircleFilled" } else { "checkCircleLine" };
+    // The filled check grows over the outline.
+    let check = |name: &'static str, size: f32, opacity: f32| {
+        div()
+            .absolute()
+            .left_0()
+            .top_0()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(Glyph::new(name).size(size).color(hsla(color).opacity(opacity)))
+    };
+    let filled = checked.clamp(0.0, 1.0);
+    let check = div()
+        .relative()
+        .flex_none()
+        .size(s(CHECK))
+        .when(filled < 1.0, |el| el.child(check("checkCircleLine", CHECK, 1.0 - filled)))
+        .when(filled > 0.0, |el| el.child(check("checkCircleFilled", CHECK * (0.5 + 0.5 * checked), filled)));
     div()
         .absolute()
         .left_0()
@@ -266,7 +282,7 @@ fn render_layer(theme: &Theme, snap: &WellSnapshot, check_hot: bool) -> Div {
                                     .child(snap.bottom.clone()),
                             ),
                         )
-                        .child(Glyph::new(glyph).size(CHECK).color(hsla(color))),
+                        .child(check),
                 ),
         )
 }
@@ -277,15 +293,17 @@ fn ease_out(t: f32) -> f32 {
 }
 
 /// Renders the dock well content: a single layer at rest, or a clipped slide-from-top + crossfade
-/// pair while `outgoing` is transitioning out at eased progress `p` in `0.0..=1.0`.
+/// pair while `outgoing` is transitioning out at eased progress `p` in `0.0..=1.0`. `checked` is how
+/// far the complete button has filled.
 pub fn render_well(
     theme: &Theme,
     incoming: &WellSnapshot,
     outgoing: Option<(&WellSnapshot, f32)>,
     check_hot: bool,
+    checked: f32,
 ) -> AnyElement {
     let Some((prev, p)) = outgoing else {
-        return render_layer(theme, incoming, check_hot).into_any_element();
+        return render_layer(theme, incoming, check_hot, checked).into_any_element();
     };
     let s = |v: f32| theme.px(v);
     let p = p.clamp(0.0, 1.0);
@@ -298,15 +316,12 @@ pub fn render_well(
         .size_full()
         .overflow_hidden()
         .when(out_alpha > 0.001, |el| {
-            el.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top(s(out_y))
-                    .size_full()
-                    .opacity(out_alpha)
-                    .child(render_layer(theme, prev, false)),
-            )
+            el.child(div().absolute().left_0().top(s(out_y)).size_full().opacity(out_alpha).child(render_layer(
+                theme,
+                prev,
+                false,
+                f32::from(u8::from(prev.done)),
+            )))
         })
         .child(
             div()
@@ -315,7 +330,7 @@ pub fn render_well(
                 .top(s(in_y))
                 .size_full()
                 .opacity(in_alpha)
-                .child(render_layer(theme, incoming, check_hot)),
+                .child(render_layer(theme, incoming, check_hot, checked)),
         )
         .into_any_element()
 }
@@ -330,109 +345,33 @@ pub fn preview(
 ) -> Option<AnyElement> {
     // The well's rotation is held, so the preview shows the same reminder.
     let now = Now::of(data, "dock", true, cx);
-    let Some(entry) = now.current().copied() else {
-        return now.resting.map(|game| all_done(theme, game, 34.0, 16.0, cx));
+    if now.current().is_none() && now.resting.is_none() {
+        return None;
+    }
+    let (lead, _) = leading(theme, data, &now, "dock-preview", on_menu, window, cx);
+    let count = now.rotation.len();
+    let next = now.next(QUEUED);
+    let body = div().w_full().flex().flex_col().gap(theme.px(10.0)).child(lead);
+    let body = if next.is_empty() {
+        body
+    } else {
+        let marks = marks(theme, "dock-preview", count, now.index, (12.0, 4.0), window, cx);
+        body.child(div().w_full().flex().justify_center().child(marks)).child(queue(
+            theme,
+            "dock-preview",
+            &next,
+            next.len(),
+            33.0,
+            on_menu,
+            window,
+            cx,
+        ))
     };
-    let done = check(theme, "dock-preview", &entry, 20.0, (20.0, 20.0), entry.energy.is_some(), window, cx);
-    let icon = game_icon(theme, entry.game, 34.0, 10.0, cx);
-    let (value, sub): (SharedString, Option<SharedString>) = match entry.energy.filter(|_| !entry.done) {
-        Some(e) => (
-            format!("{}/{}", e.value, e.cap).into(),
-            Some(if e.stored > 0 {
-                t_with(cx, "games.stored", &[("count", &e.stored)])
-            } else if e.full() {
-                t(cx, "games.full")
-            } else {
-                t_with(cx, "games.fullIn", &[("time", &super::duration(cx, entry.remaining))])
-            }),
-        ),
-        None => (time_text(cx, &entry), super::detail(cx, &entry)),
-    };
-    let next = now.next(4);
-    let style = RowStyle { icon: 18.0, glyph: 12.0, text: 11.0, gap: 7.0, check: 20.0, detail: true };
-    let rows: Vec<AnyElement> =
-        next.iter().map(|e| row(theme, "dock-preview", e, &style, on_menu, window, cx)).collect();
-    let c = &theme.tokens().colors;
-    let s = |v: f32| theme.px(v);
-    let head = div()
-        .w_full()
-        .flex()
-        .items_center()
-        .gap(s(10.0))
-        .child(icon)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(s(10.0))
-                        .font_weight(theme.semibold())
-                        .text_color(hsla(c.text_tertiary))
-                        .child(SharedString::from(entry.game.name.clone())),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(s(14.0))
-                        .font_weight(FontWeight::BOLD)
-                        .child(SharedString::from(entry.reminder.name.clone())),
-                ),
-        )
-        .child(
-            div()
-                .flex_none()
-                .flex()
-                .flex_col()
-                .items_end()
-                .child(
-                    div()
-                        .text_size(s(16.0))
-                        .font_weight(FontWeight::BOLD)
-                        .numeric()
-                        .when(entry.done, |el| el.text_color(hsla(c.success)))
-                        .child(value),
-                )
-                .children(sub.map(|t| div().text_size(s(10.0)).text_color(hsla(c.text_tertiary)).child(t))),
-        )
-        .child(done);
-    let body = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(s(10.0))
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(s(8.0))
-                .child(super::menu_on_right_click(head, &entry, on_menu))
-                .child(bar(theme, fraction(&entry), 3.0, accent(entry.game, theme))),
-        )
-        .when(!rows.is_empty(), |el| {
-            el.child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(s(10.0))
-                            .font_weight(theme.semibold())
-                            .text_color(hsla(c.text_tertiary))
-                            .child(t(cx, "games.upNext")),
-                    )
-                    .child(marks(theme, now.rotation.len(), now.index, 8.0, 4.0)),
-            )
-            .children(rows)
-        });
     Some(body.into_any_element())
 }
+
+/// Reminders listed after the current one in the preview.
+const QUEUED: usize = 4;
 
 #[cfg(test)]
 mod tests {

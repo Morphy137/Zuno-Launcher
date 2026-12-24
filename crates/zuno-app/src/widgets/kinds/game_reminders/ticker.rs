@@ -19,6 +19,31 @@ struct Ticker {
     held: HashMap<String, usize>,
     /// Game the desktop board is filtered to, per surface.
     filters: HashMap<String, String>,
+    /// A reminder was just completed: the rotation as it was, kept until then.
+    settling: Option<(Vec<Key>, Instant)>,
+}
+
+/// A game's id and its reminder's.
+pub type Key = (String, String);
+
+/// Keeps `rotation` as it is for `hold`, so the reminder just completed is seen done before the
+/// next one takes its place.
+pub fn settle(rotation: Vec<Key>, hold: Duration, cx: &mut App) {
+    cx.default_global::<Ticker>().settling = Some((rotation, Instant::now() + hold));
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(hold).await;
+        cx.update(|cx| live::changed(WidgetKind::GameReminders, cx));
+    })
+    .detach();
+}
+
+/// The rotation being held, if any.
+pub fn settling(cx: &mut App) -> Option<Vec<Key>> {
+    let held = &mut cx.default_global::<Ticker>().settling;
+    if held.as_ref().is_some_and(|(_, until)| *until <= Instant::now()) {
+        *held = None;
+    }
+    held.as_ref().map(|(rotation, _)| rotation.clone())
 }
 
 impl Global for Ticker {}
