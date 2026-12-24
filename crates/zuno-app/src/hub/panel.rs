@@ -616,7 +616,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             WidgetView::Focus => {
                 use crate::widgets::kinds::focus;
                 live_icon = true;
-                vec![focus::rail_icon(&focus::snapshot(cx), &theme).into_any_element()]
+                vec![focus::rail_icon(&focus::snapshot(cx), window, cx).into_any_element()]
             }
             #[cfg(not(feature = "focus"))]
             WidgetView::Focus => Vec::new(),

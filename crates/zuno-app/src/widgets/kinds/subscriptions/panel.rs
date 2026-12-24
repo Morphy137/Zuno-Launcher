@@ -9,13 +9,17 @@ use zuno_shell::gpui::{
 use zuno_ui::{
     Theme,
     actions::{CONTEXT, ShowContextMenu},
-    components::ScrollArea,
+    components::{Glyph, ScrollArea},
     i18n::{plural, t, t_with},
+    motion::{rows, swap},
     style::{Feedback as _, Numeric as _, focus_handle, focus_ring, focus_visible},
     theme::hsla,
 };
 
-use super::{amber, date_text, logo, month_long, open_editor, paid_bar, price, short_days, total};
+use super::{
+    super::gauge::{self, Run},
+    amber, counting, date_text, logo, month_bar, open_editor, price, rising, short_days, total,
+};
 use crate::{
     hub::ui::{self, handler, interactive},
     widgets::MenuAction as OnMenu,
@@ -23,6 +27,9 @@ use crate::{
 
 /// Rows listed after the next charge.
 const LISTED: usize = 3;
+
+/// Height of a listed row with the gap under it.
+const ROW: f32 = 26.0;
 
 /// The card chrome every Subscriptions card shares: focus ring, right-click and menu key open the
 /// widget menu.
@@ -118,12 +125,12 @@ fn line(theme: &Theme, row: &Row, data: &Data, desktop: bool, window: &mut Windo
     );
     let soon = data.soon(row.days);
     let el = el
+        .h(s(ROW - 2.0))
         .flex()
         .items_center()
         .gap(s(8.0))
         .when(!desktop, |el| el.mx(s(-4.0)))
         .px(s(4.0))
-        .py(s(3.0))
         .rounded(theme.radius_control())
         .pressable(theme)
         .text_size(s(11.0))
@@ -169,6 +176,9 @@ fn head(theme: &Theme, row: &Row, data: &Data, window: &mut Window, cx: &mut App
     } else {
         (row.days.to_string().into(), Some(plural(cx, "subs.unit", row.days as u64, &[])))
     };
+    let size = if unit.is_some() { 20.0 } else { 13.0 };
+    let mut runs = vec![Run { text: big, size, weight: FontWeight::BOLD, color }];
+    runs.extend(unit.map(|text| Run { text, size: 10.0, weight: theme.semibold(), color }));
     let el = el
         .flex_none()
         .flex()
@@ -197,34 +207,56 @@ fn head(theme: &Theme, row: &Row, data: &Data, window: &mut Window, cx: &mut App
             div()
                 .flex_none()
                 .flex()
-                .items_baseline()
-                .gap(s(3.0))
-                .text_color(color)
+                .flex_col()
+                .items_end()
+                .child(gauge::on_baseline(theme, 3.0, runs, window).numeric())
                 .child(
                     div()
-                        .text_size(s(if unit.is_some() { 20.0 } else { 13.0 }))
-                        .font_weight(FontWeight::BOLD)
-                        .child(big),
-                )
-                .children(unit.map(|u| div().text_size(s(10.0)).child(u))),
+                        .text_size(s(11.0))
+                        .line_height(s(14.0))
+                        .font_weight(theme.semibold())
+                        .text_color(hsla(c.text_secondary))
+                        .numeric()
+                        .child(SharedString::from(price(row))),
+                ),
         );
     ui::measure(&id, el, window, cx).into_any_element()
 }
 
-fn stat(theme: &Theme, label: SharedString, value: String, accent: bool) -> Div {
+/// The month as a bar of its charges, over what is paid and what is left.
+fn month(theme: &Theme, data: &Data, window: &mut Window, cx: &mut App) -> Div {
+    let paid = counting("subs-panel-paid", data.paid, |v| total(data, v), window, cx);
+    let left = counting("subs-panel-left", data.left, |v| total(data, v), window, cx);
+    let bar = month_bar(theme, "panel", data, (216.0, 16.0), 12.0, window, cx);
     let c = &theme.tokens().colors;
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .text_size(theme.px(11.0))
-        .child(div().text_color(hsla(c.text_tertiary)).child(label))
-        .child(
-            div()
-                .font_weight(FontWeight::BOLD)
-                .text_color(if accent { hsla(c.accent) } else { hsla(c.text_primary) })
-                .child(SharedString::from(value)),
-        )
+    let s = |v: f32| theme.px(v);
+    let figure = |amount: SharedString, color| {
+        div().font_weight(FontWeight::BOLD).text_color(hsla(color)).numeric().child(amount)
+    };
+    let paid = data.options.show_paid.then(|| {
+        div()
+            .flex()
+            .items_center()
+            .gap(s(4.0))
+            .child(Glyph::new("checkCircleFilled").size(12.0).color(hsla(c.success)))
+            .child(figure(paid, c.text_secondary))
+    });
+    div().flex_none().flex().flex_col().gap(s(6.0)).child(bar).child(
+        div()
+            .h(s(14.0))
+            .line_height(s(14.0))
+            .flex()
+            .items_center()
+            .text_size(s(11.0))
+            .child(div().flex_1().children(paid))
+            .child(
+                div()
+                    .flex()
+                    .gap(s(4.0))
+                    .child(div().text_color(hsla(c.text_tertiary)).child(t(cx, "subs.left")))
+                    .child(figure(left, c.accent)),
+            ),
+    )
 }
 
 /// The panel card; `on_menu` opens the widget menu.
@@ -246,14 +278,29 @@ fn card(data: &Data, desktop: bool, on_menu: OnMenu, window: &mut Window, cx: &m
         return empty(id, 8.0, 12.0, 1.0, desktop, on_menu, window, cx);
     };
     let rule = || div().flex_none().h(s(1.0)).w_full().bg(hsla(c.stroke));
-    let listed: Vec<AnyElement> = if desktop {
-        data.rows.iter().skip(1).map(|row| line(&theme, row, data, true, window, cx)).collect()
-    } else {
-        data.rows.iter().skip(1).take(LISTED).map(|row| line(&theme, row, data, false, window, cx)).collect()
-    };
-    let month = month_long(cx, data.today.month);
-    let mut content = div().flex().flex_col().gap(s(10.0)).child(head(&theme, next, data, window, cx));
+    let count = if desktop { usize::MAX } else { LISTED };
+    let items: Vec<(String, Row)> =
+        data.rows.iter().skip(1).take(count).map(|row| (row.id.clone(), row.clone())).collect();
+    let height = items.len() as f32 * ROW;
+    let listed: Vec<AnyElement> = rows("subs-listed", items, window, cx)
+        .into_iter()
+        .map(|r| {
+            div()
+                .absolute()
+                .left_0()
+                .w_full()
+                .top(s(r.place * ROW))
+                .h(s(ROW))
+                .opacity(r.opacity)
+                .child(line(&theme, &r.item, data, desktop, window, cx))
+                .into_any_element()
+        })
+        .collect();
+    let next = swap("subs-panel-next", next.id.clone(), next.clone(), window, cx);
+    let first = head(&theme, &next.value, data, window, cx);
+    let mut content = div().flex().flex_col().gap(s(10.0)).child(rising(&next, &theme, first));
     if !listed.is_empty() {
+        let list = div().relative().w_full().h(s(height)).children(listed);
         content = content.child(rule());
         if desktop {
             content = content.child(
@@ -262,23 +309,14 @@ fn card(data: &Data, desktop: bool, on_menu: OnMenu, window: &mut Window, cx: &m
                     .min_h_0()
                     .ml(s(-4.0))
                     .mr(s(-10.0))
-                    .child(div().w_full().min_w_0().pr(s(12.0)).flex().flex_col().gap(s(2.0)).children(listed)),
+                    .child(div().w_full().min_w_0().pr(s(12.0)).child(list)),
             );
         } else {
-            content = content.child(div().flex().flex_col().gap(s(2.0)).children(listed));
+            content = content.child(list);
         }
     } else if desktop {
         content = content.child(div().flex_1());
     }
-    content = content.child(rule()).child(
-        div()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap(s(3.0))
-            .child(stat(&theme, t(cx, "subs.nextCharge"), price(next), false))
-            .child(stat(&theme, t_with(cx, "subs.leftIn", &[("month", &month)]), total(data, data.left), true))
-            .when(data.options.show_paid, |el| el.child(paid_bar(&theme, data, 2.0))),
-    );
+    content = content.child(rule()).child(month(&theme, data, window, cx));
     frame(id, content, 8.0, 12.0, 1.0, desktop, on_menu, window, cx)
 }
