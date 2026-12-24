@@ -76,7 +76,7 @@ pub fn widget_of(control: Control) -> Option<WidgetKind> {
     }
     match control {
         Control::Media => Some(WidgetKind::Media),
-        Control::OpenApps => Some(WidgetKind::OpenApps),
+        Control::OpenApps | Control::OpenAppsIcon(_) => Some(WidgetKind::OpenApps),
         Control::Renewal => Some(WidgetKind::Subscriptions),
         Control::Running => Some(WidgetKind::RunningSets),
         Control::Focus | Control::FocusToggle | Control::FocusStop => Some(WidgetKind::Focus),
@@ -99,6 +99,9 @@ impl Dock {
         };
         let target = match hit {
             Some(Control::Action(i)) => self.action_key_id(i).map(crate::widgets::MenuTarget::ActionKey),
+            Some(Control::Running) => {
+                self.view.running_set.as_ref().map(|r| crate::widgets::MenuTarget::Set(r.set_id.clone()))
+            }
             _ => None,
         };
         self.open_well_menu(kind, target, f32::from(at.x), cx);

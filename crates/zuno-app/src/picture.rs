@@ -131,6 +131,30 @@ pub fn scoped_file(id: SharedString, path: &Path, size: Size<Pixels>, fit: Fit) 
     source(id, Bytes::Files(Arc::new([path.to_path_buf()])), size, fit)
 }
 
+/// An installed app's icon by its catalog stem, in its version for `theme`'s background. A bare
+/// glyph gets a rounded plate in the theme's solid card colour.
+pub fn catalog(stem: &str, side: Pixels, theme: &zuno_ui::Theme) -> ImageSource {
+    let dark = theme.is_dark();
+    let stem = stem.to_string();
+    let id: SharedString = format!("catalog:{stem}:{dark}").into();
+    let dress = plated(side, theme);
+    ImageSource::Custom(Arc::new(move |window, cx| {
+        use zuno_core::catalog::cache::IconScheme::{Dark, Light};
+        let cache = crate::state::Store::of(cx).cache();
+        let order = if dark { [Dark, Light] } else { [Light, Dark] };
+        let files: Arc<[std::path::PathBuf]> = Arc::new(order.map(|scheme| cache.icon_path(&stem, 64, scheme)));
+        load(&id, &Bytes::Files(files), Size { width: side, height: side }, Fit::Contain, dress, window, cx)
+    }))
+}
+
+/// How an app's icon is dressed: filled icons keep their own edge, bare glyphs get a plate.
+pub fn plated(side: Pixels, theme: &zuno_ui::Theme) -> Dress {
+    let c = theme.tokens().colors.card_solid;
+    let plate = (u32::from(c.r) << 16) | (u32::from(c.g) << 8) | u32::from(c.b);
+    let radius = theme.px(theme.corners((f32::from(side) / theme.tokens().ui_scale / 4.0).round()));
+    Dress { shape: Shape::PlateRounded(radius), plate: Some(plate) }
+}
+
 pub fn evict(id: &SharedString, cx: &mut App) {
     if cx.has_global::<Pictures>() {
         cx.global_mut::<Pictures>().entries.retain(|key, _| &key.id != id);

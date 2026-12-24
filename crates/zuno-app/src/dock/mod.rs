@@ -31,6 +31,7 @@ mod menu;
 mod motion;
 #[cfg_attr(not(feature = "open-apps"), path = "open_apps_off.rs")]
 mod open_apps;
+mod running;
 mod shape;
 mod subs;
 mod tip;
@@ -188,6 +189,9 @@ pub enum Control {
     Repeat,
     /// The Open apps well.
     OpenApps,
+    /// An app of its stack, heaviest first.
+    #[cfg_attr(not(feature = "open-apps"), allow(dead_code))]
+    OpenAppsIcon(usize),
     /// The Focus well and its buttons.
     Focus,
     FocusToggle,
@@ -449,7 +453,6 @@ impl Dock {
         };
         dock.rebuild_view(true, cx);
         dock.layout(window, cx);
-        Self::observe_open_apps(cx);
         for kind in WidgetKind::ALL {
             live::observe(kind, |dock: &Self| dock.mode != Mode::Hidden || dock.leaving, cx);
         }
@@ -1167,10 +1170,9 @@ impl Dock {
         let lookup = Lookup::new(&store.apps);
         let windir = placement::windows_dir();
         let remembered = Default::default();
-        let open_in = |set: &zuno_core::config::Set| {
-            placement::open_items(set, &lookup, &windir, &remembered, &windows).iter().flatten().count()
-        };
-        let active_open = model::active_set(&store.config).map_or(0, open_in);
+        let open_in =
+            |set: &zuno_core::config::Set| placement::open_items(set, &lookup, &windir, &remembered, &windows);
+        let active_open = model::active_set(&store.config).map_or(0, |set| open_in(set).iter().flatten().count());
         let running = model::running_set(&store.config, open_in);
         let media_in_dock = store.config.widget_in_dock(WidgetKind::Media);
         // Added in dock but silent: an idle well, unless it hides then.
@@ -1596,7 +1598,7 @@ impl Dock {
 
     /// Feeds read while a surface shows their widget.
     fn watch_live(&self, cx: &mut Context<Self>) {
-        for kind in WidgetKind::ALL {
+        for kind in WidgetKind::ALL.into_iter().filter(|k| *k != WidgetKind::OpenApps) {
             let placed = match kind {
                 #[cfg(feature = "agent-usage")]
                 WidgetKind::AgentUsage => crate::widgets::kinds::agent_usage::dock::shows(cx).is_some(),
@@ -1918,6 +1920,10 @@ impl Dock {
                     self.press(control);
                 }
                 self.actions_click(i, cx);
+            }
+            Control::OpenAppsIcon(i) => {
+                self.close_all_previews(cx);
+                self.open_apps_click(i, cx);
             }
             Control::Github | Control::GithubRerun => self.github_click(control, cx),
             Control::Running => {

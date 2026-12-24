@@ -66,7 +66,7 @@ use self::{
 use crate::{
     app::{Input, Inputs},
     state::{Changes, Store},
-    widgets::{Desktop, kinds::open_apps, live},
+    widgets::{Desktop, live},
 };
 
 /// Key context of the hub's root: its own bindings sit below every component's.
@@ -328,7 +328,6 @@ impl Hub {
         };
         hub.apply_material(window, cx);
         hub.restore_placement(window, cx);
-        open_apps::observe(|hub: &Hub| hub.surface.is_visible(), cx);
         for kind in WidgetKind::ALL {
             live::observe(kind, |hub: &Hub| hub.surface.is_visible(), cx);
         }
@@ -696,10 +695,11 @@ impl Hub {
 
     /// Feeds read while a surface shows their widget.
     fn watch_live(&self, shown: bool, cx: &mut Context<Self>) {
-        for kind in WidgetKind::ALL {
+        for kind in WidgetKind::ALL.into_iter().filter(|k| *k != WidgetKind::OpenApps) {
             let placed = shown && self.widgets.iter().any(|w| w.kind() == kind);
             live::set_shown(kind, live::Place::Hub, placed, cx);
         }
+        self.sync_open_apps(cx);
     }
 
     // ---- Data -------------------------------------------------------------------------------------
@@ -737,12 +737,14 @@ impl Hub {
         cx.notify();
     }
 
-    /// Tells the Open apps monitor whether its card or rail icon can be seen here.
+    /// Whether the Open apps card or rail icon can be seen here. Measuring costs more than reading
+    /// a feed, so Settings and a minimized hub pause it too.
     fn sync_open_apps(&self, cx: &mut Context<Self>) {
         let shown = self.surface.is_visible()
+            && !self.surface.is_minimized()
             && !self.settings.open
             && self.widgets.iter().any(|w| w.kind() == WidgetKind::OpenApps);
-        open_apps::in_hub(shown.then_some(self.hwnd), cx);
+        live::set_shown(WidgetKind::OpenApps, live::Place::Hub, shown, cx);
     }
 
     pub fn store_changed(&mut self, changes: Changes, window: &mut Window, cx: &mut Context<Self>) {
@@ -781,6 +783,9 @@ impl Hub {
 
     /// Window changes while shown: the Running sets widget follows (coalesced).
     pub fn on_win_event(&mut self, event: WinEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(event, WinEvent::ForegroundMoved(_)) {
+            self.sync_open_apps(cx);
+        }
         if event != WinEvent::WindowsChanged
             || !self.surface.is_visible()
             || !panel_shows_running_sets(&Store::of(cx).config)
@@ -1079,7 +1084,6 @@ impl Hub {
         self.model.sets.iter().find(|s| &s.id == id)
     }
 
-    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
     pub fn launch_set(&mut self, set_id: &str, cx: &mut Context<Self>) {
         let store = Store::of(cx);
         let Some(set) = store.config.set(set_id).cloned() else { return };

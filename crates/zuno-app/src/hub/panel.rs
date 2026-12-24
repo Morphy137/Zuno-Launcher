@@ -18,7 +18,7 @@ use zuno_shell::gpui::{
 use zuno_ui::{
     Theme,
     actions::ShowContextMenu,
-    components::{Badge, Glyph, ScrollArea, Tooltip, WidgetCard},
+    components::{Glyph, ScrollArea, Tooltip, WidgetCard},
     i18n::{t, t_with},
     motion::{Transition, animate, child_id},
     style::{Numeric as _, bounds_state, focus_ring, measured, mix, presence},
@@ -327,10 +327,13 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
 
 /// The hub's widget bodies act in place.
 fn actions(cx: &Context<Hub>) -> widgets::Actions {
-    let sets = cx.entity().downgrade();
+    let (sets, clicks) = (cx.entity().downgrade(), cx.entity().downgrade());
     widgets::Actions {
         open_set: Rc::new(move |set_id, window, cx| {
             let _ = sets.update(cx, |hub, cx| hub.open_set(&set_id, None, false, window, cx));
+        }),
+        clicked: Rc::new(move |cx| {
+            !clicks.update(cx, |hub, _| std::mem::take(&mut hub.swallow_click)).unwrap_or(false)
         }),
     }
 }
@@ -478,18 +481,9 @@ fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
             None => t(cx, "widgets.media.idle"),
         },
         WidgetView::RunningSets { sets } if sets.is_empty() => t(cx, "widgets.running.none"),
-        WidgetView::RunningSets { sets } => sets
-            .iter()
-            .map(|s| {
-                format!(
-                    "{} · {}",
-                    t_with(cx, "widgets.running.name", &[("name", &s.name)]),
-                    t_with(cx, "widgets.running.detail", &[("open", &s.open), ("total", &s.total)])
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-            .into(),
+        WidgetView::RunningSets { sets } => {
+            sets.iter().map(|s| format!("{} · {}", s.name, s.open_names(4))).collect::<Vec<_>>().join("\n").into()
+        }
         WidgetView::Subscriptions { data } => match data.next() {
             Some(next) => format!("{} · {}", next.name, subscriptions::renewal(next.days, cx)).into(),
             None => t(cx, "widgets.subscriptions.none"),
@@ -528,7 +522,6 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
     let items = shown(hub);
     let offsets = layout_slots(hub, &items, window, cx);
     let lifted = lifted_top(hub, window, cx);
-    let badge = |count: usize| div().absolute().right(theme.px(-6.0)).bottom(theme.px(-4.0)).child(Badge::count(count));
     let mut slots: Vec<AnyElement> = Vec::new();
     let mut top_layer: Option<AnyElement> = None;
     for (index, widget) in items.iter().enumerate() {
@@ -565,13 +558,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 live_icon = true;
                 vec![media::rail(hub.media.as_ref(), hwnd, &mut hub.art, window, cx)]
             }
-            WidgetView::RunningSets { sets } => {
-                let mut parts = vec![running_sets::dot(!sets.is_empty(), 10.0, cx)];
-                if sets.len() > 1 {
-                    parts.push(badge(sets.len()).into_any_element());
-                }
-                parts
-            }
+            WidgetView::RunningSets { sets } => running_sets::rail(sets, window, cx),
             // The ring is laid out at the tile's own size, so it does not grow with the hover.
             WidgetView::Subscriptions { data } => {
                 live_icon = true;
@@ -603,7 +590,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             WidgetView::Agents { .. } => Vec::new(),
             WidgetView::OpenApps => {
                 live_icon = true;
-                open_apps::rail(cx)
+                open_apps::rail(window, cx)
             }
             #[cfg(feature = "github")]
             WidgetView::Github { .. } => {
@@ -640,7 +627,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 None => Vec::new(),
             },
             WidgetView::ZunoActions(view) => {
-                vec![zuno_actions::rail(view, &theme)]
+                vec![zuno_actions::rail(view, &theme, window, cx)]
             }
             #[cfg(feature = "discord")]
             WidgetView::Discord { .. } => {

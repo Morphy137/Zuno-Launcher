@@ -63,10 +63,8 @@ pub enum Input {
     /// A Zuno actions key was pressed or edited.
     #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
     ZunoActions(zuno_actions::Command),
-    /// Progress of `Hub::launch_set`, whose only caller is the Zuno actions widget.
-    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
+    /// Progress of `Hub::launch_set`.
     SetProgress(String, Progress),
-    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
     SetDone(String, Vec<Report>),
 }
 
@@ -77,6 +75,8 @@ pub enum HubRequest {
     Show,
     /// Show the hub with a set open (a desktop Running sets widget).
     OpenSet(String),
+    /// Open every app of a set (a Running sets menu); the hub stays as it is.
+    LaunchSet(String),
     /// Show Settings › Widgets › Subscriptions on a subscription (by id), or on a new one.
     EditSubscription(Option<String>),
     /// Show Settings › Widgets on this kind's page (a desktop widget's menu).
@@ -290,6 +290,7 @@ fn handle(
         Input::Shell(ShellEvent::TrayActivated | ShellEvent::TrayMenu(MENU_HUB) | ShellEvent::SecondInstance(_))
         | Input::Hub(HubRequest::Show) => modules.hub(cx, |h, w, cx| h.show(w, cx)),
         Input::Hub(HubRequest::OpenSet(set_id)) => modules.hub(cx, |h, w, cx| h.show_set(&set_id, w, cx)),
+        Input::Hub(HubRequest::LaunchSet(set_id)) => modules.hub(cx, |h, _, cx| h.launch_set(&set_id, cx)),
         Input::Hub(HubRequest::EditSubscription(entry)) => {
             modules.hub(cx, |h, w, cx| h.show_subscription(entry, w, cx))
         }
