@@ -62,13 +62,7 @@ pub fn picture(
     window: &mut Window,
 ) -> Div {
     let size = (kit.device(w, window), kit.device(h, window));
-    let stamp = art::stamp(&[
-        u64::from(now.cover.as_ref().map_or(0, |c| c.generation)),
-        now.cover.as_ref().map_or_else(|| art::color_stamp(now.accent), |_| 0),
-        u64::from(step),
-    ]);
-    let image =
-        art.image(slot, size, stamp, window, |dw, dh| art::art_pixels(now.cover.as_ref(), now.accent, dw, dh, step));
+    let image = art.turning(slot, size, (now.cover.as_ref(), now.accent), step, window);
     div()
         .flex_none()
         .w(kit.px(w))

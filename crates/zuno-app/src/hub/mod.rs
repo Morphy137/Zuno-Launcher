@@ -403,7 +403,7 @@ impl Hub {
         winevents::watch_windows(Watcher::Hub, false);
         self.reset_view(window, cx);
         self.sync_open_apps(cx);
-        self.art.clear();
+        self.art.clear(window);
         cx.notify();
     }
 
