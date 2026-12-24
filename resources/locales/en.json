@@ -1228,6 +1228,8 @@
   "widgets.discord.denied": "Zuno cannot read notifications. Allow it in Windows settings.",
   "widgets.discord.failed": "Notifications could not be read",
   "widgets.discord.empty": "No new messages",
+  "widgets.discord.seen": "Mark {name} as seen",
+  "widgets.discord.seenAll": "Mark all as seen",
   "widgets.discord.hidden": "Message hidden",
   "widgets.discord.sentImage": "sent an image",
   "widgets.discord.mentioned": "Mentioned you",
