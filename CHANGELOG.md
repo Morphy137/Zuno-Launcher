@@ -11,11 +11,19 @@
 - **Subscriptions**: the month is a bar with every service in its colour, and logos of close charges no longer overlap.
 - **Discord**: mark one or all conversations as seen, in a redesigned and animated list. Reading the notifications costs about a fifth of what it did.
 - **GitHub**: counters open their lists, old data says why and can be retried, nothing is fetched needlessly while hidden, and the small and large cards no longer cut their content.
+- **Agents**: Claude Code sessions are followed without hooks, OpenCode is supported, and a closed terminal ends its session. Permission requests show the whole command and a countdown, and can be answered by keyboard in the panel.
+- **Agent usage**: redrawn with limit gauges, charts and bars per provider, with an optional notification at 75 % and 90 % of a limit.
+- **Running sets**: every set is a tile in its own colour with the icons of its apps; click one to bring it forward or open it. The dock's current set stands out.
+- **Open apps**: clicking a program opens its window, and the small and medium cards show more programs.
+- **Zuno actions**: keys that cannot run yet are no longer shown, and states and presses are animated.
 - **Window artwork**: position the hub decoration by dragging it in the settings preview.
 
 ### Fixes
 - **Music**: the dock preview shows the song title (it showed the album), its volume knob follows the level, and it has no empty space at the bottom. The turntable desktop card fills its space with times, shuffle and repeat, and long titles are no longer cut at the bottom. Spinning covers use less than half the CPU.
 - Widgets hidden behind other windows slow their readings down, and new data redraws only the widget it belongs to: ten covered desktop widgets use about a tenth of the CPU they did.
+- **Agents**: a permission request showed only the first line of a command.
+- **Agent usage**: figures match what Claude Code reports, with current model prices.
+- **Open apps** no longer stays on "Measuring…" while another window covers it.
 - Window artwork stays clear of the title bar, search footer and widgets panel.
 - Icon controls no longer draw translucent backplates, and selected icons no longer show rendering artifacts.
 - Settings cards are more compact, with shorter texts and hints shown on hover.

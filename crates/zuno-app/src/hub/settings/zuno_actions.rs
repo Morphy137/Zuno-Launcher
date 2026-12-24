@@ -7,15 +7,15 @@ use zuno_core::{
     tokens::Rgba,
     widgets::{
         WidgetKind,
-        zuno_actions::{Action, Command, DOCK_EDGE, Edge, EdgeMode, Group, Key, Settings, State, View, WELL_CHOICES},
+        zuno_actions::{Action, Command, Group, Key, Settings, State, View, WELL_CHOICES},
     },
 };
 use zuno_shell::{
     Accelerator, RESIZE_BORDER,
     gpui::{
         self, AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, FocusHandle, InteractiveElement as _,
-        IntoElement, Keystroke, MouseButton, ParentElement as _, Render, Role, SharedString,
-        StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+        IntoElement, Keystroke, MouseButton, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+        Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
     },
     hotkey,
 };
@@ -414,7 +414,8 @@ fn keys_panel(
     let s = |v: f32| theme.px(v);
     let dark = theme.is_dark();
     let mut rows: Vec<Div> = Vec::new();
-    for (row, chunk) in settings.keys.chunks(kind::COLUMNS).enumerate() {
+    let keys: Vec<&Key> = settings.visible().collect();
+    for (row, chunk) in keys.chunks(kind::COLUMNS).enumerate() {
         let mut tiles: Vec<AnyElement> = Vec::new();
         for (column, key) in chunk.iter().enumerate() {
             let index = row * kind::COLUMNS + column;
@@ -470,7 +471,7 @@ fn keys_panel(
         tiles.extend((chunk.len()..kind::COLUMNS).map(|_| div().flex_1().min_w_0().into_any_element()));
         rows.push(div().flex().gap(s(6.0)).children(tiles));
     }
-    let count = settings.keys.len();
+    let count = keys.len();
     panel(theme)
         .map(|el| match width {
             Some(width) => el.flex_none().w(s(width)),
@@ -505,86 +506,9 @@ fn keys_panel(
         .child(switch("za-highlight", t(cx, "widgets.zunoActions.highlight"), settings.highlight, theme, |v, _, cx| {
             change(cx, |s| s.highlight = v)
         }))
-        .child(switch(
-            "za-confirm",
-            t(cx, "widgets.zunoActions.confirmNewDock"),
-            settings.confirm_new_dock,
-            theme,
-            |v, _, cx| change(cx, |s| s.confirm_new_dock = v),
-        ))
 }
 
 // ---- Edit key ----------------------------------------------------------------------------------
-
-/// A small square check box with its name.
-#[allow(clippy::too_many_arguments)]
-fn check(
-    id: String,
-    text: SharedString,
-    checked: bool,
-    theme: &Theme,
-    window: &mut Window,
-    cx: &mut App,
-    on: impl Fn(&mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let c = theme.tokens().colors.clone();
-    let s = |v: f32| theme.px(v);
-    let id: ElementId = SharedString::from(id).into();
-    let (el, i) = interactive(id.clone(), text.clone(), Some(handler(on)), window, cx);
-    let radius = s(4.0);
-    let el = el
-        .role(Role::CheckBox)
-        .flex()
-        .items_center()
-        .gap(s(6.0))
-        .rounded(radius)
-        .text_size(s(11.0))
-        .child(div().flex_none().size(s(14.0)).flex().items_center().justify_center().rounded(radius).map(|el| {
-            match checked {
-                true => el.bg(hsla(c.accent)).child(glyph("checkRead", 11.0, hsla(c.card_solid), theme)),
-                false => el.shadow(vec![theme.ring(c.stroke_strong)]),
-            }
-        }))
-        .child(text)
-        .when(i.ring, |el| el.child(focus_ring(theme, radius, 1.0)));
-    ui::measure(&id, el, window, cx).into_any_element()
-}
-
-fn segmented(mode: EdgeMode, theme: &Theme, window: &mut Window, cx: &mut Context<Hub>) -> Div {
-    let c = theme.tokens().colors.clone();
-    let s = |v: f32| theme.px(v);
-    let choices = [(EdgeMode::Cycle, "widgets.zunoActions.cycle"), (EdgeMode::Fixed, "widgets.zunoActions.fixed")];
-    let segments: Vec<AnyElement> = choices
-        .into_iter()
-        .map(|(value, key)| {
-            let id: ElementId = key.into();
-            let text = t(cx, key);
-            let (el, i) = interactive(
-                id.clone(),
-                text.clone(),
-                Some(handler(on_hub(cx, move |hub, _, cx| hub.edit_draft(|k| k.edge_mode = value, cx)))),
-                window,
-                cx,
-            );
-            let radius = s(5.0);
-            let el = el
-                .flex_1()
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(radius)
-                .text_size(s(11.0))
-                .when(mode == value, |el| {
-                    el.bg(hsla(c.control)).shadow(vec![theme.ring(c.stroke)]).font_weight(theme.semibold())
-                })
-                .child(text)
-                .when(i.ring, |el| el.child(focus_ring(theme, radius, 1.0)));
-            ui::measure(&id, el, window, cx).flex_1().h_full().into_any_element()
-        })
-        .collect();
-    div().h(s(30.0)).flex().p(s(2.0)).rounded(s(7.0)).bg(hsla(c.subtle)).children(segments)
-}
 
 fn icon_row(draft: &Key, all: bool, theme: &Theme, window: &mut Window, cx: &mut Context<Hub>) -> Div {
     let c = theme.tokens().colors.clone();
@@ -712,7 +636,7 @@ fn editor(
     let ui_state = &hub.settings.zuno_actions;
     let dirty = draft != saved;
 
-    // "Dock › Move to edge".
+    // "Dock › Shape".
     let library = Action::library();
     let options: Vec<SharedString> = library
         .iter()
@@ -743,7 +667,6 @@ fn editor(
         });
 
     let automatic = match draft.action {
-        Action::MoveEdge if draft.state_label => t(cx, "widgets.zunoActions.currentEdge"),
         Action::Shape if draft.state_label => t(cx, "widgets.zunoActions.currentShape"),
         _ => kind::automatic_label(draft, state, cx),
     };
@@ -804,58 +727,16 @@ fn editor(
     let icons = icon_row(draft, ui_state.more_icons, theme, window, cx);
     let target = target_fields(hub, draft, theme, window, cx);
 
-    let state_label = match draft.action {
-        Action::MoveEdge => Some("widgets.zunoActions.edgeAsLabel"),
-        Action::Shape => Some("widgets.zunoActions.shapeAsLabel"),
-        _ => None,
-    }
-    .map(|key| {
+    let state_label = (draft.action == Action::Shape).then(|| {
         let entity = cx.entity();
-        switch("za-state-label", t(cx, key), draft.state_label, theme, move |v, _, cx| {
-            entity.update(cx, |hub, cx| hub.edit_draft(|k| k.state_label = v, cx))
-        })
+        switch(
+            "za-state-label",
+            t(cx, "widgets.zunoActions.shapeAsLabel"),
+            draft.state_label,
+            theme,
+            move |v, _, cx| entity.update(cx, |hub, cx| hub.edit_draft(|k| k.state_label = v, cx)),
+        )
     });
-
-    let edges = (draft.action == Action::MoveEdge).then(|| {
-        let fixed = draft.edge_mode == EdgeMode::Fixed;
-        let boxes: Vec<AnyElement> = Edge::ALL
-            .into_iter()
-            .map(|edge| {
-                let checked = if fixed { draft.fixed_edge == edge } else { draft.edges.contains(&edge) };
-                let entity = cx.entity();
-                let name = kind::edge_name(edge, cx);
-                check(format!("za-edge:{edge:?}"), name, checked, theme, window, cx, move |_, cx| {
-                    entity.update(cx, |hub, cx| {
-                        hub.edit_draft(
-                            |k| {
-                                if fixed {
-                                    k.fixed_edge = edge;
-                                } else if let Some(at) = k.edges.iter().position(|e| *e == edge) {
-                                    // A cycle needs somewhere to go.
-                                    if k.edges.len() > 1 {
-                                        k.edges.remove(at);
-                                    }
-                                } else {
-                                    k.edges.push(edge);
-                                }
-                            },
-                            cx,
-                        )
-                    })
-                })
-            })
-            .collect();
-        let title = t(cx, if fixed { "widgets.zunoActions.moveTo" } else { "widgets.zunoActions.cycleThrough" });
-        div()
-            .flex()
-            .flex_col()
-            .gap(s(12.0))
-            .child(divider(theme))
-            .child(labelled(t(cx, "widgets.zunoActions.onClick"), segmented(draft.edge_mode, theme, window, cx), theme))
-            .child(labelled(title, div().flex().flex_wrap().gap(s(28.0)).children(boxes), theme))
-    });
-
-    let note = (!draft.action.available()).then(|| caption(t(cx, "widgets.zunoActions.unavailableNote"), theme));
 
     let (entity, well) = (cx.entity(), draft.well);
     let remove = {
@@ -898,8 +779,6 @@ fn editor(
             ui_state.hotkey_error.map(|key| div().text_size(s(10.0)).text_color(hsla(c.danger)).child(t(cx, key))),
         )
         .children(state_label)
-        .children(edges)
-        .children(note)
         .child(divider(theme))
         .child(switch("za-well", t(cx, "widgets.zunoActions.inWell"), well, theme, move |v, _, cx| {
             entity.update(cx, |hub, cx| hub.edit_draft(|k| k.well = v, cx))
@@ -1019,9 +898,6 @@ fn library(
 
 fn options_card(settings: &Settings, theme: &Theme, cx: &mut Context<Hub>) -> Div {
     let s = |v: f32| theme.px(v);
-    let edge = kind::edge_name(DOCK_EDGE, cx);
-    let dock = t_with(cx, "widgets.zunoActions.dockChoice", &[("index", &1), ("edge", &edge)]);
-    let controls = Dropdown::new("za-controls", vec![dock], 0, t(cx, "widgets.zunoActions.controls")).width(160.0);
     let counts: Vec<SharedString> =
         WELL_CHOICES.iter().map(|n| t_with(cx, "widgets.zunoActions.firstN", &[("count", n)])).collect();
     let selected = WELL_CHOICES.iter().position(|n| *n == settings.well_keys).unwrap_or(2);
@@ -1039,7 +915,6 @@ fn options_card(settings: &Settings, theme: &Theme, cx: &mut Context<Hub>) -> Di
         .items_center()
         .gap(s(16.0))
         .py(s(10.0))
-        .child(labelled(t(cx, "widgets.zunoActions.controls"), controls, theme))
         .child(labelled(t(cx, "widgets.zunoActions.wellKeys"), well, theme))
         .child(
             div()
@@ -1098,10 +973,11 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyEle
         }
         Some(settings) => {
             // The editor follows the selected key; a removed one falls back to the first.
-            let missing = hub.settings.zuno_actions.selected.as_deref().is_none_or(|id| settings.key(id).is_none());
+            let missing =
+                hub.settings.zuno_actions.selected.as_deref().is_none_or(|id| !settings.visible().any(|k| k.id == id));
             if missing {
                 hub.settings.zuno_actions.draft = None;
-                if let Some(first) = settings.keys.first() {
+                if let Some(first) = settings.visible().next() {
                     hub.select_action_key(&first.id, window, cx);
                 }
             }

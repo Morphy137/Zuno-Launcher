@@ -5,66 +5,22 @@ use std::{
     collections::HashSet,
     hash::{DefaultHasher, Hash as _, Hasher as _},
     rc::Rc,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicIsize, Ordering},
-    },
     time::Duration,
 };
 
 use zuno_core::{
     open_apps::{Options, Selection, Snapshot, Usage, end, icons::SharedIconCache, sampler, select},
-    platform,
     widgets::WidgetKind,
 };
 use zuno_shell::gpui::{App, AppContext as _, Context, Entity, Global, Task};
 
-use crate::state::Store;
+use crate::{state::Store, widgets::live};
 
 /// How long "could not end it" stays on a row.
 const FAILURE: Duration = Duration::from_secs(4);
 /// Keeps a warm sampler alive briefly after the last surface hides, avoiding a cold start on
 /// quick dock re-reveals while still dropping to zero background threads and 0% idle CPU.
 const TEARDOWN_GRACE: Duration = Duration::from_secs(3);
-
-#[derive(Clone, Copy, Debug)]
-pub enum Place {
-    /// The hub's panel or rail; its window handle, to notice it being minimized.
-    Hub(isize),
-    Dock,
-    /// The desktop widget's card, physical screen px, to notice it being covered.
-    Desktop((i32, i32, i32, i32)),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Slot {
-    Hub,
-    Dock,
-    Desktop,
-}
-
-/// What the sampling thread reads to decide whether anyone can see the widget.
-#[derive(Default)]
-struct Visible {
-    hub: AtomicIsize,
-    dock: AtomicBool,
-    desktop: Mutex<Option<(i32, i32, i32, i32)>>,
-}
-
-impl Visible {
-    fn seen(&self) -> bool {
-        let hub = self.hub.load(Ordering::Relaxed);
-        self.dock.load(Ordering::Relaxed)
-            || (hub != 0 && !platform::is_minimized(hub))
-            || self.desktop.lock().ok().and_then(|c| *c).is_some_and(|card| !sampler::covered(card))
-    }
-
-    fn any(&self) -> bool {
-        self.dock.load(Ordering::Relaxed)
-            || self.hub.load(Ordering::Relaxed) != 0
-            || self.desktop.lock().is_ok_and(|c| c.is_some())
-    }
-}
 
 struct Running {
     handle: sampler::Handle,
@@ -79,7 +35,8 @@ impl Global for Shared {}
 
 #[derive(Default)]
 pub struct Monitor {
-    visible: Arc<Visible>,
+    /// Some surface shows the widget.
+    shown: bool,
     running: Option<Running>,
     teardown: Option<Task<()>>,
     snapshot: Option<Rc<Snapshot>>,
@@ -173,28 +130,17 @@ impl Monitor {
             }
             _ => None,
         };
-        cx.notify();
+        live::changed(WidgetKind::OpenApps, cx);
     }
 
-    /// A place showing the widget appeared (`Some`) or went away.
-    pub fn set(&mut self, slot: Slot, place: Option<Place>, cx: &mut Context<Self>) {
-        match slot {
-            Slot::Hub => {
-                let hwnd = if let Some(Place::Hub(hwnd)) = place { hwnd } else { 0 };
-                self.visible.hub.store(hwnd, Ordering::Relaxed);
-            }
-            Slot::Dock => self.visible.dock.store(place.is_some(), Ordering::Relaxed),
-            Slot::Desktop => {
-                if let Ok(mut card) = self.visible.desktop.lock() {
-                    *card = if let Some(Place::Desktop(rect)) = place { Some(rect) } else { None };
-                }
-            }
-        }
-        let spawned = self.reconcile(cx);
-        // Only wake an already-running sampler (e.g. one parked during idle or teardown grace);
-        // a freshly spawned sampler runs Step::Prime immediately and must wait out WARM_UP.
-        if place.is_some()
-            && !spawned
+    /// The first surface showing the widget appeared, or the last one went away.
+    pub fn show(&mut self, shown: bool, cx: &mut Context<Self>) {
+        self.shown = shown;
+        let warm = self.running.is_some();
+        self.reconcile(cx);
+        // A sampler still warm from the last time answers at once; a fresh one takes its baseline.
+        if shown
+            && warm
             && let Some(running) = &self.running
         {
             running.handle.refresh();
@@ -208,34 +154,39 @@ impl Monitor {
         }
     }
 
-    /// Starts, restarts (settings or installed apps changed), or schedules teardown of the
-    /// sampling thread. Returns `true` when a fresh sampler thread was spawned.
-    pub fn reconcile(&mut self, cx: &mut Context<Self>) -> bool {
+    /// Whether a reading with rates was taken: before it a card can only say "Measuring…".
+    fn measured(&self) -> bool {
+        self.snapshot.as_ref().is_some_and(|s| s.system.cpu.is_some())
+    }
+
+    /// Starts, restarts (settings or installed apps changed) or stops the sampling thread. It runs
+    /// while the widget is shown. A desktop card covered since Zuno started gets one reading.
+    pub fn reconcile(&mut self, cx: &mut Context<Self>) {
         let store = Store::of(cx);
         if !store.config.widget_active(WidgetKind::OpenApps) {
             self.teardown = None;
             self.stop_sampler();
-            let had_snapshot = self.snapshot.take().is_some();
             self.icon_cache.clear();
             self.icon_cache = SharedIconCache::new();
-            if had_snapshot {
-                cx.notify();
+            if self.snapshot.take().is_some() {
+                live::changed(WidgetKind::OpenApps, cx);
             }
-            return false;
+            return;
         }
-        if !self.visible.any() {
+        let first = !self.measured() && store.config.widget_on_desktop(WidgetKind::OpenApps);
+        if !self.shown && !first {
             if self.running.is_some() && self.teardown.is_none() {
                 self.teardown = Some(cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(TEARDOWN_GRACE).await;
                     let _ = this.update(cx, |monitor, _| {
                         monitor.teardown = None;
-                        if !monitor.visible.any() {
+                        if !monitor.shown {
                             monitor.stop_sampler();
                         }
                     });
                 }));
             }
-            return false;
+            return;
         }
         self.teardown = None;
         let options = store.config.open_apps();
@@ -246,26 +197,23 @@ impl Monitor {
         }
         let key = hasher.finish();
         if self.running.as_ref().is_some_and(|r| r.key == key) {
-            return false;
+            return;
         }
         let apps = store.apps.to_vec();
         let (send, receive) = async_channel::unbounded();
-        let visible = self.visible.clone();
-        let icon_cache = self.icon_cache.clone();
-        let emit_prime = self.snapshot.is_none();
-        let handle = sampler::spawn(
-            apps,
-            &options,
-            icon_cache,
-            emit_prime,
-            move || visible.seen(),
-            move |snapshot| send.try_send(snapshot).is_ok(),
-        );
+        let last = self.snapshot.as_deref().cloned();
+        let handle = sampler::spawn(apps, &options, self.icon_cache.clone(), last, move |snapshot| {
+            send.try_send(snapshot).is_ok()
+        });
         let _receive = cx.spawn(async move |this, cx| {
             while let Ok(snapshot) = receive.recv().await {
                 let updated = this.update(cx, |monitor, cx| {
                     monitor.snapshot = Some(Rc::new(snapshot));
-                    cx.notify();
+                    live::changed(WidgetKind::OpenApps, cx);
+                    // The one reading nobody was looking at is taken.
+                    if !monitor.shown && monitor.teardown.is_none() && monitor.measured() {
+                        monitor.reconcile(cx);
+                    }
                 });
                 if updated.is_err() {
                     break;
@@ -273,14 +221,13 @@ impl Monitor {
             }
         });
         self.running = Some(Running { handle, key, _receive });
-        true
     }
 
     /// The End task button: asks first, unless the settings say not to.
     pub fn request_end(&mut self, key: &str, cx: &mut Context<Self>) {
         if Store::of(cx).config.open_apps().ask_before_ending {
             self.confirm = Some(key.to_string());
-            cx.notify();
+            live::changed(WidgetKind::OpenApps, cx);
         } else {
             self.end(key, cx);
         }
@@ -288,7 +235,7 @@ impl Monitor {
 
     pub fn cancel_end(&mut self, cx: &mut Context<Self>) {
         self.confirm = None;
-        cx.notify();
+        live::changed(WidgetKind::OpenApps, cx);
     }
 
     pub fn end(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -296,7 +243,7 @@ impl Monitor {
         let Some(usage) =
             self.snapshot.as_ref().and_then(|s| s.apps.iter().chain(&s.background).find(|u| u.key == key))
         else {
-            cx.notify();
+            live::changed(WidgetKind::OpenApps, cx);
             return;
         };
         if usage.protected || !self.ending.insert(key.to_string()) {
@@ -319,17 +266,17 @@ impl Monitor {
                         cx.background_executor().timer(FAILURE).await;
                         let _ = this.update(cx, |monitor, cx| {
                             monitor.failed = None;
-                            cx.notify();
+                            live::changed(WidgetKind::OpenApps, cx);
                         });
                     }));
                 }
                 if let Some(running) = &monitor.running {
                     running.handle.refresh();
                 }
-                cx.notify();
+                live::changed(WidgetKind::OpenApps, cx);
             });
         })
         .detach();
-        cx.notify();
+        live::changed(WidgetKind::OpenApps, cx);
     }
 }

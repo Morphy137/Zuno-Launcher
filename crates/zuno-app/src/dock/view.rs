@@ -6,11 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use zuno_core::{
-    dock::view::DockView,
-    tokens::sizes::{WELL_HEIGHT, WELL_PAD_X},
-    widgets::WidgetKind,
-};
+use zuno_core::{dock::view::DockView, tokens::sizes::WELL_HEIGHT, widgets::WidgetKind};
 use zuno_shell::gpui::{
     AnyElement, App, Bounds, Context, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder, Pixels, Point, Render, Role,
@@ -880,29 +876,6 @@ impl Render for Dock {
                 .shadow(theme.shadows(&look.well_shadows))
         };
         let mut dragged_el: Option<AnyElement> = None;
-        let lines = |title: SharedString, sub: Div, width: f32| {
-            div()
-                .absolute()
-                .top(px(u(4.0)))
-                .w(px(u(width)))
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .h(px(u(13.0)))
-                        .text_size(px(u(11.0)))
-                        .line_height(px(u(13.0)))
-                        .font_weight(theme.semibold())
-                        .truncate()
-                        .child(title),
-                )
-                .child(
-                    sub.h(px(u(13.0)))
-                        .text_size(px(u(10.0)))
-                        .line_height(px(u(13.0)))
-                        .text_color(hsla(c.text_secondary)),
-                )
-        };
         let mut subs_anchor = 0.0;
         if let Some((x, w)) = x_of(PartKind::Renewal, self)
             && let Some(inner) = self.subs_well(&theme, window, cx)
@@ -924,16 +897,7 @@ impl Render for Dock {
             hits.push((Control::Renewal, rect(x, well_y, w, u(WELL_HEIGHT))));
         }
         if let (Some(r), Some((x, w))) = (self.view.running_set.clone(), x_of(PartKind::Running, self)) {
-            let text_w = layout::RUNNING_TEXT;
-            let detail = t_with(cx, "widgets.running.detail", &[("open", &r.open), ("total", &r.total)]);
-            let minis = r.items.iter().enumerate().map(|(i, g)| {
-                let (col, row_i) = ((i % 2) as f32, (i / 2) as f32);
-                div()
-                    .absolute()
-                    .left(px(u(3.0 + col * 11.0)))
-                    .top(px(u(3.0 + row_i * 11.0)))
-                    .child(AppIcon::new(item_kind(g.kind), g.icon.clone().map(Into::into)).size(9.0))
-            });
+            let inner = super::running::well(&r, &theme, window, cx);
             push_well(
                 &mut parts,
                 &mut dragged_el,
@@ -943,25 +907,7 @@ impl Render for Dock {
                     .id("running")
                     .role(Role::Group)
                     .aria_label(SharedString::from(r.name.clone()))
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(u(WELL_PAD_X)))
-                            .top(px(u(6.0)))
-                            .size(px(u(22.0)))
-                            .rounded(px(u(6.0)))
-                            .bg(theme.gradient(&tokens.gradients.card))
-                            .shadow(vec![theme.ring(c.card_stroke)])
-                            .children(minis),
-                    )
-                    .child(
-                        lines(
-                            r.name.clone().into(),
-                            div().flex().items_center().child(live_dot(&theme)).child(div().truncate().child(detail)),
-                            text_w,
-                        )
-                        .left(px(u(layout::RUNNING_TEXT_X))),
-                    )
+                    .child(inner)
                     .child(carve())
                     .into_any_element(),
             );
@@ -1064,8 +1010,13 @@ impl Render for Dock {
                 &mut dragged_el,
                 drag_kind,
                 WidgetKind::OpenApps,
-                self.open_apps_well(el, &theme, cx).child(carve()).into_any_element(),
+                self.open_apps_well(el, &theme, window, cx).child(carve()).into_any_element(),
             );
+            // The icons first: the first hit wins, so the heaviest one covers the next.
+            for (i, left, side) in super::open_apps::icon_hits(cx) {
+                let y = well_y + u((WELL_HEIGHT - side) / 2.0);
+                hits.push((Control::OpenAppsIcon(i), rect(x + u(left), y, u(side), u(side))));
+            }
             hits.push((Control::OpenApps, rect(x, well_y, w, u(WELL_HEIGHT))));
         }
         if let Some((x, w)) = x_of(PartKind::Discord, self) {

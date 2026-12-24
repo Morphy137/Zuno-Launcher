@@ -69,7 +69,7 @@ impl Kind {
             return Some(Self::Media);
         }
         Some(match control {
-            Control::OpenApps => Self::OpenApps,
+            Control::OpenApps | Control::OpenAppsIcon(_) => Self::OpenApps,
             Control::Focus | Control::FocusToggle | Control::FocusStop => Self::Focus,
             Control::Discord => Self::Discord,
             Control::Usage => Self::Usage,

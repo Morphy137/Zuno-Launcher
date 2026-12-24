@@ -13,6 +13,7 @@ fn parent(control: Control) -> Option<Control> {
         Control::GamesDone => Some(Control::Games),
         Control::AgentsAllow | Control::AgentsDeny => Some(Control::Agents),
         Control::GithubRerun => Some(Control::Github),
+        Control::OpenAppsIcon(_) => Some(Control::OpenApps),
         _ => None,
     }
 }
@@ -43,7 +44,7 @@ impl Dock {
             Control::Discord | Control::Github | Control::GithubRerun => true,
             Control::AgentsAllow | Control::AgentsDeny | Control::GamesDone => true,
             Control::Previous | Control::PlayPause | Control::Next | Control::Shuffle | Control::Repeat => true,
-            Control::FocusToggle | Control::FocusStop | Control::Action(_) => true,
+            Control::FocusToggle | Control::FocusStop | Control::Action(_) | Control::OpenAppsIcon(_) => true,
             Control::Track => self.track_opens(cx),
             _ => false,
         }

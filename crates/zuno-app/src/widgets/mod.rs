@@ -186,6 +186,8 @@ pub enum MenuTarget {
     GameReminder { game: String, reminder: String },
     #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
     ActionKey(String),
+    /// A set, to open all its apps.
+    Set(String),
 }
 
 impl MenuTarget {
@@ -193,6 +195,7 @@ impl MenuTarget {
         match self {
             Self::GameReminder { .. } => "widgets.gameReminders.menu.editReminder",
             Self::ActionKey(_) => "widgets.zunoActions.menu.editKey",
+            Self::Set(_) => "widgets.running.openAll",
         }
     }
 
@@ -202,6 +205,7 @@ impl MenuTarget {
             Self::GameReminder { game, reminder } => {
                 cx.global::<Inputs>().send(Input::Hub(HubRequest::GameReminders(Some((game, reminder)))));
             }
+            Self::Set(id) => cx.global::<Inputs>().send(Input::Hub(HubRequest::LaunchSet(id))),
             Self::ActionKey(id) => {
                 cx.global::<Inputs>()
                     .send(Input::ZunoActions(zuno_core::widgets::zuno_actions::Command::Edit(Some(id))));
@@ -220,6 +224,8 @@ type SetAction = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub struct Actions {
     /// Opens a set (a Running sets row).
     pub open_set: SetAction,
+    /// Whether a click counts: false for the one that ends a drag of the card.
+    pub clicked: Rc<dyn Fn(&mut App) -> bool>,
 }
 
 /// The live data bodies read besides their view.
@@ -228,7 +234,6 @@ pub struct Live<'a> {
     pub art: &'a mut Artwork,
     pub host: Host,
     pub actions: &'a Actions,
-    #[cfg_attr(not(feature = "game-reminders"), allow(dead_code))]
     pub on_menu: &'a TargetMenuAction,
     /// Width of a desktop card now, logical px before the widget scale (it moves while resizing).
     pub width: f32,
@@ -238,7 +243,7 @@ pub struct Live<'a> {
 pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     match view {
         WidgetView::Media => kinds::media::body(live.media, live.host, live.width, live.art, window, cx),
-        WidgetView::RunningSets { sets } => kinds::running_sets::body(sets, size, live.host, live.actions, window, cx),
+        WidgetView::RunningSets { sets } => kinds::running_sets::body(sets, size, live, window, cx),
         // Draw their own card ([`own_card`]).
         WidgetView::AgentUsage { .. }
         | WidgetView::Focus
@@ -247,7 +252,7 @@ pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window
         | WidgetView::Subscriptions { .. }
         | WidgetView::Discord { .. } => Vec::new(),
         WidgetView::Github { .. } => Vec::new(),
-        WidgetView::OpenApps => kinds::open_apps::body(size, live.host, window, cx),
+        WidgetView::OpenApps => kinds::open_apps::body(size, live.host, live.actions, window, cx),
         #[cfg(feature = "game-reminders")]
         WidgetView::GameReminders { data } => {
             kinds::game_reminders::body(data, size, live.host, live.on_menu, window, cx)

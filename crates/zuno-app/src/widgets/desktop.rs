@@ -309,7 +309,7 @@ impl Desktop {
             let _ = handle.update(cx, |w, _, cx| {
                 w.move_to(at, cx);
                 if !shown {
-                    w.hide(cx);
+                    w.hide();
                 }
             });
             if dropped {
@@ -348,7 +348,7 @@ impl Desktop {
                 let _ = handle.update(cx, |w, window, cx| {
                     w.move_to(at, cx);
                     if !w.surface().is_visible() {
-                        w.show(window, cx);
+                        w.show(window);
                     }
                 });
             }
@@ -362,7 +362,7 @@ impl Desktop {
         let Some(ghost) = self.ghost.as_mut().filter(|g| g.kind == kind) else { return };
         ghost.shown = false;
         if let Some(handle) = self.windows.get(&kind) {
-            let _ = handle.update(cx, |w, _, cx| w.hide(cx));
+            let _ = handle.update(cx, |w, _, _| w.hide());
         }
     }
 
@@ -476,7 +476,11 @@ fn place_of(widget: &DesktopWidget, displays: &[Display], cx: &App) -> (i32, i32
 /// A desktop widget's controls ask the hub, which can take focus and text input.
 fn actions(cx: &App) -> Actions {
     let sets = cx.global::<Inputs>().clone();
-    Actions { open_set: Rc::new(move |set_id, _, _| sets.send(Input::Hub(HubRequest::OpenSet(set_id)))) }
+    Actions {
+        open_set: Rc::new(move |set_id, _, _| sets.send(Input::Hub(HubRequest::OpenSet(set_id)))),
+        // The release that ends a move never reaches the card.
+        clicked: Rc::new(|_| true),
+    }
 }
 
 /// Edits the config and tells every surface (as the hub does).

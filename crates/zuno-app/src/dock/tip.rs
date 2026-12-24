@@ -114,7 +114,7 @@ pub fn text(dock: &Dock, control: Control, cx: &App) -> (SharedString, Option<Sh
     match control {
         Control::Open => (t(cx, "dock.openZuno"), None),
         // Its preview takes the label's place.
-        Control::OpenApps => (t(cx, "widgets.kind.openApps"), None),
+        Control::OpenApps | Control::OpenAppsIcon(_) => (t(cx, "widgets.kind.openApps"), None),
         Control::Add => (t(cx, "dock.addApps"), None),
         Control::Dot(i) => {
             let name = view.sections.get(i).map(|s| s.name.clone()).unwrap_or_default();
@@ -128,10 +128,7 @@ pub fn text(dock: &Dock, control: Control, cx: &App) -> (SharedString, Option<Sh
         // The calendar says it all.
         Control::Renewal => (SharedString::default(), None),
         Control::Running => match &view.running_set {
-            Some(r) => (
-                r.name.clone().into(),
-                Some(t_with(cx, "widgets.running.detail", &[("open", &r.open), ("total", &r.total)])),
-            ),
+            Some(r) => (r.name.clone().into(), Some(r.open_names(3).into())),
             None => (SharedString::default(), None),
         },
         // The usage well shows its preview instead of a label.

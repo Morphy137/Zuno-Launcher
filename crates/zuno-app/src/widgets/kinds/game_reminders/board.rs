@@ -20,9 +20,9 @@ use zuno_ui::{
 
 use super::{
     super::gauge::{self, Run},
-    Held, Lead, Now, accent, all_done, check, detail, duration, figure, figure_line, game_icon, marks, marks_in, medal,
-    menu_on_right_click, pips, ringed, short_date, sliding, ticker, time_of_day, time_text, type_glyph, type_key,
-    weekday_name,
+    CREEP, Held, Lead, Now, accent, all_done, check, detail, duration, figure, figure_line, game_icon, marks, marks_in,
+    medal, menu_on_right_click, pips, ringed, short_date, sliding, ticker, time_of_day, time_text, type_glyph,
+    type_key, weekday_name,
 };
 use crate::{
     hub::ui::{self, handler, interactive},
@@ -548,7 +548,7 @@ fn energy_tile(
 ) -> AnyElement {
     let Some(energy) = entry.energy else { return div().into_any_element() };
     let id = super::row_id("games-energy", key, entry);
-    let full = animate(child_id(&id, "full"), energy.fraction(), Transition::data(cx), window, cx);
+    let full = gauge::jump(child_id(&id, "full"), energy.fraction(), CREEP, Transition::data(cx), window, cx);
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let (color, tone) = if energy.full() {

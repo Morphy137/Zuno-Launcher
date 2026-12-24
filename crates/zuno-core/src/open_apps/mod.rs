@@ -206,6 +206,8 @@ pub struct Usage {
     pub icon: Option<String>,
     /// Extracted 64 px process icon PNG, used when no catalog icon matched.
     pub icon_path: Option<PathBuf>,
+    /// Its topmost window; `None` for a background program.
+    pub window: Option<isize>,
     pub processes: Vec<ProcessRef>,
     /// Share of all cores, percent.
     pub cpu: f32,
@@ -247,6 +249,8 @@ impl System {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
+    /// Counts the readings with rates, so a chart knows when to move on.
+    pub reading: u64,
     pub system: System,
     /// Programs with a window, unordered.
     pub apps: Vec<Usage>,
@@ -263,10 +267,11 @@ pub fn score(cpu: f32, memory: u64, gpu: f32, memory_total: u64) -> f32 {
     cpu + percent(memory, memory_total) + gpu / 4.0
 }
 
-/// Heaviest first by `sort`; ties by name so equal rows keep their places.
+/// Heaviest first by `sort`; ties by name so equal rows keep their places. The overall score counts
+/// in whole points: idle programs would otherwise trade places on every reading.
 pub fn order(list: &mut [&Usage], sort: Sort) {
     let value = |u: &Usage| match sort {
-        Sort::Usage => f64::from(u.score),
+        Sort::Usage => f64::from(u.score.round()),
         Sort::Cpu => f64::from(u.cpu),
         Sort::Memory => u.memory as f64,
         Sort::Gpu => f64::from(u.gpu),
@@ -365,6 +370,17 @@ mod tests {
         assert_eq!(select(&snapshot, &options, Sort::Usage).background[0].name, "Search");
         options.background = false;
         assert!(select(&snapshot, &options, Sort::Usage).background.is_empty());
+    }
+
+    #[test]
+    fn idle_programs_keep_their_places_while_their_scores_wobble() {
+        let (mut a, mut b) = (usage("A", "a.exe", 0.0, 1), usage("B", "b.exe", 0.0, 1));
+        for (first, second) in [(0.6, 0.9), (0.9, 0.6)] {
+            (a.score, b.score) = (first, second);
+            let mut list = [&b, &a];
+            order(&mut list, Sort::Usage);
+            assert_eq!(list.map(|u| u.name.as_str()), ["A", "B"]);
+        }
     }
 
     #[test]

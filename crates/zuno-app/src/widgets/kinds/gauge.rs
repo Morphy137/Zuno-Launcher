@@ -55,7 +55,7 @@ pub fn ring(theme: &Theme, outer: f32, width: f32, fraction: f32, color: Hsla, t
 
 /// A value that counts in steps of at most `step`: those apply at once (a countdown never asks for
 /// frames), anything larger eases to the new value.
-#[cfg_attr(not(feature = "focus"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "focus", feature = "game-reminders")), allow(dead_code))]
 pub fn jump(
     id: impl Into<ElementId>,
     target: f32,

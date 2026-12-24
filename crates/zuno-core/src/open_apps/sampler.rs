@@ -28,7 +28,6 @@ use super::{
 use crate::{
     catalog::{CatalogApp, lookup::Lookup},
     config::Item,
-    placement::{layout::Frame, native},
     window::{
         desktop,
         identity::{AppIdentity, WindowIdentity},
@@ -191,6 +190,7 @@ pub struct Sampler {
     scores: HashMap<String, f32>,
     cpu_history: VecDeque<f32>,
     gpu_history: VecDeque<f32>,
+    readings: u64,
     processors: u32,
     cores: u32,
     base_mhz: u32,
@@ -219,6 +219,7 @@ impl Sampler {
             scores: HashMap::new(),
             cpu_history: VecDeque::new(),
             gpu_history: VecDeque::new(),
+            readings: 0,
             processors: sys::logical_processors(),
             cores: sys::physical_cores(),
             base_mhz: sys::base_mhz(),
@@ -227,6 +228,17 @@ impl Sampler {
 
     fn open_gpu(&mut self) {
         self.gpu.open();
+    }
+
+    /// Goes on with the charts and the smoothed order of an earlier reading.
+    fn resume(&mut self, last: &Snapshot) {
+        self.readings = last.reading;
+        self.cpu_history = last.system.cpu_history.iter().copied().collect();
+        self.gpu_history = last.system.gpu_history.iter().copied().collect();
+        for usage in last.apps.iter().chain(&last.background).filter(|u| !u.history.is_empty()) {
+            self.history.insert(usage.key.clone(), usage.history.iter().copied().collect());
+            self.scores.insert(usage.key.clone(), usage.score);
+        }
     }
 
     /// Patches `icon_path` on a previously emitted snapshot once async icon extraction completes.
@@ -368,9 +380,12 @@ impl Sampler {
             totals.disk += disk;
         }
 
+        let background = apart(background, |key| apps.contains_key(key));
+
         let has_rates = elapsed.is_some();
         let cpu = has_rates.then(|| (100.0 - idle).clamp(0.0, 100.0));
         if let Some(cpu) = cpu {
+            self.readings += 1;
             push(&mut self.cpu_history, cpu, SYSTEM_HISTORY);
         }
         if let Some(gpu) = &gpu {
@@ -382,6 +397,7 @@ impl Sampler {
         let apps = self.finish(apps, memory_total, history_len, has_rates);
         let background = self.finish(background, memory_total, history_len, has_rates);
         Snapshot {
+            reading: self.readings,
             system: System {
                 cpu,
                 memory_used,
@@ -434,6 +450,8 @@ impl Sampler {
             let own_image =
                 installed.is_some_and(|a| a.target.exe.as_ref().is_some_and(|e| e.eq_ignore_ascii_case(&path)));
             if nodes[index].window.is_none() || own_image {
+                // Windows come topmost first: the app's first one is the one to bring back.
+                let hwnd = named.get(&key).map_or(hwnd, |meta: &WindowMeta| meta.hwnd);
                 named.insert(key.clone(), WindowMeta { name, icon, exe: file, exe_path: path, aumid, hwnd });
                 nodes[index].window = Some(key);
             }
@@ -511,6 +529,7 @@ impl Sampler {
                     })
                 };
                 Usage {
+                    window: t.hwnd,
                     history,
                     key,
                     name: t.name,
@@ -528,6 +547,15 @@ impl Sampler {
             })
             .collect()
     }
+}
+
+/// Background processes with the same program as an open app but not part of it get a key of their
+/// own: a key names one entry (its history, its row).
+fn apart<T>(background: HashMap<String, T>, open: impl Fn(&str) -> bool) -> HashMap<String, T> {
+    background
+        .into_iter()
+        .map(|(key, t)| if open(&key) { (format!("{key}|background"), t) } else { (key, t) })
+        .collect()
 }
 
 fn icon_cache_key(usage_key: &str, exe_path: &str, aumid: Option<&str>, hwnd: Option<isize>) -> Option<String> {
@@ -582,13 +610,6 @@ fn stem(file: &str) -> &str {
     }
 }
 
-/// Whether one app window covers `card` (physical screen px), so a desktop widget there cannot be
-/// seen.
-pub fn covered(card: (i32, i32, i32, i32)) -> bool {
-    let card = Frame::new(card.0, card.1, card.2, card.3);
-    native::app_frames().iter().any(|f| f.contains(&card))
-}
-
 /// Signals that wake the sampling thread.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Wake {
@@ -613,10 +634,6 @@ impl Handle {
     }
 }
 
-/// How often a thread whose widget is hidden or covered looks again: it takes no sample, builds
-/// nothing and sleeps in between.
-const IDLE_POLL: Duration = Duration::from_secs(5);
-
 /// What the sampling loop asks of its caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
@@ -628,16 +645,10 @@ enum Step {
     IconsReady,
 }
 
-/// The pace of the sampling thread: nothing is sampled, not even the baseline, until `wanted`;
-/// then a baseline, one `warm_up` later the first real sample, and one every `interval`. While
-/// it is not wanted the thread sleeps `idle` at a time (or until [`Handle::refresh`]). Ends when
-/// `step` returns false or the handle is dropped.
-fn pace(
-    woken: &mpsc::Receiver<Wake>,
-    (warm_up, interval, idle): (Duration, Duration, Duration),
-    wanted: impl Fn() -> bool,
-    mut step: impl FnMut(Step) -> bool,
-) {
+/// The pace of the sampling thread: a baseline, one `warm_up` later the first real sample, and one
+/// every `interval` (or on [`Handle::refresh`]). Ends when `step` returns false or the handle is
+/// dropped.
+fn pace(woken: &mpsc::Receiver<Wake>, (warm_up, interval): (Duration, Duration), mut step: impl FnMut(Step) -> bool) {
     let mut primed = false;
     let mut deadline = Instant::now();
     loop {
@@ -645,16 +656,12 @@ fn pace(
         match woken.recv_timeout(wait) {
             Err(RecvTimeoutError::Disconnected) => return,
             Ok(Wake::IconsReady) => {
-                if primed && wanted() && !step(Step::IconsReady) {
+                if primed && !step(Step::IconsReady) {
                     return;
                 }
                 continue;
             }
             Ok(Wake::Refresh) | Err(RecvTimeoutError::Timeout) => {}
-        }
-        if !wanted() {
-            deadline = Instant::now() + idle;
-            continue;
         }
         let (kind, next) = if primed { (Step::Sample, interval) } else { (Step::Prime, warm_up) };
         primed = true;
@@ -665,16 +672,15 @@ fn pace(
     }
 }
 
-/// Samples every `options.interval` while `wanted` says so, sending each result to `emit` until
-/// it returns false or the handle is dropped. When `emit_prime` is true, the initial baseline
-/// sample (apps, icons and memory, with `system.cpu == None`) is emitted immediately before GPU
-/// initialization and `WARM_UP`.
+/// Samples every `options.interval`, sending each result to `emit` until it returns false or the
+/// handle is dropped. `last` is the reading of an earlier thread: its charts go on from there.
+/// Without one the baseline sample (apps, icons and memory, with `system.cpu == None`) is emitted
+/// at once, before GPU initialization and `WARM_UP`.
 pub fn spawn(
     apps: Vec<CatalogApp>,
     options: &Options,
     icon_cache: SharedIconCache,
-    emit_prime: bool,
-    wanted: impl Fn() -> bool + Send + 'static,
+    last: Option<Snapshot>,
     emit: impl Fn(Snapshot) -> bool + Send + 'static,
 ) -> Handle {
     let (wake, woken) = mpsc::channel::<Wake>();
@@ -684,49 +690,40 @@ pub fn spawn(
     let thread = std::thread::Builder::new().name("zuno-open-apps".into()).spawn(move || {
         let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         {
-            // Built when first wanted, so a hidden widget holds nothing.
-            let mut apps = Some(apps);
-            let mut sampler: Option<Sampler> = None;
-            let mut last_snapshot: Option<Snapshot> = None;
-            pace(&woken, (WARM_UP, interval, IDLE_POLL), wanted, |step| {
-                let sampler = sampler.get_or_insert_with(|| {
-                    let wake = icon_wake.clone();
-                    let icons = IconCache::new(
-                        IconCache::default_dir(),
-                        icon_cache.clone(),
-                        Arc::new(move || {
-                            let _ = wake.send(Wake::IconsReady);
-                        }),
-                    );
-                    Sampler::with_icons(apps.take().unwrap_or_default(), gpu, icons)
-                });
-                match step {
-                    Step::Prime => {
-                        let snapshot = sampler.sample(history_len);
-                        if emit_prime {
-                            last_snapshot = Some(snapshot.clone());
-                            if !emit(snapshot) {
-                                return false;
-                            }
-                        }
-                        // Open PDH/DXGI after emitting prime so its cost overlaps with WARM_UP.
-                        sampler.open_gpu();
-                        true
-                    }
-                    Step::Sample => {
-                        let snapshot = sampler.sample(history_len);
+            let icons = IconCache::new(
+                IconCache::default_dir(),
+                icon_cache,
+                Arc::new(move || {
+                    let _ = icon_wake.send(Wake::IconsReady);
+                }),
+            );
+            let mut sampler = Sampler::with_icons(apps, gpu, icons);
+            let emit_prime = last.is_none();
+            if let Some(last) = &last {
+                sampler.resume(last);
+            }
+            let mut last_snapshot = last;
+            pace(&woken, (WARM_UP, interval), |step| match step {
+                Step::Prime => {
+                    let snapshot = sampler.sample(history_len);
+                    if emit_prime {
                         last_snapshot = Some(snapshot.clone());
-                        emit(snapshot)
-                    }
-                    Step::IconsReady => {
-                        if let Some(snapshot) = last_snapshot.as_mut()
-                            && sampler.patch_icons(snapshot)
-                        {
-                            emit(snapshot.clone())
-                        } else {
-                            true
+                        if !emit(snapshot) {
+                            return false;
                         }
                     }
+                    // Open PDH/DXGI after emitting prime so its cost overlaps with WARM_UP.
+                    sampler.open_gpu();
+                    true
+                }
+                Step::Sample => {
+                    let snapshot = sampler.sample(history_len);
+                    last_snapshot = Some(snapshot.clone());
+                    emit(snapshot)
+                }
+                Step::IconsReady => {
+                    let Some(snapshot) = last_snapshot.as_mut() else { return true };
+                    !sampler.patch_icons(snapshot) || emit(snapshot.clone())
                 }
             });
         }
@@ -742,8 +739,6 @@ pub fn spawn(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
     use super::*;
 
     #[test]
@@ -755,45 +750,52 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_sampled_while_the_widget_is_not_wanted() {
-        use std::sync::{
-            Arc,
-            atomic::{AtomicBool, Ordering},
-        };
+    fn a_baseline_comes_before_the_samples() {
         let (wake, woken) = mpsc::channel::<Wake>();
-        let wanted = Arc::new(AtomicBool::new(false));
-        let steps = Arc::new(Mutex::new(Vec::new()));
-        let (flag, log) = (wanted.clone(), steps.clone());
         let ms = Duration::from_millis;
-        let thread = std::thread::spawn(move || {
-            pace(
-                &woken,
-                (ms(5), ms(5), ms(5)),
-                || flag.load(Ordering::Relaxed),
-                |step| {
-                    let mut log = log.lock().unwrap();
-                    log.push(step);
-                    log.len() < 4
-                },
-            );
+        let mut steps = Vec::new();
+        pace(&woken, (ms(5), ms(5)), |step| {
+            steps.push(step);
+            steps.len() < 4
         });
-        std::thread::sleep(ms(80));
-        assert!(steps.lock().unwrap().is_empty(), "no baseline sample while hidden");
-        wanted.store(true, Ordering::Relaxed);
-        thread.join().unwrap();
-        assert_eq!(*steps.lock().unwrap(), [Step::Prime, Step::Sample, Step::Sample, Step::Sample]);
+        assert_eq!(steps, [Step::Prime, Step::Sample, Step::Sample, Step::Sample]);
         drop(wake);
     }
 
     #[test]
-    fn dropping_the_handle_ends_a_parked_thread() {
+    fn dropping_the_handle_ends_a_waiting_thread() {
         let (wake, woken) = mpsc::channel::<Wake>();
         let ms = Duration::from_millis;
-        let thread =
-            std::thread::spawn(move || pace(&woken, (ms(1), ms(1), Duration::from_secs(60)), || false, |_| true));
+        let thread = std::thread::spawn(move || pace(&woken, (Duration::from_secs(60), ms(1)), |_| true));
         std::thread::sleep(ms(20));
         drop(wake);
         thread.join().unwrap();
+    }
+
+    #[test]
+    fn a_new_sampler_goes_on_with_the_charts_of_the_last_one() {
+        let mut first = Sampler::new(Vec::new(), false);
+        first.sample(15);
+        std::thread::sleep(Duration::from_millis(30));
+        let last = first.sample(15);
+        assert_eq!(last.reading, 1);
+        let mut next = Sampler::new(Vec::new(), false);
+        next.resume(&last);
+        next.sample(15);
+        std::thread::sleep(Duration::from_millis(30));
+        let snapshot = next.sample(15);
+        assert_eq!(snapshot.reading, 2);
+        assert_eq!(snapshot.system.cpu_history.len(), 2);
+        assert_eq!(snapshot.system.cpu_history[0], last.system.cpu_history[0]);
+    }
+
+    #[test]
+    fn an_open_app_and_its_unrelated_background_never_share_a_key() {
+        let background = HashMap::from([("python.exe".to_string(), 1), ("other.exe".to_string(), 2)]);
+        let apart = apart(background, |key| key == "python.exe");
+        assert_eq!(apart.len(), 2);
+        assert_eq!(apart.get("other.exe"), Some(&2));
+        assert!(!apart.contains_key("python.exe"));
     }
 
     #[test]

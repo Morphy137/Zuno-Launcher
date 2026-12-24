@@ -1,196 +1,785 @@
-//! Running sets: one row per set with open windows; a click opens the set in the hub.
+//! Running sets: each set in use as its emblem and its apps, the open ones lit. A set keeps the dock
+//! organised, so its closed apps are only calm, never missing. An app's icon brings its window
+//! forward or opens it, the set opens in the hub, and "Open all" lives in the menu.
 
-use zuno_core::{hub::RunningSetView, widgets::WidgetSize};
+use zuno_core::{
+    dock::view::active_set,
+    hub::{RunningSetView, SetAppView},
+    tokens::Rgba,
+    widgets::WidgetSize,
+    window::desktop,
+};
 use zuno_shell::gpui::{
-    AnyElement, App, ElementId, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
+    AnyElement, App, Background, ElementId, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window,
+    div, img, linear_color_stop, linear_gradient, prelude::FluentBuilder as _,
 };
 use zuno_ui::{
     Theme,
-    components::ScrollArea,
-    i18n::{plural, t, t_with},
-    style::{Feedback as _, focus_ring},
-    theme::{TextSize, hsla},
+    actions::ShowContextMenu,
+    components::{AppIcon, Badge, Glyph, ItemKind, ScrollArea, Tooltip},
+    i18n::t,
+    motion::{self, Transition, animate},
+    style::{focus_ring, mix},
+    theme::hsla,
 };
 
-use super::super::{Actions, Host, Spec};
-use crate::hub::ui::{self, handler, interactive};
+use super::super::{Host, Live, MenuTarget, Spec};
+use crate::{
+    hub::ui::{self, handler, interactive},
+    picture,
+    state::Store,
+};
 
 pub const SPEC: Spec = Spec { key: "runningSets", label: "widgets.kind.runningSets", glyph: "layers" };
 
-pub fn dot(live: bool, size: f32, cx: &App) -> AnyElement {
-    dot_with_theme(live, size, Theme::of(cx))
+// ---- Pieces shared with the dock well and the rail ---------------------------------------------
+
+/// The set's own colour, by its place among the sets.
+fn color(set_id: &str, theme: &Theme, cx: &App) -> Rgba {
+    let c = &theme.tokens().colors;
+    let place = Store::of(cx).config.sets.iter().position(|s| s.id == set_id).unwrap_or(0);
+    [c.accent, c.chart_memory, c.chart_gpu, c.icon_folder][place % 4]
 }
 
-fn dot_with_theme(live: bool, size: f32, theme: &Theme) -> AnyElement {
-    let c = &theme.tokens().colors;
+/// The set's mark: the sets glyph on a tint of its colour. `strength` 1 is a set in use.
+pub fn emblem(set_id: &str, size: f32, strength: f32, theme: &Theme, cx: &App) -> AnyElement {
+    let color = hsla(color(set_id, theme, cx));
     div()
         .flex_none()
         .size(theme.px(size))
-        .rounded_full()
-        .bg(hsla(if live { c.success } else { c.text_tertiary }))
-        .when(live, |el| el.shadow(theme.shadows(&theme.tokens().shadows.success)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(theme.px(theme.corners((size * 0.3).round())))
+        .bg(color.opacity(0.08 + 0.1 * strength))
+        .child(Glyph::new(SPEC.glyph).size((size * 0.62).round()).color(color.opacity(0.55 + 0.45 * strength)))
         .into_any_element()
 }
 
-struct RunningMetrics {
-    dot: f32,
-    head_gap: f32,
-    row_gap: f32,
-    pad_x: f32,
-    pad_y: f32,
-    menu_clear: f32,
-    title_px: Option<f32>,
-    title_token: TextSize,
-    detail_px: Option<f32>,
-    detail_token: TextSize,
+fn item_kind(app: &SetAppView) -> ItemKind {
+    match app.kind {
+        "folder" => ItemKind::Folder,
+        "script" => ItemKind::Script,
+        _ => ItemKind::App,
+    }
 }
 
-impl RunningMetrics {
-    fn of(size: WidgetSize) -> Self {
-        match size {
-            WidgetSize::Small => Self {
-                dot: 6.0,
-                head_gap: 6.0,
-                row_gap: 4.0,
-                pad_x: 5.0,
-                pad_y: 3.0,
-                menu_clear: 22.0,
-                title_px: None,
-                title_token: TextSize::Small,
-                detail_px: Some(10.0),
-                detail_token: TextSize::Small,
-            },
-            WidgetSize::Medium => Self {
-                dot: 8.0,
-                head_gap: 8.0,
-                row_gap: 6.0,
-                pad_x: 6.0,
-                pad_y: 4.0,
-                menu_clear: 24.0,
-                title_px: None,
-                title_token: TextSize::Caption,
-                detail_px: None,
-                detail_token: TextSize::Small,
-            },
-            WidgetSize::Large => Self {
-                dot: 10.0,
-                head_gap: 10.0,
-                row_gap: 8.0,
-                pad_x: 8.0,
-                pad_y: 7.0,
-                menu_clear: 28.0,
-                title_px: Some(15.0),
-                title_token: TextSize::Body,
-                detail_px: None,
-                detail_token: TextSize::Control,
-            },
+/// An app's icon: in colour while it is open (`lit` 1), a quiet grey otherwise.
+pub fn icon(app: &SetAppView, size: f32, lit: f32, theme: &Theme) -> AnyElement {
+    let side = theme.px(size);
+    let calm = 0.5;
+    let Some(stem) = &app.icon else {
+        return div()
+            .flex_none()
+            .opacity(motion::lerp(calm, 1.0, lit))
+            .child(AppIcon::new(item_kind(app), None).size(size))
+            .into_any_element();
+    };
+    let layer = |grey: bool, opacity: f32| {
+        let kind = item_kind(app);
+        img(picture::catalog(stem, side, theme))
+            .absolute()
+            .top_0()
+            .left_0()
+            .size(side)
+            .grayscale(grey)
+            .opacity(opacity)
+            .with_fallback(move || AppIcon::new(kind, None).size(size).into_any_element())
+    };
+    div()
+        .flex_none()
+        .relative()
+        .size(side)
+        .when(lit < 1.0, |el| el.child(layer(true, calm * (1.0 - lit))))
+        .when(lit > 0.0, |el| el.child(layer(false, lit.min(1.0))))
+        .into_any_element()
+}
+
+/// How lit an app is now, easing when it opens or closes.
+pub fn lit(surface: &str, set_id: &str, app: &SetAppView, window: &mut Window, cx: &mut App) -> f32 {
+    let id = SharedString::from(format!("{surface}:lit:{set_id}:{}", app.id));
+    animate(id, f32::from(u8::from(app.window.is_some())), Transition::data(cx), window, cx)
+}
+
+/// The apps that fit in `slots` places, in the set's order. When they do not all fit the open ones
+/// go first and the last place counts the rest.
+pub fn fitting(apps: &[SetAppView], slots: usize) -> (Vec<&SetAppView>, usize) {
+    if apps.len() <= slots {
+        return (apps.iter().collect(), 0);
+    }
+    let room = slots.saturating_sub(1);
+    let mut picked: Vec<usize> = (0..apps.len()).collect();
+    picked.sort_by_key(|&i| apps[i].window.is_none());
+    picked.truncate(room);
+    picked.sort_unstable();
+    (picked.into_iter().map(|i| &apps[i]).collect(), apps.len() - room)
+}
+
+/// The rail's live icon: the apps of the first set, and how many sets are in use.
+pub fn rail(sets: &[RunningSetView], window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+    let theme = Theme::of(cx).clone();
+    let s = |v: f32| theme.px(v);
+    let Some(set) = sets.first() else {
+        let ink = hsla(theme.tokens().colors.text_tertiary);
+        return vec![Glyph::new(SPEC.glyph).size(18.0).color(ink).into_any_element()];
+    };
+    let mut apps: Vec<&SetAppView> = set.apps.iter().collect();
+    apps.sort_by_key(|a| a.window.is_none());
+    apps.truncate(4);
+    let size = if apps.len() == 1 { 24.0 } else { 14.0 };
+    let icons: Vec<AnyElement> = apps
+        .into_iter()
+        .map(|app| {
+            let lit = lit("rail", &set.set_id, app, window, cx);
+            icon(app, size, lit, &theme)
+        })
+        .collect();
+    let grid = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_center()
+        .gap(s(3.0))
+        .w(s(size * 2.0 + 3.0))
+        .children(icons)
+        .into_any_element();
+    let mut parts = vec![grid];
+    if sets.len() > 1 {
+        let badge = div().absolute().right(s(-6.0)).bottom(s(-4.0)).child(Badge::count(sets.len()));
+        parts.push(badge.into_any_element());
+    }
+    parts
+}
+
+/// Brings the app's window forward, or opens the app when it has none.
+fn open_app(app: &SetAppView, cx: &mut App) {
+    if let Some(window) = app.window.filter(|w| desktop::is_window(*w)) {
+        desktop::activate(window);
+        return;
+    }
+    let store = Store::of(cx);
+    let Some(item) = store.find_item(&app.id) else { return };
+    let recent = store.recent_path();
+    // ShellExecute can block on slow shell extensions: keep the UI thread free.
+    std::thread::spawn(move || match zuno_core::launch::launch(&item) {
+        Ok(()) => crate::state::record_recent(&recent, &item),
+        Err(e) => eprintln!("set app launch {} failed: {e}", item.name),
+    });
+}
+
+// ---- Layout ------------------------------------------------------------------------------------
+
+/// How a set's tile is laid out, by the height it has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Form {
+    /// The emblem and the name over the apps.
+    Stacked,
+    /// The emblem beside the name and the apps.
+    Beside,
+    /// The emblem beside the apps; the name is in the tooltip.
+    Bare,
+}
+
+/// Where everything of one set's tile goes, logical px from the tile's corner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Plan {
+    form: Form,
+    pad: f32,
+    emblem: f32,
+    /// Font size of the name.
+    name: f32,
+    /// The box the apps fill: left, top, width and height.
+    apps: (f32, f32, f32, f32),
+    /// Between apps.
+    gap: f32,
+}
+
+/// Where one app goes: left, top, width and height.
+type Cell = (f32, f32, f32, f32);
+
+/// Sets shown at once; more scroll.
+const IN_VIEW: usize = 3;
+/// The smallest app that is still easy to see and hit.
+const LEAST: f32 = 20.0;
+/// A line of names under the icons.
+const LABEL: f32 = 14.0;
+
+/// Where the apps of a set show their names: all of them or none.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Names {
+    Beside,
+    Under,
+    /// In the tooltip.
+    Hidden,
+}
+
+impl Names {
+    fn of(cells: &[Cell]) -> Self {
+        if cells.iter().all(|c| c.2 >= 92.0 && c.2 >= 1.6 * c.3) {
+            Self::Beside
+        } else if cells.iter().all(|c| c.2 >= 50.0 && c.3 >= 54.0) {
+            Self::Under
+        } else {
+            Self::Hidden
         }
     }
 }
 
+/// Room inside a desktop card.
+fn room(size: WidgetSize) -> (f32, f32) {
+    let pad = card_pad(size);
+    let (w, h) = size.size_for(zuno_core::widgets::WidgetKind::RunningSets);
+    (w - 2.0 * pad, h - 2.0 * pad)
+}
+
+/// The shared card's padding.
+fn card_pad(size: WidgetSize) -> f32 {
+    match size {
+        WidgetSize::Small => 10.0,
+        WidgetSize::Medium => 12.0,
+        WidgetSize::Large => 16.0,
+    }
+}
+
+/// Between two sets.
+fn set_gap(size: WidgetSize) -> f32 {
+    if size == WidgetSize::Small { 6.0 } else { 8.0 }
+}
+
+/// The height of each set's tile when `sets` of them share a desktop card.
+fn tile_height(size: WidgetSize, sets: usize) -> f32 {
+    let view = sets.clamp(1, IN_VIEW) as f32;
+    (room(size).1 - set_gap(size) * (view - 1.0)) / view
+}
+
+impl Plan {
+    fn new(width: f32, height: f32) -> Self {
+        let pad = (height * 0.1).clamp(5.0, 12.0).round();
+        let (w, h) = (width - 2.0 * pad, height - 2.0 * pad);
+        let gap = if h >= 70.0 { 6.0 } else { 4.0 };
+        if h >= 58.0 {
+            let emblem = (h * 0.3).clamp(20.0, 34.0).round();
+            let top = emblem + (h * 0.09).clamp(6.0, 12.0).round();
+            let name = if emblem >= 26.0 { 14.0 } else { 13.0 };
+            Self { form: Form::Stacked, pad, emblem, name, apps: (pad, pad + top, w, h - top), gap }
+        } else if h >= 38.0 {
+            let emblem = (h * 0.72).round();
+            let (left, top) = (emblem + 8.0, 16.0);
+            Self { form: Form::Beside, pad, emblem, name: 12.0, apps: (pad + left, pad + top, w - left, h - top), gap }
+        } else {
+            let left = h + 8.0;
+            Self { form: Form::Bare, pad, emblem: h, name: 12.0, apps: (pad + left, pad, w - left, h), gap }
+        }
+    }
+
+    /// How many lines `count` apps read best in: the biggest icons, then the fullest box.
+    fn lines(&self, count: usize) -> usize {
+        let (_, _, width, height) = self.apps;
+        let score = |lines: usize| {
+            let columns = count.max(1).div_ceil(lines) as f32;
+            let w = (width - self.gap * (columns - 1.0)) / columns;
+            let h = (height - self.gap * (lines as f32 - 1.0)) / lines as f32;
+            // A tall sliver or a long bar wastes the room its icon does not use.
+            let stretch = (w / h).max(h / w);
+            w.min(h).min(56.0) - 2.0 * stretch
+        };
+        (1..=4).fold(1, |best, lines| if score(lines) > score(best) + 0.1 { lines } else { best })
+    }
+
+    /// Places there are for apps when they do not all fit.
+    fn slots(&self) -> usize {
+        let (_, _, width, height) = self.apps;
+        let fit = |room: f32| ((room + self.gap) / (LEAST + self.gap)).floor().max(1.0) as usize;
+        fit(width) * fit(height).max(1)
+    }
+
+    /// The places of `count` apps. They fill the box, with lines as even as they can be, so no line
+    /// leaves a hole.
+    fn cells(&self, count: usize) -> Vec<Cell> {
+        let (left, top, width, height) = self.apps;
+        let lines = self.lines(count).min(count.max(1));
+        let (each, longer) = (count / lines, count % lines);
+        let h = (height - self.gap * (lines - 1) as f32) / lines as f32;
+        (0..lines)
+            .flat_map(|line| {
+                let columns = each + usize::from(line < longer);
+                let w = (width - self.gap * columns.saturating_sub(1) as f32) / columns.max(1) as f32;
+                // Crowded apps are narrow: a key much taller than its icon looks like a slot.
+                let tall = h.min(w * 1.5);
+                let y = top + line as f32 * (h + self.gap) + (h - tall) / 2.0;
+                (0..columns).map(move |column| (left + column as f32 * (w + self.gap), y, w, tall))
+            })
+            .collect()
+    }
+}
+
+// ---- Card --------------------------------------------------------------------------------------
+
 pub fn body(
     sets: &[RunningSetView],
     size: WidgetSize,
-    host: Host,
-    actions: &Actions,
+    live: Live,
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
-    let desktop = matches!(host, Host::Desktop(_));
-    let m = RunningMetrics::of(size);
     let theme = Theme::for_window(window, cx).clone();
-    let c = &theme.tokens().colors;
-    let s = |v: f32| theme.px(v);
-    let title_size = m.title_px.map(&s).unwrap_or_else(|| theme.text_size(m.title_token));
-    let detail_size = m.detail_px.map(&s).unwrap_or_else(|| theme.text_size(m.detail_token));
-    let head = |live: bool, name: SharedString, muted: bool, _cx: &App| {
-        div()
-            .flex()
-            .items_center()
-            .gap(s(m.head_gap))
-            .min_w_0()
-            .pr(s(m.menu_clear))
-            .child(dot_with_theme(live, m.dot, &theme))
-            .child(ui::ellipsis(name).text_size(title_size).font_weight(theme.semibold()).text_color(hsla(if muted {
-                c.text_secondary
-            } else {
-                c.text_primary
-            })))
-    };
-    let detail = |text: SharedString| ui::ellipsis(text).text_size(detail_size).text_color(hsla(c.text_secondary));
-    if sets.is_empty() {
-        return vec![
-            div()
-                .when(desktop, |el| el.w_full().flex_1().h_full().min_h_0().justify_center())
-                .flex()
-                .flex_col()
-                .gap(s(m.row_gap))
-                .child(head(false, t(cx, "widgets.running.none"), true, cx))
-                .child(detail(t(cx, "widgets.running.hint")))
-                .into_any_element(),
-        ];
-    }
-    let rows: Vec<AnyElement> = sets
-        .iter()
-        .map(|set| {
-            let id: ElementId = SharedString::from(format!("running:{}", set.set_id)).into();
-            let set_id = set.set_id.clone();
-            let name = t_with(cx, "widgets.running.name", &[("name", &set.name)]);
-            let (el, i) = interactive(
-                id.clone(),
-                name.clone(),
-                {
-                    let open = actions.open_set.clone();
-                    Some(handler(move |window, cx| open(set_id.clone(), window, cx)))
-                },
-                window,
-                cx,
-            );
-            let mut text =
-                t_with(cx, "widgets.running.detail", &[("open", &set.open), ("total", &set.total)]).to_string();
-            if set.monitors > 1 {
-                text.push_str(&format!(" · {}", plural(cx, "widgets.running.monitors", set.monitors as u64, &[])));
-            }
-            let el = el
-                .flex()
-                .flex_col()
-                .gap(s(m.row_gap))
-                .when(!desktop, |el| el.mx(s(-m.pad_x)))
-                .px(s(m.pad_x))
-                .py(s(m.pad_y))
-                .rounded(theme.radius_control())
-                .pressable(&theme)
-                .child(head(true, name, false, cx))
-                .child(detail(text.into()))
-                .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 0.0)));
-            ui::measure(&id, el, window, cx).into_any_element()
-        })
-        .collect();
-    if !desktop {
-        return rows;
-    }
-    let (card_pad, card_gap) = match size {
-        WidgetSize::Small => (10.0, 6.0),
-        WidgetSize::Medium => (12.0, 8.0),
-        WidgetSize::Large => (16.0, 12.0),
+    let desktop = matches!(live.host, Host::Desktop(_));
+    let surface = if desktop { "sets-d" } else { "sets-p" };
+    let shown = motion::swap(format!("{surface}:swap"), sets.is_empty(), sets.to_vec(), window, cx);
+    let content = if shown.value.is_empty() {
+        idle(size, desktop, &live, &theme, window, cx)
+    } else {
+        list(&shown.value, surface, size, desktop, &live, &theme, window, cx)
     };
     vec![
         div()
             .w_full()
-            .flex_1()
-            .h_full()
-            .min_h_0()
+            .min_w_0()
+            .when(desktop, |el| el.flex_1().min_h_0())
             .flex()
             .flex_col()
-            .child(
-                ScrollArea::new("running-sets-desktop-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .ml(s(-m.pad_x))
-                    .mr(s(-(card_pad - 2.0)))
-                    .child(div().w_full().min_w_0().pr(s(14.0)).flex().flex_col().gap(s(card_gap)).children(rows)),
-            )
+            .opacity(shown.opacity)
+            .child(content)
             .into_any_element(),
     ]
+}
+
+/// No set in use: the user's sets at rest, one click away in the hub.
+fn idle(size: WidgetSize, desktop: bool, live: &Live, theme: &Theme, window: &mut Window, cx: &mut App) -> AnyElement {
+    let c = &theme.tokens().colors;
+    let side = match size {
+        WidgetSize::Small => 30.0,
+        WidgetSize::Medium => 34.0,
+        WidgetSize::Large => 42.0,
+    };
+    let sets: Vec<(String, String)> =
+        Store::of(cx).config.sets.iter().take(4).map(|s| (s.id.clone(), s.name.clone())).collect();
+    let mut marks: Vec<AnyElement> = Vec::new();
+    for (set_id, name) in sets {
+        let id: ElementId = SharedString::from(format!("sets-idle:{set_id}")).into();
+        let (open, set) = (live.actions.open_set.clone(), set_id.clone());
+        let on = handler(move |window, cx| open(set.clone(), window, cx));
+        let (el, i) = interactive(id.clone(), name.clone(), Some(on), window, cx);
+        let menu = live.on_menu.clone();
+        let target = set_id.clone();
+        let el = el
+            .cursor_pointer()
+            .tooltip(Tooltip::text(name))
+            .on_mouse_down(MouseButton::Right, move |e, window, cx| {
+                cx.stop_propagation();
+                menu(e.position, Some(MenuTarget::Set(target.clone())), window, cx);
+            })
+            .child(emblem(&set_id, side, i.hover, theme, cx))
+            .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 1.0)));
+        marks.push(ui::measure(&id, el, window, cx).flex_none().into_any_element());
+    }
+    if marks.is_empty() {
+        marks.push(Glyph::new(SPEC.glyph).size(side * 0.7).color(hsla(c.text_tertiary)).into_any_element());
+    }
+    div()
+        .w_full()
+        .when(desktop, |el| el.flex_1().min_h_0())
+        .when(!desktop, |el| el.py(theme.px(4.0)))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(theme.px(8.0))
+        .child(div().flex().gap(theme.px(8.0)).children(marks))
+        .child(
+            div()
+                .text_size(theme.px(if size == WidgetSize::Large { 12.0 } else { 11.0 }))
+                .text_color(hsla(c.text_secondary))
+                .child(t(cx, "widgets.running.none")),
+        )
+        .into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn list(
+    sets: &[RunningSetView],
+    surface: &'static str,
+    size: WidgetSize,
+    desktop: bool,
+    live: &Live,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let s = |v: f32| theme.px(v);
+    let width = if desktop { room(size).0 } else { WidgetSize::Medium.width() - 24.0 };
+    let gap = if desktop { set_gap(size) } else { 8.0 };
+    let tile = if desktop { tile_height(size, sets.len()) } else { 78.0 };
+    let key = |what: &str| SharedString::from(format!("{surface}:{size:?}:{what}"));
+    let plan = Plan::new(width, tile);
+    let tile_h = animate(key("tile"), tile, Transition::data(cx), window, cx);
+    let current = active_set(&Store::of(cx).config).map(|set| set.id.clone());
+    let items = sets.iter().map(|set| (set.set_id.clone(), set.clone())).collect();
+    let mut rows: Vec<AnyElement> = Vec::new();
+    for row in motion::rows(key("rows"), items, window, cx) {
+        let now = current.as_ref() == Some(&row.item.set_id);
+        let content = set_tile(&row.item, surface, size, &plan, now, row.leaving, live, theme, window, cx);
+        rows.push(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(s(row.place * (tile_h + gap)))
+                .h(s(tile_h))
+                .opacity(row.opacity)
+                .child(content)
+                .into_any_element(),
+        );
+    }
+    let height = (tile + gap) * sets.len() as f32 - gap;
+    let height = animate(key("height"), height, Transition::data(cx), window, cx);
+    let rows = div().relative().w_full().h(s(height)).children(rows);
+    if !desktop || sets.len() <= IN_VIEW {
+        return rows.into_any_element();
+    }
+    ScrollArea::new("running-sets-desktop-scroll")
+        .flex_1()
+        .min_h_0()
+        .mr(s(-card_pad(size)))
+        .child(div().w_full().min_w_0().pr(s(card_pad(size))).child(rows))
+        .into_any_element()
+}
+
+/// `color` as it is now: it eases when the set moves to another place, and so to another colour.
+fn eased(id: &ElementId, color: Rgba, window: &mut Window, cx: &mut App) -> Rgba {
+    let mut part = |name: &'static str, value: u8| {
+        animate(motion::child_id(id, name), f32::from(value), Transition::data(cx), window, cx).round() as u8
+    };
+    Rgba { r: part("red", color.r), g: part("green", color.g), b: part("blue", color.b), ..color }
+}
+
+/// The set's mark on its tile: its glyph on its colour, solid for the dock's current set (`now` 1).
+fn mark(color: Rgba, size: f32, now: f32, hover: f32, theme: &Theme) -> AnyElement {
+    let c = &theme.tokens().colors;
+    let tint = hsla(color);
+    // Dark themes have light colours: a white glyph would be lost on them.
+    let light = 0.3 * f32::from(color.r) + 0.59 * f32::from(color.g) + 0.11 * f32::from(color.b) > 140.0;
+    let on = hsla(if light && theme.is_dark() { c.card_solid } else { c.text_on_accent });
+    let radius = theme.px(theme.corners((size * 0.3).round()));
+    let layer = |opacity: f32| div().absolute().inset_0().rounded(radius).opacity(opacity);
+    div()
+        .flex_none()
+        .relative()
+        .size(theme.px(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(layer(1.0 - now).bg(tint.opacity(0.2 + 0.08 * hover)))
+        .child(layer(now).bg(slope(tint.opacity(0.82), tint)).shadow(theme.shadows(&theme.tokens().shadows.control)))
+        .child(div().relative().child(Glyph::new(SPEC.glyph).size((size * 0.6).round()).color(mix(tint, on, now))))
+        .into_any_element()
+}
+
+/// A soft diagonal from `from` to `to`.
+fn slope(from: Hsla, to: Hsla) -> Background {
+    linear_gradient(135.0, linear_color_stop(from, 0.0), linear_color_stop(to, 1.0))
+}
+
+/// One set: a tile in its colour with its emblem, its name and its apps. The dock's current set
+/// (`now`) stands out by a stronger tint, a ring and a solid emblem.
+#[allow(clippy::too_many_arguments)]
+fn set_tile(
+    set: &RunningSetView,
+    surface: &'static str,
+    size: WidgetSize,
+    plan: &Plan,
+    now: bool,
+    leaving: bool,
+    live: &Live,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let c = &theme.tokens().colors;
+    let s = |v: f32| theme.px(v);
+    let id: ElementId = SharedString::from(format!("{surface}:{}", set.set_id)).into();
+    let (open_set, clicked) = (live.actions.open_set.clone(), live.actions.clicked.clone());
+    let set_id = set.set_id.clone();
+    let on = (!leaving).then(|| {
+        handler(move |window, cx| {
+            if clicked(cx) {
+                open_set(set_id.clone(), window, cx);
+            }
+        })
+    });
+    let (el, i) = interactive(id.clone(), set.name.clone(), on, window, cx);
+    let press =
+        animate(motion::child_id(&id, "press"), f32::from(u8::from(i.pressed)), Transition::hover(cx), window, cx);
+    let now = animate(motion::child_id(&id, "now"), f32::from(u8::from(now)), Transition::data(cx), window, cx);
+    let color = eased(&id, color(&set.set_id, theme, cx), window, cx);
+    let tint = hsla(color);
+    let radius = s(theme.corners(if size == WidgetSize::Large { 10.0 } else { 8.0 }));
+
+    // Dark cards swallow a tint that is plenty on a light one.
+    let base = if theme.is_dark() { 0.17 } else { 0.13 };
+    let strong = base + 0.15 * now + 0.05 * i.hover + 0.05 * press;
+    let plate = div()
+        .absolute()
+        .inset_0()
+        .rounded(radius)
+        .bg(slope(tint.opacity(strong), tint.opacity(strong * 0.35)))
+        .border(s(1.0 + 0.5 * now))
+        .border_color(tint.opacity(0.24 + 0.56 * now + 0.12 * i.hover));
+
+    let monitors = (set.monitors > 1 && plan.form == Form::Stacked).then(|| {
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(s(3.0))
+            .child(Glyph::new("monitor").size(12.0).color(hsla(c.text_tertiary)))
+            .child(div().text_size(s(10.0)).text_color(hsla(c.text_tertiary)).child(set.monitors.to_string()))
+    });
+    let title = div()
+        .absolute()
+        .right(s(plan.pad))
+        .flex()
+        .items_center()
+        .gap(s(6.0))
+        .child(
+            ui::ellipsis(set.name.clone())
+                .text_size(s(plan.name))
+                .font_weight(theme.semibold())
+                .text_color(hsla(c.text_primary)),
+        )
+        .child(Glyph::new("chevronRight").size(12.0).color(hsla(c.text_secondary).opacity(i.hover)))
+        .children(monitors);
+    let title = match plan.form {
+        Form::Stacked => Some(title.left(s(plan.pad + plan.emblem + 8.0)).top(s(plan.pad)).h(s(plan.emblem))),
+        Form::Beside => Some(title.left(s(plan.apps.0)).top(s(plan.pad - 2.0)).h(s(15.0))),
+        Form::Bare => None,
+    };
+    let emblem_top = match plan.form {
+        Form::Stacked => plan.pad,
+        // In the middle of the tile.
+        _ => (plan.apps.1 + plan.apps.3 + plan.pad - plan.emblem) / 2.0,
+    };
+    let emblem =
+        div().absolute().left(s(plan.pad)).top(s(emblem_top)).child(mark(color, plan.emblem, now, i.hover, theme));
+
+    let (apps, more) = fitting(&set.apps, plan.slots());
+    let cells = plan.cells(apps.len() + usize::from(more > 0));
+    let names = Names::of(&cells);
+    let rest = (more > 0).then(|| cells[apps.len()]);
+    let items = apps.into_iter().zip(cells).map(|(app, cell)| (app.id.clone(), (cell, app.clone()))).collect();
+    let mut tiles: Vec<AnyElement> = Vec::new();
+    for tile in motion::rows(format!("{surface}:{size:?}:apps:{}", set.set_id), items, window, cx) {
+        let (cell, app) = &tile.item;
+        let key = |axis: &str| SharedString::from(format!("{surface}:{size:?}:{axis}:{}:{}", set.set_id, app.id));
+        let x = animate(key("x"), cell.0, Transition::data(cx), window, cx);
+        let y = animate(key("y"), cell.1, Transition::data(cx), window, cx);
+        let w = animate(key("w"), cell.2, Transition::data(cx), window, cx);
+        let h = animate(key("h"), cell.3, Transition::data(cx), window, cx);
+        let content =
+            app_tile(set, app, surface, (w, h), names, tint, leaving || tile.leaving, live, theme, window, cx);
+        tiles.push(div().absolute().left(s(x)).top(s(y)).opacity(tile.opacity).child(content).into_any_element());
+    }
+    let rest = rest.map(|(x, y, w, h)| {
+        div()
+            .absolute()
+            .left(s(x))
+            .top(s(y))
+            .w(s(w))
+            .h(s(h))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(app_radius(w, h, theme))
+            .bg(tint.opacity(0.12))
+            .child(Glyph::new("more").size(14.0).color(hsla(c.text_secondary)))
+    });
+
+    let (menu, key_menu) = (live.on_menu.clone(), live.on_menu.clone());
+    let (target, key_target) = (MenuTarget::Set(set.set_id.clone()), MenuTarget::Set(set.set_id.clone()));
+    let el = el
+        .size_full()
+        .when(!leaving, |el| el.cursor_pointer())
+        .when(plan.form == Form::Bare, |el| el.tooltip(Tooltip::text(set.name.clone())))
+        .on_mouse_down(MouseButton::Right, move |e, window, cx| {
+            cx.stop_propagation();
+            menu(e.position, Some(target.clone()), window, cx);
+        })
+        .on_action(move |_: &ShowContextMenu, window, cx| {
+            key_menu(window.mouse_position(), Some(key_target.clone()), window, cx);
+        })
+        .child(plate)
+        .child(emblem)
+        .children(title)
+        .children(tiles)
+        .children(rest)
+        .when(i.ring, |el| el.child(focus_ring(theme, radius, 0.0)));
+    ui::measure(&id, el, window, cx).size_full().into_any_element()
+}
+
+fn app_radius(w: f32, h: f32, theme: &Theme) -> Pixels {
+    theme.px(theme.corners((w.min(h) * 0.24).clamp(5.0, 10.0).round()))
+}
+
+/// One app: a raised key with a live mark while it is open, a quiet grey icon on the set's own tint
+/// otherwise. Its name shows where there is room for it.
+#[allow(clippy::too_many_arguments)]
+fn app_tile(
+    set: &RunningSetView,
+    app: &SetAppView,
+    surface: &'static str,
+    (w, h): (f32, f32),
+    names: Names,
+    tint: Hsla,
+    leaving: bool,
+    live: &Live,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let c = &theme.tokens().colors;
+    let s = |v: f32| theme.px(v);
+    let lit = lit(surface, &set.set_id, app, window, cx);
+    let id: ElementId = SharedString::from(format!("{surface}:app:{}:{}", set.set_id, app.id)).into();
+    let clicked = live.actions.clicked.clone();
+    let opened = app.clone();
+    let on = (!leaving).then(|| {
+        handler(move |_, cx| {
+            cx.stop_propagation();
+            if clicked(cx) {
+                open_app(&opened, cx);
+            }
+        })
+    });
+    let (el, i) = interactive(id.clone(), app.name.clone(), on, window, cx);
+    let press =
+        animate(motion::child_id(&id, "press"), f32::from(u8::from(i.pressed)), Transition::hover(cx), window, cx);
+    let radius = app_radius(w, h, theme);
+    let (beside, under) = (names == Names::Beside, names == Names::Under);
+    let tall = h - if under { LABEL } else { 0.0 };
+    let glyph = (tall - if tall > 34.0 { 14.0 } else { 9.0 }).min(w - 4.0).clamp(12.0, 44.0).round();
+    let bar = (glyph * 0.45).round().clamp(8.0, 16.0);
+    // The icon rises a little to make room for its live mark.
+    let rise = if beside { 0.0 } else { 2.0 * lit };
+    let ink = mix(hsla(c.text_secondary), hsla(c.text_primary), lit);
+    let raised = theme.shadows(&theme.tokens().shadows.control);
+    let layer = || div().absolute().inset_0().rounded(radius);
+    let label = (beside || under).then(|| {
+        div()
+            .min_w_0()
+            .when(under, |el| el.w_full().text_center())
+            .truncate()
+            .text_size(s(if beside { 12.0 } else { 10.0 }))
+            .line_height(s(if beside { 16.0 } else { 12.0 }))
+            .text_color(ink)
+            .child(app.name.clone())
+    });
+    let mark = div().absolute().left_0().right_0().bottom(s(2.0)).flex().justify_center().child(
+        div()
+            .h(s(3.0))
+            .w(s(motion::lerp(3.0, bar, lit)))
+            .rounded_full()
+            .bg(hsla(c.success))
+            .shadow(theme.shadows(&theme.tokens().shadows.success))
+            .opacity(lit),
+    );
+    // The live mark stays under the icon, also when the name is beside it.
+    let (own, shared) = if beside { (Some(mark), None) } else { (None, Some(mark)) };
+    let el = el
+        .relative()
+        .size_full()
+        .when(!leaving, |el| el.cursor_pointer())
+        .rounded(radius)
+        .child(layer().bg(tint.opacity(0.07)).opacity(1.0 - lit))
+        .child(layer().bg(hsla(c.control)).shadow([vec![theme.ring(c.card_stroke)], raised].concat()).opacity(lit))
+        .child(layer().bg(hsla(c.subtle_hover)).opacity(i.hover))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .when(!beside, |el| el.flex_col())
+                .items_center()
+                .justify_center()
+                .gap(s(if beside { 8.0 } else { 2.0 }))
+                .px(s(3.0))
+                .child(
+                    div()
+                        .flex_none()
+                        .relative()
+                        .when(beside, |el| el.h_full())
+                        .flex()
+                        .items_center()
+                        .child(
+                            div()
+                                .relative()
+                                .top(s(1.5 * press - rise))
+                                .opacity(1.0 - 0.25 * press)
+                                .child(icon(app, glyph, lit, theme)),
+                        )
+                        .children(own),
+                )
+                .children(label),
+        )
+        .children(shared)
+        .when(names == Names::Hidden, |el| el.tooltip(Tooltip::text(app.name.clone())))
+        .when(i.ring, |el| el.child(focus_ring(theme, radius, 0.0)));
+    ui::measure(&id, el, window, cx).w(s(w)).h(s(h)).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn apps(open: &[bool]) -> Vec<SetAppView> {
+        open.iter()
+            .enumerate()
+            .map(|(i, open)| SetAppView {
+                id: i.to_string(),
+                name: i.to_string(),
+                kind: "app",
+                icon: None,
+                window: open.then_some(1),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn open_apps_keep_a_place_when_not_all_fit() {
+        let all = apps(&[false, false, true, false, true]);
+        let ids = |list: Vec<&SetAppView>| list.iter().map(|a| a.id.clone()).collect::<Vec<_>>().join("");
+        let (list, more) = fitting(&all, 5);
+        assert_eq!((ids(list).as_str(), more), ("01234", 0));
+        let (list, more) = fitting(&all, 4);
+        assert_eq!((ids(list).as_str(), more), ("024", 2), "in the set's order, the last place counts the rest");
+    }
+
+    #[test]
+    fn apps_fill_their_tile_and_stay_inside_it() {
+        for size in WidgetSize::ALL {
+            let width = room(size).0;
+            for sets in 1..=4 {
+                let height = tile_height(size, sets);
+                let plan = Plan::new(width, height);
+                for count in 1..=24 {
+                    let shown = count.min(plan.slots());
+                    let cells = plan.cells(shown);
+                    assert_eq!(cells.len(), shown);
+                    let right = cells.iter().map(|c| c.0 + c.2).fold(0.0, f32::max);
+                    let bottom = cells.iter().map(|c| c.1 + c.3).fold(0.0, f32::max);
+                    assert!((right - (width - plan.pad)).abs() < 0.5, "{size:?} {sets} {count}: {plan:?}");
+                    assert!(bottom <= height - plan.pad + 0.5, "{size:?} {sets} {count}: {plan:?}");
+                    let least = cells.iter().map(|c| c.2.min(c.3)).fold(f32::MAX, f32::min);
+                    assert!(least >= LEAST - 1.0, "{size:?} {sets} {count}: {least}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn eight_apps_fit_two_sets_of_a_medium_card_and_three_of_a_large_one() {
+        for (size, sets) in [(WidgetSize::Medium, 2), (WidgetSize::Large, 3)] {
+            assert!(Plan::new(room(size).0, tile_height(size, sets)).slots() >= 8, "{size:?}");
+        }
+    }
 }

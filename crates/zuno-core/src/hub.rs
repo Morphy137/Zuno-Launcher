@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::{
     catalog::{CatalogApp, lookup::Lookup},
-    config::{Config, Item, Pinned, Target},
+    config::{Config, Item, Pinned, Set, Target},
     placement::layout::Display,
     recent::RecentList,
     widgets::{
@@ -378,10 +378,53 @@ pub fn relative_time(elapsed: u64) -> (&'static str, u64) {
 pub struct RunningSetView {
     pub set_id: String,
     pub name: String,
-    pub open: usize,
-    pub total: usize,
+    /// Every item of the set, in its order.
+    pub apps: Vec<SetAppView>,
     /// Monitors the open windows are on.
     pub monitors: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetAppView {
+    pub id: String,
+    pub name: String,
+    pub kind: &'static str,
+    pub icon: Option<String>,
+    /// Its open window.
+    pub window: Option<isize>,
+}
+
+impl RunningSetView {
+    /// `windows`: each item's open window, in the set's order.
+    pub fn new(set: &Set, windows: &[Option<isize>], monitors: usize, lookup: &Lookup<'_>) -> Self {
+        let apps = set
+            .items
+            .iter()
+            .zip(windows.iter().copied().chain(std::iter::repeat(None)))
+            .map(|(item, window)| SetAppView {
+                id: item.id.clone(),
+                name: item.name.clone(),
+                kind: crate::dock::view::kind_of(item),
+                icon: lookup.find(item).and_then(|a| a.icon.clone()),
+                window,
+            })
+            .collect();
+        Self { set_id: set.id.clone(), name: set.name.clone(), apps, monitors }
+    }
+
+    pub fn open(&self) -> impl Iterator<Item = &SetAppView> {
+        self.apps.iter().filter(|a| a.window.is_some())
+    }
+
+    /// The names of its open apps, the first `limit` of them.
+    pub fn open_names(&self, limit: usize) -> String {
+        let mut names: Vec<&str> = self.open().take(limit).map(|a| a.name.as_str()).collect();
+        if self.open().nth(limit).is_some() {
+            names.push("…");
+        }
+        names.join(", ")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -585,6 +628,21 @@ mod tests {
         assert!(shows_running_sets(&cfg));
         let kinds: Vec<WidgetKind> = widget_views(&cfg, &[], &[], today).iter().map(WidgetView::kind).collect();
         assert_eq!(kinds, [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions]);
+    }
+
+    #[test]
+    fn a_running_set_lists_every_app_with_its_window() {
+        let item = |id: &str| Item {
+            id: id.into(),
+            name: id.to_uppercase(),
+            target: Target::Folder { path: format!(r"C:\{id}") },
+        };
+        let items = ["a", "b", "c", "d"].map(item).to_vec();
+        let set = Set { id: "s".into(), name: "Dev".into(), items, layout: Default::default() };
+        let view = RunningSetView::new(&set, &[Some(1), None, Some(3)], 1, &Lookup::new(&[]));
+        assert_eq!(view.apps.iter().map(|a| a.window).collect::<Vec<_>>(), [Some(1), None, Some(3), None]);
+        assert_eq!(view.open_names(3), "A, C");
+        assert_eq!(view.open_names(1), "A, …");
     }
 
     #[test]

@@ -10,33 +10,37 @@ use zuno_core::{
     tokens::Shadow,
     widgets::{
         WidgetKind, WidgetSize,
-        zuno_actions::{Action, Command, DOCK_EDGE, Edge, Key, State, View},
+        zuno_actions::{Action, Command, Key, State, View},
     },
 };
 use zuno_shell::gpui::{
     AnyElement, App, ElementId, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Svg, Window, div, prelude::FluentBuilder as _, svg,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Svg, Window, div, prelude::FluentBuilder as _,
+    relative, svg,
 };
 use zuno_ui::{
     Theme,
     actions::{CONTEXT, ShowContextMenu},
     components::{ScrollArea, Tooltip},
     i18n::{t, t_with},
-    motion::{Transition, animate},
-    style::{focus_handle, focus_ring, focus_visible, pointer, track_pointer},
+    motion::{self, Transition, animate, child_id},
+    style::{focus_handle, focus_ring, focus_visible, mix, press as press_again, press_bounce, press_clock},
     theme::hsla,
 };
 
 use super::super::{MenuTarget, Spec, TargetMenuAction};
 use crate::{
     app::{Input, Inputs, Modules},
-    hub,
+    hub::{
+        self,
+        ui::{self, handler, interactive},
+    },
     state::{Changes, Store},
 };
 
 pub const SPEC: Spec = Spec { key: "zunoActions", label: "widgets.kind.zunoActions", glyph: "dock" };
 
-/// Keys per row, as designed.
+/// Most keys in a row.
 pub const COLUMNS: usize = 4;
 
 /// A glyph of the widget's own set, `size` logical px.
@@ -57,18 +61,6 @@ pub fn send(command: Command, cx: &mut App) {
 
 pub fn action_name(action: &Action, cx: &App) -> SharedString {
     t(cx, &format!("widgets.zunoActions.action.{}", action.slug()))
-}
-
-pub fn edge_name(edge: Edge, cx: &App) -> SharedString {
-    t(
-        cx,
-        match edge {
-            Edge::Bottom => "widgets.zunoActions.edge.bottom",
-            Edge::Top => "widgets.zunoActions.edge.top",
-            Edge::Left => "widgets.zunoActions.edge.left",
-            Edge::Right => "widgets.zunoActions.edge.right",
-        },
-    )
 }
 
 /// `full` is the desktop card's wording ("Tight notch" rather than "Notch").
@@ -96,7 +88,6 @@ fn tail(target: &str) -> Option<String> {
 pub fn automatic_label(key: &Key, state: &State, cx: &App) -> SharedString {
     let own = || t(cx, &format!("widgets.zunoActions.key.{}", key.action.slug()));
     match &key.action {
-        Action::MoveEdge if key.state_label => edge_name(DOCK_EDGE, cx),
         Action::Shape if key.state_label => shape_name(state.shape, false, cx),
         Action::RunSet { set } => Store::of(cx).config.set(set).map_or_else(own, |s| s.name.clone().into()),
         Action::OpenFolder { path } | Action::RunScript { path } => tail(path).map_or_else(own, Into::into),
@@ -112,9 +103,9 @@ pub fn label(key: &Key, state: &State, cx: &App) -> SharedString {
     }
 }
 
-/// "Top · Notch · Dev set": the dock the keys control. The panel leaves the shape out.
+/// "Notch · Dev set": the dock the keys control. The panel leaves the shape out.
 pub fn status(state: &State, shape: Option<bool>, cx: &App) -> SharedString {
-    let mut parts = vec![edge_name(DOCK_EDGE, cx).to_string()];
+    let mut parts = Vec::new();
     if let Some(full) = shape {
         parts.push(shape_name(state.shape, full, cx).to_string());
     }
@@ -126,21 +117,38 @@ pub fn status(state: &State, shape: Option<bool>, cx: &App) -> SharedString {
 
 // ---- The key grid ------------------------------------------------------------------------------
 
-/// Sizes of one key column, logical px.
+/// Sizes of one key, logical px.
 #[derive(Clone, Copy, Debug)]
 pub struct Metrics {
     pub icon: f32,
     pub text: f32,
-    /// Between icon, label and the "on" dot.
+    /// Between icon and label.
+    pub label_gap: f32,
+    /// Between keys.
     pub gap: f32,
-    pub row_gap: f32,
+    /// Height of a key; one with room to spare grows up to `max`.
+    pub tile: f32,
+    pub max: f32,
 }
 
 impl Metrics {
-    pub const PREVIEW: Self = Self { icon: 18.0, text: 10.0, gap: 5.0, row_gap: 12.0 };
-    const SMALL: Self = Self { icon: 15.0, text: 9.0, gap: 3.0, row_gap: 10.0 };
-    const PANEL: Self = Self { icon: 16.0, text: 9.0, gap: 4.0, row_gap: 12.0 };
-    const LARGE: Self = Self { icon: 24.0, text: 11.0, gap: 7.0, row_gap: 18.0 };
+    pub const PREVIEW: Self = Self { icon: 18.0, text: 10.0, label_gap: 4.0, gap: 6.0, tile: 52.0, max: 52.0 };
+    const SMALL: Self = Self { icon: 15.0, text: 9.0, label_gap: 2.0, gap: 5.0, tile: 40.0, max: 86.0 };
+    const PANEL: Self = Self { icon: 17.0, text: 9.0, label_gap: 3.0, gap: 6.0, tile: 46.0, max: 96.0 };
+    const LARGE: Self = Self { icon: 24.0, text: 11.0, label_gap: 5.0, gap: 8.0, tile: 68.0, max: 110.0 };
+}
+
+/// Each key's row and its place in it, `(row, column, keys in the row)`: rows of up to
+/// [`COLUMNS`] keys as even as they can be, so no row leaves a hole.
+fn places(count: usize) -> Vec<(usize, usize, usize)> {
+    let rows = count.div_ceil(COLUMNS).max(1);
+    let (each, longer) = (count / rows, count % rows);
+    (0..rows)
+        .flat_map(|row| {
+            let columns = each + usize::from(row < longer);
+            (0..columns).map(move |column| (row, column, columns))
+        })
+        .collect()
 }
 
 /// What a press on a key does in the place that shows it.
@@ -151,11 +159,13 @@ pub fn press() -> Press {
     Rc::new(|id, _, cx| send(Command::Run(id), cx))
 }
 
-/// One bare key: icon, label and the "on" dot. Right-click opens the widget menu with "Edit key" at the top.
+/// One key: a tile that fills with the accent while it is on, its icon, its label and, for the keys
+/// that switch something, a light. Right-click opens the widget menu with "Edit key" at the top.
 #[allow(clippy::too_many_arguments)]
-fn cell(
+fn tile(
     id: ElementId,
     key: &Key,
+    leaving: bool,
     view: &View,
     metrics: Metrics,
     on_press: &Press,
@@ -165,90 +175,110 @@ fn cell(
     cx: &mut App,
 ) -> AnyElement {
     let c = theme.tokens().colors.clone();
-    let name = label(key, &view.state, cx);
-    let available = key.action.available();
-    // The window theme decides: the dock may draw with another one.
-    let on = key.is_on(&view.state, Theme::of(cx).is_dark()) && view.settings.highlight;
-    let state = pointer(&id, window, cx);
-    let p = *state.read(cx);
-    let hover = animate(
-        zuno_ui::motion::child_id(&id, "hover"),
-        f32::from(u8::from(available && p.hovered)),
-        Transition::hover(cx),
-        window,
-        cx,
-    );
-    let focus = zuno_ui::style::focus_handle(&id, window, cx);
-    let ring = zuno_ui::style::focus_visible(&focus, window);
-    let accent = hsla(c.accent);
-    let ink = if on { accent } else { hsla(c.text_secondary) };
-    let size = metrics.icon * (1.0 + 0.1 * hover) * if p.pressed && available { 0.92 } else { 1.0 };
     let s = |v: f32| theme.px(v);
-    let radius = theme.radius_control();
-    let (edit_id, key_edit_id, run_id, key_id) = (key.id.clone(), key.id.clone(), key.id.clone(), key.id.clone());
-    let (run, run_key) = (on_press.clone(), on_press.clone());
+    let name = label(key, &view.state, cx);
+    // The window theme decides: the dock may draw with another one.
+    let on = key.is_on(&view.state, Theme::of(cx).is_dark());
+    let clock = press_clock(&id, window, cx);
+    let (run, run_id, pressed) = (on_press.clone(), key.id.clone(), clock.clone());
+    let run = (!leaving).then(|| {
+        handler(move |window, cx| {
+            press_again(&pressed, cx);
+            run(run_id.clone(), window, cx);
+        })
+    });
+    let (el, i) = interactive(id.clone(), action_name(&key.action, cx), run, window, cx);
+    let lit = animate(child_id(&id, "on"), f32::from(u8::from(on)), Transition::spring(cx), window, cx);
+    let held = animate(child_id(&id, "held"), f32::from(u8::from(i.pressed)), Transition::hover(cx), window, cx);
+    // Holding the key sinks it; letting go plays the short bounce even for a quick click.
+    let scale = (1.0 - 0.06 * held).min(press_bounce(&clock, window, cx));
+    let filled = if view.settings.highlight { lit.clamp(0.0, 1.0) } else { 0.0 };
+    // The icon swells while the key changes state.
+    let pop = 1.0 + 0.8 * (lit * (1.0 - lit)).max(0.0);
+    let icon = metrics.icon * (1.0 + 0.08 * i.hover) * pop * scale;
+    let ink = mix(mix(hsla(c.text_secondary), hsla(c.text_primary), i.hover), hsla(c.text_on_accent), filled);
+    let radius = s(theme.corners((metrics.icon * 0.5).round().max(7.0)));
+    let light = key.is_toggle().then(|| {
+        let side = if metrics.icon > 20.0 { 6.0 } else { 5.0 };
+        let glow = if view.settings.highlight { hsla(c.text_on_accent) } else { hsla(c.accent) };
+        div().absolute().top(s(side)).right(s(side)).size(s(side)).rounded_full().bg(mix(
+            hsla(c.stroke_strong),
+            glow,
+            lit.clamp(0.0, 1.0),
+        ))
+    });
+    let raised = [
+        vec![theme.shadow(&Shadow::new(0.0, 2.0, 8.0, c.accent_glow))],
+        theme.shadows(&theme.tokens().shadows.control),
+    ];
+    let face = div()
+        .absolute()
+        .inset(s((1.0 - scale) * metrics.icon * 1.4))
+        .rounded(radius)
+        .child(div().absolute().inset_0().rounded(radius).bg(hsla(c.subtle)).shadow(vec![theme.ring(c.stroke)]))
+        .child(div().absolute().inset_0().rounded(radius).bg(hsla(c.subtle_hover)).opacity(i.hover))
+        .when(filled > 0.0, |el| {
+            el.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(radius)
+                    .bg(theme.gradient(&theme.tokens().gradients.accent))
+                    .shadow(raised.concat())
+                    .opacity(filled * (1.0 - 0.08 * i.hover)),
+            )
+        })
+        .children(light);
+    let (edit_id, key_edit_id) = (key.id.clone(), key.id.clone());
     let (right_menu, key_menu) = (on_menu.clone(), on_menu.clone());
-    let accessible = action_name(&key.action, cx);
-    let mut el = div()
-        .id(id)
-        .relative()
-        .flex_1()
-        .min_w_0()
+    let el = el
+        .size_full()
         .flex()
         .flex_col()
         .items_center()
-        .gap(s(metrics.gap))
-        .role(Role::Button)
-        .aria_label(accessible)
+        .justify_center()
+        .gap(s(metrics.label_gap))
+        .when(!leaving, |el| el.cursor_pointer())
         .on_mouse_down(MouseButton::Right, move |e, window, cx| {
             cx.stop_propagation();
             right_menu(e.position, Some(MenuTarget::ActionKey(edit_id.clone())), window, cx);
         })
-        .child(div().flex_none().size(s(metrics.icon)).flex().items_center().justify_center().child(glyph(
+        .on_action(move |_: &ShowContextMenu, window, cx| {
+            key_menu(window.mouse_position(), Some(MenuTarget::ActionKey(key_edit_id.clone())), window, cx);
+        })
+        .child(face)
+        .child(div().relative().flex_none().size(s(metrics.icon)).flex().items_center().justify_center().child(glyph(
             key.glyph(),
-            size,
+            icon,
             ink,
             theme,
         )))
         .when(view.settings.labels, |el| {
             el.child(
                 div()
+                    .relative()
                     .max_w_full()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
+                    .px(s(4.0))
+                    .truncate()
                     .text_size(s(metrics.text))
                     .line_height(s(metrics.text + 3.0))
                     .text_color(ink)
-                    .when(on, |el| el.font_weight(theme.semibold()))
-                    .child(name),
+                    .child(name.clone()),
             )
         })
-        .child(div().flex_none().size(s(3.0)).rounded(s(1.5)).when(on, |el| el.bg(accent)));
-    if available {
-        el = track_pointer(el, &state)
-            .cursor_pointer()
-            .track_focus(&focus)
-            .key_context(CONTEXT)
-            .on_click(move |_, window, cx| run(run_id.clone(), window, cx))
-            .on_action(move |_: &zuno_ui::actions::Activate, window, cx| run_key(key_id.clone(), window, cx))
-            .on_action(move |_: &ShowContextMenu, window, cx| {
-                key_menu(window.mouse_position(), Some(MenuTarget::ActionKey(key_edit_id.clone())), window, cx);
-            })
-            .when(ring, |el| el.child(focus_ring(theme, radius, 1.0)));
-    } else {
-        // The dock cannot do this yet: the key stays in its place, dimmed.
-        el = el.opacity(0.45).tooltip(Tooltip::text(t(cx, "widgets.zunoActions.unavailable")));
-    }
-    el.into_any_element()
+        .when(!view.settings.labels, |el| el.tooltip(Tooltip::text(name)))
+        .when(i.ring, |el| el.child(focus_ring(theme, radius, 1.0)));
+    ui::measure(&id, el, window, cx).size_full().into_any_element()
 }
 
-/// The keys in rows of [`COLUMNS`].
+/// The keys as tiles that share the width of their row. With a `room` (logical px) the rows also
+/// share its height. Keys that come, go or change place move there.
 #[allow(clippy::too_many_arguments)]
 pub fn grid(
     prefix: &str,
     view: &View,
     metrics: Metrics,
+    room: Option<f32>,
     on_press: &Press,
     on_menu: &TargetMenuAction,
     theme: &Theme,
@@ -256,27 +286,68 @@ pub fn grid(
     cx: &mut App,
 ) -> AnyElement {
     let s = |v: f32| theme.px(v);
-    if view.settings.keys.is_empty() {
-        return div()
-            .text_size(s(metrics.text + 1.0))
-            .text_color(hsla(theme.tokens().colors.text_secondary))
-            .child(t(cx, "widgets.zunoActions.empty"))
-            .into_any_element();
+    let keys: Vec<&Key> = view.settings.visible().collect();
+    let places = places(keys.len());
+    let rows = places.last().map_or(1, |p| p.0 + 1) as f32;
+    let shared = room.map_or(0.0, |room| (room + metrics.gap) / rows - metrics.gap);
+    let height = shared.clamp(metrics.tile, metrics.max);
+    let empty = keys.is_empty();
+    let items = keys.into_iter().zip(places).map(|(key, at)| (key.id.clone(), (key.clone(), at))).collect();
+    let mut tiles = Vec::new();
+    for row in motion::rows(SharedString::from(format!("{prefix}:grid")), items, window, cx) {
+        let (key, (line, column, columns)) = &row.item;
+        let id: ElementId = SharedString::from(format!("{prefix}:{}", key.id)).into();
+        let mut ease = |name: &'static str, to: f32| animate(child_id(&id, name), to, Transition::data(cx), window, cx);
+        let left = ease("x", *column as f32 / *columns as f32);
+        let width = ease("w", 1.0 / *columns as f32);
+        let top = ease("y", *line as f32 * (height + metrics.gap));
+        let height = ease("h", height);
+        let content = tile(id, key, row.leaving, view, metrics, on_press, on_menu, theme, window, cx);
+        tiles.push(
+            div()
+                .absolute()
+                .left(relative(left))
+                .w(relative(width))
+                .top(s(top))
+                .h(s(height))
+                .px(s(metrics.gap / 2.0))
+                .opacity(row.opacity)
+                .child(content),
+        );
     }
-    let mut rows = Vec::new();
-    for chunk in view.settings.keys.chunks(COLUMNS) {
-        let mut cells: Vec<AnyElement> = chunk
-            .iter()
-            .map(|key| {
-                let id: ElementId = SharedString::from(format!("{prefix}:{}", key.id)).into();
-                cell(id, key, view, metrics, on_press, on_menu, theme, window, cx)
-            })
-            .collect();
-        // Short last rows keep the column width.
-        cells.extend((chunk.len()..COLUMNS).map(|_| div().flex_1().min_w_0().into_any_element()));
-        rows.push(div().w_full().flex().items_start().children(cells));
-    }
-    div().w_full().flex().flex_col().gap(s(metrics.row_gap)).children(rows).into_any_element()
+    let total = animate(
+        SharedString::from(format!("{prefix}:grid-height")),
+        rows * (height + metrics.gap) - metrics.gap,
+        Transition::data(cx),
+        window,
+        cx,
+    );
+    div()
+        .relative()
+        .w_full()
+        .h(s(total))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(empty, |el| {
+            el.child(
+                div()
+                    .text_size(s(metrics.text + 1.0))
+                    .text_color(hsla(theme.tokens().colors.text_secondary))
+                    .child(t(cx, "widgets.zunoActions.empty")),
+            )
+        })
+        // Half a gap hangs over each side, so the outer keys end at the edges.
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(s(-metrics.gap / 2.0))
+                .right(s(-metrics.gap / 2.0))
+                .children(tiles),
+        )
+        .into_any_element()
 }
 
 // ---- Card, rail --------------------------------------------------------------------------------
@@ -307,13 +378,15 @@ pub fn card(
     let s = |v: f32| theme.px(v);
     let large = size == WidgetSize::Large;
     let (metrics, pad, gap) = match size {
-        WidgetSize::Small => (Metrics::SMALL, 10.0, 10.0),
-        WidgetSize::Medium => (Metrics::PANEL, 12.0, 12.0),
-        WidgetSize::Large => (Metrics::LARGE, 22.0, 20.0),
+        WidgetSize::Small => (Metrics::SMALL, 10.0, 8.0),
+        WidgetSize::Medium => (Metrics::PANEL, 12.0, 10.0),
+        WidgetSize::Large => (Metrics::LARGE, 16.0, 12.0),
     };
+    let line_h = if large { 18.0 } else { 14.0 };
     let title = div()
         .flex_none()
         .text_size(s(if large { 14.0 } else { 11.0 }))
+        .line_height(s(line_h))
         .font_weight(if large { zuno_shell::gpui::FontWeight::BOLD } else { theme.semibold() })
         .child(t(cx, "widgets.zunoActions.title"));
     // The desktop card has room for the long shape name; the panel leaves the shape out.
@@ -324,19 +397,24 @@ pub fn card(
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis()
-            .text_size(s(10.0))
+            .text_size(s(if large { 11.0 } else { 10.0 }))
+            .line_height(s(line_h))
             .text_color(hsla(c.text_tertiary))
             .child(status(&view.state, shape, cx))
     });
-    let header = if large {
-        div().flex_none().flex().flex_col().child(title).children(line)
-    } else {
-        div().flex_none().flex().items_baseline().gap(s(6.0)).child(title).children(line)
-    };
-    let keys = grid(prefix, view, metrics, &on_press, &on_menu, &theme, window, cx);
+    let header = div()
+        .flex_none()
+        .h(s(line_h))
+        .flex()
+        .items_baseline()
+        .gap(s(if large { 8.0 } else { 6.0 }))
+        .child(title)
+        .children(line);
+    let room = desktop.then(|| size.size_for(WidgetKind::ZunoActions).1 - 2.0 * pad - line_h - gap);
+    let keys = grid(prefix, view, metrics, room, &on_press, &on_menu, &theme, window, cx);
     let content = if !desktop {
         keys
-    } else if view.settings.keys.is_empty() {
+    } else if view.settings.visible().next().is_none() {
         div().w_full().flex_1().min_h_0().flex().items_center().justify_center().child(keys).into_any_element()
     } else {
         let (mr, pr) = match size {
@@ -389,17 +467,18 @@ pub fn card(
 }
 
 /// The rail's live icon: the first four keys as a 2 × 2 grid inside the 48 px circular card.
-pub fn rail(view: &View, theme: &Theme) -> AnyElement {
+pub fn rail(view: &View, theme: &Theme, window: &mut Window, cx: &mut App) -> AnyElement {
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let icons: Vec<_> = view
         .settings
-        .keys
-        .iter()
+        .visible()
         .take(4)
         .map(|key| {
             let on = key.is_on(&view.state, theme.is_dark()) && view.settings.highlight;
-            let ink = if on { hsla(c.accent) } else { hsla(c.text_secondary) };
+            let id = SharedString::from(format!("rail-key:{}", key.id));
+            let lit = animate(id, f32::from(u8::from(on)), Transition::hover(cx), window, cx);
+            let ink = mix(hsla(c.text_secondary), hsla(c.accent), lit);
             glyph(key.glyph(), 13.0, ink, theme).into_any_element()
         })
         .collect();
@@ -497,6 +576,25 @@ pub fn handle(modules: &Modules, command: Command, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rows_are_even_and_leave_no_hole() {
+        let rows = |count| {
+            let places = places(count);
+            assert_eq!(places.len(), count);
+            let mut rows: Vec<usize> = Vec::new();
+            for (row, column, columns) in places {
+                rows.resize(rows.len().max(row + 1), columns);
+                assert!(column < columns && columns == rows[row] && columns <= COLUMNS);
+            }
+            rows
+        };
+        assert_eq!(rows(0), [0usize; 0]);
+        assert_eq!(rows(3), [3]);
+        assert_eq!(rows(5), [3, 2]);
+        assert_eq!(rows(7), [4, 3]);
+        assert_eq!(rows(10), [4, 3, 3]);
+    }
 
     #[test]
     fn run_keys_are_named_after_their_target() {
