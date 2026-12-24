@@ -25,7 +25,10 @@ use zuno_core::{
 use zuno_shell::gpui::{App, AppContext as _, Global, Task};
 use zuno_ui::i18n::t_with;
 
-use super::format::{money, tokens};
+use super::{
+    format::{duration, money, percent, tokens},
+    ui::agent_name,
+};
 use crate::{state::Store, widgets::live};
 
 const SHOWING: Duration = Duration::from_secs(60);
@@ -169,6 +172,7 @@ pub fn refresh_codex(cx: &mut App) {
                 feed.pending = samples;
                 if let Some(data) = &feed.data {
                     publish((**data).clone(), true, cx);
+                    alert(cx);
                     schedule(cx);
                 } else {
                     refresh(cx);
@@ -349,11 +353,8 @@ fn finish(snapshot: Snapshot, generation: u64, cx: &mut App) {
         return;
     }
     feed.scanning = false;
-    let Some(settings) = feed.settings.clone() else { return };
-    if settings.any_alert() {
-        alert(&snapshot, &settings, cx);
-    }
     publish(snapshot, true, cx);
+    alert(cx);
     if std::mem::take(&mut cx.default_global::<Feed>().again) {
         refresh(cx);
     } else {
@@ -379,12 +380,17 @@ fn schedule(cx: &mut App) {
 
 // ---- Alerts ---------------------------------------------------------------------------------------
 
-fn alert(snapshot: &Snapshot, settings: &AgentUsageSettings, cx: &mut App) {
+/// Tells what the last reading crossed.
+fn alert(cx: &mut App) {
     let feed = cx.default_global::<Feed>();
-    let before = *feed.sent.get_or_insert_with(Sent::load);
-    let mut sent = before;
-    let due = alerts::due(snapshot, settings, snapshot.usual_hour, &mut sent);
-    feed.sent = Some(sent);
+    let (Some(snapshot), Some(settings)) = (feed.data.clone(), feed.settings.clone()) else { return };
+    if !settings.any_alert() {
+        return;
+    }
+    let before = feed.sent.get_or_insert_with(Sent::load).clone();
+    let mut sent = before.clone();
+    let due = alerts::due(&snapshot, &settings, snapshot.usual_hour, unix_now(), &mut sent);
+    feed.sent = Some(sent.clone());
     let texts: Vec<_> = due.iter().map(|a| text(a, cx)).collect();
     cx.background_spawn(async move {
         if sent != before {
@@ -409,6 +415,19 @@ fn text(alert: &Alert, cx: &App) -> (String, String) {
         Alert::Spike { last_hour, usual } => (
             t("widgets.agentUsage.notify.spike.title", &[]),
             t("widgets.agentUsage.notify.spike.body", &[("last", &money(last_hour)), ("usual", &money(usual))]),
+        ),
+        Alert::Limit(limit) => (
+            t(
+                "widgets.agentUsage.notify.limit.title",
+                &[("agent", &agent_name(limit.agent)), ("percent", &percent(limit.used_percent))],
+            ),
+            t(
+                "widgets.agentUsage.notify.limit.body",
+                &[
+                    ("window", &duration(i64::from(limit.window_minutes) * 60)),
+                    ("time", &duration(limit.resets_at - unix_now())),
+                ],
+            ),
         ),
         Alert::WeeklySummary { cost, tokens: count, sessions } => (
             t("widgets.agentUsage.notify.weekly.title", &[]),

@@ -1,5 +1,5 @@
 //! Subscriptions: upcoming charges first. The pieces every surface shares live here (logo tile,
-//! ring, bars, texts); the panel card is in [`panel`], the desktop card in [`card`], the folded
+//! the month as a bar, texts); the panel card is in [`panel`], the desktop card in [`card`], the folded
 //! panel's icon in [`rail`], the dock well and calendar in [`dock`], reminders in [`alerts`].
 //! Days are counted when a surface builds its view, so nothing ticks while hidden.
 
@@ -9,7 +9,7 @@ pub mod dock;
 pub mod panel;
 pub mod rail;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::picture::{self, Fit};
 use zuno_core::widgets::{
@@ -20,18 +20,20 @@ use zuno_core::widgets::{
     },
 };
 use zuno_shell::gpui::{
-    self, AnyElement, App, FontWeight, Hsla, IntoElement, ObjectFit, ParentElement as _, PathBuilder, PathStyle,
-    Pixels, Point, SharedString, StrokeOptions, Styled as _, StyledImage as _, canvas, div, img, point, px, relative,
-    rgb,
+    self, AnyElement, App, ElementId, FontWeight, Hsla, IntoElement, ObjectFit, ParentElement as _, SharedString,
+    Styled as _, StyledImage as _, Window, div, img, prelude::FluentBuilder as _, relative, rgb,
 };
 use zuno_ui::{
     Theme,
     components::{AppIcon, ItemKind},
     i18n::{plural, t, t_with},
+    motion::{Swap, Transition, animate, rows},
     theme::hsla,
 };
 
 use super::super::Spec;
+#[cfg(feature = "agent-usage")]
+pub use super::gauge::ring;
 use crate::app::{HubRequest, Input, Inputs};
 
 pub const SPEC: Spec = Spec { key: "subscriptions", label: "widgets.kind.subscriptions", glyph: "calendar" };
@@ -128,7 +130,7 @@ pub fn logo(theme: &Theme, row: &Row, size: f32) -> AnyElement {
                 .into_any_element(),
         };
     }
-    if let Some(path) = row.logo.as_ref().map(PathBuf::from).filter(|p| p.is_file()) {
+    if let Some(path) = row.logo.as_ref().map(PathBuf::from).filter(|p| picture::is_file(p)) {
         return tile()
             .bg(hsla(c.card_solid))
             .shadow(vec![theme.ring(c.card_stroke)])
@@ -158,56 +160,172 @@ pub fn logo(theme: &Theme, row: &Row, size: f32) -> AnyElement {
         .into_any_element()
 }
 
-fn arc(center: Point<Pixels>, radius: f32, sweep: f32) -> Vec<Point<Pixels>> {
-    let (x, y) = (f32::from(center.x), f32::from(center.y));
-    (0..=64)
-        .map(|i| {
-            let a = (-90.0 + sweep * i as f32 / 64.0).to_radians();
-            point(px(x + radius * a.cos()), px(y + radius * a.sin()))
+/// `amount` as it is written while it counts to a new value; `id` names its place.
+pub fn counting(
+    id: impl Into<ElementId>,
+    amount: f64,
+    write: impl Fn(f64) -> String,
+    window: &mut Window,
+    cx: &mut App,
+) -> SharedString {
+    let shown = f64::from(animate(id, amount as f32, Transition::data(cx), window, cx));
+    // At rest the exact amount, which an `f32` rounds.
+    write(if shown as f32 == amount as f32 { amount } else { shown }).into()
+}
+
+/// Moves `content` with a [`Swap`]: the old one leaves upwards, the new one comes from below.
+fn rising<T>(swap: &Swap<T>, theme: &Theme, content: AnyElement) -> AnyElement {
+    let way = if swap.leaving { -6.0 } else { 8.0 };
+    div()
+        .relative()
+        .top(theme.px(way * (1.0 - swap.opacity)))
+        .w_full()
+        .when(swap.opacity < 1.0, |el| el.opacity(swap.opacity))
+        .child(content)
+        .into_any_element()
+}
+
+/// The colour a service is told by: its brand's, or one of the theme's accent hues for the ones
+/// without; readable on the card either way.
+fn brand(theme: &Theme, row: &Row) -> Hsla {
+    let c = &theme.tokens().colors;
+    let card = hsla(c.card_solid);
+    match Data::preset(row) {
+        Some(preset) => match preset.brand().map(|color| Hsla::from(rgb(color))) {
+            Some(color) if (color.l - card.l).abs() > 0.12 => color,
+            _ => hsla(c.text_secondary),
+        },
+        // Its tile is the letter on the accent.
+        None if row.icon.is_none() && !row.logo.as_ref().is_some_and(|l| picture::is_file(Path::new(l))) => {
+            hsla(c.accent)
+        }
+        None => {
+            let turn = row.name.bytes().fold(0u32, |sum, b| sum.wrapping_mul(31).wrapping_add(u32::from(b))) % 6;
+            let accent = hsla(c.accent);
+            Hsla { h: (accent.h + turn as f32 / 6.0).fract(), ..accent }
+        }
+    }
+}
+
+/// A charge of the month bar: whose it is and the part of the bar it takes.
+#[derive(Clone)]
+struct Part {
+    row: Row,
+    day: Date,
+    paid: bool,
+    from: f32,
+    to: f32,
+}
+
+/// Narrowest part of the month bar, so a cheap service is still seen.
+const NARROWEST: f32 = 0.035;
+
+/// Where each of `prices` stands in a bar from 0 to 1.
+fn shares(prices: &[f64]) -> Vec<(f32, f32)> {
+    let total: f64 = prices.iter().sum();
+    let widths: Vec<f32> =
+        prices.iter().map(|p| if total > 0.0 { (p / total) as f32 } else { 0.0 }.max(NARROWEST)).collect();
+    let all: f32 = widths.iter().sum();
+    let mut at = 0.0;
+    widths
+        .iter()
+        .map(|w| {
+            let from = at;
+            at += w / all;
+            (from, at)
         })
         .collect()
 }
 
-/// A ring filling its box: the track all round and `fraction` of it in `color` from the top.
-pub fn ring(theme: &Theme, outer: f32, stroke: f32, fraction: f32, color: Hsla, track: Hsla) -> AnyElement {
-    let (width, radius) = (theme.px(stroke), theme.px((outer - stroke) / 2.0));
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            for (sweep, color) in [(360.0, track), (360.0 * fraction.clamp(0.0, 1.0), color)] {
-                if sweep <= 0.0 {
-                    continue;
-                }
-                let mut path = PathBuilder::fill().with_style(PathStyle::Stroke(StrokeOptions {
-                    line_width: f32::from(width),
-                    ..Default::default()
-                }));
-                path.add_polygon(&arc(bounds.center(), f32::from(radius), sweep), sweep >= 360.0);
-                if let Ok(path) = path.build() {
-                    window.paint_path(path, color);
-                }
-            }
-        },
-    )
-    .absolute()
-    .left_0()
-    .top_0()
-    .size_full()
-    .into_any_element()
-}
-
-/// Paid part grey, the part still to charge in the accent colour.
-pub fn paid_bar(theme: &Theme, data: &Data, height: f32) -> AnyElement {
+/// The month as a bar in the order of its charges, each as wide as its price and in its service's
+/// colour; the ones already paid fade back. `logo_size` puts the logos inside where they fit in a
+/// bar `width` logical px long (0 leaves them out).
+#[allow(clippy::too_many_arguments)]
+pub fn month_bar(
+    theme: &Theme,
+    key: &str,
+    data: &Data,
+    (width, height): (f32, f32),
+    logo_size: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let charges: Vec<_> = data
+        .month
+        .iter()
+        .filter(|charge| data.rows[charge.row].currency == data.options.currency)
+        .filter(|charge| data.options.show_paid || charge.date >= data.today)
+        .collect();
+    let prices: Vec<f64> = charges.iter().map(|charge| data.rows[charge.row].price).collect();
+    let parts = charges
+        .iter()
+        .zip(shares(&prices))
+        .map(|(charge, (from, to))| {
+            let row = data.rows[charge.row].clone();
+            let part = Part { day: charge.date, paid: charge.date < data.today, from, to, row };
+            ((part.row.id.clone(), charge.date), part)
+        })
+        .collect();
+    let drawn = rows(SharedString::from(format!("subs-month:{key}")), parts, window, cx);
+    let move_to = Transition::data(cx);
     let c = &theme.tokens().colors;
-    let total = data.paid + data.left;
-    let paid = if total > 0.0 && data.options.show_paid { (data.paid / total) as f32 } else { 0.0 };
+    let empty = drawn.is_empty();
+    let radius = theme.px((height / 2.0).min(6.0));
+    let segments: Vec<AnyElement> = drawn
+        .into_iter()
+        .map(|part| {
+            let Part { row, day, paid, from, to } = &part.item;
+            let id = |what: &str| SharedString::from(format!("subs-month:{key}:{what}:{}:{}", row.id, day.ordinal()));
+            let from = animate(id("from"), *from, move_to, window, cx);
+            let to = animate(id("to"), *to, move_to, window, cx);
+            let live = animate(id("live"), if *paid { 0.0 } else { 1.0 }, move_to, window, cx);
+            let fits = logo_size > 0.0 && (to - from) * width >= logo_size + 6.0;
+            div()
+                .absolute()
+                .top_0()
+                .left(relative(from))
+                .w(relative(to - from))
+                .h_full()
+                .px(theme.px(1.0))
+                .opacity(part.opacity)
+                .child(
+                    div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(radius)
+                        .bg(brand(theme, row).opacity(0.28 + 0.72 * live))
+                        .children(fits.then(|| div().opacity(0.55 + 0.45 * live).child(logo(theme, row, logo_size)))),
+                )
+                .into_any_element()
+        })
+        .collect();
     div()
+        .relative()
+        .flex_none()
         .w_full()
         .h(theme.px(height))
-        .flex_none()
-        .flex()
-        .bg(hsla(c.track))
-        .child(div().h_full().w(relative(paid)).bg(hsla(c.stroke_strong)))
-        .child(div().h_full().flex_1().bg(hsla(c.accent)))
+        .rounded(radius)
+        .when(empty, |el| el.bg(hsla(c.track)))
+        .children(segments)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_month_fills_its_bar_and_no_charge_disappears() {
+        let parts = shares(&[1.0, 98.0, 1.0]);
+        assert_eq!(parts[0].0, 0.0);
+        assert!((parts[2].1 - 1.0).abs() < 1e-5);
+        assert!(parts.iter().all(|(from, to)| to - from > 0.03));
+        assert!(parts.windows(2).all(|w| w[0].1 == w[1].0));
+        // Free trials only: equal parts instead of a division by zero.
+        let free = shares(&[0.0, 0.0]);
+        assert_eq!(free[0], (0.0, 0.5));
+        assert!(shares(&[]).is_empty());
+    }
 }

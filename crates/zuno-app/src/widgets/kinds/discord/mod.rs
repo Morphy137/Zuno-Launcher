@@ -7,6 +7,10 @@ mod card;
 #[cfg(feature = "discord")]
 pub mod feed;
 #[cfg(feature = "discord")]
+mod list;
+#[cfg(feature = "discord")]
+pub mod pieces;
+#[cfg(feature = "discord")]
 pub mod settings;
 #[cfg(feature = "discord")]
 pub mod ui;

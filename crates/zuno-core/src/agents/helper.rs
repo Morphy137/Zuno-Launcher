@@ -11,6 +11,7 @@ use std::{
 use super::{
     Agent, install,
     pipe::{self, PIPE_ARG},
+    process::Processes,
     protocol::{Envelope, EventKind, Reply, VERSION, hook_output},
 };
 
@@ -30,12 +31,13 @@ pub fn run_if_requested(args: &[String]) -> Option<i32> {
     let agent = match value_after(args, "--agent") {
         Some("codex") => Agent::Codex,
         Some("gemini") => Agent::Gemini,
+        Some("opencode") => Agent::OpenCode,
         _ => Agent::Claude,
     };
     let pipe = pipe::name(value_after(args, PIPE_ARG));
     let mut input = String::new();
     let _ = std::io::stdin().take(INPUT_MAX).read_to_string(&mut input);
-    if let Some(output) = handle(&pipe, agent, event, &input, ancestors()) {
+    if let Some(output) = handle(&pipe, agent, event, &input, Processes::snapshot().agent_of(std::process::id())) {
         let mut out = std::io::stdout();
         let _ = out.write_all(output.as_bytes());
         let _ = out.flush();
@@ -55,40 +57,6 @@ pub fn handle(pipe: &str, agent: Agent, event: &str, input: &str, pids: Vec<u32>
     let wait = if kind.waits() { None } else { Some(EVENT_WAIT) };
     let reply = Reply::parse(&pipe::request(pipe, &line, wait)?);
     hook_output(kind, &reply)
-}
-
-/// This process's ancestors, nearest first (the shell, the agent, the terminal…), at most 12.
-fn ancestors() -> Vec<u32> {
-    use windows::Win32::{
-        Foundation::CloseHandle,
-        System::Diagnostics::ToolHelp::{
-            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
-        },
-    };
-    let mut parents = std::collections::HashMap::new();
-    unsafe {
-        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return Vec::new() };
-        let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-        if Process32FirstW(snapshot, &mut entry).is_ok() {
-            loop {
-                parents.insert(entry.th32ProcessID, entry.th32ParentProcessID);
-                if Process32NextW(snapshot, &mut entry).is_err() {
-                    break;
-                }
-            }
-        }
-        let _ = CloseHandle(snapshot);
-    }
-    let mut chain = Vec::new();
-    let mut pid = std::process::id();
-    while let Some(&parent) = parents.get(&pid) {
-        if parent == 0 || chain.contains(&parent) || chain.len() >= 12 {
-            break;
-        }
-        chain.push(parent);
-        pid = parent;
-    }
-    chain
 }
 
 #[cfg(test)]

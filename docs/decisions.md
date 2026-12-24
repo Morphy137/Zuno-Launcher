@@ -629,6 +629,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     hovering it opens the 260 × 290 preview card.
   - **Cards:** no ⋯ button; right-click opens Focus settings, desktop and remove. The rail icon is 48 px.
   - **End sound:** a chime synthesized in memory, the Windows notification sound, or none (`PlaySoundW`).
+  - **End notice** (2026-12-24): a silent Windows notification with what comes next, on by default.
+  - **Progress** (2026-12-24): the sun or the moon crosses a dotted arc over the sky with the phase.
+  - **Restarts** (2026-12-24): the session is kept in `focus-session.json` (local app data, wall clock). A phase that
+    ended while Zuno was closed advances silently, one phase at most; finished rounds expire after 8 hours.
   - **While focusing:** "Lower music volume" turns media apps (those with a system media session) down to 30 %
     through Core Audio and restores them. "Hide Discord previews" is exposed as `zuno_core::focus::quiet()` for
     the widgets that show them.
@@ -646,6 +650,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - Once everything is completed, every surface shows "All done" under the game icons, which keep taking turns.
     With "Skip completed" off the completed reminders keep rotating instead.
   - A held (hovered) rotation keeps its place, not its time: completing the shown reminder brings up the next.
+  - A completed reminder is seen done for about 650 ms before the rotation goes on. Energy and time left are rings and
+    repetitions are marks (2026-12-24); the board's game chips scroll sideways, so every game can be reached.
   - The widget rotates through the reminders that are on, most urgent first or in the user's order; "Skip
     completed" and "Pause on hover" are options. Dock well and preview, rail ring, panel card, desktop S / M and
     a 500 px Large board (spotlight, one energy tile per game, scrollable agenda by Today / This week / Later;
@@ -705,6 +711,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     Discord itself notifies. Servers are learnt from notifications and listed in the settings.
   - **Kept** for 15 minutes to 1 day (default 1 hour), also after Windows drops the notification. Zuno cannot know
     what was read; the badge counts conversations. Favourite people come first.
+  - **Seen** (2026-12-24): one or every conversation can be marked as seen. It is kept in memory only, hides it in Zuno
+    until its next message, and never touches Windows' notification or Discord.
   - **Privacy:** text is withheld while a Focus session asks for it (`zuno_core::focus::quiet()`) or, with "Hide in
     Focus sessions", during any focus phase. "Hide while screen sharing" has no public API: it reads the capture
     records Windows keeps under `CapabilityAccessManager\ConsentStore\graphicsCapture*`; it covers apps that use
@@ -763,6 +771,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - Totals: there is no exchange-rate source (nothing is fetched), so totals only add entries in the chosen
     currency; other currencies are listed with their own symbol. "Yearly plans as monthly cost" off shows this
     month's real charges instead of the monthly equivalent. The runway's "Due" adds the charges it shows.
+  - The month is a bar with one part per charge, as wide as its price and in the service's colour, the paid ones dimmed
+    (2026-12-24). Runway logos on close days stand at two heights; charges of the same day share a count badge.
   - No polling: days are computed when a surface is built, and the desktop card recounts at local midnight.
     Reminders are Windows toasts, once per subscription and charge date (`subscription-reminders.json` in the
     cache folder, local to the PC), checked at start, on config changes and as the day changes.
@@ -780,12 +790,17 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   or an export), or the GitHub CLI login (`gh auth token`, asked only on request, kept in memory).
   - GraphQL for pull requests, repositories and contributions; REST with ETags for workflow runs and jobs.
     Refresh every 1–15 min (default 2), repositories and the calendar every 30 min.
+  - That pace holds only while a surface shows the widget (2026-12-24). Unseen, it asks at most every 5 minutes for the
+    notifications, or not at all when they are off, and refreshes on appearing when the data is old. A failed refresh
+    keeps the data and says why and how old it is.
+  - Desktop heights: S 184, L 640, so nothing is cut off. Each counter opens its list on GitHub.
   - Re-run asks GitHub to run the failed jobs (needs Actions write). **Merge is not done by Zuno**: the merge
     icon opens the pull request, where checks and merge options are visible.
   - Avatars are coloured initials (nothing is downloaded). The add-widget picker shows a generic glyph.
   - Differences from the design: no "Open links in" option (the default browser is the only choice), no
     "Add" for repositories outside the account, the run is labelled with its repository instead of a PR number.
   - Debug builds only: `ZUNO_GITHUB_FIXTURE=1` shows recorded answers, for screenshots without an account.
+    It and `ZUNO_DISCORD_SAMPLE` also accept the path of a script file, to see data arrive.
 - **Service status was removed** (owner, 2026-12-24): not needed. Its config entries are dropped on load (schema v12).
 - Surfaces: dock well with a hover preview (dock timer 31), rail ring, panel card, desktop S (the panel
   card) / M / L and a settings page; its strings live in `resources/locales/net.{en,es}.json`.

@@ -10,7 +10,7 @@ use std::{
 
 use zuno_core::{
     discord::{
-        Inbox, Thread, capture,
+        Inbox, Place, Thread, capture,
         source::{Sample, Source, SourceError, WindowsNotifications, unix_now},
     },
     focus, launch,
@@ -108,6 +108,24 @@ pub fn open(cx: &mut App) {
     .detach();
 }
 
+/// Hides a conversation in Zuno until its next message. Windows' notification and Discord are left
+/// alone: Zuno cannot tell Discord that something was read.
+pub fn mark_seen(who: &str, place: &Place, cx: &mut App) {
+    see(cx, |inbox, settings| inbox.mark_seen(who, place, settings));
+}
+
+/// [`mark_seen`] for every conversation shown.
+pub fn mark_all_seen(cx: &mut App) {
+    see(cx, Inbox::mark_all_seen);
+}
+
+fn see(cx: &mut App, mark: impl FnOnce(&mut Inbox, &DiscordSettings) -> bool) {
+    let settings = Store::of(cx).config.discord().cloned().unwrap_or_default();
+    if mark(&mut cx.default_global::<Feed>().inbox, &settings) {
+        live::changed(WidgetKind::Discord, cx);
+    }
+}
+
 /// The first surface showing the widget appeared, or the last one went.
 pub fn shown_changed(shown: bool, cx: &mut App) {
     cx.default_global::<Feed>().visible = shown;
@@ -140,12 +158,12 @@ pub fn sync(cx: &mut App) {
     refresh(cx);
 }
 
-/// Debug builds can feed fixed messages instead of Windows' list (`ZUNO_DISCORD_SAMPLE=1`).
+/// Debug builds can feed fixed messages instead of Windows' list (`ZUNO_DISCORD_SAMPLE=1`, or the
+/// path of a script whose lines arrive as messages, see [`Sample`]).
 fn source() -> Box<dyn Source> {
-    if cfg!(debug_assertions) && std::env::var_os("ZUNO_DISCORD_SAMPLE").is_some() {
-        Box::new(Sample::default())
-    } else {
-        Box::new(WindowsNotifications)
+    match std::env::var_os("ZUNO_DISCORD_SAMPLE") {
+        Some(script) if cfg!(debug_assertions) => Box::new(Sample::new(Some(script.into()))),
+        _ => Box::<WindowsNotifications>::default(),
     }
 }
 
@@ -177,7 +195,7 @@ fn finish(notices: Result<Vec<zuno_core::discord::Notice>, SourceError>, sharing
     let Some(settings) = feed.settings.clone() else { return };
     let now = unix_now();
     let (status, mut changed) = match notices {
-        Ok(notices) => (Status::Ready, feed.inbox.ingest(notices)),
+        Ok(notices) => (Status::Ready, feed.inbox.ingest(notices, now, settings.keep.seconds())),
         Err(SourceError::Denied) => (Status::Denied, false),
         Err(SourceError::Failed(e)) => {
             if feed.status != Status::Failed {

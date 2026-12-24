@@ -88,6 +88,8 @@ pub fn set_shown(kind: WidgetKind, place: Place, shown: bool, cx: &mut App) {
         WidgetKind::Discord => super::kinds::discord::feed::shown_changed(now, cx),
         #[cfg(feature = "open-apps")]
         WidgetKind::OpenApps => super::kinds::open_apps::shown_changed(now, cx),
+        #[cfg(feature = "github")]
+        WidgetKind::Github => super::kinds::github::feed::shown_changed(now, cx),
         _ => {}
     }
 }

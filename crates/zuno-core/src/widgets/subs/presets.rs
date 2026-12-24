@@ -30,6 +30,21 @@ pub struct Preset {
     pub category: Category,
 }
 
+impl Preset {
+    /// The service's own colour, `0xRRGGBB`: its tile's, or its mark's when the tile is black or
+    /// white. `None` for marks without one.
+    pub fn brand(&self) -> Option<u32> {
+        if self.tile != 0 && self.tile != WHITE {
+            return Some(self.tile);
+        }
+        let Mark::Svg(file) = self.mark else { return None };
+        let svg = std::str::from_utf8(asset(&asset_path(file))?).ok()?;
+        let at = svg.find("fill=\"#")? + "fill=\"#".len();
+        let color = u32::from_str_radix(svg.get(at..at + 6)?, 16).ok()?;
+        (color != 0 && color != WHITE).then_some(color)
+    }
+}
+
 const WHITE: u32 = 0xFFFFFF;
 
 #[allow(clippy::too_many_arguments)]
@@ -143,6 +158,17 @@ pub fn asset_path(file: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_brand_colour_comes_from_the_tile_or_the_mark() {
+        let brand = |id: &str| ALL.iter().find(|p| p.id == id).and_then(Preset::brand);
+        assert_eq!(brand("claude"), Some(0xD97757));
+        assert_eq!(brand("netflix"), Some(0xE50914));
+        assert_eq!(brand("spotify"), Some(0x1ED760));
+        // Black marks and white marks on black have none.
+        assert_eq!(brand("chatgpt"), None);
+        assert_eq!(brand("appletv"), None);
+    }
 
     #[test]
     fn every_svg_mark_ships_its_logo_and_ids_are_unique() {

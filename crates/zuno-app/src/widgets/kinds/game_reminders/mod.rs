@@ -8,24 +8,27 @@ pub mod dock;
 pub mod rail;
 pub mod ticker;
 
+use std::{rc::Rc, time::Duration};
+
 use crate::picture::{self, Fit};
 use zuno_core::{
     tokens::Rgba,
     widgets::{
         WidgetSize,
-        games::{Clock, Entry, Game, GameReminders, Region, Schedule, engine, time},
+        games::{Clock, Energy, Entry, Game, GameReminders, Region, Reminder, Schedule, engine, time},
     },
 };
 use zuno_shell::gpui::{
-    self, AnyElement, App, BorrowAppContext as _, ElementId, Hsla, InteractiveElement as _, IntoElement, MouseButton,
-    ObjectFit, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    Window, div, img, prelude::FluentBuilder as _,
+    self, AnyElement, App, BorrowAppContext as _, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    MouseButton, ObjectFit, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, Window, div, img, prelude::FluentBuilder as _,
 };
 use zuno_ui::{
     Theme,
     components::{AppIcon, Glyph, ItemKind},
     i18n::{t, t_with},
-    style::{Feedback as _, Numeric as _, PRESSED_OPACITY, focus_ring, pointer, track_pointer},
+    motion::{Swap, Transition, animate, child_id, lerp, rows, swap},
+    style::{Feedback as _, Numeric as _, PRESSED_OPACITY, focus_ring, mix, pointer, track_pointer},
     theme::hsla,
 };
 
@@ -38,6 +41,9 @@ use crate::{
 
 pub use time::system_clock as clock;
 
+use super::gauge::{self, Run};
+
+const BOLD: FontWeight = FontWeight::BOLD;
 /// Most rotation marks drawn.
 const MARKS: usize = 9;
 /// Width of a row's time column in em of its text: `88 h 88 m` in bold tabular digits.
@@ -49,8 +55,21 @@ pub fn edit(cx: &mut App, f: impl FnOnce(&mut GameReminders) -> bool) {
     cx.global::<Inputs>().send(Input::StoreEdited(changes));
 }
 
+/// How long a completed reminder is seen done before it leaves, after its own transitions.
+const SETTLE: Duration = Duration::from_millis(450);
+
 pub fn toggle_complete(cx: &mut App, game: &str, reminder: &str) {
     let clock = clock();
+    let normal = Transition::data(cx).duration;
+    let leaving = Store::of(cx).config.game_reminders().filter(|data| data.skip_completed && !normal.is_zero());
+    let rotation = leaving.map(|data| {
+        let entries = engine::entries(data, &clock);
+        let rotation = engine::rotation(data, &entries);
+        rotation.iter().map(|e| (e.game.id.clone(), e.reminder.id.clone())).collect::<Vec<ticker::Key>>()
+    });
+    if let Some(rotation) = rotation.filter(|r| r.iter().any(|(g, r)| g == game && r == reminder)) {
+        ticker::settle(rotation, normal + SETTLE, cx);
+    }
     edit(cx, |data| data.toggle_complete(game, reminder, &clock));
 }
 
@@ -140,16 +159,14 @@ pub fn detail(cx: &App, entry: &Entry<'_>) -> Option<SharedString> {
     }
 }
 
-/// How full the reminder's bar is: full once completed, else energy, the goal, or how much of the cycle is gone.
+/// How full the reminder's ring is: full once completed, else energy or how much of the cycle is
+/// gone, so a full ring always means that its time has come.
 pub fn fraction(entry: &Entry<'_>) -> f32 {
     if entry.done {
         return 1.0;
     }
     if let Some(energy) = entry.energy {
         return energy.fraction();
-    }
-    if let Some(goal) = &entry.reminder.goal {
-        return (entry.progress as f32 / goal.target.max(1) as f32).min(1.0);
     }
     let cycle = match entry.reminder.schedule {
         Schedule::Daily => 86_400,
@@ -192,7 +209,7 @@ fn initials(name: &str) -> String {
 pub fn game_icon(theme: &Theme, game: &Game, size: f32, radius: f32, cx: &App) -> AnyElement {
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
-    if let Some(path) = game.icon.as_ref().map(std::path::PathBuf::from).filter(|p| p.is_file()) {
+    if let Some(path) = game.icon.as_ref().map(std::path::PathBuf::from).filter(|p| picture::is_file(p)) {
         return img(picture::file(&path, gpui::size(s(size), s(size)), Fit::Cover))
             .flex_none()
             .aspect_square()
@@ -223,41 +240,107 @@ pub fn game_icon(theme: &Theme, game: &Game, size: f32, radius: f32, cx: &App) -
         .into_any_element()
 }
 
-/// A thin straight bar.
-pub fn bar(theme: &Theme, fraction: f32, height: f32, color: Hsla) -> AnyElement {
+/// Share of a cycle after which its ring turns to the warning colour.
+const URGENT: f32 = 0.9;
+
+/// The colour of a reminder's ring: its game's, amber once it is urgent, green once done.
+fn tone(theme: &Theme, entry: &Entry<'_>) -> Hsla {
+    let c = &theme.tokens().colors;
+    if entry.done {
+        hsla(c.success)
+    } else if fraction(entry) >= URGENT {
+        hsla(c.warning)
+    } else {
+        accent(entry.game, theme)
+    }
+}
+
+/// The game's icon inside the ring of its reminder ([`fraction`]), `size` px across.
+pub fn medal(theme: &Theme, key: &str, entry: &Entry<'_>, size: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+    let id = row_id("games-medal", key, entry);
+    let data = Transition::data(cx);
+    let full = animate(child_id(&id, "full"), fraction(entry), data, window, cx);
+    let done = animate(child_id(&id, "done"), f32::from(u8::from(entry.done)), data, window, cx);
+    let open = Entry { done: false, ..*entry };
+    let color = mix(tone(theme, &open), hsla(theme.tokens().colors.success), done);
+    ringed(theme, entry.game, size, full, color, cx)
+}
+
+/// A game's round icon inside a ring filled to `fraction`.
+pub fn ringed(theme: &Theme, game: &Game, size: f32, fraction: f32, color: Hsla, cx: &App) -> AnyElement {
+    let width = (size * 0.075).max(2.0);
+    let icon = (size - 2.0 * width - size * 0.1).round();
     div()
-        .w_full()
-        .h(theme.px(height))
+        .relative()
         .flex_none()
-        .bg(hsla(theme.tokens().colors.track))
-        .child(div().h_full().w(zuno_shell::gpui::relative(fraction.clamp(0.0, 1.0))).bg(color))
+        .size(theme.px(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(gauge::ring(theme, size, width, fraction, color, hsla(theme.tokens().colors.track)))
+        .child(game_icon(theme, game, icon, icon / 2.0, cx))
         .into_any_element()
 }
 
-/// The rotation marks: one dash per reminder, the shown one wider.
-pub fn marks(theme: &Theme, count: usize, active: usize, wide: f32, narrow: f32) -> AnyElement {
+/// Goals of up to this many steps show one mark per step.
+const PIPS: u32 = 8;
+
+/// The steps of a goal, the ones done filled; `None` for the goals too long for it.
+pub fn pips(theme: &Theme, key: &str, entry: &Entry<'_>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let goal = entry.reminder.goal.as_ref().filter(|g| (1..=PIPS).contains(&g.target))?;
+    let id = row_id("games-pips", key, entry);
+    let done = if entry.done { goal.target } else { entry.progress.min(goal.target) };
+    let filled = animate(id, done as f32, Transition::data(cx), window, cx);
     let c = &theme.tokens().colors;
-    marks_in(theme, count, active, wide, narrow, hsla(c.text_primary), hsla(c.stroke_strong))
+    let color = if entry.done { hsla(c.success) } else { accent(entry.game, theme) };
+    let marks = (0..goal.target).map(|i| {
+        div().w(theme.px(7.0)).h(theme.px(4.0)).rounded_full().bg(mix(
+            hsla(c.track),
+            color,
+            (filled - i as f32).clamp(0.0, 1.0),
+        ))
+    });
+    Some(div().flex().flex_none().items_center().gap(theme.px(2.0)).children(marks).into_any_element())
 }
 
-/// [`marks`] in the given colours, for marks drawn over a picture.
-pub fn marks_in(theme: &Theme, count: usize, active: usize, wide: f32, narrow: f32, on: Hsla, off: Hsla) -> AnyElement {
+/// The rotation marks: one dash per reminder, the shown one wider; it slides as the turn passes.
+pub fn marks(
+    theme: &Theme,
+    key: &str,
+    count: usize,
+    active: usize,
+    sizes: (f32, f32),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let c = &theme.tokens().colors;
+    marks_in(theme, key, count, active, sizes, (hsla(c.text_primary), hsla(c.stroke_strong)), window, cx)
+}
+
+/// [`marks`] in the given colours (shown, others), for marks drawn over a picture.
+#[allow(clippy::too_many_arguments)]
+pub fn marks_in(
+    theme: &Theme,
+    key: &str,
+    count: usize,
+    active: usize,
+    (wide, narrow): (f32, f32),
+    (on, off): (Hsla, Hsla),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let shown = count.min(MARKS);
     // A long rotation scrolls the marks so the active one stays in view.
     let first = if count > MARKS { active.saturating_sub(MARKS - 1).min(count - MARKS) } else { 0 };
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(theme.px(2.0))
-        .children((first..first + shown).map(|i| {
-            div().w(theme.px(if i == active { wide } else { narrow })).h(theme.px(2.0)).bg(if i == active {
-                on
-            } else {
-                off
-            })
-        }))
-        .into_any_element()
+    let data = Transition::data(cx);
+    let marks: Vec<_> = (0..shown)
+        .map(|i| {
+            let id = SharedString::from(format!("games-mark:{key}:{i}"));
+            let t = animate(id, f32::from(u8::from(first + i == active)), data, window, cx);
+            div().w(theme.px(lerp(narrow, wide, t))).h(theme.px(3.0)).rounded_full().bg(mix(off, on, t))
+        })
+        .collect();
+    div().flex().flex_none().items_center().gap(theme.px(3.0)).children(marks).into_any_element()
 }
 
 /// The complete button: a bare check, green while it is the main action or done.
@@ -288,15 +371,27 @@ pub fn check(
     let (el, i) =
         interactive(id.clone(), label, Some(handler(move |_, cx| toggle_complete(cx, &game, &reminder))), window, cx);
     let c = &theme.tokens().colors;
-    let color = if entry.done || prominent {
-        hsla(c.success)
-    } else {
-        zuno_ui::style::mix(hsla(c.text_tertiary), hsla(c.success), i.hover)
+    let color =
+        if entry.done || prominent { hsla(c.success) } else { mix(hsla(c.text_tertiary), hsla(c.success), i.hover) };
+    // The filled check grows over the outline.
+    let done = animate(child_id(&id, "done"), f32::from(u8::from(entry.done)), Transition::spring(cx), window, cx);
+    let grown = size * (1.0 + 0.1 * i.hover);
+    let glyph = |name: &'static str, size: f32, color: Hsla| {
+        div()
+            .absolute()
+            .left_0()
+            .top_0()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(Glyph::new(name).size(size).color(color))
     };
-    let glyph = if entry.done { "checkCircleFilled" } else { "checkCircleLine" };
+    let filled = done.clamp(0.0, 1.0);
     let (hit_w, hit_h) = hit;
     let ring_radius = theme.px(hit_h.min(hit_w) / 2.0);
     let el = el
+        .relative()
         .flex_none()
         .w(theme.px(hit_w))
         .h(theme.px(hit_h))
@@ -309,7 +404,10 @@ pub fn check(
         .active(|s| s.opacity(PRESSED_OPACITY))
         // The press must not start a card or dock drag.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(Glyph::new(glyph).size(size * (1.0 + 0.1 * i.hover)).color(color))
+        .when(filled < 1.0, |el| el.child(glyph("checkCircleLine", grown, color.opacity(1.0 - filled))))
+        .when(filled > 0.0, |el| {
+            el.child(glyph("checkCircleFilled", grown * (0.5 + 0.5 * done), color.opacity(filled)))
+        })
         .when(i.ring, |el| el.child(focus_ring(theme, ring_radius, 1.0)));
     ui::measure(&id, el, window, cx).flex_none().into_any_element()
 }
@@ -350,7 +448,16 @@ impl<'a> Now<'a> {
     pub fn of(data: &'a GameReminders, key: &str, hovered: bool, cx: &mut App) -> Self {
         let clock = clock();
         let entries = engine::entries(data, &clock);
-        let rotation = engine::rotation(data, &entries);
+        let rotation = match ticker::settling(cx) {
+            Some(held) => held
+                .iter()
+                .filter_map(|(game, reminder)| {
+                    entries.iter().find(|e| &e.game.id == game && &e.reminder.id == reminder)
+                })
+                .copied()
+                .collect(),
+            None => engine::rotation(data, &entries),
+        };
         Self::showing(data, clock, entries, rotation, key, data.pause_on_hover && hovered, cx)
     }
 
@@ -394,7 +501,54 @@ impl<'a> Now<'a> {
     }
 }
 
-/// Every reminder is completed: the game's icon and that nothing is left.
+/// An [`Entry`] a surface can keep, to draw it once more on its way out.
+#[derive(Clone)]
+pub struct Held {
+    game: Rc<Game>,
+    reminder: Rc<Reminder>,
+    due: i64,
+    remaining: i64,
+    done: bool,
+    progress: u32,
+    energy: Option<Energy>,
+}
+
+impl Held {
+    pub fn of(entry: &Entry<'_>) -> Self {
+        Self {
+            game: Rc::new(kept(entry.game)),
+            reminder: Rc::new(entry.reminder.clone()),
+            due: entry.due,
+            remaining: entry.remaining,
+            done: entry.done,
+            progress: entry.progress,
+            energy: entry.energy,
+        }
+    }
+
+    pub fn entry(&self) -> Entry<'_> {
+        Entry {
+            game: &self.game,
+            reminder: &self.reminder,
+            due: self.due,
+            remaining: self.remaining,
+            done: self.done,
+            progress: self.progress,
+            energy: self.energy,
+        }
+    }
+
+    pub fn key(&self) -> ticker::Key {
+        (self.game.id.clone(), self.reminder.id.clone())
+    }
+}
+
+/// What a game looks like, without its reminders.
+pub fn kept(game: &Game) -> Game {
+    Game { reminders: Vec::new(), ..game.clone() }
+}
+
+/// Every reminder is completed: the game's icon in a full ring and that nothing is left.
 pub fn all_done(theme: &Theme, game: &Game, icon: f32, title: f32, cx: &App) -> AnyElement {
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
@@ -402,8 +556,8 @@ pub fn all_done(theme: &Theme, game: &Game, icon: f32, title: f32, cx: &App) -> 
         .w_full()
         .flex()
         .items_center()
-        .gap(s(9.0))
-        .child(game_icon(theme, game, icon, icon * 0.28, cx))
+        .gap(s(10.0))
+        .child(ringed(theme, game, icon, 1.0, hsla(c.success), cx))
         .child(
             div()
                 .flex_1()
@@ -414,7 +568,7 @@ pub fn all_done(theme: &Theme, game: &Game, icon: f32, title: f32, cx: &App) -> 
                     div()
                         .truncate()
                         .text_size(s(title))
-                        .font_weight(zuno_shell::gpui::FontWeight::BOLD)
+                        .font_weight(BOLD)
                         .text_color(hsla(c.success))
                         .child(t(cx, "games.allDone")),
                 )
@@ -426,76 +580,95 @@ pub fn all_done(theme: &Theme, game: &Game, icon: f32, title: f32, cx: &App) -> 
                         .child(SharedString::from(game.name.clone())),
                 ),
         )
+        .child(Glyph::new("checkCircleFilled").size(title + 6.0).color(hsla(c.success)))
         .into_any_element()
 }
 
-/// A compact reminder row of the panel and the dock preview.
-pub struct RowStyle {
-    pub icon: f32,
-    pub glyph: f32,
-    pub text: f32,
-    pub gap: f32,
-    pub check: f32,
-    /// Shows "2 / 4" after the name.
-    pub detail: bool,
-}
-
+/// The reminders that come next, `height` px each in a box for `slots` of them: they slide up as
+/// the turn passes and fade out when completed.
 #[allow(clippy::too_many_arguments)]
-pub fn row(
+pub fn queue(
     theme: &Theme,
     key: &str,
-    entry: &Entry<'_>,
-    style: &RowStyle,
+    next: &[Entry<'_>],
+    slots: usize,
+    height: f32,
     on_menu: &TargetMenuAction,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let id = row_id("games-row", key, entry);
-    let check = check(theme, key, entry, 14.0, (style.check, 14.0), false, window, cx);
-    let icon = game_icon(theme, entry.game, style.icon, style.icon * 0.28, cx);
+    let items = next.iter().map(Held::of).map(|held| (held.key(), held)).collect();
+    let rows = rows(SharedString::from(format!("games-queue:{key}")), items, window, cx);
+    let rows: Vec<AnyElement> = rows
+        .into_iter()
+        .map(|r| {
+            div()
+                .absolute()
+                .left_0()
+                .w_full()
+                .top(theme.px(r.place * height))
+                .h(theme.px(height))
+                .opacity(r.opacity)
+                .child(row(theme, key, &r.item.entry(), height, on_menu, window, cx))
+                .into_any_element()
+        })
+        .collect();
+    let height = theme.px(slots as f32 * height);
+    div().relative().flex_none().w_full().h(height).overflow_hidden().children(rows).into_any_element()
+}
+
+/// A compact reminder row of the panel and the dock preview.
+fn row(
+    theme: &Theme,
+    key: &str,
+    entry: &Entry<'_>,
+    height: f32,
+    on_menu: &TargetMenuAction,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let check = check(theme, key, entry, 15.0, (20.0, 20.0), false, window, cx);
+    let medal = medal(theme, key, entry, 24.0, window, cx);
+    let steps = pips(theme, key, entry, window, cx);
     let time = time_text(cx, entry);
-    let detail = detail(cx, entry).filter(|_| style.detail);
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let row = div()
-        .id(id)
+        .id(row_id("games-row", key, entry))
+        .w_full()
+        .h(s(height - 2.0))
         .flex()
         .items_center()
-        .gap(s(style.gap))
-        .mx(s(-4.0))
-        .px(s(4.0))
+        .gap(s(8.0))
+        .px(s(2.0))
         .rounded(theme.radius_control())
         .reactive(theme)
-        .child(icon)
-        .child(Glyph::new(type_glyph(&entry.reminder.schedule)).size(style.glyph).color(hsla(c.text_tertiary)))
+        .child(medal)
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
-                .items_baseline()
-                .gap(s(style.gap))
+                .flex_col()
                 .child(
                     div()
-                        .min_w_0()
                         .truncate()
-                        .text_size(s(style.text))
+                        .text_size(s(11.0))
+                        .line_height(s(16.0))
                         .font_weight(theme.semibold())
                         .child(SharedString::from(entry.reminder.name.clone())),
                 )
-                .children(detail.map(|d| {
-                    div().flex_none().text_size(s(style.text - 1.0)).text_color(hsla(c.text_tertiary)).child(d)
-                })),
+                .children(steps),
         )
         .child(
             // A fixed column, the time right-aligned: rows line up and nothing moves as it ticks.
             div()
                 .flex_none()
-                .w(s(style.text * TIME_EM))
+                .w(s(11.0 * TIME_EM))
                 .flex()
                 .justify_end()
-                .text_size(s(style.text))
-                .font_weight(zuno_shell::gpui::FontWeight::BOLD)
+                .text_size(s(11.0))
+                .font_weight(BOLD)
                 .when(entry.done, |el| el.text_color(hsla(c.success)))
                 .child(div().min_w_0().truncate().numeric().child(time)),
         )
@@ -521,13 +694,67 @@ fn empty(data: &GameReminders, window: &mut Window, cx: &mut App) -> AnyElement 
     ui::measure(&id, el, window, cx).into_any_element()
 }
 
-fn title(window: &Window, cx: &App) -> AnyElement {
-    let theme = Theme::for_window(window, cx);
+/// What the top of a card shows.
+#[derive(Clone)]
+enum Lead {
+    Reminder(Held),
+    Resting(Rc<Game>),
+    Empty,
+}
+
+impl Lead {
+    fn of(now: &Now<'_>) -> Self {
+        match (now.current(), now.resting) {
+            (Some(entry), _) => Lead::Reminder(Held::of(entry)),
+            (None, Some(game)) => Lead::Resting(Rc::new(kept(game))),
+            (None, None) => Lead::Empty,
+        }
+    }
+
+    /// Changes when something else takes its place.
+    fn key(&self) -> ticker::Key {
+        match self {
+            Lead::Reminder(held) => held.key(),
+            Lead::Resting(game) => (game.id.clone(), String::new()),
+            Lead::Empty => ticker::Key::default(),
+        }
+    }
+}
+
+/// Moves `content` with a [`Swap`]: the old one leaves to the left, the new one comes from the right.
+fn sliding<T>(swap: &Swap<T>, theme: &Theme, content: AnyElement) -> AnyElement {
+    let way = if swap.leaving { -10.0 } else { 14.0 };
     div()
-        .text_size(theme.px(12.0))
-        .font_weight(theme.semibold())
-        .child(t(cx, "widgets.gameReminders"))
+        .relative()
+        .left(theme.px(way * (1.0 - swap.opacity)))
+        .w_full()
+        .when(swap.opacity < 1.0, |el| el.opacity(swap.opacity))
+        .child(content)
         .into_any_element()
+}
+
+/// The top of a card: the reminder whose turn it is, a game at rest once all is done, or the
+/// prompt to add one (`true`).
+pub fn leading(
+    theme: &Theme,
+    data: &GameReminders,
+    now: &Now<'_>,
+    key: &str,
+    on_menu: &TargetMenuAction,
+    window: &mut Window,
+    cx: &mut App,
+) -> (AnyElement, bool) {
+    let lead = Lead::of(now);
+    let lead = swap(SharedString::from(format!("games-lead:{key}")), lead.key(), lead, window, cx);
+    let content = match &lead.value {
+        Lead::Reminder(held) => hero(theme, key, &held.entry(), on_menu, window, cx),
+        Lead::Resting(game) => {
+            let done = all_done(theme, game, HERO, 15.0, cx);
+            div().h(theme.px(HERO)).flex().items_center().child(done).into_any_element()
+        }
+        Lead::Empty => empty(data, window, cx),
+    };
+    (sliding(&lead, theme, content), matches!(lead.value, Lead::Empty))
 }
 
 /// The card body: the panel's and the desktop's. Small shows the current reminder, Medium adds
@@ -547,46 +774,31 @@ pub fn body(
     let hover = pointer(&id, window, cx);
     let hovered = hover.read(cx).hovered;
     let now = Now::of(data, &key, hovered, cx);
+    let theme = Theme::for_window(window, cx).clone();
+    let s = |v: f32| theme.px(v);
     let mut center = false;
     let content: Vec<AnyElement> = if size == WidgetSize::Large && !now.entries.is_empty() {
         board::render(data, &now, &key, on_menu, window, cx)
-    } else if let Some(current) = now.current() {
-        let mut out = hero(&key, current, on_menu, window, cx);
-        if size == WidgetSize::Medium {
-            let next = next_rows(&key, &now, on_menu, window, cx);
-            if desktop && !next.is_empty() {
-                let theme = Theme::for_window(window, cx);
-                let s = |v: f32| theme.px(v);
-                out.push(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .mx(s(-4.0))
-                        .px(s(4.0))
-                        .overflow_hidden()
-                        .flex()
-                        .flex_col()
-                        .gap(s(10.0))
-                        .children(next)
-                        .into_any_element(),
-                );
-            } else {
-                out.extend(next);
+    } else {
+        let (lead, nothing) = leading(&theme, data, &now, &key, on_menu, window, cx);
+        let mut out = vec![lead];
+        let next = now.next(QUEUED);
+        if size == WidgetSize::Small || nothing {
+            center = desktop;
+        } else if now.current().is_none() {
+            out.push(rest(&theme, &now, cx));
+        } else if desktop || !next.is_empty() {
+            let count = now.rotation.len();
+            if count > 1 {
+                let marks = marks(&theme, &key, count, now.index, (12.0, 4.0), window, cx);
+                out.push(div().w_full().flex().justify_center().child(marks).into_any_element());
             }
-        }
-        if desktop && size == WidgetSize::Small {
-            center = true;
+            let slots = if desktop { QUEUED } else { next.len() };
+            out.push(queue(&theme, &key, &next, slots, 33.0, on_menu, window, cx));
         }
         out
-    } else if let Some(game) = now.resting {
-        center = desktop;
-        vec![all_done(Theme::for_window(window, cx), game, 30.0, 14.0, cx)]
-    } else {
-        center = desktop;
-        vec![title(window, cx), empty(data, window, cx)]
     };
-    let theme = Theme::for_window(window, cx);
-    let gap = theme.px(if size == WidgetSize::Large { 14.0 } else { 10.0 });
+    let gap = s(if size == WidgetSize::Large { 14.0 } else { 9.0 });
     let root = div()
         .id(id)
         .w_full()
@@ -599,39 +811,119 @@ pub fn body(
     vec![track_pointer(root, &hover).into_any_element()]
 }
 
-/// The current reminder: art, name, time left, bar and the complete button.
+/// Reminders listed after the current one.
+const QUEUED: usize = 3;
+/// Diameter of the current reminder's ring, which is as tall as its texts.
+const HERO: f32 = 56.0;
+
+/// Nothing is left to do: every game with its ring closed.
+fn rest(theme: &Theme, now: &Now<'_>, cx: &App) -> AnyElement {
+    let green = hsla(theme.tokens().colors.success);
+    let games = engine::all_done(&now.entries);
+    let icons = games.iter().take(8).map(|game| ringed(theme, game, 38.0, 1.0, green, cx));
+    div()
+        .w_full()
+        .pt(theme.px(6.0))
+        .flex()
+        .flex_wrap()
+        .justify_center()
+        .gap(theme.px(10.0))
+        .children(icons)
+        .into_any_element()
+}
+
+/// The figure of a reminder and the glyph and words under it: "210 / 300" and when it is full, or
+/// the time left and what kind of reminder it is.
+#[derive(Clone)]
+pub struct Figure {
+    pub big: SharedString,
+    pub small: Option<SharedString>,
+    pub glyph: &'static str,
+    pub note: SharedString,
+    pub color: Option<Hsla>,
+}
+
+pub fn figure(theme: &Theme, entry: &Entry<'_>, cx: &App) -> Figure {
+    let c = &theme.tokens().colors;
+    let kind = &entry.reminder.schedule;
+    match entry.energy.filter(|_| !entry.done) {
+        Some(e) => Figure {
+            big: e.value.to_string().into(),
+            small: Some(format!("/ {}", e.cap).into()),
+            glyph: if e.full() { "warningLine" } else { "clockLine" },
+            note: if e.stored > 0 {
+                t_with(cx, "games.stored", &[("count", &e.stored)])
+            } else if e.full() {
+                t(cx, "games.full")
+            } else {
+                duration(cx, entry.remaining)
+            },
+            color: e.full().then(|| hsla(c.warning)),
+        },
+        None => Figure {
+            big: time_text(cx, entry),
+            small: None,
+            glyph: type_glyph(kind),
+            note: detail(cx, entry).unwrap_or_else(|| t(cx, type_key(kind))),
+            color: entry.done.then(|| hsla(c.success)),
+        },
+    }
+}
+
+/// The figure's line, big and small on one baseline.
+pub fn figure_line(theme: &Theme, figure: &Figure, size: f32, window: &Window) -> gpui::Div {
+    let c = &theme.tokens().colors;
+    let mut runs =
+        vec![Run { text: figure.big.clone(), size, weight: BOLD, color: figure.color.unwrap_or(hsla(c.text_primary)) }];
+    runs.extend(figure.small.clone().map(|text| Run {
+        text,
+        size: (size * 0.58).round(),
+        weight: theme.semibold(),
+        color: hsla(c.text_tertiary),
+    }));
+    gauge::on_baseline(theme, 3.0, runs, window)
+}
+
+/// The current reminder: its ring, name, figure and the complete button.
 fn hero(
+    theme: &Theme,
     key: &str,
     entry: &Entry<'_>,
     on_menu: &TargetMenuAction,
     window: &mut Window,
     cx: &mut App,
-) -> Vec<AnyElement> {
-    let theme = Theme::for_window(window, cx).clone();
-    let check = check(&theme, &format!("{key}:hero"), entry, 14.0, (18.0, 14.0), entry.energy.is_some(), window, cx);
-    let icon = game_icon(&theme, entry.game, 30.0, 8.0, cx);
-    let sub: SharedString = detail(cx, entry).unwrap_or_else(|| entry.game.name.clone().into());
-    let (big, small): (SharedString, SharedString) = match (entry.done, entry.energy) {
-        (true, _) => (t(cx, "games.done"), t(cx, type_key(&entry.reminder.schedule))),
-        (false, Some(e)) if e.full() => {
-            let clock = clock();
-            (t(cx, "games.full"), t_with(cx, "games.since", &[("time", &time_of_day(&clock, e.full_at))]))
-        }
-        (false, Some(_)) => (duration(cx, entry.remaining), t(cx, "games.toFull")),
-        (false, None) => {
-            let ends = matches!(entry.reminder.schedule, Schedule::Monthly { .. } | Schedule::Event { .. });
-            (duration(cx, entry.remaining), t(cx, if ends { "games.toEnd" } else { "games.toReset" }))
-        }
-    };
+) -> AnyElement {
+    let key = format!("{key}:hero");
+    let check = check(theme, &key, entry, 20.0, (28.0, 28.0), entry.energy.is_some(), window, cx);
+    let medal = medal(theme, &key, entry, HERO, window, cx);
+    let steps = pips(theme, &key, entry, window, cx);
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
-    let bold = zuno_shell::gpui::FontWeight::BOLD;
-    let header = div()
+    // "3h 12m" gives way to "Done" softly.
+    let shown = figure(theme, entry, cx);
+    let shown = swap(row_id("games-figure", &key, entry), entry.done, shown, window, cx);
+    let ink = shown.value.color.unwrap_or(hsla(c.text_tertiary));
+    let note = steps.unwrap_or_else(|| {
+        div()
+            .flex()
+            .items_center()
+            .gap(s(4.0))
+            .text_size(s(10.0))
+            .text_color(ink)
+            .child(Glyph::new(shown.value.glyph).size(11.0).color(ink))
+            .child(div().min_w_0().truncate().numeric().child(shown.value.note.clone()))
+            .into_any_element()
+    });
+    let el = div()
+        .id(row_id("games-hero", &key, entry))
+        .flex_none()
         .w_full()
+        .h(s(HERO))
         .flex()
         .items_center()
-        .gap(s(9.0))
-        .child(icon)
+        .gap(s(10.0))
+        .rounded(theme.radius_control())
+        .child(medal)
         .child(
             div()
                 .flex_1()
@@ -641,82 +933,18 @@ fn hero(
                 .child(
                     div()
                         .truncate()
-                        .text_size(s(12.0))
-                        .font_weight(bold)
+                        .text_size(s(11.0))
+                        .line_height(s(16.0))
+                        .font_weight(theme.semibold())
+                        .text_color(hsla(c.text_secondary))
                         .child(SharedString::from(entry.reminder.name.clone())),
                 )
-                .child(div().truncate().text_size(s(10.0)).text_color(hsla(c.text_tertiary)).child(sub)),
+                .child(figure_line(theme, &shown.value, 19.0, window).numeric().opacity(shown.opacity))
+                .child(div().h(s(13.0)).flex().items_center().opacity(shown.opacity).child(note)),
         )
-        .child(
-            div()
-                .flex_none()
-                .flex()
-                .flex_col()
-                .items_end()
-                .child(
-                    div()
-                        .text_size(s(14.0))
-                        .font_weight(bold)
-                        .when(entry.done, |el| el.text_color(hsla(c.success)))
-                        .child(big),
-                )
-                .child(div().text_size(s(9.0)).text_color(hsla(c.text_tertiary)).child(small)),
-        );
-    let progress = div()
-        .w_full()
-        .h(s(14.0))
-        .flex()
-        .items_center()
-        .gap(s(8.0))
-        .child(div().flex_1().child(bar(&theme, fraction(entry), 3.0, accent(entry.game, &theme))))
         .child(check);
-    // One block: right-click opens the widget menu with "Edit reminder" at the top.
-    let hero = div()
-        .id(row_id("games-hero", key, entry))
-        .flex_none()
-        .flex()
-        .flex_col()
-        .gap(s(10.0))
-        .m(s(-4.0))
-        .p(s(4.0))
-        .rounded(theme.radius_control())
-        .reactive(&theme)
-        .child(header)
-        .child(progress);
-    vec![menu_on_right_click(hero, entry, on_menu).into_any_element()]
-}
-
-fn next_rows(
-    key: &str,
-    now: &Now<'_>,
-    on_menu: &TargetMenuAction,
-    window: &mut Window,
-    cx: &mut App,
-) -> Vec<AnyElement> {
-    let next = now.next(3);
-    if next.is_empty() {
-        return Vec::new();
-    }
-    let theme = Theme::for_window(window, cx).clone();
-    let marks = marks(&theme, now.rotation.len(), now.index, 6.0, 3.0);
-    let c = &theme.tokens().colors;
-    let heading = div()
-        .w_full()
-        .flex()
-        .items_center()
-        .justify_between()
-        .child(
-            div()
-                .text_size(theme.px(10.0))
-                .font_weight(theme.semibold())
-                .text_color(hsla(c.text_tertiary))
-                .child(t(cx, "games.next")),
-        )
-        .child(marks);
-    let style = RowStyle { icon: 16.0, glyph: 11.0, text: 10.0, gap: 6.0, check: 18.0, detail: false };
-    let mut out = vec![heading.into_any_element()];
-    out.extend(next.iter().map(|e| row(&theme, key, e, &style, on_menu, window, cx)));
-    out
+    // Right-click opens the widget menu with "Edit reminder" at the top.
+    menu_on_right_click(el, entry, on_menu).into_any_element()
 }
 
 #[cfg(test)]

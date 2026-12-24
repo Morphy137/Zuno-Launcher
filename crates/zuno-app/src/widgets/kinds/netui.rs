@@ -5,17 +5,22 @@
 
 // Each of the two widgets uses only part of it.
 
+use std::{rc::Rc, time::Instant};
+
 use gpui_base::input::InputEvent;
 use zuno_core::tokens::Shadow;
 use zuno_shell::gpui::{
-    AnyElement, App, Div, ElementId, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, LineCap,
-    MouseButton, ParentElement as _, PathBuilder, PathStyle, Pixels, Point, SharedString,
-    StatefulInteractiveElement as _, StrokeOptions, Styled as _, Subscription, Window, canvas, div, point,
-    prelude::FluentBuilder as _, px, rgb, svg,
+    self, AnyElement, App, Div, ElementId, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, LineCap,
+    MouseButton, ParentElement as _, PathBuilder, PathStyle, Pixels, Point, RenderOnce, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, StrokeOptions, Styled as _, Subscription, Transformation, Window, canvas, div,
+    point, prelude::FluentBuilder as _, px, radians, rgb, svg,
 };
 use zuno_ui::{
     InputState, Theme,
+    actions::{Activate, CONTEXT, ShowContextMenu},
     components::{Dropdown, SearchInput, Toggle},
+    motion::{Transition, animate, child_id, rows, swap},
+    style::{Feedback as _, Numeric as _, focus_handle, focus_ring, focus_visible},
     theme::hsla,
 };
 
@@ -117,11 +122,16 @@ impl Look {
             .child(text.into())
     }
 
-    /// A line that is cut with an ellipsis when it does not fit.
+    /// A line that is cut with an ellipsis when it does not fit. The clip leaves room under
+    /// the line for the tail of a "g", which takes no space.
     pub fn clipped(&self, text: impl Into<SharedString>, size: f32, color: Hsla) -> Div {
-        self.text(text, size, color).overflow_hidden().text_ellipsis().min_w_0()
+        let tail = self.px(TAIL);
+        self.text(text, size, color).overflow_hidden().text_ellipsis().min_w_0().pb(tail).mb(-tail)
     }
 }
+
+/// What a letter hangs under its line (design px).
+pub const TAIL: f32 = 3.0;
 
 /// A glyph or brand mark of `icons/logos/` in `color`.
 pub fn icon(look: &Look, name: &str, size: f32, color: Hsla) -> AnyElement {
@@ -135,6 +145,176 @@ pub fn icon(look: &Look, name: &str, size: f32, color: Hsla) -> AnyElement {
         .size(look.px(size))
         .text_color(color)
         .into_any_element()
+}
+
+/// The refresh arrows: they turn while `turning` and finish their last turn slowing down.
+#[derive(IntoElement)]
+pub struct Turning {
+    pub id: ElementId,
+    pub look: Look,
+    pub glyph: &'static str,
+    pub size: f32,
+    pub color: Hsla,
+    pub turning: bool,
+}
+
+/// Degrees per second of the refresh arrows.
+const TURN_SPEED: f32 = 420.0;
+/// The last turn slows down over at least this many degrees.
+const TURN_REST: f32 = 90.0;
+
+#[derive(Clone, Copy, Debug, Default)]
+enum Turn {
+    #[default]
+    Rest,
+    /// Turning since then.
+    On(Instant),
+    /// Slowing down since then, from these degrees to those.
+    Ending(Instant, f32, f32),
+}
+
+impl Turn {
+    /// The angle at `now`, stepping to the next state when `turning` changes or the turn is over.
+    fn step(&mut self, turning: bool, now: Instant) -> f32 {
+        let secs = |from: &Instant| now.saturating_duration_since(*from).as_secs_f32();
+        match self {
+            Turn::On(since) if turning => secs(since) * TURN_SPEED % 360.0,
+            Turn::On(since) => {
+                let from = secs(since) * TURN_SPEED % 360.0;
+                *self = Turn::Ending(now, from, ((from + TURN_REST) / 360.0).ceil() * 360.0);
+                from
+            }
+            _ if turning => {
+                *self = Turn::On(now);
+                0.0
+            }
+            Turn::Ending(since, from, to) => {
+                // It starts at the speed of the turn and stops at rest.
+                let t = secs(since) * TURN_SPEED / (2.0 * (*to - *from));
+                if t >= 1.0 {
+                    *self = Turn::Rest;
+                    return 0.0;
+                }
+                *from + (*to - *from) * (1.0 - (1.0 - t) * (1.0 - t))
+            }
+            Turn::Rest => 0.0,
+        }
+    }
+}
+
+impl RenderOnce for Turning {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let still = Transition::data(cx).duration.is_zero();
+        let state = window.use_keyed_state(self.id, cx, |_, _| Turn::Rest);
+        let (angle, moving) = state.update(cx, |turn, _| {
+            let angle = turn.step(self.turning && !still, Instant::now());
+            (angle, !matches!(turn, Turn::Rest))
+        });
+        if moving {
+            window.request_animation_frame();
+        }
+        svg()
+            .flex_none()
+            .path(zuno_core::icons::style_path(self.look.theme.tokens().icons, "logos", self.glyph))
+            .size(self.look.px(self.size))
+            .text_color(self.color)
+            .with_transformation(Transformation::rotate(radians(angle.to_radians())))
+    }
+}
+
+/// A short text that changes: the old one leaves upwards and the new one rises into its place.
+#[derive(IntoElement)]
+pub struct Figure {
+    pub id: ElementId,
+    pub look: Look,
+    pub text: SharedString,
+    pub size: f32,
+    pub color: Hsla,
+    pub weight: FontWeight,
+}
+
+impl RenderOnce for Figure {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let shown = swap(self.id, self.text.clone(), self.text, window, cx);
+        let shift = (1.0 - shown.opacity) * self.size * if shown.leaving { -0.35 } else { 0.35 };
+        self.look
+            .text(shown.value, self.size, self.color)
+            .numeric()
+            .font_weight(self.weight)
+            .relative()
+            .top(self.look.px(shift))
+            .opacity(shown.opacity)
+    }
+}
+
+/// Makes `el` a control that does `act` on a click or from the keyboard, spoken as `label`, with
+/// the shared hover, press and focus looks.
+#[allow(clippy::too_many_arguments)]
+pub fn control(
+    el: Div,
+    id: impl Into<ElementId>,
+    look: &Look,
+    radius: Pixels,
+    label: impl Into<SharedString>,
+    act: impl Fn(&mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let id = id.into();
+    let focus = focus_handle(&id, window, cx);
+    let ring = focus_visible(&focus, window);
+    let act = Rc::new(act);
+    let key = act.clone();
+    el.id(id)
+        .relative()
+        .role(Role::Button)
+        .aria_label(label.into())
+        .track_focus(&focus)
+        .key_context(CONTEXT)
+        .rounded(radius)
+        .pressable(&look.theme)
+        .when(ring, |el| el.child(focus_ring(&look.theme, radius, -2.0)))
+        .on_click(move |_, _, cx| act(cx))
+        .on_action(move |_: &Activate, _, cx| key(cx))
+}
+
+/// Draws one item of a [`Stack`].
+pub type DrawRow<T> = Rc<dyn Fn(&T, &mut Window, &mut App) -> AnyElement>;
+
+/// Lays `items` one under another, `height` design px each, in a box as tall as they are: they come,
+/// go and change place, and the box follows.
+#[derive(IntoElement)]
+pub struct Stack<T: Clone + 'static> {
+    pub id: ElementId,
+    pub look: Look,
+    pub items: Vec<(String, T)>,
+    pub height: f32,
+    pub draw: DrawRow<T>,
+}
+
+impl<T: Clone + 'static> RenderOnce for Stack<T> {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let count = self.items.len() as f32;
+        let tall = animate(child_id(&self.id, "tall"), count, Transition::data(cx), window, cx);
+        let shown = rows(self.id, self.items, window, cx);
+        let look = &self.look;
+        div().relative().w_full().h(look.px(tall * self.height)).children(
+            shown
+                .into_iter()
+                .map(|row| {
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(look.px(row.place * self.height))
+                        .h(look.px(self.height))
+                        .opacity(row.opacity)
+                        .child((self.draw)(&row.item, window, cx))
+                        .into_any_element()
+                })
+                .collect::<Vec<_>>(),
+        )
+    }
 }
 
 /// A person's initial in a coloured circle (no avatar is downloaded).
@@ -406,11 +586,6 @@ pub fn surface(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    use zuno_shell::gpui::prelude::FluentBuilder as _;
-    use zuno_ui::{
-        actions::{CONTEXT, ShowContextMenu},
-        style::{focus_handle, focus_ring, focus_visible},
-    };
     let focus = focus_handle(&ElementId::from(id), window, cx);
     let ring = focus_visible(&focus, window);
     let theme = &look.theme;
@@ -445,4 +620,33 @@ pub fn surface(
 /// White ink for text on a saturated fill (badges).
 pub fn text_on_color() -> Hsla {
     rgb(0xFFFFFF).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn the_refresh_arrows_end_their_turn_at_rest() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut turn = Turn::default();
+        assert_eq!(turn.step(false, start), 0.0);
+        assert_eq!(turn.step(true, start), 0.0);
+        assert!((turn.step(true, at(500)) - 210.0).abs() < 0.1);
+        // The answer is there: on from where it is, slower and slower, to a whole turn.
+        let mut last = turn.step(false, at(500));
+        assert!((last - 210.0).abs() < 0.1);
+        let mut pace = f32::MAX;
+        for ms in (510..1210).step_by(10) {
+            let angle = turn.step(false, at(ms));
+            assert!(angle > last && angle - last <= pace + 0.01, "{ms} ms: {last} -> {angle}");
+            (pace, last) = (angle - last, angle);
+        }
+        assert!(last > 355.0 && last <= 360.0, "{last}");
+        assert_eq!(turn.step(false, at(1300)), 0.0);
+        assert!(matches!(turn, Turn::Rest));
+    }
 }

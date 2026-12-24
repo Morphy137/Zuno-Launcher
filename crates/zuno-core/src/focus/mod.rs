@@ -11,6 +11,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 #[cfg(windows)]
 pub mod native;
+pub mod saved;
 pub mod sun;
 
 /// Minutes of the day (0..1440), serialized as `HH:MM`.
@@ -109,6 +110,8 @@ pub struct FocusSettings {
     pub label: String,
     pub scene: SceneChoice,
     pub end_sound: EndSound,
+    /// Show a Windows notification when a phase ends.
+    pub end_notice: bool,
     pub auto_breaks: bool,
     pub auto_focus: bool,
     pub day_start: Clock,
@@ -133,6 +136,7 @@ impl Default for FocusSettings {
             label: String::new(),
             scene: SceneChoice::Auto,
             end_sound: EndSound::Chime,
+            end_notice: true,
             auto_breaks: true,
             auto_focus: false,
             day_start: Clock::new(6, 0),
@@ -227,7 +231,8 @@ impl FocusSettings {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Phase {
     #[default]
     Focus,
@@ -367,6 +372,11 @@ impl Timer {
         if !self.is_running() || !self.remaining(now).is_zero() {
             return None;
         }
+        Some(self.finish(now, settings))
+    }
+
+    /// Ends the current phase at `now` and moves on to the next one; returns the phase that ended.
+    fn finish(&mut self, now: Instant, settings: &FocusSettings) -> Phase {
         let ended = self.phase;
         if ended == Phase::Focus {
             self.done += 1;
@@ -383,7 +393,7 @@ impl Timer {
         if auto {
             self.start(now);
         }
-        Some(ended)
+        ended
     }
 
     fn enter(&mut self, phase: Phase, settings: &FocusSettings) {

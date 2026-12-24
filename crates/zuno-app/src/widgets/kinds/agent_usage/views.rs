@@ -1,251 +1,229 @@
-//! The three views share the same controls and accounting on every card size.
+//! The three views, their tabs and the pieces every size shares.
 use zuno_core::{
     agent_usage::{
         Agent,
-        report::{Report, Snapshot},
-        store::unix_now,
+        report::{ProviderUse, Report, Totals},
+        views::{View, Views},
     },
-    tokens::Shadow,
     widgets::agent_usage::Section,
 };
 use zuno_shell::gpui::{
-    App, Div, ElementId, InteractiveElement as _, MouseButton, ParentElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Toggled, Window, div, prelude::FluentBuilder as _, relative,
+    App, AppContext as _, BorrowAppContext as _, Div, Global, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, relative,
 };
 use zuno_ui::{
-    actions::{Activate, CONTEXT},
-    components::Button,
+    components::{Button, Tooltip},
     i18n::{t, t_with},
-    style::{Feedback as _, focus_handle, focus_ring, focus_visible},
+    style::Numeric as _,
+    theme::hsla,
 };
 
 use super::{
     feed::{self, QuotaStatus},
-    format::{cost, duration, money, percent, tokens},
+    format::{self, delta, money, tokens},
     ui::{self, Look},
 };
 use crate::{picture::Shape, state::Store};
 
+pub fn includes(view: View, section: Section) -> bool {
+    match section {
+        Section::KeyNumbers | Section::TokenMix | Section::Activity => view == View::Usage,
+        Section::DailyCost | Section::ByModel | Section::TopProjects => view == View::Costs,
+    }
+}
+
+pub fn scroll_id(view: View) -> &'static str {
+    match view {
+        View::Usage => "usage-tokens-scroll",
+        View::Limits => "usage-limits-scroll",
+        View::Costs => "usage-costs-scroll",
+    }
+}
+
+/// Where the widget is drawn; each place remembers its own tab.
 #[derive(Clone, Copy, PartialEq)]
-pub enum View {
-    Usage,
-    Limits,
-    Costs,
+pub enum Surface {
+    Panel,
+    Desktop,
 }
 
-impl View {
-    pub fn includes(self, section: Section) -> bool {
-        match section {
-            Section::KeyNumbers | Section::TokenMix | Section::Activity => self == View::Usage,
-            Section::DailyCost | Section::ByModel | Section::TopProjects => self == View::Costs,
-        }
-    }
+/// The tabs last chosen, read once from the local state of this PC.
+struct Chosen(Views);
+impl Global for Chosen {}
 
-    pub fn scroll_id(self) -> &'static str {
-        match self {
-            Self::Usage => "usage-tokens-scroll",
-            Self::Limits => "usage-limits-scroll",
-            Self::Costs => "usage-costs-scroll",
-        }
+fn current(surface: Surface, cx: &mut App) -> View {
+    if !cx.has_global::<Chosen>() {
+        cx.set_global(Chosen(Views::load()));
     }
+    let views = &cx.global::<Chosen>().0;
+    if surface == Surface::Panel { views.panel } else { views.desktop }
 }
 
-pub fn tabs(look: &Look, window: &mut Window, cx: &mut App) -> (View, Div) {
-    let choice = window.use_keyed_state(ElementId::from("usage-view"), cx, |_, _| View::Usage);
-    let current = *choice.read(cx);
-    let options =
-        [(View::Usage, "usage.views.usage"), (View::Limits, "usage.views.limits"), (View::Costs, "usage.views.costs")];
-    let tabs = options.into_iter().enumerate().map(|(i, (view, key))| {
-        let id = ElementId::from(("usage-tab", i));
-        let focus = focus_handle(&id, window, cx);
-        let ring = focus_visible(&focus, window);
-        let choice = choice.clone();
-        let select = move |cx: &mut App| {
-            choice.update(cx, |v, cx| {
-                *v = view;
-                cx.notify();
-            });
-        };
-        let activate = select.clone();
-        let selected = view == current;
-        let label = t(cx, key);
-        let lift = Shadow::new(0.0, 1.0, 2.0, look.theme.tokens().colors.shadow);
-        div()
-            .id(id)
-            .relative()
-            .track_focus(&focus)
-            .key_context(CONTEXT)
-            .aria_toggled(if selected { Toggled::True } else { Toggled::False })
-            .role(Role::Button)
-            .aria_label(label.clone())
-            .flex_1()
-            .min_w_0()
-            .h(look.px(20.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(look.px(4.0))
-            .map(|el| {
-                if selected {
-                    el.bg(ui::text_on(look)).shadow(vec![look.theme.shadow(&lift)])
-                } else {
-                    el.pressable(&look.theme)
-                }
-            })
-            .child(
-                look.text(label, 12.0, if selected { look.primary() } else { look.secondary() })
-                    .truncate()
-                    .font_weight(look.semibold()),
-            )
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, _, cx| select(cx))
-            .on_action(move |_: &Activate, _, cx| activate(cx))
-            .when(ring, |el| el.child(focus_ring(&look.theme, look.px(4.0), 1.0)))
+fn choose(surface: Surface, view: View, cx: &mut App) {
+    let views = cx.update_global::<Chosen, _>(|chosen, _| {
+        *(if surface == Surface::Panel { &mut chosen.0.panel } else { &mut chosen.0.desktop }) = view;
+        chosen.0
     });
-    (
-        current,
-        div()
-            .w_full()
-            .flex_none()
-            .flex()
-            .items_center()
-            .h(look.px(24.0))
-            .p(look.px(2.0))
-            .gap(look.px(2.0))
-            .rounded(look.px(6.0))
-            .bg(look.ink(0.05))
-            .children(tabs),
-    )
+    cx.background_spawn(async move { views.save() }).detach();
+    crate::widgets::live::changed(zuno_core::widgets::WidgetKind::AgentUsage, cx);
 }
 
-fn row(look: &Look, label: SharedString, value: String) -> Div {
+pub fn tabs(look: &Look, surface: Surface, window: &mut Window, cx: &mut App) -> (View, Div) {
+    const TABS: [(View, &str); 3] =
+        [(View::Usage, "usage.views.usage"), (View::Limits, "usage.views.limits"), (View::Costs, "usage.views.costs")];
+    let current = current(surface, cx);
+    let labels = TABS.map(|(_, key)| t(cx, key));
+    let at = TABS.iter().position(|(view, _)| *view == current).unwrap_or(0);
+    let id = if surface == Surface::Panel { "usage-tab-panel" } else { "usage-tab-desktop" };
+    let tabs = ui::segments(look, id, &labels, at, move |i, cx| choose(surface, TABS[i].0, cx), window, cx);
+    (current, tabs.w_full())
+}
+
+/// The change against the previous period; `None` when one of them has unknown prices.
+pub fn change(now: &Totals, previous: &Totals, costs: bool) -> Option<i64> {
+    if !costs {
+        return delta(now.tokens as f64, previous.tokens as f64);
+    }
+    (now.unpriced_tokens == 0 && previous.unpriced_tokens == 0).then(|| delta(now.cost, previous.cost)).flatten()
+}
+
+/// The view's figure: tokens or cost of the period, and its change against the one before.
+pub fn hero(look: &Look, report: &Report, costs: bool, size: f32, window: &mut Window, cx: &mut App) -> Div {
+    let totals = &report.totals;
+    let trend = change(totals, &report.previous, costs);
+    let (text, tip) = if costs {
+        let cost = ui::figure("usage-hero-cost", totals.cost, window, cx);
+        let shown = Totals { cost, ..totals.clone() };
+        let both = totals.reported_cost > 0.0 && totals.estimated_cost > 0.0;
+        let parts = [("usage.views.reported", totals.reported_cost), ("usage.views.estimated", totals.estimated_cost)]
+            .map(|(key, value)| format!("{} {}", t(cx, key), money(value)));
+        (format::cost(&shown), both.then(|| parts.join(" · ")))
+    } else {
+        (tokens(ui::figure("usage-hero-tokens", totals.tokens as f64, window, cx) as u64), None)
+    };
+    let unit = (!costs).then(|| {
+        // On the figure's baseline.
+        look.text(t(cx, "widgets.agentUsage.stat.tokens"), 11.0, look.tertiary()).pb(look.px(size * 0.17))
+    });
+    let partial = (costs && totals.unpriced_tokens > 0).then(|| {
+        let tint = hsla(look.theme.tokens().colors.warning);
+        let tip = format!("{} · {}", t(cx, "usage.views.noPrice"), tokens(totals.unpriced_tokens));
+        chip(look, None, t(cx, "usage.views.partial"), tint).id("usage-partial").tooltip(Tooltip::text(tip))
+    });
     div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(look.px(7.0))
+        .child(
+            div()
+                .id("usage-hero")
+                .flex()
+                .items_end()
+                .gap(look.px(5.0))
+                .child(look.text(text, size, look.primary()).numeric().font_weight(look.bold()))
+                .children(unit)
+                .when_some(tip, |el, tip| el.tooltip(Tooltip::text(tip))),
+        )
+        .children(trend.map(|d| ui::trend(look, d, None)))
+        .children(partial)
+}
+
+/// A small tinted pill: glyph and value.
+pub fn chip(look: &Look, icon: Option<&str>, text: SharedString, tint: Hsla) -> Div {
+    div()
+        .flex_none()
+        .h(look.px(20.0))
+        .px(look.px(7.0))
         .flex()
         .items_center()
         .gap(look.px(4.0))
-        .child(look.text(label, 12.0, look.secondary()).min_w_0().flex_1().truncate())
-        .child(look.text(value, 13.0, look.primary()).font_weight(look.semibold()).flex_none())
-}
-
-fn bar(look: &Look, share: f64) -> Div {
-    div()
-        .w_full()
-        .h(look.px(5.0))
         .rounded_full()
-        .bg(look.ink(0.12))
-        .child(div().h_full().rounded_full().w(relative(share.clamp(0.0, 1.0) as f32)).bg(look.accent()))
+        .bg(tint.opacity(0.14))
+        .children(icon.map(|icon| ui::icon(look, icon, 11.0, tint)))
+        .child(look.text(text, 10.0, tint).numeric().font_weight(look.semibold()))
 }
 
-fn provider(look: &Look, agent: Agent, value: String) -> Div {
+/// Glyph and figure, its name in the tooltip.
+pub fn mini(look: &Look, id: &'static str, icon: &str, value: String, label: SharedString) -> impl IntoElement {
     div()
+        .id(id)
+        .flex_none()
         .flex()
         .items_center()
-        .gap(look.px(5.0))
-        .child(ui::agent_icon(look, agent, 14.0, Shape::Circle))
-        .child(look.text(ui::agent_name(agent), 12.0, look.primary()).flex_1().min_w_0().truncate())
-        .child(look.text(value, 13.0, look.primary()).flex_none().font_weight(look.semibold()))
+        .gap(look.px(4.0))
+        .child(ui::icon(look, icon, 12.0, look.tertiary()))
+        .child(look.text(value.clone(), 11.0, look.secondary()).numeric().font_weight(look.semibold()))
+        .tooltip(Tooltip::text(format!("{label}: {value}")))
 }
 
-fn stack(look: &Look) -> Div {
-    div().w_full().min_w_0().flex().flex_col().gap(look.px(6.0))
+/// The providers side by side: mark, share of the most used one, figure and change.
+/// Providers the small cards show one under another; more of them take two columns.
+const PROVIDER_LINES: usize = 3;
+const PROVIDER_H: f32 = 20.0;
+const PROVIDER_GAP: f32 = 6.0;
+
+fn used(report: &Report) -> impl Iterator<Item = &ProviderUse> {
+    report.providers.iter().filter(|p| p.totals.tokens > 0)
 }
 
-pub fn breakdown(look: &Look, report: &Report, costs: bool, compact: bool, cx: &App) -> Div {
-    let totals = &report.totals;
-    let mix = &report.mix;
-    let mut content = stack(look);
-    if totals.tokens == 0 && report.previous.tokens == 0 {
-        return content.child(look.text(t(cx, "widgets.agentUsage.empty"), 12.0, look.secondary()));
-    }
-    let total = if costs {
-        cost(totals)
-    } else {
-        t_with(cx, "widgets.agentUsage.tokens", &[("value", &tokens(totals.tokens))]).to_string()
-    };
-    content = content.child(
-        div()
+/// Height of [`providers`], unscaled px, in a small card (`tight`).
+pub fn providers_height(count: usize) -> f32 {
+    let lines = if count > PROVIDER_LINES { count.div_ceil(2) } else { count };
+    lines as f32 * (PROVIDER_H + PROVIDER_GAP) - if lines > 0 { PROVIDER_GAP } else { 0.0 }
+}
+
+pub fn providers_count(report: &Report) -> usize {
+    used(report).count()
+}
+
+pub fn providers(look: &Look, report: &Report, costs: bool, tight: bool, window: &mut Window, cx: &mut App) -> Div {
+    let value = |totals: &Totals| if costs { totals.cost } else { totals.tokens as f64 };
+    let mut shown: Vec<_> = used(report).collect();
+    shown.sort_by(|a, b| value(&b.totals).total_cmp(&value(&a.totals)));
+    let max = shown.first().map_or(0.0, |p| value(&p.totals));
+    let columns = tight && shown.len() > PROVIDER_LINES;
+    let mut rows = div().w_full().flex_none().flex().gap_y(look.px(PROVIDER_GAP));
+    rows = if columns { rows.flex_wrap().justify_between() } else { rows.flex_col() };
+    for p in shown {
+        let name = ui::agent_name(p.agent);
+        let part = if max > 0.0 { (value(&p.totals) / max) as f32 } else { 0.0 };
+        let color = ui::agent_color(p.agent);
+        let bar = |height, window: &mut Window, cx: &mut App| {
+            ui::meter(look, format!("usage-provider-{name}-{costs}"), part, height, color, window, cx)
+        };
+        let text = if costs { format::cost(&p.totals) } else { tokens(p.totals.tokens) };
+        let text = look.text(text, 12.0, look.primary()).numeric().font_weight(look.semibold());
+        let trend = change(&p.totals, &p.previous, costs).map(|d| ui::trend(look, d, None));
+        let row = div()
+            .id(SharedString::from(format!("usage-provider-{name}")))
+            .h(look.px(PROVIDER_H))
             .flex()
             .items_center()
-            .gap(look.px(6.0))
-            .child(look.text(total, 19.0, look.primary()).font_weight(look.bold()).min_w_0().truncate())
-            .when(compact, |el| {
-                el.child(look.text(t(cx, "widgets.agentUsage.range.week"), 12.0, look.secondary()).flex_none())
-            }),
-    );
-    if costs {
-        if totals.unpriced_tokens > 0 {
-            let key = if totals.cost > 0.0 { "usage.views.partial" } else { "usage.views.unpriced" };
-            content = content.child(look.text(t(cx, key), 12.0, look.secondary()).font_weight(look.semibold()));
-        }
-        for (key, amount) in
-            [("usage.views.reported", totals.reported_cost), ("usage.views.estimated", totals.estimated_cost)]
-        {
-            content = content.child(row(look, t(cx, key), priced(amount)));
-        }
-        content = content.child(row(look, t(cx, "usage.views.noPrice"), tokens(totals.unpriced_tokens)));
-    } else {
-        for (key, count) in [
-            ("widgets.agentUsage.mix.input", mix.input),
-            ("widgets.agentUsage.mix.output", mix.output),
-            ("usage.views.reasoning", mix.reasoning),
-            ("widgets.agentUsage.mix.cacheRead", mix.cache_read),
-            ("widgets.agentUsage.mix.cacheWrite", mix.cache_write + mix.cache_write_long),
-        ] {
-            content = content.child(row(look, t(cx, key), tokens(count)));
-        }
-    }
-    content = content
-        .child(div().h(look.px(1.0)).bg(look.ink(0.12)))
-        .child(look.text(t(cx, "usage.views.providers"), 12.0, look.secondary()).font_weight(look.semibold()));
-    for p in &report.providers {
-        let (now, previous, share) = if costs {
-            (cost(&p.totals), cost(&p.previous), p.totals.cost / totals.cost.max(f64::MIN_POSITIVE))
+            .gap(look.px(8.0))
+            .tooltip(Tooltip::text(name))
+            .child(ui::agent_icon(look, p.agent, 18.0, Shape::Circle));
+        rows = rows.child(if columns {
+            let figures = div().flex().items_center().justify_between().child(text).children(trend);
+            let stack = div().flex_1().min_w_0().flex().flex_col().gap(look.px(1.0)).child(figures);
+            row.w(relative(0.47)).child(stack.child(bar(3.0, window, cx).w_full()))
         } else {
-            (tokens(p.totals.tokens), tokens(p.previous.tokens), p.totals.tokens as f64 / totals.tokens.max(1) as f64)
-        };
-        let mut detail = stack(look).child(provider(look, p.agent, now)).child(bar(look, share)).child(row(
-            look,
-            t(cx, "usage.views.previous"),
-            previous,
-        ));
-        if costs && p.totals.unpriced_tokens > 0 {
-            detail = detail.child(row(look, t(cx, "usage.views.noPrice"), tokens(p.totals.unpriced_tokens)));
-        }
-        content = content.child(detail);
+            row.child(bar(8.0, window, cx).flex_1())
+                .child(div().flex_none().w(look.px(48.0)).flex().justify_end().child(text))
+                .child(div().flex_none().w(look.px(42.0)).children(trend))
+        });
     }
-    content
+    rows
 }
 
 pub fn priced(value: f64) -> String {
     if value > 0.0 { money(value) } else { "—".into() }
 }
 
-pub fn limits(look: &Look, data: Option<&Snapshot>, compact: bool, cx: &App) -> Div {
-    let mut content = stack(look).when(compact, |el| el.gap(look.px(3.0)));
-    let settings = Store::of(cx).config.agent_usage();
-    let now = unix_now();
-    let mut any = false;
-    for sample in data.into_iter().flat_map(|snapshot| &snapshot.limits) {
-        if sample.resets_at <= now || !settings.is_some_and(|s| sample.agent.is_on(s)) {
-            continue;
-        }
-        any = true;
-        let window = duration(i64::from(sample.window_minutes) * 60);
-        let reset = duration(sample.resets_at - now);
-        let age = duration(now - sample.observed_at);
-        let label = t_with(cx, "usage.views.used", &[("percent", &percent(sample.used_percent))]);
-        content = content
-            .child(provider(look, sample.agent, label.to_string()))
-            .child(bar(look, sample.used_percent / 100.0))
-            .child(row(look, t_with(cx, "usage.views.reset", &[("window", &window)]), reset))
-            .child(row(look, t(cx, "usage.views.age"), age))
-            .child(div().h(look.px(1.0)).bg(look.ink(0.12)));
-    }
-    if !any {
-        let key = if data.is_none() { "widgets.agentUsage.loading" } else { "usage.views.noLimits" };
-        content = content.child(look.text(t(cx, key), 12.0, look.secondary()));
-    }
-    content
+/// A bar of a chart split by agent, in the colours of [`providers`].
+pub fn by_agent(values: &[f64; Agent::ALL.len()]) -> Vec<(f64, Hsla)> {
+    Agent::ALL.into_iter().map(|agent| (values[agent as usize], ui::agent_color(agent))).collect()
 }
 
 pub fn refresh_button(cx: &App) -> Option<Div> {
@@ -267,6 +245,18 @@ pub fn refresh_button(cx: &App) -> Option<Div> {
     })
 }
 
+/// "$12 saved" by reading from the cache.
+pub fn saved(look: &Look, report: &Report, cx: &App) -> Option<Div> {
+    (report.saved >= 0.005).then(|| {
+        chip(
+            look,
+            Some("leaf"),
+            t_with(cx, "widgets.agentUsage.saved", &[("value", &money(report.saved))]),
+            look.down(),
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -274,8 +264,8 @@ mod tests {
     #[test]
     fn each_custom_section_remains_available_in_one_view() {
         for section in Section::ALL {
-            assert_ne!(View::Usage.includes(section), View::Costs.includes(section));
-            assert!(!View::Limits.includes(section));
+            assert_ne!(includes(View::Usage, section), includes(View::Costs, section));
+            assert!(!includes(View::Limits, section));
         }
     }
 
@@ -283,5 +273,22 @@ mod tests {
     fn unknown_model_cost_does_not_look_free() {
         assert_eq!(priced(0.0), "—");
         assert_eq!(priced(0.001), "<$0.01");
+    }
+
+    #[test]
+    fn a_cost_with_missing_prices_has_no_trend() {
+        let now = Totals { cost: 2.0, tokens: 20, ..Totals::default() };
+        let before = Totals { cost: 1.0, tokens: 10, ..Totals::default() };
+        assert_eq!((change(&now, &before, true), change(&now, &before, false)), (Some(100), Some(100)));
+        let partial = Totals { unpriced_tokens: 1, ..before };
+        assert_eq!((change(&now, &partial, true), change(&now, &partial, false)), (None, Some(100)));
+    }
+
+    #[test]
+    fn small_cards_fit_every_provider() {
+        assert_eq!([0, 1, 2, 3].map(providers_height), [0.0, 20.0, 46.0, 72.0]);
+        for count in 4..=Agent::ALL.len() {
+            assert!(providers_height(count) <= providers_height(PROVIDER_LINES));
+        }
     }
 }

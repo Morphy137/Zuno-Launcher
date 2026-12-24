@@ -282,6 +282,11 @@ fn agents(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
         "widgets.agents.settings.codexReading",
         &[("sessions", &plural(cx, "widgets.agents.sessions", codex_sessions as u64, &[]))],
     );
+    let opencode_detail = t_with(
+        cx,
+        "widgets.agents.settings.codexReading",
+        &[("sessions", &plural(cx, "widgets.agents.sessions", count_of(Agent::OpenCode, cx) as u64, &[]))],
+    );
     let gemini = gemini_installed();
     let gemini_detail = if gemini {
         t(cx, "widgets.agents.settings.geminiDetected")
@@ -306,7 +311,15 @@ fn agents(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
         }))
         .child(agent_row(look, Agent::Gemini, status(look, gemini, gemini_detail), settings.gemini, gemini, |s, v| {
             s.gemini = v
-        }));
+        }))
+        .child(agent_row(
+            look,
+            Agent::OpenCode,
+            status(look, true, opencode_detail),
+            settings.open_code,
+            true,
+            |s, v| s.open_code = v,
+        ));
     if feed::pipe_failed(cx) {
         column = column.child(
             look.text(t(cx, "widgets.agents.settings.pipeFailed"), 11.0, ui::color(ui::DENY)).whitespace_normal(),
@@ -433,11 +446,12 @@ fn segmented(look: &Look, category: Category, current: Rule, cx: &App) -> Div {
 fn permissions(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
     let rows = Category::ALL.into_iter().map(|category| {
         let key = category.key();
+        let glyph = if category == Category::EditFiles { "pen" } else { key };
         div()
             .flex()
             .items_center()
             .gap(look.px(10.0))
-            .child(ui::icon(look, key, 15.0, look.secondary()))
+            .child(ui::icon(look, glyph, 15.0, look.secondary()))
             .child(label(
                 look,
                 t(cx, &format!("widgets.agents.category.{key}")),

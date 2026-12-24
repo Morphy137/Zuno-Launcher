@@ -1,15 +1,28 @@
 //! Drawing pieces shared by the surfaces. The design is drawn for Frost: text, tracks and rings
 //! come from the theme, the chart colours are the widget's own.
 
-use zuno_core::agent_usage::{
-    Agent, Family,
-    report::{ByFamily, ModelUse, Snapshot},
+use zuno_core::{
+    agent_usage::{
+        Agent, Family,
+        report::{ModelUse, Snapshot},
+    },
+    tokens::Shadow,
+    widgets::agents::model_label,
 };
 use zuno_shell::gpui::{
-    AnyElement, App, Div, FontWeight, Hsla, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, div,
+    AnyElement, App, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Toggled, Window, div,
     prelude::FluentBuilder as _, relative, rgb, svg,
 };
-use zuno_ui::{Theme, i18n::t, theme::hsla};
+use zuno_ui::{
+    Theme,
+    actions::{Activate, CONTEXT},
+    components::Tooltip,
+    i18n::t,
+    motion::{Transition, animate, animate_from},
+    style::{Feedback as _, focus_handle, focus_ring, focus_visible},
+    theme::hsla,
+};
 
 pub use crate::widgets::MenuAction as OnMenu;
 use crate::{
@@ -38,6 +51,11 @@ impl Look {
     /// With another theme (the dock has its own).
     pub fn of(theme: Theme) -> Self {
         Self { theme, k: 1.0 }
+    }
+
+    /// How much larger than the design it draws, for pieces that take a theme and unscaled px.
+    pub fn scale(&self) -> f32 {
+        self.k
     }
 
     pub fn px(&self, value: f32) -> Pixels {
@@ -211,34 +229,195 @@ pub fn square(look: &Look, size: f32, color: Hsla) -> Div {
     div().flex_none().size(look.px(size)).rounded(look.px(1.0)).bg(color)
 }
 
-/// A bar of stacked families, `total / max` of `height` tall, in a column of that height.
-pub fn stack(look: &Look, cost: &ByFamily, max: f64, height: f32, width: f32) -> Div {
-    let mut bar = div().flex().flex_col().justify_end().items_center().h(look.px(height));
-    // The first family sits at the bottom.
-    for family in Family::ALL.into_iter().rev() {
-        let value = cost[family.index()];
-        if value > 0.0 && max > 0.0 {
-            let part = ((value / max) as f32 * height).max(1.0);
-            bar = bar.child(div().flex_none().w(look.px(width)).h(look.px(part)).bg(look.family(family)));
-        }
-    }
-    bar
+/// Colours of cache reads, input, cache writes and output.
+pub fn mix_colors() -> [Hsla; 4] {
+    [rgb(0x7FA8F5).into(), rgb(0x2F6BEB).into(), rgb(0xB9A4F8).into(), rgb(0x7C3AED).into()]
 }
 
-/// A thin horizontal bar split in proportion; empty parts take no room.
-pub fn split(look: &Look, parts: &[(u64, Hsla)], height: f32) -> Div {
-    let total: u64 = parts.iter().map(|p| p.0).sum();
-    let mut bar = div().w_full().flex().gap(look.px(1.0)).h(look.px(height));
-    if total == 0 {
-        return bar.bg(look.ink(0.08));
+/// The provider's colour in charts.
+pub fn agent_color(agent: Agent) -> Hsla {
+    rgb(match agent {
+        Agent::ClaudeCode => 0xE07A5F,
+        Agent::Codex => 0x5B8AF0,
+        Agent::OpenCode => 0x8A92A0,
+        Agent::GeminiCli => 0x9B72CB,
+        Agent::Antigravity => 0x2FB8A6,
+    })
+    .into()
+}
+
+/// A figure on its way to `value`.
+pub fn figure(id: &'static str, value: f64, window: &mut Window, cx: &mut App) -> f64 {
+    let shown = animate(id, value as f32, Transition::data(cx), window, cx);
+    // f32 only carries the way there; at rest it is the figure itself.
+    if shown == value as f32 { value } else { f64::from(shown) }
+}
+
+/// A rounded horizontal bar with `part` of it filled, growing from empty when it appears.
+pub fn meter(look: &Look, id: String, part: f32, height: f32, color: Hsla, window: &mut Window, cx: &mut App) -> Div {
+    let part = animate_from(SharedString::from(id), 0.0, part, Transition::data(cx), window, cx);
+    let fill = div().h_full().rounded_full().w(relative(part.clamp(0.0, 1.0))).bg(color);
+    let fill = if part > 0.0 { fill.min_w(look.px(height)) } else { fill };
+    div().h(look.px(height)).rounded_full().bg(look.ink(0.08)).child(fill)
+}
+
+/// One bar of a chart: its stacked parts from the bottom up.
+pub struct Column {
+    pub parts: Vec<(f64, Hsla)>,
+    /// Under the bar; may be empty.
+    pub label: SharedString,
+    pub strong: bool,
+    pub tip: SharedString,
+}
+
+impl Column {
+    pub fn total(&self) -> f64 {
+        self.parts.iter().map(|part| part.0).sum()
     }
-    for &(value, color) in parts.iter().filter(|p| p.0 > 0) {
-        let mut part = div().h_full().min_w(look.px(1.0)).bg(color);
-        part.style().flex_grow = Some(value as f32 / total as f32);
+}
+
+/// `columns` side by side, `max` being `height` tall. They grow from the floor when they appear.
+#[allow(clippy::too_many_arguments)]
+pub fn bars(
+    look: &Look,
+    id: &str,
+    columns: &[Column],
+    max: f64,
+    height: f32,
+    width: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let data = Transition::data(cx);
+    let mut row = div().w_full().flex().h(look.px(height));
+    for (i, column) in columns.iter().enumerate() {
+        let id = SharedString::from(format!("{id}-{i}"));
+        let total = column.total();
+        let target = if max > 0.0 { (total / max) as f32 } else { 0.0 };
+        let share = animate_from(id.clone(), 0.0, target, data, window, cx);
+        let mut bar = div().w(look.px(width)).max_w_full().flex().flex_col();
+        if total > 0.0 {
+            let tall = (share * height).max(2.0);
+            bar = bar.h(look.px(tall));
+            let shown: Vec<_> = column.parts.iter().filter(|part| part.0 > 0.0).rev().collect();
+            for (j, (value, color)) in shown.into_iter().enumerate() {
+                let part = div().w_full().h(relative((value / total) as f32)).bg(*color);
+                let round = look.px((width / 3.0).min(4.0).min(tall));
+                bar = bar.child(part.when(j == 0, |el| el.rounded_t(round)));
+            }
+        }
+        let cell = div().id(id).flex_1().min_w_0().h_full().flex().flex_col().justify_end().items_center().child(bar);
+        row = row.child(cell.when(total > 0.0, |el| el.tooltip(Tooltip::text(column.tip.clone()))));
+    }
+    row
+}
+
+/// The labels under [`bars`].
+pub fn bar_labels(look: &Look, columns: &[Column]) -> Div {
+    div().w_full().flex().children(columns.iter().map(|column| {
+        let mut label =
+            look.text(column.label.clone(), 9.0, if column.strong { look.primary() } else { look.tertiary() });
+        if column.strong {
+            label = label.font_weight(look.bold());
+        }
+        let cell = div().flex_1().min_w_0().flex();
+        // The word for today is wider than a narrow bar: it ends with it.
+        if column.strong && columns.len() > 7 {
+            cell.justify_end().child(label)
+        } else {
+            cell.justify_center().child(label)
+        }
+    }))
+}
+
+/// A horizontal bar split in proportion; the parts move to their new share.
+pub fn split(look: &Look, id: &str, parts: &[(u64, Hsla)], height: f32, window: &mut Window, cx: &mut App) -> Div {
+    let total: u64 = parts.iter().map(|p| p.0).sum();
+    let data = Transition::data(cx);
+    let mut bar = div().w_full().flex().gap(look.px(2.0)).h(look.px(height));
+    if total == 0 {
+        return bar.rounded_full().bg(look.ink(0.08));
+    }
+    for (i, &(value, color)) in parts.iter().enumerate() {
+        let id = SharedString::from(format!("{id}-{i}"));
+        let share = animate(id, value as f32 / total as f32, data, window, cx);
+        if share <= 0.0 {
+            continue;
+        }
+        let mut part = div().h_full().min_w(look.px(3.0)).rounded(look.px((height / 3.0).min(4.0))).bg(color);
+        part.style().flex_grow = Some(share);
         part.style().flex_basis = Some(relative(0.0).into());
         bar = bar.child(part);
     }
     bar
+}
+
+/// Choices side by side in a track, the pill sliding to the chosen one.
+pub fn segments(
+    look: &Look,
+    id: &'static str,
+    labels: &[SharedString],
+    chosen: usize,
+    pick: impl Fn(usize, &mut App) + Clone + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let share = 1.0 / labels.len().max(1) as f32;
+    let at = animate(id, chosen as f32, Transition::data(cx), window, cx);
+    let radius = look.px(look.theme.corners(5.0));
+    let lift = Shadow::new(0.0, 1.0, 2.0, look.theme.tokens().colors.shadow);
+    let pill = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(relative(at * share))
+        .w(relative(share))
+        .rounded(radius)
+        .bg(text_on(look))
+        .shadow(vec![look.theme.shadow(&lift)]);
+    let mut row = div().relative().size_full().flex().child(pill);
+    for (i, label) in labels.iter().enumerate() {
+        let selected = i == chosen;
+        let id = ElementId::from((id, i));
+        let focus = focus_handle(&id, window, cx);
+        let ring = focus_visible(&focus, window);
+        let (click, key) = (pick.clone(), pick.clone());
+        row = row.child(
+            div()
+                .id(id)
+                .relative()
+                .track_focus(&focus)
+                .key_context(CONTEXT)
+                .aria_toggled(if selected { Toggled::True } else { Toggled::False })
+                .role(Role::Button)
+                .aria_label(label.clone())
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(radius)
+                .when(!selected, |el| el.dimming())
+                .child(
+                    look.text(label.clone(), 12.0, if selected { look.primary() } else { look.secondary() })
+                        .truncate()
+                        .font_weight(look.semibold()),
+                )
+                // The press must not start a card drag.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, _, cx| click(i, cx))
+                .on_action(move |_: &Activate, _, cx| key(i, cx))
+                .when(ring, |el| el.child(focus_ring(&look.theme, radius, 1.0))),
+        );
+    }
+    div()
+        .flex_none()
+        .h(look.px(24.0))
+        .p(look.px(2.0))
+        .rounded(look.px(look.theme.corners(7.0)))
+        .bg(look.ink(0.06))
+        .child(row)
 }
 
 /// Arrow and percent against the previous period.
@@ -253,12 +432,8 @@ pub fn trend(look: &Look, percent: i64, label: Option<SharedString>) -> Div {
         .child(look.text(text, 10.0, color).font_weight(look.semibold()))
 }
 
-/// Legend of the families: square, name and value, two to a row.
-pub fn model_grid(look: &Look, models: &[ModelUse], value: impl Fn(&ModelUse) -> String, size: f32, cx: &App) -> Div {
-    model_grid_colored(look, models, value, size, cx, |model| look.family(model.family))
-}
-
-pub fn model_grid_colored(
+/// Legend of the models: square, name and value, two to a row.
+pub fn model_grid(
     look: &Look,
     models: &[ModelUse],
     value: impl Fn(&ModelUse) -> String,
@@ -277,12 +452,17 @@ pub fn model_grid_colored(
                 .child(square(look, size - 3.0, color(model)))
                 .child(
                     look.text(
-                        if model.name.is_empty() { family_name(model.family, cx) } else { model.name.clone().into() },
+                        if model.name.is_empty() {
+                            family_name(model.family, cx)
+                        } else {
+                            model_label(&model.name).into()
+                        },
                         size,
                         look.secondary(),
                     )
                     .flex_1()
-                    .min_w_0(),
+                    .min_w_0()
+                    .truncate(),
                 )
                 .child(look.text(value(model), size, look.primary()).font_weight(look.semibold())),
         );

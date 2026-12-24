@@ -584,7 +584,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             #[cfg(feature = "agents")]
             WidgetView::Agents { .. } => {
                 live_icon = true;
-                vec![crate::widgets::kinds::agents::rail(cx)]
+                vec![crate::widgets::kinds::agents::rail(window, cx)]
             }
             #[cfg(not(feature = "agents"))]
             WidgetView::Agents { .. } => Vec::new(),
@@ -603,7 +603,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             WidgetView::Focus => {
                 use crate::widgets::kinds::focus;
                 live_icon = true;
-                vec![focus::rail_icon(&focus::snapshot(cx), &theme).into_any_element()]
+                vec![focus::rail_icon(&focus::snapshot(cx), window, cx).into_any_element()]
             }
             #[cfg(not(feature = "focus"))]
             WidgetView::Focus => Vec::new(),

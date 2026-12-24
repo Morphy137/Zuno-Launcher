@@ -86,6 +86,18 @@ pub fn tokens(count: u64) -> String {
     }
 }
 
+/// A round token count for an axis: `50M`, `2.5M`, `800K`.
+pub fn axis(value: f64) -> String {
+    let (unit, suffix) = match value {
+        _ if value >= 1e9 => (1e9, "B"),
+        _ if value >= 1e6 => (1e6, "M"),
+        _ if value >= 1e3 => (1e3, "K"),
+        _ => (1.0, ""),
+    };
+    let text = format!("{:.2}", value / unit);
+    format!("{}{suffix}", text.trim_end_matches('0').trim_end_matches('.'))
+}
+
 /// Change against the previous period in whole percent; `None` without one to compare to.
 pub fn delta(now: f64, previous: f64) -> Option<i64> {
     (previous > 0.0).then(|| ((now - previous) / previous * 100.0).round() as i64)
@@ -153,6 +165,7 @@ mod tests {
         assert_eq!(tokens(1_240_000), "1.24M");
         assert_eq!(tokens(71_900_000), "71.9M");
         assert_eq!(tokens(1_435_000_000), "1.44B");
+        assert_eq!([50e6, 2.5e6, 8e5, 1e9, 40.0].map(axis), ["50M", "2.5M", "800K", "1B", "40"]);
         assert_eq!(delta(112.0, 100.0), Some(12));
         assert_eq!(delta(1.0, 0.0), None);
         // 2026-12-11 and 2028-02-29.

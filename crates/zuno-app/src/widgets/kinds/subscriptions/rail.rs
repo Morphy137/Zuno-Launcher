@@ -10,7 +10,7 @@ use zuno_ui::{
     theme::hsla,
 };
 
-use super::{amber, logo, renewal, ring, short_days};
+use super::{super::gauge::ring, amber, logo, renewal, short_days};
 
 /// Diameter of the icon, logical px.
 pub const SIZE: f32 = zuno_core::tokens::sizes::RAIL_TILE;
