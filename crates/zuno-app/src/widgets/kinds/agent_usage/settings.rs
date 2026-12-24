@@ -418,6 +418,13 @@ fn alerts(look: &Look, settings: &AgentUsageSettings, window: &mut Window, cx: &
             settings.alert_spike,
             |s, v| s.alert_spike = v,
         ))
+        .child(switch(
+            look,
+            "usage-alert-limits",
+            t(cx, "widgets.agentUsage.alert.limits"),
+            settings.alert_limits,
+            |s, v| s.alert_limits = v,
+        ))
         .child(rule(look))
         .child(switch(
             look,

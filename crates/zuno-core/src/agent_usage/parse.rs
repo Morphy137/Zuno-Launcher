@@ -63,6 +63,42 @@ struct CacheCreation {
     ephemeral_1h_input_tokens: u64,
 }
 
+#[derive(Deserialize)]
+struct ClaudeRefusal {
+    timestamp: Option<String>,
+    #[serde(rename = "quotaLimits")]
+    quota: Option<ClaudeQuota>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClaudeQuota {
+    status: Option<String>,
+    resets_at: Option<i64>,
+    rate_limit_type: Option<String>,
+}
+
+/// The window a refused request ran into: Claude Code logs which one is used up and when it resets.
+pub fn claude_limit(line: &str) -> Option<super::limits::Limit> {
+    if !line.contains("\"quotaLimits\"") {
+        return None;
+    }
+    let line: ClaudeRefusal = serde_json::from_str(line).ok()?;
+    let quota = line.quota.filter(|q| q.status.as_deref() == Some("rejected"))?;
+    let window_minutes = match quota.rate_limit_type.as_deref()? {
+        "five_hour" => 300,
+        "seven_day" => 10_080,
+        _ => return None,
+    };
+    Some(super::limits::Limit {
+        agent: super::Agent::ClaudeCode,
+        used_percent: 100.0,
+        window_minutes,
+        resets_at: quota.resets_at?,
+        observed_at: timestamp(&line.timestamp?)?,
+    })
+}
+
 /// A line of `~/.claude/projects/**/*.jsonl`. `None` for anything that is not a billed reply.
 pub fn claude(line: &str) -> Option<Entry> {
     // Most lines are prompts, tool results and bookkeeping: skip them before parsing JSON.
@@ -122,6 +158,8 @@ struct CodexPayload {
     cwd: Option<String>,
     model: Option<String>,
     info: Option<CodexInfo>,
+    response_id: Option<String>,
+    usage: Option<CodexUsage>,
     rate_limits: Option<serde_json::Value>,
 }
 
@@ -147,6 +185,21 @@ pub struct CodexUsage {
     output_tokens: u64,
 }
 
+impl CodexUsage {
+    fn tokens(self) -> Tokens {
+        let cache_read = self.cached_input_tokens.min(self.input_tokens);
+        let cache_write = self.cache_write_input_tokens.min(self.input_tokens - cache_read);
+        Tokens {
+            input: self.input_tokens - cache_read - cache_write,
+            output: self.output_tokens,
+            reasoning: self.reasoning_output_tokens.min(self.output_tokens),
+            cache_read,
+            cache_write,
+            cache_write_long: 0,
+        }
+    }
+}
+
 /// What a Codex session file said so far; kept between reads of a growing file.
 #[derive(Clone, Debug, Default)]
 pub struct CodexSession {
@@ -156,6 +209,8 @@ pub struct CodexSession {
     project: String,
     model: String,
     total: CodexUsage,
+    /// The log names each response with its usage, so the running totals are not counted too.
+    by_response: bool,
     pub(super) limits: Vec<super::limits::Limit>,
 }
 
@@ -164,10 +219,12 @@ impl CodexSession {
         Self { file: file.to_string(), ..Self::default() }
     }
 
-    /// A line of `~/.codex/sessions/**/rollout-*.jsonl`. Token counts are running totals, so
-    /// each event counts what it added.
+    /// A line of `~/.codex/sessions/**/rollout-*.jsonl`. Newer logs carry one usage record per
+    /// response, written before its token count; in older ones the token counts are running
+    /// totals, so each event counts what it added.
     pub fn line(&mut self, line: &str) -> Option<Entry> {
         let relevant = line.contains("\"token_count\"")
+            || line.contains("\"token_usage_record\"")
             || line.contains("\"rate_limits\"")
             || line.contains("\"turn_context\"")
             || line.contains("\"session_meta\"");
@@ -199,7 +256,26 @@ impl CodexSession {
                 }
                 None
             }
+            "token_usage_record" => {
+                self.by_response = true;
+                let tokens = payload.usage?.tokens();
+                if tokens.total() == 0 {
+                    return None;
+                }
+                Some(Entry {
+                    at: timestamp(&line.timestamp?)?,
+                    model: payload.model.unwrap_or_else(|| self.model.clone()),
+                    session: self.session.clone(),
+                    project: self.project.clone(),
+                    tokens,
+                    cost: 0.0,
+                    identity: (payload.response_id?, String::new()),
+                })
+            }
             "event_msg" if payload.kind.as_deref() == Some("token_count") => {
+                if self.by_response {
+                    return None;
+                }
                 let info = payload.info?;
                 let total = info.total_token_usage?;
                 let previous = std::mem::replace(&mut self.total, total);
@@ -220,16 +296,7 @@ impl CodexSession {
                         // The running total started over.
                         info.last_token_usage.unwrap_or(total)
                     };
-                let cache_read = counted.cached_input_tokens.min(counted.input_tokens);
-                let cache_write = counted.cache_write_input_tokens.min(counted.input_tokens - cache_read);
-                let tokens = Tokens {
-                    input: counted.input_tokens - cache_read - cache_write,
-                    output: counted.output_tokens,
-                    reasoning: counted.reasoning_output_tokens.min(counted.output_tokens),
-                    cache_read,
-                    cache_write,
-                    cache_write_long: 0,
-                };
+                let tokens = counted.tokens();
                 if tokens.total() == 0 {
                     return None;
                 }
@@ -467,6 +534,42 @@ mod tests {
         assert_eq!(second.tokens, Tokens { input: 50, output: 20, cache_read: 100, ..Tokens::default() });
         let null = r#"{"type":"event_msg","payload":{"type":"token_count","info":null}}"#;
         assert!(session.line(null).is_none());
+    }
+
+    #[test]
+    fn codex_usage_records_replace_the_running_totals() {
+        let mut session = CodexSession::default();
+        session.line(r#"{"type":"session_meta","payload":{"id":"child","session_id":"root","cwd":"/w/demo"}}"#);
+        // The parent's header, copied into a forked log, names nothing.
+        session.line(r#"{"type":"session_meta","payload":{"id":"root","session_id":"root","cwd":"/w/other"}}"#);
+        let record = r#"{"type":"token_usage_record","timestamp":"2026-12-20T11:00:00Z","payload":{"thread_id":"child",
+            "session_id":"root","response_id":"r1","model":"gpt-6.1-terra","usage":{"input_tokens":100,
+            "cached_input_tokens":40,"cache_write_input_tokens":10,"output_tokens":20,"reasoning_output_tokens":5}}}"#;
+        let entry = session.line(record).unwrap();
+        assert_eq!((entry.model.as_str(), entry.project.as_str()), ("gpt-6.1-terra", "demo"));
+        assert_eq!(entry.identity, ("r1".into(), String::new()));
+        assert_eq!(
+            entry.tokens,
+            Tokens { input: 50, output: 20, reasoning: 5, cache_read: 40, cache_write: 10, cache_write_long: 0 }
+        );
+        let count = r#"{"type":"event_msg","timestamp":"2026-12-20T11:00:00Z","payload":{"type":"token_count",
+            "info":{"total_token_usage":{"input_tokens":100,"output_tokens":20}}}}"#;
+        assert!(session.line(count).is_none());
+    }
+
+    #[test]
+    fn a_refused_claude_request_reports_its_used_up_window() {
+        let refusal = |kind: &str, status: &str| {
+            format!(
+                r#"{{"type":"assistant","timestamp":"2026-12-02T01:55:06Z","message":{{"model":"<synthetic>"}},
+                "quotaLimits":{{"status":"{status}","resetsAt":1796189400,"rateLimitType":"{kind}"}}}}"#
+            )
+        };
+        let limit = claude_limit(&refusal("five_hour", "rejected")).unwrap();
+        assert_eq!((limit.window_minutes, limit.used_percent, limit.resets_at), (300, 100.0, 1_796_189_400));
+        assert_eq!(claude_limit(&refusal("seven_day", "rejected")).unwrap().window_minutes, 10_080);
+        assert!(claude_limit(&refusal("five_hour", "allowed")).is_none());
+        assert!(claude_limit(CLAUDE).is_none());
     }
 
     const GEMINI_HEADER: &str = r#"{"sessionId":"g1","projectHash":"ab12","startTime":"2026-12-11T09:00:00.000Z","lastUpdated":"2026-12-11T09:00:00.000Z","kind":"main"}"#;

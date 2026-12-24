@@ -188,6 +188,15 @@ pub fn describe(tool: &str, input: &Value) -> (Doing, String) {
     }
 }
 
+/// What a permission request asks for: like [`describe`], but with every line of a command, since
+/// the first one alone may hide what would be allowed.
+pub fn request_text(tool: &str, input: &Value) -> String {
+    match describe(tool, input) {
+        (Doing::Command, _) => command_text(input).trim().to_string(),
+        (_, text) => text,
+    }
+}
+
 /// Lines added and removed by an edit tool call, and the file it touched.
 pub fn diff_of(tool: &str, input: &Value) -> (u32, u32, Vec<String>) {
     let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).unwrap_or_default().to_string();

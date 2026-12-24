@@ -128,6 +128,8 @@ pub struct AgentUsageSettings {
     /// USD per day.
     pub daily_limit: f64,
     pub alert_spike: bool,
+    /// At 75 % and 90 % of each limit window.
+    pub alert_limits: bool,
     pub alert_weekly: bool,
     /// Day of the weekly summary, 0 = Monday.
     pub weekly_day: u8,
@@ -153,6 +155,7 @@ impl Default for AgentUsageSettings {
             alert_daily: false,
             daily_limit: 10.0,
             alert_spike: false,
+            alert_limits: false,
             alert_weekly: false,
             weekly_day: 0,
             weekly_hour: 9,
@@ -162,7 +165,7 @@ impl Default for AgentUsageSettings {
 
 impl AgentUsageSettings {
     pub fn any_alert(&self) -> bool {
-        self.alert_daily || self.alert_spike || self.alert_weekly
+        self.alert_daily || self.alert_spike || self.alert_limits || self.alert_weekly
     }
 
     /// Moves a section to `to` (its index once moved, clamped).

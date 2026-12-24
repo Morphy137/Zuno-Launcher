@@ -7,9 +7,14 @@ use zuno_core::{
     widgets::{WidgetKind, agents::DockShows},
 };
 use zuno_shell::gpui::{
-    App, Div, Hsla, ParentElement as _, SharedString, Styled as _, div, prelude::FluentBuilder as _,
+    App, Div, Hsla, ParentElement as _, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
-use zuno_ui::{Theme, i18n::t, theme::hsla};
+use zuno_ui::{
+    Theme,
+    i18n::t,
+    motion::{self, Transition, animate, swap},
+    theme::hsla,
+};
 
 use super::{
     card, feed,
@@ -49,9 +54,13 @@ fn button_xs(well_w: f32) -> (f32, f32) {
 
 /// Width of the request preview and of the session list preview.
 pub const REQUEST_WIDTH: f32 = sizes::preview::REGULAR;
+/// Characters of the command that fit in one line of the request.
+const REQUEST_COLUMNS: usize = 35;
 pub const LIST_WIDTH: f32 = sizes::preview::REGULAR;
 /// Sessions the list preview shows.
 const LIST_MAX: usize = 5;
+const LIST_ROW: f32 = 32.0;
+const LIST_GAP: f32 = 12.0;
 
 /// The session the well follows, when the widget is shown in the dock.
 pub fn followed(cx: &App) -> Option<Session> {
@@ -84,14 +93,16 @@ fn diff_label(session: &Session, cx: &App) -> String {
 }
 
 fn command_label(session: &Session) -> String {
-    session.request.as_ref().map(|r| r.text.lines().next().unwrap_or_default().to_string()).unwrap_or_default()
+    session.request.as_ref().map(|r| r.headline()).unwrap_or_default()
 }
 
-fn doing_label(session: &Session, cx: &App) -> SharedString {
+/// What the session does, in the little room of the well: the file or command alone.
+fn doing_label(look: &Look, session: &Session, cx: &App) -> SharedString {
     match (&session.state, &session.doing) {
-        (State::Done, _) => t(cx, "widgets.agents.finished"),
-        (_, Some((_, text))) => text.rsplit(['/', '\\']).next().unwrap_or(text).to_string().into(),
-        _ => t(cx, "widgets.agents.thinking"),
+        (State::Working, Some((_, text))) if !text.is_empty() => {
+            text.rsplit(['/', '\\']).next().unwrap_or(text).to_string().into()
+        }
+        _ => ui::status(look, session, cx).2,
     }
 }
 
@@ -104,11 +115,23 @@ pub fn buttons(session: &Session, cx: &App) -> Option<(f32, f32)> {
 pub const BUTTON_SIZE: f32 = BUTTON;
 
 /// The inside of the well, `height` tall. `hot` lights Allow (0) or Deny (1) under the pointer.
-pub fn well(theme: Theme, session: &Session, total: usize, height: f32, hot: Option<usize>, cx: &App) -> Div {
+/// Another session, or a request, fades in over what was there.
+pub fn well(
+    theme: Theme,
+    session: &Session,
+    total: usize,
+    height: f32,
+    hot: Option<usize>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let key = (session.agent, session.id.clone(), session.request.as_ref().map(|r| r.id));
+    let shown = swap("agents-well", key, session.clone(), window, cx);
+    let session = &shown.value;
     let look = Look::of(theme);
     let well_w = width(cx);
     let well: Hsla = hsla(look.theme.tokens().dock.well);
-    let mut ring = div().flex_none().relative().child(ui::ring(&look, session.agent, session.state, RING));
+    let mut ring = div().flex_none().relative().child(ui::ring(&look, "agents-well", session, RING, window, cx));
     if total > 1 && session.request.is_none() {
         ring = ring
             .child(div().absolute().left(look.px(13.0)).top(look.px(-4.0)).child(ui::count(&look, total, well, 12.0)));
@@ -124,6 +147,7 @@ pub fn well(theme: Theme, session: &Session, total: usize, height: f32, hot: Opt
         .gap(look.px(GAP))
         .pl(look.px(PAD_LEFT))
         .pr(look.px(PAD_RIGHT))
+        .opacity(shown.opacity)
         .child(ring);
     if session.request.is_some() {
         let pill = div()
@@ -137,28 +161,34 @@ pub fn well(theme: Theme, session: &Session, total: usize, height: f32, hot: Opt
             .rounded(look.px(5.0))
             .bg(ui::color(ui::TERMINAL))
             .child(look.mono(command_label(session), 10.0, ui::color(0xE6E9EF)));
-        let button = |glyph: &str, tint: u32, lit: bool| {
+        let mut button = |index: usize, glyph: &str, tint: u32| {
+            let lit = if hot == Some(index) { 1.0 } else { 0.0 };
+            let lit = animate(("agents-well-button", index), lit, Transition::hover(cx), window, cx);
             div()
                 .flex_none()
                 .size(look.px(BUTTON))
                 .rounded(look.px(4.0))
-                .when(lit, |el| el.bg(look.ink(0.08)))
+                .bg(look.ink(0.1 * lit))
                 .flex()
                 .items_center()
                 .justify_center()
                 .child(ui::icon(&look, glyph, BUTTON, ui::color(tint)))
         };
-        return row.child(pill).child(button("check", ui::ALLOW, hot == Some(0))).child(button(
-            "close",
-            ui::DENY,
-            hot == Some(1),
-        ));
+        let (allow, deny) = (button(0, "check", ui::ALLOW), button(1, "close", ui::DENY));
+        return row.child(pill).child(allow).child(deny);
     }
-    let doing = match (&session.state, &session.doing) {
-        (State::Done, _) => ui::icon(&look, "check", 10.0, ui::color(ui::DONE)),
-        (_, Some((doing, _))) => ui::icon(&look, ui::doing_glyph(*doing), 10.0, ui::agent_color(&look, session.agent)),
-        _ => ui::icon(&look, "clock", 10.0, look.tertiary()),
-    };
+    let (glyph, tint, _) = ui::status(&look, session, cx);
+    let doing = doing_label(&look, session, cx);
+    let doing = swap("agents-well-doing", doing.clone(), (glyph, tint, doing), window, cx);
+    let (glyph, tint, text) = doing.value;
+    let line = div()
+        .flex()
+        .items_center()
+        .gap(look.px(4.0))
+        .min_w_0()
+        .opacity(doing.opacity)
+        .child(ui::icon(&look, glyph, 10.0, tint))
+        .child(look.mono(text, 9.0, look.secondary()));
     row.child(
         div()
             .flex_1()
@@ -166,93 +196,60 @@ pub fn well(theme: Theme, session: &Session, total: usize, height: f32, hot: Opt
             .flex()
             .flex_col()
             .child(look.line(session.title.clone(), 11.0, look.primary()).font_weight(look.semibold()))
-            .child(div().flex().items_center().gap(look.px(4.0)).min_w_0().child(doing).child(look.mono(
-                doing_label(session, cx),
-                9.0,
-                look.secondary(),
-            ))),
+            .child(line),
     )
     .when(!diff_label(session, cx).is_empty(), |row| {
         row.child(div().flex_none().max_w(look.px(DIFF_W)).overflow_hidden().child(ui::diff_text(
             &look,
             session.added,
             session.removed,
-            10.0,
+            8.5,
         )))
     })
 }
 
 /// The preview under the well: the request with its command and buttons, else the sessions. The
 /// dock's preview card draws its background (`popup`), corners, stroke and shadow.
-pub fn preview(theme: Theme, cx: &App) -> Option<Div> {
+pub fn preview(theme: Theme, window: &mut Window, cx: &mut App) -> Option<Div> {
     let look = Look::of(theme);
-    let sessions = feed::sessions(cx)?;
     let settings = Store::of(cx).config.agents()?.clone();
+    let sessions = feed::sessions(cx)?;
     let base = |width: f32| {
         div().w(look.px(width)).flex().flex_col().p(look.px(sizes::preview::PAD)).text_color(look.primary())
     };
-    if let Some((session, request)) = sessions.first_request() {
-        let tool = div()
-            .flex()
-            .items_center()
-            .gap(look.px(4.0))
-            .child(ui::icon(&look, "console", 12.0, ui::color(ui::WAITING)))
-            .child(look.text(request.tool.clone(), 11.0, ui::color(0xB45309)).font_weight(look.semibold()));
-        let head = div()
-            .flex()
-            .items_center()
-            .gap(look.px(8.0))
-            .child(ui::agent_mark(&look, session.agent, 16.0))
-            .child(ui::project_chip(&look, &session.project, 10.0).max_w(look.px(150.0)))
-            .child(div().flex_1())
-            .child(tool);
-        let actions = div().flex().justify_end().pr(look.px(4.0)).child(card::actions(
-            &look,
-            session,
-            "agents-dock",
-            true,
-            14.0,
-            cx,
-        ));
-        return Some(
-            base(REQUEST_WIDTH)
-                .gap(look.px(10.0))
-                .child(head)
-                .child(ui::terminal(&look, &request.text, 11.0, 4))
-                .child(actions),
-        );
+    if let Some(session) = sessions.first_request().map(|(session, _)| session.clone()) {
+        let request = session.request.as_ref()?;
+        let head = card::compact(&look, "agents-preview-request", &session, &settings, 32.0, window, cx);
+        let command = ui::terminal(&look, &ui::wrap(&request.text, REQUEST_COLUMNS, 5), 11.0);
+        let actions = card::actions(&look, &session, "agents-dock", window, cx);
+        return Some(base(REQUEST_WIDTH).gap(look.px(10.0)).child(head).child(command).children(actions));
     }
-    let list = ui::listed(sessions, settings.group_by_project);
+    let list: Vec<Session> =
+        ui::listed(sessions, settings.group_by_project).into_iter().take(LIST_MAX).cloned().collect();
     if list.is_empty() {
         return None;
     }
-    let mut out = base(LIST_WIDTH).gap(look.px(12.0));
-    let mut divided = false;
-    for session in list.into_iter().take(LIST_MAX) {
-        if session.state == State::Done && !divided {
-            divided = true;
-            out = out.child(div().h(look.px(1.0)).bg(look.ink(0.06)));
-        }
-        let row = div()
-            .flex()
-            .items_center()
-            .gap(look.px(10.0))
-            .when(session.state == State::Done, |el| el.opacity(0.6))
-            .child(ui::ring(&look, session.agent, session.state, 28.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(look.px(2.0))
-                    .child(look.line(session.title.clone(), 12.0, look.primary()).font_weight(look.semibold()))
-                    .child(ui::status_line(&look, session, 10.0, cx)),
-            )
-            .children(settings.show_diff.then(|| ui::diff_text(&look, session.added, session.removed, 10.0)));
-        out = out.child(row);
+    // Rows of one height, each at its place, so they can slide past each other.
+    let step = LIST_ROW + LIST_GAP;
+    let height = look.px(step * list.len() as f32 - LIST_GAP);
+    let items = list.into_iter().map(|s| ((s.agent, s.id.clone()), s)).collect();
+    let mut rows = div().relative().w_full().h(height);
+    for row in motion::rows("agents-preview-rows", items, window, cx) {
+        let session = row.item;
+        let id = format!("agents-preview:{}:{}", session.agent.name(), session.id);
+        let done = if session.state == State::Done { 0.65 } else { 1.0 };
+        rows = rows.child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(look.px(row.place * step))
+                .h(look.px(LIST_ROW))
+                .opacity(row.opacity * done)
+                .child(card::compact(&look, &id, &session, &settings, LIST_ROW, window, cx)),
+        );
     }
-    Some(out)
+    Some(base(LIST_WIDTH).child(rows))
 }
 
 /// The label of the well for screen readers.
