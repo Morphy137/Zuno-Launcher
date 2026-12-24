@@ -45,7 +45,7 @@ pub fn card(
     div().into_any_element()
 }
 
-pub fn rail(_: &View, _: &Theme) -> AnyElement {
+pub fn rail(_: &View, _: &Theme, _: &mut Window, _: &mut App) -> AnyElement {
     div().into_any_element()
 }
 
