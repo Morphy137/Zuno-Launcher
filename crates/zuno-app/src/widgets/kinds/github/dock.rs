@@ -35,7 +35,7 @@ const PAD: f32 = sizes::WELL_PAD_X;
 const GAP: f32 = sizes::WELL_GAP_TIGHT;
 const MARK: f32 = 16.0;
 const AVATAR: f32 = 20.0;
-const AVATAR_STEP: f32 = 10.0;
+const AVATAR_STEP: f32 = 14.0;
 const BARS_W: f32 = 36.0;
 const BUTTON: f32 = 20.0;
 /// The reviews column (`3 to review`, `#123 · #456`) and the CI column (bars, `2 failing`).
@@ -182,7 +182,13 @@ pub fn well(theme: Theme, height: f32, summary: &Summary, button_hot: bool) -> D
         weight: if size > 9.0 { look.semibold() } else { look.theme.regular() },
     };
     if !summary.avatars.is_empty() {
-        row = row.child(avatar_stack(&look, &summary.avatars, AVATAR, AVATAR_STEP, look.ink(0.0)));
+        row = row.child(avatar_stack(
+            &look,
+            &summary.avatars,
+            AVATAR,
+            AVATAR_STEP,
+            hsla(look.theme.tokens().colors.well),
+        ));
     }
     if let Some((big, small)) = &summary.left {
         row = row.child(
@@ -217,7 +223,8 @@ pub fn well(theme: Theme, height: f32, summary: &Summary, button_hot: bool) -> D
                 .child(div().w(look.px(BARS_W)).child(netui::bars(&look, &colors, 3.0, 2.0, 1.5)))
                 .child(
                     div()
-                        .h(look.px(11.0))
+                        .h(look.px(11.0 + netui::TAIL))
+                        .mb(look.px(-netui::TAIL))
                         .overflow_hidden()
                         .child(Figure { weight: look.semibold(), ..line("github-well-ci", text, 9.0, color) }),
                 ),
@@ -406,10 +413,10 @@ mod tests {
 
     #[test]
     fn compact_well_widths_and_ci_passing_balance() {
-        assert_eq!(width(DockShows::Reviews, false), 152.0);
+        assert_eq!(width(DockShows::Reviews, false), 156.0);
         assert_eq!(width(DockShows::Ci, false), 86.0);
         assert_eq!(width(DockShows::Ci, true), 112.0);
-        assert_eq!(width(DockShows::ReviewsCi, false), 239.0);
-        assert_eq!(width(DockShows::ReviewsCi, true), 239.0);
+        assert_eq!(width(DockShows::ReviewsCi, false), 243.0);
+        assert_eq!(width(DockShows::ReviewsCi, true), 243.0);
     }
 }

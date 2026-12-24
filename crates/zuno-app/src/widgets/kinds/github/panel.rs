@@ -212,7 +212,7 @@ fn waiting(look: &Look, prs: &[Pr], window: &mut Window, cx: &mut App) -> Statef
     let lead = if names.is_empty() {
         icon(look, "passed", 18.0, look.ok())
     } else {
-        avatar_stack(look, &names, 20.0, 12.0, look.ink(0.0)).into_any_element()
+        avatar_stack(look, &names, 20.0, 14.0, hsla(look.theme.tokens().colors.card_solid)).into_any_element()
     };
     let row = div()
         .flex_none()

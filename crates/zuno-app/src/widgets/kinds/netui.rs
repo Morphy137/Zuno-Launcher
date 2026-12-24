@@ -122,11 +122,16 @@ impl Look {
             .child(text.into())
     }
 
-    /// A line that is cut with an ellipsis when it does not fit.
+    /// A line that is cut with an ellipsis when it does not fit. The clip leaves room under
+    /// the line for the tail of a "g", which takes no space.
     pub fn clipped(&self, text: impl Into<SharedString>, size: f32, color: Hsla) -> Div {
-        self.text(text, size, color).overflow_hidden().text_ellipsis().min_w_0()
+        let tail = self.px(TAIL);
+        self.text(text, size, color).overflow_hidden().text_ellipsis().min_w_0().pb(tail).mb(-tail)
     }
 }
+
+/// What a letter hangs under its line (design px).
+pub const TAIL: f32 = 3.0;
 
 /// A glyph or brand mark of `icons/logos/` in `color`.
 pub fn icon(look: &Look, name: &str, size: f32, color: Hsla) -> AnyElement {
