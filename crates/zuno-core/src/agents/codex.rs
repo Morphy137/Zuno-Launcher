@@ -7,7 +7,7 @@ use std::{
     collections::HashMap,
     io::{Read as _, Seek as _, SeekFrom},
     path::{Path, PathBuf},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 use serde_json::Value;
@@ -25,6 +25,10 @@ pub fn sessions_root() -> Option<PathBuf> {
     };
     Some(home.join("sessions"))
 }
+
+/// File times come from a coarser clock than `SystemTime::now()`: a file created just after the
+/// baseline can carry a time slightly before it.
+const FILE_CLOCK_SLACK: Duration = Duration::from_millis(50);
 
 #[derive(Default)]
 struct File {
@@ -56,7 +60,8 @@ impl Reader {
                 Err(_) => continue,
             };
             let new_file = !self.files.contains_key(&path);
-            let live_file = baseline.is_some_and(|at| metadata.created().is_ok_and(|created| created >= at));
+            let live_file =
+                baseline.is_some_and(|at| metadata.created().is_ok_and(|created| created + FILE_CLOCK_SLACK >= at));
             let file = self.files.entry(path.clone()).or_default();
             let truncated = metadata.len() < file.offset;
             if truncated {
