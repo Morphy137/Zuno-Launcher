@@ -7,6 +7,7 @@ pub mod discord;
 pub mod focus;
 #[cfg(feature = "game-reminders")]
 pub mod game_reminders;
+pub mod gauge;
 pub mod github;
 #[cfg_attr(not(feature = "media"), path = "media_off.rs")]
 pub mod media;

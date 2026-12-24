@@ -6,6 +6,11 @@
 - **Icon families**: choose Phosphor Duotone (default) or Tabler Outline for every interface, widget and title bar glyph, independently of the theme.
 - **Music**: previous, play / pause and next in the dock preview, and a press or drag on the progress bar or ring jumps to that point of the track (when the player allows it). Track changes, playback starting or ending, jumps and the volume are animated, and the desktop card with nothing playing is centered.
 - **Desktop widgets**: changing the size of a widget is animated.
+- **Focus**: the sun or the moon crosses the sky with the phase, a notification tells when it ends (can be turned off), and the session survives a restart.
+- **Game reminders**: energy and time left are rings, the rotation and completing a reminder are animated, and every game can be reached in the large board.
+- **Subscriptions**: the month is a bar with every service in its colour, and logos of close charges no longer overlap.
+- **Discord**: mark one or all conversations as seen, in a redesigned and animated list. Reading the notifications costs about a fifth of what it did.
+- **GitHub**: counters open their lists, old data says why and can be retried, nothing is fetched needlessly while hidden, and the small and large cards no longer cut their content.
 - **Window artwork**: position the hub decoration by dragging it in the settings preview.
 
 ### Fixes

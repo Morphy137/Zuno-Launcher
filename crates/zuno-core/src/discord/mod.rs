@@ -8,6 +8,8 @@ pub mod capture;
 pub mod icons;
 pub mod source;
 
+use std::collections::HashSet;
+
 use crate::widgets::discord::DiscordSettings;
 
 /// Where a message was written.
@@ -106,6 +108,8 @@ fn mention_of(lower: &str) -> Mention {
 /// One of the messages of a [`Thread`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Message {
+    /// Windows' id of its notification (unique together with `at`).
+    pub id: u32,
     pub text: String,
     pub image: bool,
     pub mention: Mention,
@@ -136,15 +140,21 @@ const CAPACITY: usize = 200;
 #[derive(Clone, Debug, Default)]
 pub struct Inbox {
     notices: Vec<Notice>,
+    /// `(id, at)` of the notices marked as seen, for as long as Zuno or Windows holds them.
+    seen: HashSet<(u32, i64)>,
 }
 
 impl Inbox {
     /// Adds what Windows shows now; a notice that left Windows' list stays until it is too old.
-    /// True when the inbox changed.
-    pub fn ingest(&mut self, current: Vec<Notice>) -> bool {
+    /// One already older than `keep_secs` is left out. True when the inbox changed.
+    pub fn ingest(&mut self, current: Vec<Notice>, now: i64, keep_secs: i64) -> bool {
+        if !self.seen.is_empty() {
+            let held: HashSet<_> = current.iter().chain(&self.notices).map(|n| (n.id, n.at)).collect();
+            self.seen.retain(|key| held.contains(key));
+        }
         let mut changed = false;
         for notice in current {
-            if !self.notices.iter().any(|n| n.id == notice.id && n.at == notice.at) {
+            if now - notice.at <= keep_secs && !self.notices.iter().any(|n| n.id == notice.id && n.at == notice.at) {
                 self.notices.push(notice);
                 changed = true;
             }
@@ -165,7 +175,24 @@ impl Inbox {
     }
 
     pub fn clear(&mut self) {
-        self.notices.clear();
+        *self = Self::default();
+    }
+
+    /// Hides what the conversation with `who` in `place` shows now; its next message brings it
+    /// back. True when something was hidden.
+    pub fn mark_seen(&mut self, who: &str, place: &Place, settings: &DiscordSettings) -> bool {
+        self.see(|n| n.who.eq_ignore_ascii_case(who) && n.place == *place && settings.allows(n))
+    }
+
+    /// [`Self::mark_seen`] for every conversation shown.
+    pub fn mark_all_seen(&mut self, settings: &DiscordSettings) -> bool {
+        self.see(|n| settings.allows(n))
+    }
+
+    fn see(&mut self, shown: impl Fn(&Notice) -> bool) -> bool {
+        let before = self.seen.len();
+        self.seen.extend(self.notices.iter().filter(|n| shown(n)).map(|n| (n.id, n.at)));
+        self.seen.len() != before
     }
 
     pub fn is_empty(&self) -> bool {
@@ -210,9 +237,15 @@ impl Inbox {
     pub fn threads(&self, settings: &DiscordSettings, now: i64) -> Vec<Thread> {
         let keep = settings.keep.seconds();
         let mut threads: Vec<Thread> = Vec::new();
-        for notice in self.notices.iter().filter(|n| now - n.at <= keep && settings.allows(n)) {
-            let message =
-                Message { text: notice.text.clone(), image: notice.image, mention: notice.mention, at: notice.at };
+        let unseen = |n: &&Notice| !self.seen.contains(&(n.id, n.at));
+        for notice in self.notices.iter().filter(|n| now - n.at <= keep && settings.allows(n)).filter(unseen) {
+            let message = Message {
+                id: notice.id,
+                text: notice.text.clone(),
+                image: notice.image,
+                mention: notice.mention,
+                at: notice.at,
+            };
             match threads.iter_mut().find(|t| t.who.eq_ignore_ascii_case(&notice.who) && t.place == notice.place) {
                 Some(thread) => {
                     thread.latest = thread.latest.max(notice.at);
@@ -308,26 +341,75 @@ mod tests {
     #[test]
     fn the_inbox_keeps_notices_after_windows_drops_them_until_they_age_out() {
         let mut inbox = Inbox::default();
-        assert!(inbox.ingest(vec![notice(1, 100, "Lena", "a"), notice(2, 200, "Lena", "b")]));
+        let keep = Keep::Quarter.seconds();
+        assert!(inbox.ingest(vec![notice(1, 100, "Lena", "a"), notice(2, 200, "Lena", "b")], 200, keep));
         // The same toasts again change nothing; a new one does.
-        assert!(!inbox.ingest(vec![notice(1, 100, "Lena", "a")]));
-        assert!(inbox.ingest(vec![notice(3, 300, "Kai", "c")]));
+        assert!(!inbox.ingest(vec![notice(1, 100, "Lena", "a")], 210, keep));
+        assert!(inbox.ingest(vec![notice(3, 300, "Kai", "c")], 300, keep));
         let settings = DiscordSettings { keep: Keep::Quarter, ..Default::default() };
         assert_eq!(inbox.threads(&settings, 400).len(), 2);
         assert!(inbox.threads(&settings, 100 + 900 + 1).iter().all(|t| t.who == "Kai" || t.messages.len() == 1));
-        assert!(inbox.prune(300 + 901, Keep::Quarter.seconds()));
+        assert!(inbox.prune(300 + 901, keep));
         assert!(inbox.is_empty());
+        // Windows still lists it: it does not come back, and reading it again changes nothing.
+        assert!(!inbox.ingest(vec![notice(3, 300, "Kai", "c")], 300 + 902, keep));
+        assert!(inbox.is_empty());
+    }
+
+    #[test]
+    fn seen_conversations_hide_until_their_next_message() {
+        let settings = DiscordSettings::default();
+        let (now, keep) = (100, settings.keep.seconds());
+        let toasts =
+            || vec![notice(1, 10, "Lena", "a"), notice(2, 20, "Lena (Friends)", "b"), notice(3, 30, "Kai", "c")];
+        let mut inbox = Inbox::default();
+        inbox.ingest(toasts(), now, keep);
+        let who = |inbox: &Inbox| inbox.threads(&settings, now).into_iter().map(|t| t.who).collect::<Vec<_>>();
+
+        assert!(inbox.mark_seen("lena", &Place::Direct, &settings));
+        assert!(!inbox.mark_seen("lena", &Place::Direct, &settings), "nothing left to hide");
+        assert_eq!(who(&inbox), ["Kai", "Lena"], "her group message is another conversation");
+        // Windows still lists the toasts: they stay seen.
+        assert!(!inbox.ingest(toasts(), now, keep));
+        assert_eq!(who(&inbox), ["Kai", "Lena"]);
+        // A new message brings the conversation back with only what is new.
+        assert!(inbox.ingest(vec![notice(4, 40, "Lena", "d")], now, keep));
+        let threads = inbox.threads(&settings, now);
+        assert_eq!((threads.len(), threads[0].messages.len(), threads[0].messages[0].id), (3, 1, 4));
+
+        assert!(inbox.mark_all_seen(&settings));
+        assert!(who(&inbox).is_empty());
+        assert_eq!(inbox.people().len(), 2, "the settings still know the people");
+    }
+
+    #[test]
+    fn a_shorter_keep_time_does_not_bring_seen_messages_back() {
+        let mut settings = DiscordSettings { keep: Keep::Quarter, ..Default::default() };
+        let toast = || vec![notice(1, 0, "Lena", "a")];
+        let mut inbox = Inbox::default();
+        inbox.ingest(toast(), 10, settings.keep.seconds());
+        inbox.mark_all_seen(&settings);
+        inbox.prune(1000, settings.keep.seconds());
+        inbox.ingest(toast(), 1000, settings.keep.seconds());
+        settings.keep = Keep::Hour;
+        inbox.ingest(toast(), 1000, settings.keep.seconds());
+        assert!(inbox.threads(&settings, 1000).is_empty());
+        // Gone from Windows' list and from the inbox: nothing left to remember.
+        inbox.prune(9000, settings.keep.seconds());
+        inbox.ingest(Vec::new(), 9000, settings.keep.seconds());
+        assert!(inbox.seen.is_empty());
     }
 
     #[test]
     fn threads_group_by_person_and_put_favourites_first() {
         let mut inbox = Inbox::default();
-        inbox.ingest(vec![
+        let toasts = vec![
             notice(1, 10, "Lena", "a"),
             notice(2, 20, "Kai", "b"),
             notice(3, 30, "lena", "c"),
             notice(4, 40, "Marco (#dev, Zuno dev)", "@you d"),
-        ]);
+        ];
+        inbox.ingest(toasts, 50, Keep::Hour.seconds());
         let mut settings = DiscordSettings::default();
         let threads = inbox.threads(&settings, 50);
         let names: Vec<_> = threads.iter().map(|t| t.who.as_str()).collect();
@@ -343,11 +425,12 @@ mod tests {
     #[test]
     fn servers_and_people_are_listed_for_the_settings() {
         let mut inbox = Inbox::default();
-        inbox.ingest(vec![
+        let toasts = vec![
             notice(1, 10, "Marco (#dev, Zuno dev)", "a"),
             notice(2, 20, "Ana (#releases, Zuno dev)", "b"),
             notice(3, 30, "Kai", "c"),
-        ]);
+        ];
+        inbox.ingest(toasts, 50, Keep::Hour.seconds());
         assert_eq!(inbox.servers(), vec![("Zuno dev".to_string(), vec!["dev".to_string(), "releases".to_string()])]);
         assert_eq!(inbox.people(), ["Kai", "Ana", "Marco"]);
     }

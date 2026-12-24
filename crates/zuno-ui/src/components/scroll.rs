@@ -2,14 +2,15 @@
 //! without overscroll bounce, as `overscroll-behavior: none` does in the Svelte UI.
 
 use zuno_shell::gpui::{
-    self, AnyElement, App, DispatchPhase, ElementId, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, RenderOnce, ScrollHandle, StatefulInteractiveElement as _,
-    StyleRefinement, Styled, Window, canvas, div, point, px,
+    self, AnyElement, App, DispatchPhase, ElementId, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, RenderOnce, ScrollHandle,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas, div, linear_color_stop, linear_gradient,
+    point, px,
 };
 
 use crate::{
     motion::child_id,
-    style::{bounds_state, measured, pointer, track_pointer},
+    style::{bounds_state, measured, mix, pointer, track_pointer},
     theme::{Theme, hsla},
 };
 
@@ -72,6 +73,25 @@ pub fn offset_for_thumb_top(thumb_top: f32, view: f32, thumb_h: f32, max: f32) -
         return 0.0;
     }
     (thumb_top / travel).clamp(0.0, 1.0) * max
+}
+
+/// The soft end of a list that scrolls inside a desktop card: its last `height` px melt into the
+/// card. `at` is where it ends on the card (0 top, 1 bottom), whose color changes on the way down.
+/// Put it over the [`ScrollArea`], at the bottom of a relative box.
+pub fn soft_end(theme: &Theme, height: f32, at: f32) -> gpui::Div {
+    let colors = &theme.tokens().colors;
+    // The card is a tint over its solid base in dark themes: fade to what the two make together.
+    let card = &theme.tokens().gradients.card;
+    let tint = hsla(card.bottom().mix(at, card.top()));
+    let over = |base: Hsla, color: Hsla| mix(base, Hsla { a: 1.0, ..color }, color.a);
+    // Its shadow also darkens it from behind the tint.
+    let shadows = theme.tokens().shadows.card_raised.0.iter().filter(|s| !s.inset);
+    let end = over(shadows.fold(hsla(colors.card_solid), |base, s| over(base, hsla(s.color))), tint);
+    div().absolute().left_0().right_0().bottom_0().h(theme.px(height)).bg(linear_gradient(
+        180.,
+        linear_color_stop(end.opacity(0.0), 0.0),
+        linear_color_stop(end, 0.9),
+    ))
 }
 
 impl RenderOnce for ScrollArea {

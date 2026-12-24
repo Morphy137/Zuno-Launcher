@@ -905,7 +905,7 @@ impl Render for Dock {
         };
         let mut subs_anchor = 0.0;
         if let Some((x, w)) = x_of(PartKind::Renewal, self)
-            && let Some(inner) = self.subs_well(&theme, cx)
+            && let Some(inner) = self.subs_well(&theme, window, cx)
         {
             subs_anchor = x + w / 2.0;
             push_well(

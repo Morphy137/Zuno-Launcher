@@ -81,9 +81,9 @@ impl WidgetSize {
             (WidgetKind::Discord, WidgetSize::Small) => 60.0,
             (WidgetKind::Discord, WidgetSize::Medium) => 340.0,
             (WidgetKind::Discord, WidgetSize::Large) => 408.0,
-            (WidgetKind::Github, WidgetSize::Small) => 176.0,
+            (WidgetKind::Github, WidgetSize::Small) => 184.0,
             (WidgetKind::Github, WidgetSize::Medium) => 420.0,
-            (WidgetKind::Github, WidgetSize::Large) => 540.0,
+            (WidgetKind::Github, WidgetSize::Large) => 640.0,
         }
     }
 
@@ -303,7 +303,7 @@ mod tests {
                 "{kind:?} heights must grow: {small:?} {medium:?} {large:?}"
             );
         }
-        assert_eq!(WidgetSize::Small.size_for(WidgetKind::Github), (240.0, 176.0));
+        assert_eq!(WidgetSize::Small.size_for(WidgetKind::Github), (240.0, 184.0));
         assert_eq!(WidgetSize::Large.size_for(WidgetKind::GameReminders), (500.0, 480.0));
     }
 }

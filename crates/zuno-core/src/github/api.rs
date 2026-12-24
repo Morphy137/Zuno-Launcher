@@ -121,6 +121,30 @@ pub fn searches(settings: &GithubSettings) -> [String; 4] {
     ]
 }
 
+/// The pages on GitHub that list what each counter counts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pages {
+    pub reviews: String,
+    pub mine: String,
+    pub failing: String,
+    pub issues: String,
+}
+
+/// The same searches as a refresh, as pages of the website.
+pub fn pages(settings: &GithubSettings) -> Pages {
+    let [review, mine, _, issues] = searches(settings);
+    let page = |list: &str, query: &str| {
+        let query = query.replace(':', "%3A").replace('@', "%40").replace(' ', "+");
+        format!("https://github.com/{list}?q={query}")
+    };
+    Pages {
+        reviews: page("pulls", &review),
+        failing: page("pulls", &format!("{mine} status:failure")),
+        mine: page("pulls", &mine),
+        issues: page("issues", &issues),
+    }
+}
+
 pub fn pulls_request(token: &str, settings: &GithubSettings) -> Request {
     let [review, mine, merged, issues] = searches(settings);
     graphql(token, PULLS_QUERY, json!({ "review": review, "mine": mine, "merged": merged, "issues": issues }))
@@ -521,7 +545,7 @@ pub fn parse_jobs(body: &[u8]) -> Result<Vec<Check>, ApiError> {
                 .as_array()
                 .and_then(|steps| steps.iter().find(|s| s["conclusion"].as_str() == Some("failure")))
                 .and_then(|s| s["name"].as_str())
-                .map(|name| format!("{name} failed"))
+                .map(str::to_string)
                 .unwrap_or_default();
             Check { name: j["name"].as_str().unwrap_or_default().to_string(), state, secs, detail }
         })
@@ -679,6 +703,17 @@ mod tests {
     }
 
     #[test]
+    fn counters_open_the_same_searches_on_the_website() {
+        let pages = pages(&GithubSettings { direct_only: false, review_drafts: true, ..GithubSettings::default() });
+        assert_eq!(
+            pages.reviews,
+            "https://github.com/pulls?q=is%3Apr+is%3Aopen+archived%3Afalse+review-requested%3A%40me+sort%3Aupdated-desc"
+        );
+        assert!(pages.failing.starts_with("https://github.com/pulls?") && pages.failing.ends_with("+status%3Afailure"));
+        assert!(pages.issues.starts_with("https://github.com/issues?") && pages.issues.contains("assignee%3A%40me"));
+    }
+
+    #[test]
     fn searches_follow_the_settings() {
         let mut settings = GithubSettings::default();
         let [review, mine, merged, issues] = searches(&settings);
@@ -755,7 +790,7 @@ mod tests {
             jobs.iter().map(|j| (j.state, j.secs)).collect::<Vec<_>>(),
             [(CheckState::Passed, Some(72)), (CheckState::Failed, Some(123)), (CheckState::Pending, None)]
         );
-        assert_eq!(jobs[1].detail, "cargo test failed");
+        assert_eq!(jobs[1].detail, "cargo test");
         let run = assemble_run("octo-dev/zuno", ci, jobs);
         assert_eq!((run.repo.as_str(), run.id, run.jobs.len()), ("octo-dev/zuno", 3, 3));
         assert!(matches!(parse_runs(b"{}"), Err(ApiError::Invalid(_))));
