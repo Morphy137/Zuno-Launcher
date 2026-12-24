@@ -206,6 +206,8 @@ pub struct Usage {
     pub icon: Option<String>,
     /// Extracted 64 px process icon PNG, used when no catalog icon matched.
     pub icon_path: Option<PathBuf>,
+    /// Its topmost window; `None` for a background program.
+    pub window: Option<isize>,
     pub processes: Vec<ProcessRef>,
     /// Share of all cores, percent.
     pub cpu: f32,
@@ -247,6 +249,8 @@ impl System {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
+    /// Counts the readings with rates, so a chart knows when to move on.
+    pub reading: u64,
     pub system: System,
     /// Programs with a window, unordered.
     pub apps: Vec<Usage>,

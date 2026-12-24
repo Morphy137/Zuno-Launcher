@@ -6,19 +6,17 @@ mod card;
 pub mod monitor;
 pub mod parts;
 
-use zuno_core::open_apps::format_bytes;
-use zuno_shell::gpui::{
-    AnyElement, App, Context, IntoElement, LineCap, ParentElement as _, PathBuilder, PathStyle, Pixels, Point,
-    SharedString, StrokeOptions, Styled as _, canvas, div, point, px,
-};
+use zuno_core::{open_apps::format_bytes, widgets::WidgetKind, window::desktop};
+use zuno_shell::gpui::{AnyElement, App, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div};
 use zuno_ui::{
     Theme,
     components::Glyph,
     i18n::{plural, t},
+    motion::{Transition, animate},
     theme::hsla,
 };
 
-use self::monitor::{Monitor, Place, Slot};
+use self::monitor::Monitor;
 pub use self::{card::body, card::task_manager_link};
 use super::super::Spec;
 
@@ -27,48 +25,28 @@ pub const SPEC: Spec = Spec { key: "openApps", label: "widgets.kind.openApps", g
 /// Rail icon size: a ring around the heaviest app (the rail's own circle is 34 px).
 const RAIL: f32 = zuno_core::tokens::sizes::RAIL_TILE;
 
-/// Redraws `view` on new readings while `shown` says it is on screen.
-pub fn observe<V: 'static>(shown: impl Fn(&V) -> bool + 'static, cx: &mut Context<V>) {
-    let monitor = Monitor::get(cx);
-    cx.observe(&monitor, move |view, _, cx| {
-        if shown(view) {
-            cx.notify();
-        }
-    })
-    .detach();
-}
-
-fn set(slot: Slot, place: Option<Place>, cx: &mut App) {
+/// The first surface showing the widget appeared, or the last one went away.
+pub fn shown_changed(shown: bool, cx: &mut App) {
     // Nothing is created for a widget that is not in use.
-    if place.is_none() && Monitor::read(cx).is_none() {
-        return;
+    if shown || Monitor::read(cx).is_some() {
+        Monitor::get(cx).update(cx, |m, cx| m.show(shown, cx));
     }
-    Monitor::get(cx).update(cx, |m, cx| m.set(slot, place, cx));
 }
 
-/// Stops the monitor and clears cached data when Open apps has no active surface.
+/// Follows the config: a desktop card gets its first reading, a widget without a surface stops and
+/// drops what it holds.
 pub fn sync(cx: &mut App) {
-    if Monitor::read(cx).is_none() {
-        return;
+    let on_desktop = crate::state::Store::of(cx).config.widget_on_desktop(WidgetKind::OpenApps);
+    if on_desktop || Monitor::read(cx).is_some() {
+        Monitor::get(cx).update(cx, |m, cx| m.reconcile(cx));
     }
-    Monitor::get(cx).update(cx, |m, cx| {
-        m.reconcile(cx);
-    });
 }
 
-/// The hub shows the widget in its panel or rail (`Some(window handle)`), or stopped showing it.
-pub fn in_hub(hwnd: Option<isize>, cx: &mut App) {
-    set(Slot::Hub, hwnd.map(Place::Hub), cx);
-}
-
-/// The expanded dock shows the widget's well.
-pub fn in_dock(shown: bool, cx: &mut App) {
-    set(Slot::Dock, shown.then_some(Place::Dock), cx);
-}
-
-/// The widget is on the desktop, its card at `card` (physical px).
-pub fn on_desktop(card: Option<(i32, i32, i32, i32)>, cx: &mut App) {
-    set(Slot::Desktop, card.map(Place::Desktop), cx);
+/// Brings the program's window forward.
+pub fn open(window: Option<isize>) {
+    if let Some(window) = window.filter(|w| desktop::is_window(*w)) {
+        desktop::activate(window);
+    }
 }
 
 /// The rail tooltip: "5 apps · CPU 41% · RAM 12.8 GB".
@@ -87,7 +65,7 @@ pub fn rail_hint(cx: &App) -> SharedString {
 }
 
 /// The rail's live icon, centred on its 34 px slot: CPU ring, heaviest app, app count.
-pub fn rail(cx: &mut App) -> Vec<AnyElement> {
+pub fn rail(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let theme = Theme::of(cx).clone();
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
@@ -97,40 +75,8 @@ pub fn rail(cx: &mut App) -> Vec<AnyElement> {
         Monitor::get(cx).read(cx).selection(snapshot, &options).apps.first().map(|u| (*u).clone())
     });
     let cpu = snapshot.as_ref().and_then(|s| s.system.cpu).unwrap_or(0.0) / 100.0;
-    let (track, accent, scale) = (c.stroke_strong, c.accent, theme.tokens().ui_scale);
-    let ring = canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let center = bounds.center();
-            let (x, y) = (f32::from(center.x), f32::from(center.y));
-            let radius = (RAIL / 2.0 - 1.75) * scale;
-            let arc = |to: f32| -> Vec<Point<Pixels>> {
-                (0..=72)
-                    .map(|i| {
-                        let a = (-90.0 + to * i as f32 / 72.0).to_radians();
-                        point(px(x + radius * a.cos()), px(y + radius * a.sin()))
-                    })
-                    .collect()
-            };
-            for (degrees, color) in [(360.0, track), (360.0 * cpu.clamp(0.0, 1.0), accent)] {
-                let mut path = PathBuilder::fill().with_style(PathStyle::Stroke(StrokeOptions {
-                    line_width: 3.4 * scale,
-                    line_cap: LineCap::Butt,
-                    ..StrokeOptions::default()
-                }));
-                path.add_polygon(&arc(degrees), degrees >= 360.0);
-                if degrees > 0.0
-                    && let Ok(path) = path.build()
-                {
-                    window.paint_path(path, hsla(color));
-                }
-            }
-        },
-    )
-    .absolute()
-    .left_0()
-    .top_0()
-    .size_full();
+    let cpu = animate("apps-rail:cpu", cpu, Transition::data(cx), window, cx);
+    let ring = parts::ring(&theme, RAIL, 3.4, cpu, c.accent).absolute().left_0().top_0();
     let centre = match &top {
         Some(usage) => parts::circular_tile(&theme, usage, 28.0, false),
         None => Glyph::new("cpu").size(18.0).color(hsla(c.glyph)).into_any_element(),

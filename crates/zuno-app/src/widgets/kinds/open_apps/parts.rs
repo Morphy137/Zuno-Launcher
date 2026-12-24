@@ -1,31 +1,31 @@
 //! Pieces shared by the widget's surfaces (cards, rail, dock preview). They take the theme so the
 //! dock can draw them with its own.
 
-use std::{path::PathBuf, sync::Arc};
+use std::rc::Rc;
 
 use zuno_core::{
-    catalog::cache::IconScheme,
-    open_apps::{MemoryAs, Options, Usage, format_bytes, percent},
+    open_apps::{MemoryAs, Options, Snapshot, Sort, Usage, format_bytes, percent},
     tokens::Rgba,
 };
 use zuno_shell::gpui::{
-    AnyElement, App, Div, FontWeight, ImageSource, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img,
-    prelude::FluentBuilder as _, relative, size as gpui_size,
+    AnyElement, App, Bounds, Canvas, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement, LineCap,
+    ObjectFit, ParentElement as _, PathBuilder, PathStyle, Pixels, Point, SharedString,
+    StatefulInteractiveElement as _, StrokeOptions, Styled as _, StyledImage as _, Window, canvas, div, fill, img,
+    point, prelude::FluentBuilder as _, px, relative, size as gpui_size,
 };
 use zuno_ui::{
     Theme,
     components::{AppIcon, Glyph, ItemKind, Label, Tooltip},
     i18n::{plural, t, t_with},
-    style::{PRESSED_OPACITY, focus_ring},
+    motion::{self, Transition, animate, animate_from},
+    style::{Numeric as _, PRESSED_OPACITY, focus_ring, mix},
     theme::hsla,
 };
 
 use super::monitor::Monitor;
 use crate::{
     hub::ui::{self, handler, interactive},
-    picture::{self, Bytes, Dress, Fit, Shape},
-    state::Store,
+    picture::{self, Fit, Shape},
 };
 
 /// One line of text at `size` design px.
@@ -65,27 +65,117 @@ pub fn stat(theme: &Theme, label: SharedString, value: SharedString, fraction: f
                 .items_baseline()
                 .gap(theme.px(4.0))
                 .child(text(theme, label, 11.0, c.text_secondary, FontWeight::BOLD))
-                .child(text(theme, value, size, c.text_primary, FontWeight::BOLD)),
+                .child(text(theme, value, size, c.text_primary, FontWeight::BOLD).numeric()),
         )
         .child(bar(theme, fraction, color))
 }
 
-/// Bars of a history, oldest first, `slots` wide; `max` is the value of a full bar.
-pub fn spark(theme: &Theme, values: &[f32], slots: usize, max: f32, color: Rgba, height: f32) -> Div {
-    let missing = slots.saturating_sub(values.len());
-    let recent = &values[values.len().saturating_sub(slots)..];
-    let last = recent.len().saturating_sub(1);
-    div().flex_none().h(theme.px(height)).flex().items_end().gap(theme.px(1.0)).children(
-        std::iter::repeat_n(None, missing).chain(recent.iter().enumerate().map(Some)).map(move |slot| {
-            let (alpha, value) = match slot {
-                // The newest sample stands out.
-                Some((i, v)) => (if i == last { 1.0 } else { 0.8 }, *v),
-                None => (0.25, 0.0),
+/// A ring filled to `fraction` from the top, clockwise.
+pub fn ring(theme: &Theme, size: f32, stroke: f32, fraction: f32, color: Rgba) -> Canvas<()> {
+    let (track, scale) = (theme.tokens().colors.stroke_strong, theme.tokens().ui_scale);
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let center = bounds.center();
+            let (x, y) = (f32::from(center.x), f32::from(center.y));
+            let radius = (size - stroke) / 2.0 * scale;
+            let arc = |to: f32| -> Vec<Point<Pixels>> {
+                (0..=72)
+                    .map(|i| {
+                        let a = (-90.0 + to * i as f32 / 72.0).to_radians();
+                        point(px(x + radius * a.cos()), px(y + radius * a.sin()))
+                    })
+                    .collect()
             };
-            let tall = (value / max.max(1.0) * height).clamp(1.5, height);
-            div().flex_1().h(theme.px(tall)).bg(hsla(color).opacity(alpha))
-        }),
+            for (degrees, color) in [(360.0, track), (360.0 * fraction.clamp(0.0, 1.0), color)] {
+                let mut path = PathBuilder::fill().with_style(PathStyle::Stroke(StrokeOptions {
+                    line_width: stroke * scale,
+                    line_cap: LineCap::Butt,
+                    ..StrokeOptions::default()
+                }));
+                path.add_polygon(&arc(degrees), degrees >= 360.0);
+                if degrees > 0.0
+                    && let Ok(path) = path.build()
+                {
+                    window.paint_path(path, hsla(color));
+                }
+            }
+        },
     )
+    .size(theme.px(size))
+}
+
+/// How a history is drawn.
+#[derive(Clone, Copy)]
+pub struct Spark {
+    /// Readings across the chart.
+    pub slots: usize,
+    /// The value of a full bar.
+    pub max: f32,
+    pub height: f32,
+    pub color: Rgba,
+}
+
+/// Bars of a history, oldest first. They move one place to the left when `reading` changes.
+#[allow(clippy::too_many_arguments)]
+pub fn spark(
+    id: &str,
+    values: &[f32],
+    reading: u64,
+    look: Spark,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let step = SharedString::from(format!("{id}:{reading}"));
+    let waiting = animate_from(step, 1.0, 0.0, Transition::data(cx), window, cx);
+    let max = animate(SharedString::from(format!("{id}:max")), look.max.max(1.0), Transition::data(cx), window, cx);
+    let (slots, scale) = (look.slots, theme.tokens().ui_scale);
+    // One more than fits: the oldest one leaves while the newest comes in.
+    let recent: Vec<f32> = values[values.len().saturating_sub(slots + 1)..].to_vec();
+    let color = hsla(look.color);
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            let slot = width / slots as f32;
+            let bar = |x: f32, value: f32, alpha: f32, window: &mut Window| {
+                let tall = (value / max * height).clamp(1.5 * scale, height);
+                let left = (x * slot).max(0.0);
+                let right = ((x + 1.0) * slot - scale).min(width);
+                if right > left {
+                    let at = point(bounds.origin.x + px(left), bounds.origin.y + px(height - tall));
+                    window
+                        .paint_quad(fill(Bounds::new(at, gpui_size(px(right - left), px(tall))), color.opacity(alpha)));
+                }
+            };
+            let first = slots as f32 - recent.len() as f32 + waiting;
+            for i in 0..slots {
+                if (i as f32) < first {
+                    bar(i as f32, 0.0, 0.25, window);
+                }
+            }
+            for (i, value) in recent.iter().enumerate() {
+                // The newest reading stands out.
+                let newest = i + 1 == recent.len();
+                bar(first + i as f32, *value, if newest { 1.0 } else { 0.75 }, window);
+            }
+        },
+    )
+    .w_full()
+    .h(theme.px(look.height))
+    .into_any_element()
+}
+
+/// A value of a reading, easing to its new one. `id` names it in its window.
+pub fn moving(id: String, value: f32, window: &mut Window, cx: &mut App) -> f32 {
+    animate(SharedString::from(id), value, Transition::data(cx), window, cx)
+}
+
+/// Bytes, easing like [`moving`] (megabyte steps).
+pub fn moving_bytes(id: String, bytes: u64, window: &mut Window, cx: &mut App) -> u64 {
+    let mb = moving(id, (bytes >> 20) as f32, window, cx);
+    (f64::from(mb.max(0.0)) * f64::from(1 << 20)) as u64
 }
 
 pub fn percent_text(value: f32) -> SharedString {
@@ -175,32 +265,17 @@ fn tile_with(theme: &Theme, usage: &Usage, size: f32, background: bool, circular
     base.bg(plate).child(fallback_glyph(usage, size, background, theme)).into_any_element()
 }
 
-/// The square tile with an app's icon, or a glyph for background programs.
-pub fn tile(theme: &Theme, usage: &Usage, size: f32, background: bool) -> AnyElement {
-    tile_with(theme, usage, size, background, false)
-}
-
 /// An app's icon for the dock well: filled icons draw bare at full `size` keeping their own
 /// edge, while sparse bare-glyph silhouettes get an opaque rounded `cardSolid` backing plate.
 pub fn dock_icon(theme: &Theme, usage: &Usage, size: f32) -> AnyElement {
     let side = theme.px(size);
-    let c = theme.tokens().colors.card_solid;
-    let plate = (u32::from(c.r) << 16) | (u32::from(c.g) << 8) | u32::from(c.b);
-    let radius = theme.px(theme.corners((size / 4.0).round()));
-    let dress = Dress { shape: Shape::PlateRounded(radius), plate: Some(plate) };
-    let source = if let Some(stem) = &usage.icon {
-        let dark = theme.is_dark();
-        let stem = stem.clone();
-        let id: SharedString = format!("catalog:{stem}:{dark}").into();
-        Some(ImageSource::Custom(Arc::new(move |window, cx| {
-            let cache = Store::of(cx).cache();
-            let order =
-                if dark { [IconScheme::Dark, IconScheme::Light] } else { [IconScheme::Light, IconScheme::Dark] };
-            let files: Arc<[PathBuf]> = Arc::new(order.map(|scheme| cache.icon_path(&stem, 64, scheme)));
-            picture::load(&id, &Bytes::Files(files), gpui_size(side, side), Fit::Contain, dress, window, cx)
-        })))
-    } else {
-        usage.icon_path.as_deref().map(|path| picture::file_dressed(path, gpui_size(side, side), Fit::Contain, dress))
+    let source = match (&usage.icon, &usage.icon_path) {
+        (Some(stem), _) => Some(picture::catalog(stem, side, theme)),
+        (None, Some(path)) => {
+            let dress = picture::plated(side, theme);
+            Some(picture::file_dressed(path, gpui_size(side, side), Fit::Contain, dress))
+        }
+        (None, None) => None,
     };
     let base = div().flex_none().size(side).flex().items_center().justify_center();
     let Some(source) = source else {
@@ -215,6 +290,15 @@ pub fn dock_icon(theme: &Theme, usage: &Usage, size: f32) -> AnyElement {
     .into_any_element()
 }
 
+/// A program's icon in a list: its own one bare, a glyph on a tile when it has none.
+fn row_icon(theme: &Theme, usage: &Usage, size: f32) -> AnyElement {
+    if usage.icon.is_some() || usage.icon_path.is_some() {
+        dock_icon(theme, usage, size)
+    } else {
+        tile_with(theme, usage, size, usage.window.is_none(), false)
+    }
+}
+
 /// The circular tile with an app's icon for the compact widget rail.
 pub fn circular_tile(theme: &Theme, usage: &Usage, size: f32, background: bool) -> AnyElement {
     tile_with(theme, usage, size, background, true)
@@ -224,9 +308,14 @@ fn element_id(surface: &str, part: &str, key: &str) -> SharedString {
     format!("{surface}:{part}:{key}").into()
 }
 
+/// Side of the End task button, apart from the row it ends.
+pub const END: f32 = 22.0;
+/// Between a row and its End task button.
+pub const END_GAP: f32 = 6.0;
+
 /// A labeled close action; nothing for protected processes (their place is kept).
 pub fn close_button(surface: &str, theme: &Theme, usage: &Usage, window: &mut Window, cx: &mut App) -> AnyElement {
-    let slot = div().flex_none().w(theme.px(24.0)).h(theme.px(24.0));
+    let slot = div().flex_none().size(theme.px(END));
     if usage.protected {
         return slot.into_any_element();
     }
@@ -244,11 +333,13 @@ pub fn close_button(surface: &str, theme: &Theme, usage: &Usage, window: &mut Wi
     );
     let c = &theme.tokens().colors;
     let dock_preview = surface == "dock-apps";
+    // Quiet until the pointer is on it: a list of red buttons would shout.
+    let ink = mix(hsla(c.text_tertiary), hsla(c.danger), i.hover);
     let el = el
         .size_full()
         .relative()
         .rounded(theme.px(6.0))
-        .when(!dock_preview, |el| el.bg(hsla(c.danger).opacity(0.08 + 0.08 * i.hover)))
+        .bg(hsla(c.danger).opacity(0.14 * i.hover))
         .flex()
         .items_center()
         .justify_center()
@@ -256,9 +347,9 @@ pub fn close_button(surface: &str, theme: &Theme, usage: &Usage, window: &mut Wi
         .active(|s| s.opacity(PRESSED_OPACITY))
         .when(!dock_preview, |el| el.tooltip(Tooltip::text(tip.clone())))
         .when(dock_preview && i.hover > 0.0, |el| {
-            el.child(div().absolute().right(theme.px(26.0)).child(Label::new(tip.clone())))
+            el.child(div().absolute().right(theme.px(END + 4.0)).child(Label::new(tip.clone())))
         })
-        .child(Glyph::new("cancel").size(14.0).color(hsla(c.danger)))
+        .child(Glyph::new("cancel").size(13.0).color(ink))
         .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 1.0)));
     slot.child(ui::measure(&id, el, window, cx).size_full()).into_any_element()
 }
@@ -369,4 +460,226 @@ pub fn name(theme: &Theme, content: impl Into<SharedString>, size: f32, color: R
         .font_weight(theme.semibold())
         .text_color(hsla(color))
         .child(content.into())
+}
+
+// ---- Rows --------------------------------------------------------------------------------------
+
+/// Sizes of a list of programs, logical px. A column of 0 is not drawn.
+#[derive(Clone, Copy)]
+pub struct Rows {
+    pub surface: &'static str,
+    pub height: f32,
+    pub icon: f32,
+    pub font: f32,
+    pub cpu: f32,
+    pub memory: f32,
+    /// Its share of the heaviest one's load, under the name.
+    pub bar: bool,
+    /// Process count (and disk) under the name.
+    pub detail: bool,
+}
+
+/// What a list shows, and whether a click counts (not the one that ends a drag of the card).
+pub struct List<'a> {
+    pub snapshot: &'a Snapshot,
+    pub options: &'a Options,
+    pub clicked: Rc<dyn Fn(&mut App) -> bool>,
+}
+
+/// Inside padding of a row.
+const ROW_PAD: f32 = 5.0;
+const ROW_GAP: f32 = 6.0;
+
+/// A figure in its column, against its right edge.
+pub fn figure(theme: &Theme, value: SharedString, size: f32, width: f32, color: Rgba) -> Div {
+    div()
+        .flex_none()
+        .w(theme.px(width))
+        .flex()
+        .justify_end()
+        .child(text(theme, value, size, color, FontWeight::SEMIBOLD).numeric())
+}
+
+/// The names of the columns, over the figures of `rows`.
+pub fn column_heads(rows: &Rows, theme: &Theme, cx: &App) -> Div {
+    let color = theme.tokens().colors.text_tertiary;
+    let head = |key: &str, width: f32| {
+        (width > 0.0).then(|| {
+            let label = text(theme, t(cx, key), 9.0, color, FontWeight::BOLD);
+            div().flex_none().w(theme.px(width)).flex().justify_end().child(label)
+        })
+    };
+    div()
+        .flex_none()
+        .w_full()
+        .h(theme.px(14.0))
+        .flex()
+        .items_center()
+        .gap(theme.px(ROW_GAP))
+        .pl(theme.px(ROW_PAD))
+        .pr(theme.px(ROW_PAD + END + END_GAP))
+        .child(div().flex_1().child(text(theme, t(cx, "widgets.openApps.app"), 9.0, color, FontWeight::BOLD)))
+        .children(head("widgets.openApps.cpu", rows.cpu))
+        .children(head("widgets.openApps.ram", rows.memory))
+}
+
+/// What the list is ordered by, for the bar of each row.
+fn load(usage: &Usage, sort: Sort) -> f32 {
+    match sort {
+        Sort::Usage => usage.score,
+        Sort::Cpu => usage.cpu,
+        Sort::Memory => (usage.memory >> 20) as f32,
+        Sort::Gpu => usage.gpu,
+    }
+}
+
+/// The programs as rows that come, go and change place, in a box for `room` of them. `draw` gives
+/// a row's content, from its icon to its figures.
+#[allow(clippy::too_many_arguments)]
+pub fn list(
+    rows: &Rows,
+    list: &List,
+    usages: &[&Usage],
+    room: usize,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+    draw: impl Fn(&Usage, &mut Window, &mut App) -> Vec<AnyElement>,
+) -> AnyElement {
+    let s = |v: f32| theme.px(v);
+    let sort = list.options.sort;
+    let peak = usages.iter().map(|u| load(u, sort)).fold(0.0_f32, f32::max).max(1.0);
+    let items = usages.iter().map(|u| (u.key.clone(), (*u).clone())).collect();
+    let placed = motion::rows(SharedString::from(format!("{}:rows", rows.surface)), items, window, cx);
+    let mut out = Vec::new();
+    for row in placed {
+        let share = if row.leaving { 0.0 } else { load(&row.item, sort) / peak };
+        let content = app_row(rows, list, &row.item, share, row.leaving, theme, window, cx, &draw);
+        out.push(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(s(row.place * rows.height))
+                .h(s(rows.height))
+                .opacity(row.opacity)
+                .child(content),
+        );
+    }
+    let height = moving(format!("{}:height", rows.surface), room as f32 * rows.height, window, cx);
+    holding(format!("{}:list", rows.surface).into(), cx)
+        .flex_none()
+        .relative()
+        .w_full()
+        .h(s(height))
+        .children(out)
+        .into_any_element()
+}
+
+/// One program: its icon, name and figures, and its share of the heaviest one's load. A click brings its window forward; End task has its own place after the row.
+#[allow(clippy::too_many_arguments)]
+fn app_row(
+    rows: &Rows,
+    list: &List,
+    usage: &Usage,
+    share: f32,
+    leaving: bool,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+    draw: &impl Fn(&Usage, &mut Window, &mut App) -> Vec<AnyElement>,
+) -> AnyElement {
+    let c = &theme.tokens().colors;
+    let s = |v: f32| theme.px(v);
+    let (surface, key) = (rows.surface, usage.key.as_str());
+    let id: ElementId = element_id(surface, "row", key).into();
+    let (target, clicked) = (usage.window.filter(|_| !leaving), list.clicked.clone());
+    let on = target.map(|hwnd| {
+        handler(move |_, cx| {
+            cx.stop_propagation();
+            if clicked(cx) {
+                super::open(Some(hwnd));
+            }
+        })
+    });
+    let (el, i) = interactive(id.clone(), usage.name.clone(), on, window, cx);
+    let share = moving(format!("{surface}:share:{key}"), share.clamp(0.0, 1.0), window, cx);
+    let light = if list.options.sort == Sort::Memory { c.chart_memory } else { c.accent };
+    let radius = s(theme.corners(6.0));
+    let ink = if usage.window.is_some() { c.text_primary } else { c.text_secondary };
+    let pending = if leaving { None } else { pending(surface, theme, usage, window, cx) };
+    let detail = if rows.detail { detail(usage, list.options, cx) } else { None };
+    let figures = if pending.is_some() { Vec::new() } else { draw(usage, window, cx) };
+    let el = el
+        .relative()
+        .w_full()
+        .h(s(rows.height - 2.0))
+        .flex()
+        .items_center()
+        .gap(s(ROW_GAP))
+        .px(s(ROW_PAD))
+        .rounded(radius)
+        .when(target.is_some(), |el| el.cursor_pointer().active(|s| s.opacity(PRESSED_OPACITY)))
+        .child(div().absolute().inset_0().rounded(radius).bg(hsla(c.subtle_hover)).opacity(i.hover))
+        .child(div().relative().child(row_icon(theme, usage, rows.icon)))
+        .child(
+            div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(name(theme, usage.name.clone(), rows.font, ink))
+                .when(rows.bar, |el| {
+                    el.gap(s(2.0)).child(
+                        div()
+                            .h(s(3.0))
+                            .w_full()
+                            .rounded_full()
+                            .bg(hsla(c.track))
+                            .child(div().h_full().w(relative(share)).min_w(s(3.0)).rounded_full().bg(hsla(light))),
+                    )
+                })
+                .children(detail.map(|d| name(theme, d, 9.0, c.text_tertiary).font_weight(FontWeight::NORMAL))),
+        )
+        .children(figures)
+        .when(i.ring, |el| el.child(focus_ring(theme, radius, 0.0)));
+    let row = div()
+        .size_full()
+        .flex()
+        .items_center()
+        .gap(s(END_GAP))
+        .child(ui::measure(&id, el, window, cx).flex_1().min_w_0());
+    match pending {
+        Some(pending) => row.child(pending),
+        None if leaving => row.child(div().flex_none().w(s(END))),
+        None => row.child(close_button(surface, theme, usage, window, cx)),
+    }
+    .into_any_element()
+}
+
+/// The CPU and memory figures of a row in the columns of `rows`.
+pub fn figures(
+    rows: &Rows,
+    list: &List,
+    usage: &Usage,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<AnyElement> {
+    let color = theme.tokens().colors.text_primary;
+    let (surface, key) = (rows.surface, &usage.key);
+    let size = rows.font - 1.0;
+    let mut out = Vec::new();
+    if rows.cpu > 0.0 {
+        let cpu = moving(format!("{surface}:cpu:{key}"), usage.cpu, window, cx);
+        let value = if list.snapshot.system.cpu.is_some() { percent_text(cpu) } else { "—".into() };
+        out.push(figure(theme, value, size, rows.cpu, color).into_any_element());
+    }
+    if rows.memory > 0.0 {
+        let memory = moving_bytes(format!("{surface}:ram:{key}"), usage.memory, window, cx);
+        let value = memory_text(memory, list.options, list.snapshot.system.memory_total);
+        out.push(figure(theme, value, size, rows.memory, color).into_any_element());
+    }
+    out
 }

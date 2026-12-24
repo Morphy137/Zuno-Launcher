@@ -33,8 +33,8 @@ use zuno_ui::{
 };
 
 use super::{
-    Actions, Artwork, CardPlace, Host, Live, MenuTarget, TargetMenuAction, body, desktop::Desktop, kinds::media,
-    kinds::open_apps, live, own_card, spec,
+    Actions, Artwork, CardPlace, Host, Live, MenuTarget, TargetMenuAction, body, desktop::Desktop, kinds::media, live,
+    own_card, spec,
 };
 use crate::{
     app::{HubRequest, Input, Inputs},
@@ -218,10 +218,6 @@ impl WidgetWindow {
         if ghost {
             surface.set_floating(true);
         }
-        if kind == WidgetKind::OpenApps {
-            open_apps::observe(|_: &Self| true, cx);
-            cx.on_release(|_, cx| open_apps::on_desktop(None, cx)).detach();
-        }
         live::observe(kind, |_: &Self| true, cx);
         // Placed once GPUI has finished creating the window (it ignores a resize before that).
         cx.defer_in(window, |this, _, cx| this.relayout(cx));
@@ -339,7 +335,6 @@ impl WidgetWindow {
             let surface = self.surface.clone();
             cx.spawn(async move |_, _| surface.place_exact(rect.0, rect.1, rect.2, rect.3)).detach();
         }
-        self.track_open_apps(cx);
         cx.notify();
     }
 
@@ -373,25 +368,14 @@ impl WidgetWindow {
         }
     }
 
-    /// Tells Open apps where its card is, or that it is not on screen (a hidden ghost is not).
-    fn track_open_apps(&self, cx: &mut Context<Self>) {
-        if self.kind == WidgetKind::OpenApps {
-            let card = self.card_rect(cx);
-            let place = self.surface.is_visible().then_some((card.x, card.y, card.width, card.height));
-            open_apps::on_desktop(place, cx);
-        }
-    }
-
     /// Hides the window (a ghost that went back over the hub).
-    pub fn hide(&mut self, cx: &mut Context<Self>) {
+    pub fn hide(&self) {
         self.surface.hide();
-        self.track_open_apps(cx);
     }
 
     /// Shows a hidden window again.
-    pub fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn show(&self, window: &mut Window) {
         self.surface.show(window);
-        self.track_open_apps(cx);
     }
 
     // ---- Menu -------------------------------------------------------------------------------------

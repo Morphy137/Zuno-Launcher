@@ -5,16 +5,21 @@ use std::time::Instant;
 
 use zuno_core::{
     config::PreviewMode,
-    open_apps::{Options, Snapshot, Usage, format_bytes},
+    open_apps::{Options, Snapshot, Usage, format_bytes, percent},
     tokens::sizes,
     widgets::WidgetKind,
 };
 use zuno_shell::gpui::{
     AnyElement, App, Bounds, Context, Div, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px, size,
+    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px, size,
 };
-use zuno_ui::{Theme, i18n::t, style::Numeric as _, theme::hsla};
+use zuno_ui::{
+    Theme,
+    i18n::t,
+    motion::{self, Transition, animate},
+    style::Numeric as _,
+    theme::hsla,
+};
 
 use super::{
     Control, Dock, Mode,
@@ -23,7 +28,10 @@ use super::{
 use crate::{
     hub::ui::NavTargets,
     state::Store,
-    widgets::kinds::open_apps::{self, monitor::Monitor, parts},
+    widgets::{
+        kinds::open_apps::{self, monitor::Monitor, parts},
+        live,
+    },
 };
 
 pub(super) const TIMER_PREVIEW: usize = 15;
@@ -31,8 +39,8 @@ pub(super) const TIMER_PREVIEW: usize = 15;
 const GRACE_MS: u32 = super::tokens::WIDE_LEAVE_GRACE_MS;
 const WIDTH: f32 = sizes::preview::REGULAR;
 const PAD: f32 = sizes::preview::PAD;
-/// A preview row and the gap above it.
-const ROW: f32 = 37.0;
+/// A preview row.
+const ROW: f32 = 36.0;
 /// The preview lists at most this many apps (a dock flyout, not a task manager).
 const MAX_APPS: u32 = 7;
 const PAD_LEFT: f32 = sizes::WELL_PAD_COMPACT;
@@ -49,6 +57,15 @@ fn top_apps(cx: &App) -> Vec<Usage> {
     let Some(monitor) = Monitor::read(cx) else { return Vec::new() };
     let Some(snapshot) = Monitor::snapshot(cx) else { return Vec::new() };
     monitor.selection(&snapshot, &options).apps.iter().take(sizes::well_stack::MAX).map(|u| (*u).clone()).collect()
+}
+
+/// Where the icons of the stack that a click can bring forward are: index, left edge in the well
+/// and side, page px.
+pub(super) fn icon_hits(cx: &App) -> Vec<(usize, f32, f32)> {
+    let top = top_apps(cx);
+    let layout = sizes::well_stack::layout(top.len());
+    let place = |i: usize| PAD_LEFT + layout.start_x + i as f32 * layout.step;
+    top.iter().enumerate().filter(|(_, u)| u.window.is_some()).map(|(i, _)| (i, place(i), layout.icon)).collect()
 }
 
 #[derive(Default)]
@@ -76,19 +93,21 @@ pub(super) fn well_width(cx: &App) -> Option<f32> {
 }
 
 fn preview_height(options: &Options) -> f32 {
-    let head = 2.0 * PAD + 21.0 + 11.0 + 24.0;
+    // The figures, the line and the names of the columns, with the gaps between them.
+    let head = 2.0 * PAD + 21.0 + 1.0 + 14.0 + 3.0 * 8.0;
     head + options.shown.max(1) as f32 * ROW
 }
 
 impl Dock {
-    /// New readings redraw the dock while it is expanded.
-    pub(super) fn observe_open_apps(cx: &mut Context<Self>) {
-        open_apps::observe(|dock: &Self| dock.mode == Mode::Expanded, cx);
-    }
-
+    /// Measuring costs more than reading a feed: only for the well of an expanded dock.
     pub(super) fn sync_open_apps(&self, cx: &mut Context<Self>) {
         let shown = self.mode == Mode::Expanded && placed(cx);
-        open_apps::in_dock(shown, cx);
+        live::set_shown(WidgetKind::OpenApps, live::Place::Dock, shown, cx);
+    }
+
+    /// A click on an app of the stack brings its window forward.
+    pub(super) fn open_apps_click(&mut self, index: usize, cx: &App) {
+        open_apps::open(top_apps(cx).get(index).and_then(|u| u.window));
     }
 
     pub(super) fn open_apps_preview(&mut self, cx: &mut Context<Self>) {
@@ -111,7 +130,7 @@ impl Dock {
     pub(super) fn apps_timer(&mut self, cx: &mut Context<Self>) {
         if self.preview_mode(cx) != PreviewMode::Click
             && !self.apps_preview.over
-            && self.pointer_on != Some(Control::OpenApps)
+            && !matches!(self.pointer_on, Some(Control::OpenApps | Control::OpenAppsIcon(_)))
         {
             self.close_apps_preview(cx);
         }
@@ -131,17 +150,46 @@ impl Dock {
     }
 
     /// The well's content: up to three heaviest apps in a fixed adaptive stack, CPU and RAM.
-    pub(super) fn open_apps_well(&self, well: Stateful<Div>, theme: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn open_apps_well(
+        &self,
+        well: Stateful<Div>,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
         let snapshot = Monitor::snapshot(cx);
         let top = top_apps(cx);
         let layout = sizes::well_stack::layout(top.len());
-        // The heaviest sits on top, at the left.
-        let icons = top.iter().enumerate().rev().map(|(i, usage)| {
-            let x = layout.start_x + i as f32 * layout.step;
-            div().absolute().left(s(x)).top_0().child(parts::dock_icon(theme, usage, layout.icon))
-        });
+        let side = parts::moving("well-apps:side".into(), layout.icon, window, cx);
+        let step = parts::moving("well-apps:step".into(), layout.step, window, cx);
+        let start = parts::moving("well-apps:start".into(), layout.start_x, window, cx);
+        let hot = |i: usize| self.pointer_on == Some(Control::OpenAppsIcon(i));
+        let hot = (0..top.len()).find(|i| hot(*i)).map(|i| top[i].key.clone());
+        let items = top.into_iter().map(|u| (u.key.clone(), u)).collect();
+        let mut icons: Vec<AnyElement> = Vec::new();
+        // The heaviest sits on top, at the left; the ones leaving stay under the rest.
+        let mut rows = motion::rows("well-apps:stack", items, window, cx);
+        rows.sort_by(|a, b| b.leaving.cmp(&a.leaving).then(b.place.total_cmp(&a.place)));
+        for row in rows {
+            let grown = animate(
+                SharedString::from(format!("well-apps:grown:{}", row.item.key)),
+                f32::from(u8::from(hot.as_ref() == Some(&row.item.key))),
+                Transition::hover(cx),
+                window,
+                cx,
+            );
+            icons.push(
+                div()
+                    .absolute()
+                    .left(s(start + row.place * step - 0.05 * side * grown))
+                    .top(s(-0.05 * side * grown))
+                    .opacity(row.opacity)
+                    .child(parts::dock_icon(theme, &row.item, side * (1.0 + 0.1 * grown)))
+                    .into_any_element(),
+            );
+        }
         let column = |label: SharedString, value: SharedString, fraction: f32, color, width: f32| {
             div()
                 .flex_none()
@@ -170,17 +218,19 @@ impl Dock {
         };
         let system = snapshot.as_ref().map(|s| &s.system);
         let cpu_pct = system.and_then(|s| s.cpu);
+        let cpu_now = parts::moving("well-apps:cpu".into(), cpu_pct.unwrap_or(0.0), window, cx);
+        let used = parts::moving_bytes("well-apps:ram".into(), system.map_or(0, |s| s.memory_used), window, cx);
         let cpu = column(
             t(cx, "widgets.openApps.cpu"),
-            cpu_pct.map_or_else(|| "—".into(), parts::whole_percent),
-            cpu_pct.unwrap_or(0.0) / 100.0,
+            if cpu_pct.is_some() { parts::whole_percent(cpu_now) } else { "—".into() },
+            cpu_now / 100.0,
             c.accent,
             CPU_W,
         );
         let ram = column(
             t(cx, "widgets.openApps.ram"),
-            system.map_or_else(|| "—".into(), |s| format_bytes(s.memory_used).into()),
-            system.map_or(0.0, |s| s.memory_percent() / 100.0),
+            if system.is_some() { format_bytes(used).into() } else { "—".into() },
+            system.map_or(0.0, |s| percent(used, s.memory_total) / 100.0),
             c.chart_memory,
             RAM_W,
         );
@@ -193,7 +243,7 @@ impl Dock {
                 .flex()
                 .items_center()
                 .gap(s(GAP))
-                .child(div().flex_none().relative().w(s(STACK_W)).h(s(layout.icon)).children(icons))
+                .child(div().flex_none().relative().w(s(STACK_W)).h(s(side)).children(icons))
                 .child(cpu)
                 .child(ram),
         )
@@ -256,129 +306,50 @@ fn preview(snapshot: &Snapshot, options: &Options, theme: &Theme, window: &mut W
     let system = &snapshot.system;
     let mut head = div().flex().gap(s(12.0));
     if options.cpu {
-        let value = system.cpu.map_or_else(|| "—".into(), parts::whole_percent);
-        let fraction = system.cpu.unwrap_or(0.0) / 100.0;
-        head = head.child(parts::stat(theme, t(cx, "widgets.openApps.cpu"), value, fraction, c.accent, 11.0));
+        let cpu = parts::moving("dock-apps:system:cpu".into(), system.cpu.unwrap_or(0.0), window, cx);
+        let value = if system.cpu.is_some() { parts::whole_percent(cpu) } else { "—".into() };
+        head = head.child(parts::stat(theme, t(cx, "widgets.openApps.cpu"), value, cpu / 100.0, c.accent, 11.0));
     }
     if options.memory {
-        let used = format_bytes(system.memory_used);
+        let bytes = parts::moving_bytes("dock-apps:system:ram".into(), system.memory_used, window, cx);
+        let used = format_bytes(bytes);
         let total = format!("{:.0} GB", system.memory_total as f64 / f64::from(1 << 30));
         let value = format!("{} / {total}", used.trim_end_matches(" GB")).into();
-        let fraction = system.memory_percent() / 100.0;
+        let fraction = percent(bytes, system.memory_total) / 100.0;
         head = head.child(
             parts::stat(theme, t(cx, "widgets.openApps.ram"), value, fraction, c.chart_memory, 11.0).flex_grow(1.5),
         );
     }
     if options.gpu {
-        let value = system.gpu.map_or_else(|| "—".into(), parts::whole_percent);
-        let fraction = system.gpu.unwrap_or(0.0) / 100.0;
-        head = head.child(parts::stat(theme, t(cx, "widgets.openApps.gpu"), value, fraction, c.chart_gpu, 11.0));
+        let gpu = parts::moving("dock-apps:system:gpu".into(), system.gpu.unwrap_or(0.0), window, cx);
+        let value = if system.gpu.is_some() { parts::whole_percent(gpu) } else { "—".into() };
+        head = head.child(parts::stat(theme, t(cx, "widgets.openApps.gpu"), value, gpu / 100.0, c.chart_gpu, 11.0));
     }
 
+    let rows = parts::Rows {
+        surface: "dock-apps",
+        height: ROW,
+        icon: 22.0,
+        font: 12.0,
+        cpu: if options.cpu { 40.0 } else { 0.0 },
+        memory: if options.memory { 48.0 } else { 0.0 },
+        bar: true,
+        detail: false,
+    };
+    let list = parts::List { snapshot, options, clicked: std::rc::Rc::new(|_| true) };
     let shown = Monitor::get(cx).read(cx).top_usage(snapshot, options, MAX_APPS as usize);
-    let peak = shown.iter().map(|u| u.cpu).fold(20.0_f32, f32::max);
-    let rows: Vec<AnyElement> =
-        shown.iter().map(|u| row(u, false, peak, snapshot, options, theme, window, cx)).collect();
-    let table_head = div()
-        .flex()
-        .items_center()
-        .gap(s(8.0))
-        .child(div().flex_1().child(parts::text(
-            theme,
-            t(cx, "widgets.openApps.app"),
-            10.0,
-            c.text_tertiary,
-            FontWeight::BOLD,
-        )))
-        .when(options.cpu, |el| {
-            el.child(div().w(s(44.0)).child(parts::text(
-                theme,
-                t(cx, "widgets.openApps.cpu"),
-                10.0,
-                c.text_tertiary,
-                FontWeight::BOLD,
-            )))
-        })
-        .when(options.memory, |el| {
-            el.child(div().w(s(48.0)).child(parts::text(
-                theme,
-                t(cx, "widgets.openApps.ram"),
-                10.0,
-                c.text_tertiary,
-                FontWeight::BOLD,
-            )))
-        })
-        .child(div().w(s(24.0)));
-    let list = parts::holding("dock-apps:list".into(), cx).flex().flex_col().gap(s(10.0)).children(rows);
+    let table = parts::list(&rows, &list, &shown, MAX_APPS as usize, theme, window, cx, |usage, window, cx| {
+        parts::figures(&rows, &list, usage, theme, window, cx)
+    });
     div()
         .flex()
         .flex_col()
-        .gap(s(10.0))
+        .gap(s(8.0))
         .child(head)
         .child(div().h(s(1.0)).bg(hsla(c.stroke)))
-        .child(table_head)
-        .child(list)
+        .child(parts::column_heads(&rows, theme, cx))
+        .child(table)
         .into_any_element()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn row(
-    usage: &Usage,
-    background: bool,
-    peak: f32,
-    snapshot: &Snapshot,
-    options: &Options,
-    theme: &Theme,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let c = &theme.tokens().colors;
-    let s = |v: f32| theme.px(v);
-    let ink = if background { c.text_secondary } else { c.text_primary };
-    let detail = parts::detail(usage, options, cx);
-    let row =
-        div().flex().items_center().gap(s(8.0)).h(s(27.0)).child(parts::tile(theme, usage, 20.0, background)).child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(parts::name(theme, usage.name.clone(), 12.0, ink).line_height(s(15.0)))
-                .children(detail.map(|d| parts::name(theme, d, 9.0, c.text_tertiary).font_weight(FontWeight::NORMAL))),
-        );
-    if let Some(pending) = parts::pending("dock-apps", theme, usage, window, cx) {
-        return row.child(pending).into_any_element();
-    }
-    let mut row = row;
-    if options.cpu {
-        let (value, fraction) = if snapshot.system.cpu.is_some() {
-            (parts::percent_text(usage.cpu), usage.cpu / peak)
-        } else {
-            ("—".into(), 0.0)
-        };
-        row = row.child(
-            div()
-                .flex_none()
-                .w(s(44.0))
-                .flex()
-                .flex_col()
-                .items_end()
-                .gap(s(2.0))
-                .child(parts::text(theme, value, 11.0, c.text_primary, FontWeight::BOLD))
-                .child(parts::bar(theme, fraction, c.accent)),
-        );
-    }
-    if options.memory {
-        let value = parts::memory_text(usage.memory, options, snapshot.system.memory_total);
-        row = row.child(div().flex_none().w(s(48.0)).flex().justify_end().child(parts::text(
-            theme,
-            value,
-            11.0,
-            c.text_primary,
-            FontWeight::SEMIBOLD,
-        )));
-    }
-    row.child(parts::close_button("dock-apps", theme, usage, window, cx)).into_any_element()
 }
 
 #[cfg(test)]
