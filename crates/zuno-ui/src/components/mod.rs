@@ -49,7 +49,7 @@ pub use info_bar::InfoBar;
 pub use menu::{ContextMenu, MenuEntry, just_dismissed};
 pub use page_header::PageHeader;
 pub use popover::Popover;
-pub use scroll::ScrollArea;
+pub use scroll::{ScrollArea, soft_end};
 pub use search::SearchInput;
 pub use section::Section;
 pub use setting_card::SettingCard;
