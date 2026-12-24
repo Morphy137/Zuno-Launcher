@@ -183,7 +183,7 @@ fn sections(
     if !costs {
         out = out.child(tokens_chart(look, data, report, range, window, cx));
     }
-    out = out.child(views::providers(look, report, costs, window, cx));
+    out = out.child(views::providers(look, report, costs, false, window, cx));
     let mut halves: Vec<AnyElement> = Vec::new();
     let flush = |halves: &mut Vec<AnyElement>, out: Div| {
         if halves.is_empty() {

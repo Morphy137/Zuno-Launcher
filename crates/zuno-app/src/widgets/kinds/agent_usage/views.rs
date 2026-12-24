@@ -2,7 +2,7 @@
 use zuno_core::{
     agent_usage::{
         Agent,
-        report::{Report, Totals},
+        report::{ProviderUse, Report, Totals},
         views::{View, Views},
     },
     widgets::agent_usage::Section,
@@ -10,7 +10,7 @@ use zuno_core::{
 use zuno_shell::gpui::{
     App, AppContext as _, BorrowAppContext as _, Div, Global, Hsla, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
+    prelude::FluentBuilder as _, relative,
 };
 use zuno_ui::{
     components::{Button, Tooltip},
@@ -159,39 +159,60 @@ pub fn mini(look: &Look, id: &'static str, icon: &str, value: String, label: Sha
 }
 
 /// The providers side by side: mark, share of the most used one, figure and change.
-pub fn providers(look: &Look, report: &Report, costs: bool, window: &mut Window, cx: &mut App) -> Div {
+/// Providers the small cards show one under another; more of them take two columns.
+const PROVIDER_LINES: usize = 3;
+const PROVIDER_H: f32 = 20.0;
+const PROVIDER_GAP: f32 = 6.0;
+
+fn used(report: &Report) -> impl Iterator<Item = &ProviderUse> {
+    report.providers.iter().filter(|p| p.totals.tokens > 0)
+}
+
+/// Height of [`providers`], unscaled px, in a small card (`tight`).
+pub fn providers_height(count: usize) -> f32 {
+    let lines = if count > PROVIDER_LINES { count.div_ceil(2) } else { count };
+    lines as f32 * (PROVIDER_H + PROVIDER_GAP) - if lines > 0 { PROVIDER_GAP } else { 0.0 }
+}
+
+pub fn providers_count(report: &Report) -> usize {
+    used(report).count()
+}
+
+pub fn providers(look: &Look, report: &Report, costs: bool, tight: bool, window: &mut Window, cx: &mut App) -> Div {
     let value = |totals: &Totals| if costs { totals.cost } else { totals.tokens as f64 };
-    let mut shown: Vec<_> = report.providers.iter().filter(|p| p.totals.tokens > 0).collect();
+    let mut shown: Vec<_> = used(report).collect();
     shown.sort_by(|a, b| value(&b.totals).total_cmp(&value(&a.totals)));
     let max = shown.first().map_or(0.0, |p| value(&p.totals));
-    let mut rows = div().w_full().flex_none().flex().flex_col().gap(look.px(6.0));
+    let columns = tight && shown.len() > PROVIDER_LINES;
+    let mut rows = div().w_full().flex_none().flex().gap_y(look.px(PROVIDER_GAP));
+    rows = if columns { rows.flex_wrap().justify_between() } else { rows.flex_col() };
     for p in shown {
         let name = ui::agent_name(p.agent);
         let part = if max > 0.0 { (value(&p.totals) / max) as f32 } else { 0.0 };
         let color = ui::agent_color(p.agent);
-        let bar = ui::meter(look, format!("usage-provider-{name}-{costs}"), part, 8.0, color, window, cx);
+        let bar = |height, window: &mut Window, cx: &mut App| {
+            ui::meter(look, format!("usage-provider-{name}-{costs}"), part, height, color, window, cx)
+        };
         let text = if costs { format::cost(&p.totals) } else { tokens(p.totals.tokens) };
-        let trend = change(&p.totals, &p.previous, costs);
-        rows = rows.child(
-            div()
-                .id(SharedString::from(format!("usage-provider-{name}")))
-                .h(look.px(20.0))
-                .flex()
-                .items_center()
-                .gap(look.px(8.0))
-                .child(ui::agent_icon(look, p.agent, 18.0, Shape::Circle))
-                .child(bar.flex_1())
-                .child(
-                    div()
-                        .flex_none()
-                        .w(look.px(48.0))
-                        .flex()
-                        .justify_end()
-                        .child(look.text(text, 12.0, look.primary()).numeric().font_weight(look.semibold())),
-                )
-                .child(div().flex_none().w(look.px(42.0)).children(trend.map(|d| ui::trend(look, d, None))))
-                .tooltip(Tooltip::text(name)),
-        );
+        let text = look.text(text, 12.0, look.primary()).numeric().font_weight(look.semibold());
+        let trend = change(&p.totals, &p.previous, costs).map(|d| ui::trend(look, d, None));
+        let row = div()
+            .id(SharedString::from(format!("usage-provider-{name}")))
+            .h(look.px(PROVIDER_H))
+            .flex()
+            .items_center()
+            .gap(look.px(8.0))
+            .tooltip(Tooltip::text(name))
+            .child(ui::agent_icon(look, p.agent, 18.0, Shape::Circle));
+        rows = rows.child(if columns {
+            let figures = div().flex().items_center().justify_between().child(text).children(trend);
+            let stack = div().flex_1().min_w_0().flex().flex_col().gap(look.px(1.0)).child(figures);
+            row.w(relative(0.47)).child(stack.child(bar(3.0, window, cx).w_full()))
+        } else {
+            row.child(bar(8.0, window, cx).flex_1())
+                .child(div().flex_none().w(look.px(48.0)).flex().justify_end().child(text))
+                .child(div().flex_none().w(look.px(42.0)).children(trend))
+        });
     }
     rows
 }
@@ -261,5 +282,13 @@ mod tests {
         assert_eq!((change(&now, &before, true), change(&now, &before, false)), (Some(100), Some(100)));
         let partial = Totals { unpriced_tokens: 1, ..before };
         assert_eq!((change(&now, &partial, true), change(&now, &partial, false)), (None, Some(100)));
+    }
+
+    #[test]
+    fn small_cards_fit_every_provider() {
+        assert_eq!([0, 1, 2, 3].map(providers_height), [0.0, 20.0, 46.0, 72.0]);
+        for count in 4..=Agent::ALL.len() {
+            assert!(providers_height(count) <= providers_height(PROVIDER_LINES));
+        }
     }
 }

@@ -5,7 +5,10 @@ use zuno_core::{
         report::{Snapshot, weekday},
         views::View,
     },
-    widgets::agent_usage::{RailShows, Range},
+    widgets::{
+        WidgetKind, WidgetSize,
+        agent_usage::{RailShows, Range},
+    },
 };
 use zuno_shell::gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
@@ -13,7 +16,6 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     actions::{CONTEXT, ShowContextMenu},
-    components::ScrollArea,
     i18n::{t, t_with},
     motion::swap,
     style::{focus_handle, focus_ring, focus_visible},
@@ -25,6 +27,11 @@ use super::{
     ui::{self, Column, Look, OnMenu},
     views::{self, Surface},
 };
+
+const PANEL_H: f32 = 244.0;
+/// What a card holds besides the chart and the providers: its margins, the tabs, the figure, the
+/// day names and the gaps between them.
+const AROUND_CHART: f32 = 120.0;
 
 /// The card of the panel: the last 7 days.
 pub fn panel_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -46,6 +53,7 @@ fn card(desktop: bool, on_menu: OnMenu, window: &mut Window, cx: &mut App) -> An
     let c = &theme.tokens().colors;
     let mut shadows = vec![theme.ring(c.card_stroke)];
     shadows.extend(theme.shadows(&theme.tokens().shadows.card_raised));
+    let height = if desktop { WidgetSize::Small.height_for(WidgetKind::AgentUsage) } else { PANEL_H };
     let surface = if desktop { Surface::Desktop } else { Surface::Panel };
     let (view, tabs) = views::tabs(&look, surface, window, cx);
     let state = (view, data.is_some());
@@ -59,13 +67,7 @@ fn card(desktop: bool, on_menu: OnMenu, window: &mut Window, cx: &mut App) -> An
             .child(gauges::columns(&look, id, data, 76.0, window, cx))
             .children(views::refresh_button(cx)),
         (_, None) => loading(&look, cx),
-        (view, Some(data)) => div().size_full().flex().flex_col().child(
-            ScrollArea::new(views::scroll_id(view))
-                .min_h_0()
-                .mr(look.px(-10.0))
-                .flex_1()
-                .child(week(&look, data, view == View::Costs, window, cx).pr(look.px(12.0))),
-        ),
+        (view, Some(data)) => week(&look, data, view == View::Costs, height - AROUND_CHART, window, cx),
     };
     let content = div()
         .flex()
@@ -82,7 +84,7 @@ fn card(desktop: bool, on_menu: OnMenu, window: &mut Window, cx: &mut App) -> An
         .when(ring, |el| el.child(focus_ring(theme, look.px(theme.corners(8.0)), 1.0)))
         .w_full()
         .min_w_0()
-        .when(!desktop, |el| el.h(look.px(244.0)))
+        .when(!desktop, |el| el.h(look.px(PANEL_H)))
         .when(desktop, |el| el.h_full().min_h_0().overflow_hidden())
         .p(look.px(12.0))
         .rounded(look.px(look.theme.corners(8.0)))
@@ -109,8 +111,9 @@ fn loading(look: &Look, cx: &App) -> Div {
         .child(look.text(t(cx, "widgets.agentUsage.loading"), 11.0, look.tertiary()))
 }
 
-/// The last 7 days: the figure, a bar per day and the providers.
-fn week(look: &Look, data: &Snapshot, costs: bool, window: &mut Window, cx: &mut App) -> Div {
+/// The last 7 days: the figure, a bar per day and the providers. The chart takes what the
+/// providers leave of `room`, so nothing scrolls.
+fn week(look: &Look, data: &Snapshot, costs: bool, room: f32, window: &mut Window, cx: &mut App) -> Div {
     let report = data.report(Range::Week);
     let column = div().w_full().min_w_0().flex().flex_col().gap(look.px(9.0));
     if report.totals.tokens == 0 {
@@ -147,9 +150,10 @@ fn week(look: &Look, data: &Snapshot, costs: bool, window: &mut Window, cx: &mut
         let label = t(cx, "widgets.agentUsage.kpi.cacheHit");
         Some(views::mini(look, "usage-week-cache", "cache", hit, label))
     };
-    let bars = ui::bars(look, id, &columns, max, 72.0, 16.0, window, cx);
+    let chart = room - views::providers_height(views::providers_count(report));
+    let bars = ui::bars(look, id, &columns, max, chart, 16.0, window, cx);
     let labels = ui::bar_labels(look, &columns);
-    let providers = views::providers(look, report, costs, window, cx);
+    let providers = views::providers(look, report, costs, true, window, cx);
     column
         .child(div().h(look.px(26.0)).flex().items_center().justify_between().child(hero).children(aside))
         .child(div().flex().flex_col().gap(look.px(4.0)).child(bars).child(labels))
