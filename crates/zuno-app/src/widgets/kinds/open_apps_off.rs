@@ -18,3 +18,7 @@ pub fn rail_hint(_: &App) -> SharedString {
 pub fn rail(_: &mut Window, _: &mut App) -> Vec<AnyElement> {
     Vec::new()
 }
+
+pub fn card_redraws(_: &App) -> bool {
+    true
+}

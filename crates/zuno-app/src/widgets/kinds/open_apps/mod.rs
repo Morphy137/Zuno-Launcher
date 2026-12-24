@@ -42,6 +42,13 @@ pub fn sync(cx: &mut App) {
     }
 }
 
+/// Whether the desktop card follows the readings. A covered one draws only the first, so that it is
+/// ready when it is seen; the dock may keep the monitor running for hours over it.
+pub fn card_redraws(cx: &App) -> bool {
+    super::super::live::card_visible(WidgetKind::OpenApps, cx)
+        || Monitor::snapshot(cx).is_none_or(|snapshot| snapshot.reading <= 1)
+}
+
 /// Brings the program's window forward.
 pub fn open(window: Option<isize>) {
     if let Some(window) = window.filter(|w| desktop::is_window(*w)) {

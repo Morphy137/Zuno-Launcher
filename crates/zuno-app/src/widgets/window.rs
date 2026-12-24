@@ -33,8 +33,10 @@ use zuno_ui::{
 };
 
 use super::{
-    Actions, Artwork, CardPlace, Host, Live, MenuTarget, TargetMenuAction, body, desktop::Desktop, kinds::media, live,
-    own_card, spec,
+    Actions, Artwork, CardPlace, Host, Live, MenuTarget, TargetMenuAction, body,
+    desktop::Desktop,
+    kinds::{media, open_apps},
+    live, own_card, spec,
 };
 use crate::{
     app::{HubRequest, Input, Inputs},
@@ -218,7 +220,7 @@ impl WidgetWindow {
         if ghost {
             surface.set_floating(true);
         }
-        live::observe(kind, |_: &Self| true, cx);
+        live::observe_if(kind, move |_: &Self, cx| kind != WidgetKind::OpenApps || open_apps::card_redraws(cx), cx);
         // Placed once GPUI has finished creating the window (it ignores a resize before that).
         cx.defer_in(window, |this, _, cx| this.relayout(cx));
         Self {
