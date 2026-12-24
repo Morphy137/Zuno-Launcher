@@ -296,7 +296,14 @@ impl Dock {
 impl Dock {
     /// Today's usage under the well while its preview shows, with the room it takes.
     #[cfg(feature = "agent-usage")]
-    fn usage_preview(&mut self, anchor: f32, body_h: f32, theme: &Theme, window: &Window, cx: &App) -> Option<Card> {
+    fn usage_preview(
+        &mut self,
+        anchor: f32,
+        body_h: f32,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Card> {
         use crate::widgets::kinds::agent_usage::dock as usage;
         if !self.flyouts.shows(Kind::Usage) {
             return None;
@@ -306,11 +313,11 @@ impl Dock {
         let at = flyout::slot(anchor, width, body_h, self.screen_width(window), z);
         let bounds = Bounds::new(at, size(px(width), px(height)));
         self.usage.set_area(flyout::card_region(bounds, body_h, z));
-        Some(Card::new(usage::preview(theme.clone(), cx).into_any_element(), bounds, theme))
+        Some(Card::new(usage::preview(theme.clone(), window, cx).into_any_element(), bounds, theme))
     }
 
     #[cfg(not(feature = "agent-usage"))]
-    fn usage_preview(&mut self, _: f32, _: f32, _: &Theme, _: &Window, _: &App) -> Option<Card> {
+    fn usage_preview(&mut self, _: f32, _: f32, _: &Theme, _: &mut Window, _: &mut App) -> Option<Card> {
         None
     }
 
@@ -1005,7 +1012,7 @@ impl Render for Dock {
         }
         #[cfg(feature = "agent-usage")]
         if let Some((x, w)) = x_of(PartKind::Usage, self) {
-            let inside = crate::widgets::kinds::agent_usage::dock::well(theme.clone(), WELL_HEIGHT, cx);
+            let inside = crate::widgets::kinds::agent_usage::dock::well(theme.clone(), WELL_HEIGHT, window, cx);
             push_well(
                 &mut parts,
                 &mut dragged_el,

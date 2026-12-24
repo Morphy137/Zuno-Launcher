@@ -15,6 +15,8 @@ const TOP_PROJECTS: usize = 3;
 pub const SLOTS: usize = 12;
 
 pub type ByFamily = [f64; FAMILIES];
+/// Tokens of each agent, in [`Agent::ALL`] order.
+pub type ByAgent = [u64; Agent::ALL.len()];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,6 +24,8 @@ pub struct Day {
     /// Days since 1970-01-01.
     pub ordinal: i64,
     pub cost: ByFamily,
+    pub tokens: ByAgent,
+    pub cost_by_agent: [f64; Agent::ALL.len()],
 }
 
 impl Day {
@@ -92,6 +96,7 @@ pub struct Hour {
     pub cost: ByFamily,
     #[serde(default)]
     pub tokens_by_family: ByFamily,
+    pub tokens_by_agent: ByAgent,
     #[serde(default)]
     pub models: Vec<ModelUse>,
     pub tokens: u64,
@@ -249,12 +254,14 @@ fn report(priced: &[Priced], names: &Names, range: Range, today: i64) -> Report 
     let inside = |p: &&Priced| (first..=today).contains(&day_of(p.record.local));
     let records: Vec<&Priced> = priced.iter().filter(inside).collect();
 
-    let mut days: Vec<Day> = (first..=today).map(|ordinal| Day { ordinal, cost: [0.0; FAMILIES] }).collect();
+    let mut days: Vec<Day> = (first..=today).map(|ordinal| Day { ordinal, ..Day::default() }).collect();
     let mut activity = [[0; SLOTS]; 7];
     let mut projects: HashMap<u32, (HashSet<u32>, f64)> = HashMap::new();
     for p in &records {
         let day = day_of(p.record.local);
         days[(day - first) as usize].cost[p.family.index()] += p.cost;
+        days[(day - first) as usize].tokens[p.record.agent as usize] += p.tokens.total();
+        days[(day - first) as usize].cost_by_agent[p.record.agent as usize] += p.cost;
         activity[weekday(day)][hour_of(p.record.local) / 2] += p.tokens.total();
         let project = projects.entry(p.record.project).or_default();
         project.0.insert(p.record.session);
@@ -327,6 +334,7 @@ pub fn snapshot(
         let hour = &mut hours[index];
         hour.cost[p.family.index()] += p.cost;
         hour.tokens_by_family[p.family.index()] += p.tokens.total() as f64;
+        hour.tokens_by_agent[p.record.agent as usize] += p.tokens.total();
         hour.tokens += p.tokens.total();
     }
     for (hour, records) in hours.iter_mut().zip(hourly_records) {
@@ -391,6 +399,8 @@ mod tests {
             snap.today.hours[12].models.iter().map(|m| (m.name.as_str(), m.tokens)).collect::<Vec<_>>(),
             [("gpt-5.4-mini", 10), ("gpt-9-nova", 20)]
         );
+        assert_eq!(snap.today.hours[12].tokens_by_agent, [0, 30, 0, 0, 0]);
+        assert_eq!(snap.report(Range::Week).days[6].tokens, [0, 30, 0, 0, 0]);
         assert!(snap.today.hours[11].models.is_empty());
         assert_eq!(snap.today.totals.unpriced_tokens, 20);
     }

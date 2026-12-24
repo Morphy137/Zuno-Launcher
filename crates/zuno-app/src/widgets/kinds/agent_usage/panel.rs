@@ -1,7 +1,10 @@
 //! The panel card (also the small desktop card) and the folded panel's icon.
 
 use zuno_core::{
-    agent_usage::report::{Snapshot, weekday},
+    agent_usage::{
+        report::{Snapshot, weekday},
+        views::View,
+    },
     widgets::agent_usage::{RailShows, Range},
 };
 use zuno_shell::gpui::{
@@ -12,15 +15,15 @@ use zuno_ui::{
     actions::{CONTEXT, ShowContextMenu},
     components::ScrollArea,
     i18n::{t, t_with},
+    motion::swap,
     style::{focus_handle, focus_ring, focus_visible},
     theme::hsla,
 };
 
 use super::{
-    feed,
-    format::{self, delta},
-    ui::{self, Look, OnMenu},
-    views::{self, View},
+    feed, format, gauges,
+    ui::{self, Column, Look, OnMenu},
+    views::{self, Surface},
 };
 
 /// The card of the panel: the last 7 days.
@@ -43,28 +46,33 @@ fn card(desktop: bool, on_menu: OnMenu, window: &mut Window, cx: &mut App) -> An
     let c = &theme.tokens().colors;
     let mut shadows = vec![theme.ring(c.card_stroke)];
     shadows.extend(theme.shadows(&theme.tokens().shadows.card_raised));
-    let (view, tabs) = views::tabs(&look, window, cx);
-    let details = match (view, data.as_deref()) {
-        (View::Limits, data) => views::limits(&look, data, true, cx),
-        (_, None) => loading(&look, desktop, cx),
-        (_, Some(data)) => {
-            let breakdown = views::breakdown(&look, data.report(Range::Week), view == View::Costs, true, cx);
-            if view == View::Costs { breakdown.child(week(&look, data, cx)) } else { breakdown }
-        }
+    let surface = if desktop { Surface::Desktop } else { Surface::Panel };
+    let (view, tabs) = views::tabs(&look, surface, window, cx);
+    let state = (view, data.is_some());
+    let shown = swap(SharedString::from(format!("{id}-body")), state, state, window, cx);
+    let details = match (shown.value.0, data.as_deref()) {
+        (View::Limits, data) => div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .justify_between()
+            .child(gauges::columns(&look, id, data, 76.0, window, cx))
+            .children(views::refresh_button(cx)),
+        (_, None) => loading(&look, cx),
+        (view, Some(data)) => div().size_full().flex().flex_col().child(
+            ScrollArea::new(views::scroll_id(view))
+                .min_h_0()
+                .mr(look.px(-10.0))
+                .flex_1()
+                .child(week(&look, data, view == View::Costs, window, cx).pr(look.px(12.0))),
+        ),
     };
     let content = div()
         .flex()
         .flex_col()
-        .gap(look.px(8.0))
+        .gap(look.px(10.0))
         .child(tabs)
-        .child(
-            ScrollArea::new(view.scroll_id())
-                .min_h_0()
-                .mr(look.px(-10.0))
-                .flex_1()
-                .child(div().w_full().min_w_0().pr(look.px(12.0)).child(details)),
-        )
-        .when(view == View::Limits, |el| el.children(views::refresh_button(cx)));
+        .child(div().flex_1().min_h_0().w_full().opacity(shown.opacity).child(details));
     let key = on_menu.clone();
     content
         .id(id)
@@ -89,78 +97,63 @@ fn card(desktop: bool, on_menu: OnMenu, window: &mut Window, cx: &mut App) -> An
         .into_any_element()
 }
 
-fn loading(look: &Look, desktop: bool, cx: &App) -> Div {
+fn loading(look: &Look, cx: &App) -> Div {
     div()
+        .size_full()
         .flex()
         .flex_col()
-        .when(desktop, |el| el.items_center().justify_center())
+        .items_center()
+        .justify_center()
         .gap(look.px(8.0))
         .child(ui::agents(look, &ui::shown_agents(None, cx), 22.0, 14.0, look.ink(0.08)))
         .child(look.text(t(cx, "widgets.agentUsage.loading"), 11.0, look.tertiary()))
 }
 
-fn week(look: &Look, data: &Snapshot, cx: &App) -> Div {
+/// The last 7 days: the figure, a bar per day and the providers.
+fn week(look: &Look, data: &Snapshot, costs: bool, window: &mut Window, cx: &mut App) -> Div {
     let report = data.report(Range::Week);
-    let trend = (report.totals.unpriced_tokens == 0 && report.previous.unpriced_tokens == 0)
-        .then(|| delta(report.totals.cost, report.previous.cost))
-        .flatten();
-    let header = div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .child(look.text(t(cx, "widgets.agentUsage.daily"), 11.0, look.primary()))
-        .children(trend.map(|d| ui::trend(look, d, None)));
-    let max = report.days.iter().map(|d| d.total()).fold(0.0, f64::max);
+    let column = div().w_full().min_w_0().flex().flex_col().gap(look.px(9.0));
+    if report.totals.tokens == 0 {
+        let empty = look.text(t(cx, "widgets.agentUsage.empty"), 12.0, look.tertiary());
+        return column.h(look.px(150.0)).items_center().justify_center().child(empty);
+    }
     let weekdays = t(cx, "widgets.agentUsage.weekdays");
     let weekdays: Vec<&str> = weekdays.split(' ').collect();
-    let bars = div().flex_none().flex().children(report.days.iter().map(|day| {
-        let today = day.ordinal == data.ordinal;
-        let label: SharedString = if today {
-            t(cx, "widgets.agentUsage.today")
-        } else {
-            weekdays.get(weekday(day.ordinal)).copied().unwrap_or("").to_string().into()
-        };
-        let mut text = look.text(label, 9.0, if today { look.primary() } else { look.tertiary() });
-        if today {
-            text = text.font_weight(look.bold());
-        }
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(look.px(4.0))
-            .child(ui::stack(look, &day.cost, max, 46.0, 8.0))
-            .child(text)
-    }));
-
-    let stat = |value: String, key: &str| {
-        div()
-            .flex_1()
-            .flex()
-            .flex_col()
-            .items_center()
-            .child(look.text(value, 13.0, look.primary()).font_weight(look.bold()))
-            .child(look.text(t(cx, key), 9.0, look.tertiary()))
+    let columns: Vec<Column> = report
+        .days
+        .iter()
+        .map(|day| {
+            let today = day.ordinal == data.ordinal;
+            let label: SharedString = if today {
+                t(cx, "widgets.agentUsage.today")
+            } else {
+                weekdays.get(weekday(day.ordinal)).copied().unwrap_or("").to_string().into()
+            };
+            let (parts, tip) = if costs {
+                (views::by_agent(&day.cost_by_agent), views::priced(day.total()))
+            } else {
+                (views::by_agent(&day.tokens.map(|count| count as f64)), format::tokens(day.tokens.iter().sum()))
+            };
+            Column { parts, label, strong: today, tip: tip.into() }
+        })
+        .collect();
+    let max = columns.iter().map(Column::total).fold(0.0, f64::max);
+    let id = if costs { "usage-week-cost" } else { "usage-week-tokens" };
+    let hero = views::hero(look, report, costs, 21.0, window, cx);
+    let aside = if costs {
+        None
+    } else {
+        let hit = format!("{:.0}%", report.cache_hit * 100.0);
+        let label = t(cx, "widgets.agentUsage.kpi.cacheHit");
+        Some(views::mini(look, "usage-week-cache", "cache", hit, label))
     };
-    let models = ui::model_grid(look, &report.models, |m| views::priced(m.cost), 10.0, cx);
-    div()
-        .flex()
-        .flex_col()
-        .gap(look.px(10.0))
-        .child(header)
-        .child(bars)
-        .child(models)
-        .child(div().flex_none().h(look.px(1.0)).bg(look.ink(0.06)))
-        .child(
-            div()
-                .flex_none()
-                .flex()
-                .child(stat(format::tokens(report.totals.tokens), "widgets.agentUsage.stat.tokens"))
-                .child(stat(report.totals.sessions.to_string(), "widgets.agentUsage.stat.sessions"))
-                .child(stat(format!("{:.0}%", report.cache_hit * 100.0), "widgets.agentUsage.stat.cacheHit")),
-        )
+    let bars = ui::bars(look, id, &columns, max, 72.0, 16.0, window, cx);
+    let labels = ui::bar_labels(look, &columns);
+    let providers = views::providers(look, report, costs, window, cx);
+    column
+        .child(div().h(look.px(26.0)).flex().items_center().justify_between().child(hero).children(aside))
+        .child(div().flex().flex_col().gap(look.px(4.0)).child(bars).child(labels))
+        .child(providers)
 }
 
 /// What the folded panel shows today, as text.
