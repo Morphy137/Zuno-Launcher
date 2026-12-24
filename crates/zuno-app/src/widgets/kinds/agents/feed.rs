@@ -25,18 +25,10 @@ use zuno_core::{
 use zuno_shell::gpui::{App, AppContext as _, Global, Task};
 use zuno_ui::i18n::{t, t_with};
 
-use crate::state::Store;
+use crate::{state::Store, widgets::live};
 
 const SHOWING: Duration = Duration::from_secs(4);
 const HIDDEN: Duration = Duration::from_secs(30);
-
-/// A surface that can show the widget.
-#[derive(Clone, Copy, Debug)]
-pub enum Place {
-    Hub,
-    Desktop,
-    Dock,
-}
 
 struct Incoming {
     line: String,
@@ -54,7 +46,7 @@ type CodexState = Arc<Mutex<(codex::Reader, Sessions)>>;
 struct Feed {
     settings: Option<AgentsSettings>,
     sessions: Sessions,
-    visible: [bool; 3],
+    visible: bool,
     server: Option<pipe::Server>,
     /// Why the pipe could not be opened (another Zuno serves it).
     pipe_error: bool,
@@ -79,14 +71,10 @@ pub fn pipe_failed(cx: &App) -> bool {
     cx.try_global::<Feed>().is_some_and(|f| f.pipe_error)
 }
 
-pub fn set_visible(place: Place, visible: bool, cx: &mut App) {
-    let feed = cx.default_global::<Feed>();
-    if feed.visible[place as usize] == visible {
-        return;
-    }
-    let was = feed.visible.contains(&true);
-    feed.visible[place as usize] = visible;
-    if visible && !was {
+/// The first surface showing the widget appeared, or the last one went.
+pub fn shown_changed(shown: bool, cx: &mut App) {
+    cx.default_global::<Feed>().visible = shown;
+    if shown {
         scan_codex(cx);
     }
 }
@@ -107,7 +95,7 @@ pub fn sync(cx: &mut App) {
         for (_, pending) in feed.pending {
             pending.responder.send(&Reply::pass().line());
         }
-        cx.refresh_windows();
+        live::changed(WidgetKind::Agents, cx);
         return;
     };
     if feed.server.is_none() && !feed.pipe_error {
@@ -128,7 +116,7 @@ pub fn sync(cx: &mut App) {
     if keep_changed {
         expire(cx);
     }
-    cx.refresh_windows();
+    live::changed(WidgetKind::Agents, cx);
 }
 
 fn listen(cx: &mut App) {
@@ -184,7 +172,7 @@ fn receive(incoming: Incoming, cx: &mut App) {
     }
     if change != Change::None {
         expire(cx);
-        cx.refresh_windows();
+        live::changed(WidgetKind::Agents, cx);
     }
 }
 
@@ -215,7 +203,7 @@ fn request(
             if settings.sound {
                 std::thread::spawn(native::play_request_sound);
             }
-            cx.refresh_windows();
+            live::changed(WidgetKind::Agents, cx);
             return;
         }
     };
@@ -223,7 +211,7 @@ fn request(
     // Answered by a rule: the session goes on.
     let feed = cx.default_global::<Feed>();
     feed.sessions.entry(agent, &event.session_id, &event.cwd, unix_now()).work(unix_now());
-    cx.refresh_windows();
+    live::changed(WidgetKind::Agents, cx);
 }
 
 fn timed_out(id: u64, cx: &mut App) {
@@ -244,7 +232,7 @@ fn reply(id: u64, decision: Decision, denied: &str, cx: &mut App) {
     let Some(pending) = feed.pending.remove(&id) else { return };
     pending.responder.send(&Reply { decision, message }.line());
     feed.sessions.resolve(id, unix_now());
-    cx.refresh_windows();
+    live::changed(WidgetKind::Agents, cx);
 }
 
 /// Allows request `id` and the rest of its category in that session (the shield).
@@ -299,7 +287,7 @@ fn finished(agent: Agent, id: &str, settings: &AgentsSettings, cx: &mut App) {
                 if let Some(session) = cx.default_global::<Feed>().sessions.get_mut(agent, &id) {
                     session.tokens = tokens;
                 }
-                cx.refresh_windows();
+                live::changed(WidgetKind::Agents, cx);
             });
         })
         .detach();
@@ -315,7 +303,7 @@ fn expire(cx: &mut App) {
         if let Some(codex) = &feed.codex {
             codex.lock().unwrap_or_else(|e| e.into_inner()).1.prune(now, keep);
         }
-        cx.refresh_windows();
+        live::changed(WidgetKind::Agents, cx);
     }
     let next = cx.default_global::<Feed>().sessions.next_expiry(keep);
     let expiry = next.map(|at| {
@@ -365,7 +353,7 @@ fn scan_codex(cx: &mut App) {
             }
             expire(cx);
             if changed {
-                cx.refresh_windows();
+                live::changed(WidgetKind::Agents, cx);
             }
             schedule_codex(cx);
         });
@@ -383,7 +371,7 @@ fn schedule_codex(cx: &mut App) {
         feed.codex_timer = None;
         return;
     }
-    let wait = if feed.visible.contains(&true) { SHOWING } else { HIDDEN };
+    let wait = if feed.visible { SHOWING } else { HIDDEN };
     let timer = cx.spawn(async move |cx| {
         cx.background_executor().timer(wait).await;
         cx.update(scan_codex);

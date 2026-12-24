@@ -22,13 +22,13 @@ mod flyout;
 mod focus;
 #[cfg(feature = "game-reminders")]
 mod games;
+mod github;
 mod images;
 mod layout;
 #[cfg_attr(not(feature = "media"), path = "media_off.rs")]
 mod media;
 mod menu;
 mod motion;
-mod netflyout;
 #[cfg_attr(not(feature = "open-apps"), path = "open_apps_off.rs")]
 mod open_apps;
 mod shape;
@@ -82,6 +82,7 @@ use crate::{
     app::{HubRequest, Input, Inputs},
     perf,
     state::{Changes, Store},
+    widgets::live,
 };
 
 /// The dock's own theme: Adaptive follows the system (taskbar) mode here and the app mode in
@@ -172,7 +173,6 @@ pub enum Control {
     Github,
     /// The re-run button inside the GitHub well.
     GithubRerun,
-    Status,
     /// The Game reminders well and the complete button inside it.
     #[cfg_attr(not(feature = "game-reminders"), allow(dead_code))]
     Games,
@@ -295,7 +295,7 @@ pub struct Dock {
     #[cfg(feature = "agents")]
     agents: agents::State,
     subs: subs::State,
-    net: netflyout::State,
+    github: github::State,
     #[cfg_attr(not(feature = "discord"), allow(dead_code))]
     discord: flyout::Hold,
     #[cfg_attr(not(feature = "agent-usage"), allow(dead_code))]
@@ -414,7 +414,7 @@ impl Dock {
             #[cfg(feature = "agents")]
             agents: Default::default(),
             subs: Default::default(),
-            net: Default::default(),
+            github: Default::default(),
             discord: Default::default(),
             usage: Default::default(),
             flyouts: Default::default(),
@@ -450,6 +450,9 @@ impl Dock {
         dock.rebuild_view(true, cx);
         dock.layout(window, cx);
         Self::observe_open_apps(cx);
+        for kind in WidgetKind::ALL {
+            live::observe(kind, |dock: &Self| dock.mode != Mode::Hidden || dock.leaving, cx);
+        }
         dock
     }
 
@@ -502,8 +505,7 @@ impl Dock {
             flyout::Kind::Games => cfg!(feature = "game-reminders") && self.view.games.is_some(),
             flyout::Kind::Agents => cfg!(feature = "agents"),
             flyout::Kind::Subs => self.view.subscriptions.is_some(),
-            flyout::Kind::Net(netflyout::Which::Github) => cfg!(feature = "github"),
-            flyout::Kind::Net(netflyout::Which::Status) => cfg!(feature = "service-status"),
+            flyout::Kind::Github => cfg!(feature = "github"),
         }
     }
 
@@ -535,7 +537,7 @@ impl Dock {
             #[cfg(not(feature = "agents"))]
             flyout::Kind::Agents => {}
             flyout::Kind::Subs => self.notch.kill_timer(subs::TIMER_SUBS),
-            flyout::Kind::Net(_) => self.notch.kill_timer(netflyout::TIMER_NET),
+            flyout::Kind::Github => self.notch.kill_timer(github::TIMER_GITHUB),
         }
     }
 
@@ -573,8 +575,8 @@ impl Dock {
         if keep != Some(flyout::Kind::Subs) {
             self.close_subs(cx);
         }
-        if !matches!(keep, Some(flyout::Kind::Net(which)) if self.net.open == Some(which)) {
-            self.close_net(cx);
+        if keep != Some(flyout::Kind::Github) {
+            self.close_github(cx);
         }
     }
 
@@ -618,7 +620,7 @@ impl Dock {
             #[cfg(not(feature = "agents"))]
             flyout::Kind::Agents => {}
             flyout::Kind::Subs => self.open_subs(cx),
-            flyout::Kind::Net(which) => self.open_net(which, cx),
+            flyout::Kind::Github => self.open_github(cx),
         }
         cx.notify();
     }
@@ -651,7 +653,7 @@ impl Dock {
             #[cfg(not(feature = "agents"))]
             flyout::Kind::Agents => {}
             flyout::Kind::Subs => self.leave_subs(),
-            flyout::Kind::Net(_) => self.leave_net(),
+            flyout::Kind::Github => self.leave_github(),
         }
     }
 
@@ -1304,7 +1306,7 @@ impl Dock {
             self.notch.set_timer(TIMER_LEAVE, LEAVE_DELAY_MS);
         }
         self.pending_frame_mark.get_or_insert(now);
-        self.watch_usage(cx);
+        self.watch_live(cx);
         cx.notify();
     }
 
@@ -1408,7 +1410,7 @@ impl Dock {
         #[cfg(feature = "game-reminders")]
         self.games.reset_transition();
         winevents::watch_windows(Watcher::Dock, false);
-        self.watch_usage(cx);
+        self.watch_live(cx);
         self.show_notch(cx);
         cx.notify();
     }
@@ -1514,7 +1516,7 @@ impl Dock {
             #[cfg(feature = "agents")]
             NotchEvent::Timer(agents::TIMER_AGENTS) => self.agents_timer(window, cx),
             NotchEvent::Timer(subs::TIMER_SUBS) => self.subs_timer(window, cx),
-            NotchEvent::Timer(netflyout::TIMER_NET) => self.net_timer(window, cx),
+            NotchEvent::Timer(github::TIMER_GITHUB) => self.github_timer(window, cx),
             NotchEvent::Timer(TIMER_DISCORD) => self.hold_timer(TIMER_DISCORD, window, cx),
             NotchEvent::Timer(TIMER_USAGE) => self.hold_timer(TIMER_USAGE, window, cx),
             NotchEvent::Timer(TIMER_TIP) => self.tip_delay_elapsed(cx),
@@ -1584,7 +1586,7 @@ impl Dock {
         }
         if changes.config {
             self.apply_settings(window, cx);
-            self.watch_usage(cx);
+            self.watch_live(cx);
         }
         if changes.config || changes.catalog {
             self.paint_notch(window, cx);
@@ -1592,27 +1594,18 @@ impl Dock {
         }
     }
 
-    fn watch_usage(&self, cx: &mut Context<Self>) {
-        #[cfg(feature = "discord")]
-        {
-            use crate::widgets::kinds::discord::feed;
-            let shown = self.mode != Mode::Hidden && Store::of(cx).config.widget_in_dock(WidgetKind::Discord);
-            feed::set_visible(feed::Place::Dock, shown, cx);
+    /// Feeds read while a surface shows their widget.
+    fn watch_live(&self, cx: &mut Context<Self>) {
+        for kind in WidgetKind::ALL {
+            let placed = match kind {
+                #[cfg(feature = "agent-usage")]
+                WidgetKind::AgentUsage => crate::widgets::kinds::agent_usage::dock::shows(cx).is_some(),
+                #[cfg(feature = "agents")]
+                WidgetKind::Agents => crate::widgets::kinds::agents::dock::enabled(cx),
+                _ => Store::of(cx).config.widget_in_dock(kind),
+            };
+            live::set_shown(kind, live::Place::Dock, placed && self.mode != Mode::Hidden, cx);
         }
-        #[cfg(feature = "agent-usage")]
-        {
-            use crate::widgets::kinds::agent_usage::{dock, feed};
-            let shown = self.mode != Mode::Hidden && dock::shows(cx).is_some();
-            feed::set_visible(feed::Place::Dock, shown, cx);
-        }
-        #[cfg(feature = "agents")]
-        {
-            use crate::widgets::kinds::agents::{dock, feed};
-            let shown = self.mode != Mode::Hidden && dock::enabled(cx);
-            feed::set_visible(feed::Place::Dock, shown, cx);
-        }
-        #[cfg(not(feature = "agent-usage"))]
-        let _ = cx;
     }
 
     /// Dock options changed: repaint the hidden state, re-check fullscreen and follow auto-hide.
@@ -1632,7 +1625,7 @@ impl Dock {
                     flyout::Kind::Games,
                     flyout::Kind::Agents,
                     flyout::Kind::Subs,
-                    flyout::Kind::Net(netflyout::Which::Github),
+                    flyout::Kind::Github,
                 ] {
                     self.cancel_leave_grace(kind);
                 }
@@ -1926,7 +1919,7 @@ impl Dock {
                 }
                 self.actions_click(i, cx);
             }
-            Control::Github | Control::GithubRerun | Control::Status => self.net_click(control, cx),
+            Control::Github | Control::GithubRerun => self.github_click(control, cx),
             Control::Running => {
                 if click_mode {
                     self.close_all_previews(cx);
@@ -1959,8 +1952,7 @@ fn toggle_kind_of(control: Control) -> Option<flyout::Kind> {
         Control::Agents => flyout::Kind::Agents,
         Control::Actions => flyout::Kind::Actions,
         Control::Discord => flyout::Kind::Discord,
-        Control::Github => flyout::Kind::Net(netflyout::Which::Github),
-        Control::Status => flyout::Kind::Net(netflyout::Which::Status),
+        Control::Github => flyout::Kind::Github,
         Control::Media | Control::Track => flyout::Kind::Media,
         _ => return None,
     })
@@ -2188,7 +2180,6 @@ mod tests {
             games: Some(140.0),
             agents: Some(140.0),
             github: Some(120.0),
-            status: Some(120.0),
             media: Some(layout::Media { text: true, buttons: 5 }),
             actions: Some(6),
             well_order: Vec::new(),
@@ -2335,9 +2326,8 @@ mod tests {
     }
 
     #[test]
-    fn all_eleven_preview_wells_map_to_flyouts_while_sub_controls_stay_interactive() {
+    fn every_preview_well_maps_to_a_flyout_while_sub_controls_stay_interactive() {
         use flyout::Kind;
-        use netflyout::Which;
 
         // Every preview-capable well body maps to its flyout kind for both hover and click-toggle.
         let bodies = [
@@ -2351,8 +2341,7 @@ mod tests {
             (Control::Games, Kind::Games),
             (Control::Agents, Kind::Agents),
             (Control::Renewal, Kind::Subs),
-            (Control::Github, Kind::Net(Which::Github)),
-            (Control::Status, Kind::Net(Which::Status)),
+            (Control::Github, Kind::Github),
         ];
         for (control, kind) in bodies {
             assert_eq!(Kind::of(control), Some(kind), "Kind::of({control:?})");
@@ -2371,7 +2360,7 @@ mod tests {
             (Control::GamesDone, Kind::Games),
             (Control::AgentsAllow, Kind::Agents),
             (Control::AgentsDeny, Kind::Agents),
-            (Control::GithubRerun, Kind::Net(Which::Github)),
+            (Control::GithubRerun, Kind::Github),
             (Control::Action(0), Kind::Actions),
         ];
         for (control, kind) in sub_controls {

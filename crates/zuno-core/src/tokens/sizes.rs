@@ -47,7 +47,7 @@ pub const RAIL_TILE: f32 = 48.0;
 
 /// Previews under the dock wells: the shared card every kind's content sits in.
 pub mod preview {
-    /// Width of the narrow previews (Music, Focus, Discord, GitHub, Service status).
+    /// Width of the narrow previews (Music, Focus, Discord, GitHub).
     pub const NARROW: f32 = 260.0;
     /// Width of the regular previews (lists, calendars, usage, actions).
     pub const REGULAR: f32 = 300.0;

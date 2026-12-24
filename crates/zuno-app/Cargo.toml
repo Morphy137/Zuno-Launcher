@@ -22,7 +22,6 @@ default = [
     "agents",
     "discord",
     "github",
-    "service-status",
 ]
 media = []
 agent-usage = ["zuno-core/agent-usage"]
@@ -33,7 +32,6 @@ zuno-actions = []
 agents = ["zuno-core/agents"]
 discord = []
 github = []
-service-status = []
 
 [build-dependencies]
 embed-resource = "3"

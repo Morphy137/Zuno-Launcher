@@ -11,13 +11,11 @@ use std::{
 };
 
 use windows::Win32::{
-    Foundation::{CloseHandle, RECT},
-    Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
+    Foundation::CloseHandle,
     System::{
         Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize},
         Threading::{GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
     },
-    UI::WindowsAndMessaging::IsIconic,
 };
 
 use super::{
@@ -30,6 +28,7 @@ use super::{
 use crate::{
     catalog::{CatalogApp, lookup::Lookup},
     config::Item,
+    placement::{layout::Frame, native},
     window::{
         desktop,
         identity::{AppIdentity, WindowIdentity},
@@ -586,23 +585,8 @@ fn stem(file: &str) -> &str {
 /// Whether one app window covers `card` (physical screen px), so a desktop widget there cannot be
 /// seen.
 pub fn covered(card: (i32, i32, i32, i32)) -> bool {
-    let (left, top, width, height) = card;
-    desktop::app_windows().into_iter().any(|window| {
-        let window = desktop::hwnd(window);
-        let mut frame = RECT::default();
-        unsafe {
-            !IsIconic(window).as_bool()
-                && DwmGetWindowAttribute(
-                    window,
-                    DWMWA_EXTENDED_FRAME_BOUNDS,
-                    (&mut frame as *mut RECT).cast(),
-                    size_of::<RECT>() as u32,
-                )
-                .is_ok()
-        }
-        .then_some(frame)
-        .is_some_and(|f| f.left <= left && f.top <= top && f.right >= left + width && f.bottom >= top + height)
-    })
+    let card = Frame::new(card.0, card.1, card.2, card.3);
+    native::app_frames().iter().any(|f| f.contains(&card))
 }
 
 /// Signals that wake the sampling thread.

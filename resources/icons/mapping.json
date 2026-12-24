@@ -943,12 +943,6 @@
   },
   {
     "g": "logos",
-    "id": "globe",
-    "a": "world",
-    "b": "globe-duotone"
-  },
-  {
-    "g": "logos",
     "id": "issue",
     "a": "circle-dot",
     "b": "circle-dashed-duotone"
@@ -964,12 +958,6 @@
     "id": "passed",
     "a": "circle-check",
     "b": "check-circle-duotone"
-  },
-  {
-    "g": "logos",
-    "id": "pulse",
-    "a": "activity",
-    "b": "pulse-duotone"
   },
   {
     "g": "logos",

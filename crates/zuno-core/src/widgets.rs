@@ -13,7 +13,6 @@ pub mod games;
 pub mod github;
 pub mod media;
 pub mod quiet;
-pub mod service_status;
 pub mod subs;
 pub mod zuno_actions;
 
@@ -24,7 +23,6 @@ pub use discord::DiscordSettings;
 pub use github::GithubSettings;
 pub use media::MediaSettings;
 pub use quiet::QuietHours;
-pub use service_status::ServiceStatusSettings;
 pub use subs::{Repeat, Subscription};
 
 /// One widget of the panel with its settings. A kind appears at most once.
@@ -61,8 +59,6 @@ pub enum Widget {
     Discord(DiscordSettings),
     /// Pull requests, CI and the contribution graph of the user's GitHub account.
     Github(GithubSettings),
-    /// Official status pages and the user's own URLs.
-    ServiceStatus(ServiceStatusSettings),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -79,12 +75,11 @@ pub enum WidgetKind {
     Agents,
     Discord,
     Github,
-    ServiceStatus,
 }
 
 impl WidgetKind {
     /// The registry, in the order the add-widget picker lists it.
-    pub const ALL: [WidgetKind; 12] = [
+    pub const ALL: [WidgetKind; 11] = [
         WidgetKind::Media,
         WidgetKind::RunningSets,
         WidgetKind::Subscriptions,
@@ -96,7 +91,6 @@ impl WidgetKind {
         WidgetKind::Agents,
         WidgetKind::Discord,
         WidgetKind::Github,
-        WidgetKind::ServiceStatus,
     ];
     /// The panel of a new install, in order; the other kinds are added from the picker.
     pub const DEFAULT: [WidgetKind; 3] = [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions];
@@ -114,13 +108,12 @@ impl WidgetKind {
             WidgetKind::Agents => Widget::Agents(AgentsSettings::default()),
             WidgetKind::Discord => Widget::Discord(Default::default()),
             WidgetKind::Github => Widget::Github(Default::default()),
-            WidgetKind::ServiceStatus => Widget::ServiceStatus(Default::default()),
         }
     }
 }
 
 /// Default left-to-right order of widget wells in the dock.
-pub const DEFAULT_DOCK_ORDER: [WidgetKind; 12] = [
+pub const DEFAULT_DOCK_ORDER: [WidgetKind; 11] = [
     WidgetKind::Subscriptions,
     WidgetKind::RunningSets,
     WidgetKind::Focus,
@@ -130,12 +123,11 @@ pub const DEFAULT_DOCK_ORDER: [WidgetKind; 12] = [
     WidgetKind::GameReminders,
     WidgetKind::Agents,
     WidgetKind::Github,
-    WidgetKind::ServiceStatus,
     WidgetKind::Media,
     WidgetKind::ZunoActions,
 ];
 
-/// Resolves a saved dock well order to all 12 kinds: every saved kind (deduped) followed by any
+/// Resolves a saved dock well order to all 11 kinds: every saved kind (deduped) followed by any
 /// missing kinds in [`DEFAULT_DOCK_ORDER`].
 pub fn resolved_dock_order(saved: &[WidgetKind]) -> Vec<WidgetKind> {
     let mut out = Vec::with_capacity(DEFAULT_DOCK_ORDER.len());
@@ -178,7 +170,6 @@ impl Widget {
             Widget::Agents(_) => WidgetKind::Agents,
             Widget::Discord(_) => WidgetKind::Discord,
             Widget::Github(_) => WidgetKind::Github,
-            Widget::ServiceStatus(_) => WidgetKind::ServiceStatus,
         }
     }
 }

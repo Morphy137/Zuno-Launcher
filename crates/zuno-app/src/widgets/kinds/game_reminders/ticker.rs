@@ -6,8 +6,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use zuno_core::widgets::games::engine;
+use zuno_core::widgets::{WidgetKind, games::engine};
 use zuno_shell::gpui::{App, Global, Task};
+
+use crate::widgets::live;
 
 #[derive(Default)]
 struct Ticker {
@@ -21,7 +23,7 @@ struct Ticker {
 
 impl Global for Ticker {}
 
-/// Redraws the windows `seconds` from now.
+/// Redraws the surfaces that show the widget `seconds` from now.
 pub fn wake_in(seconds: i64, cx: &mut App) {
     // A little late rather than early, so the second has turned when the surfaces look.
     let wait = Duration::from_secs(seconds.max(1) as u64) + Duration::from_millis(50);
@@ -35,7 +37,7 @@ pub fn wake_in(seconds: i64, cx: &mut App) {
         cx.background_executor().timer(wait).await;
         cx.update(|cx| {
             cx.default_global::<Ticker>().at = None;
-            cx.refresh_windows();
+            live::changed(WidgetKind::GameReminders, cx);
         });
     });
     cx.default_global::<Ticker>().task = Some(task);
@@ -65,5 +67,5 @@ pub fn set_filter(key: &str, game: Option<String>, cx: &mut App) {
         Some(game) => filters.insert(key.to_string(), game),
         None => filters.remove(key),
     };
-    cx.refresh_windows();
+    live::changed(WidgetKind::GameReminders, cx);
 }

@@ -18,18 +18,10 @@ use zuno_core::{
 };
 use zuno_shell::gpui::{App, AppContext as _, Global, Task};
 
-use crate::{hub, state::Store};
+use crate::{hub, state::Store, widgets::live};
 
 const SHOWING: Duration = Duration::from_secs(3);
 const WAITING: Duration = Duration::from_secs(30);
-
-/// A surface that can show the widget.
-#[derive(Clone, Copy, Debug)]
-pub enum Place {
-    Hub,
-    Desktop,
-    Dock,
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Status {
@@ -45,7 +37,7 @@ type Shared = Arc<Mutex<Box<dyn Source>>>;
 
 #[derive(Default)]
 struct Feed {
-    visible: [bool; 3],
+    visible: bool,
     settings: Option<DiscordSettings>,
     source: Option<Shared>,
     inbox: Inbox,
@@ -116,16 +108,12 @@ pub fn open(cx: &mut App) {
     .detach();
 }
 
-pub fn set_visible(place: Place, visible: bool, cx: &mut App) {
-    let feed = cx.default_global::<Feed>();
-    if feed.visible[place as usize] == visible {
-        return;
-    }
-    let was = feed.visible.contains(&true);
-    feed.visible[place as usize] = visible;
-    if visible && !was {
+/// The first surface showing the widget appeared, or the last one went.
+pub fn shown_changed(shown: bool, cx: &mut App) {
+    cx.default_global::<Feed>().visible = shown;
+    if shown {
         refresh(cx);
-    } else if !visible {
+    } else {
         schedule(cx);
     }
 }
@@ -145,10 +133,10 @@ pub fn sync(cx: &mut App) {
         feed.inbox.clear();
         feed.status = Status::Loading;
         feed.timer = None;
-        cx.refresh_windows();
+        live::changed(WidgetKind::Discord, cx);
         return;
     }
-    cx.refresh_windows();
+    live::changed(WidgetKind::Discord, cx);
     refresh(cx);
 }
 
@@ -212,7 +200,7 @@ fn finish(notices: Result<Vec<zuno_core::discord::Notice>, SourceError>, sharing
         .collect();
     let again = std::mem::take(&mut feed.again);
     if changed {
-        cx.refresh_windows();
+        live::changed(WidgetKind::Discord, cx);
     }
     if !new_servers.is_empty() {
         hub::edit(cx, |c| {
@@ -231,7 +219,7 @@ fn schedule(cx: &mut App) {
     if feed.reading || feed.settings.is_none() {
         return;
     }
-    let wait = if feed.visible.contains(&true) { SHOWING } else { WAITING };
+    let wait = if feed.visible { SHOWING } else { WAITING };
     let timer = cx.spawn(async move |cx| {
         cx.background_executor().timer(wait).await;
         cx.update(refresh);

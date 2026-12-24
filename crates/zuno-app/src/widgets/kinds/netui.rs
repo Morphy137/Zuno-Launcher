@@ -1,13 +1,12 @@
-//! Drawing pieces the GitHub and Service status widgets share: the theme at a surface's scale,
+//! Drawing pieces the surfaces of the GitHub widget share: the theme at a surface's scale,
 //! brand marks, status colours, rings and bars, and the cards and controls of their settings pages.
 //! The designs are drawn for Frost: text, tracks and surfaces come from the theme, the status
 //! colours are the widgets' own.
 
 // Each of the two widgets uses only part of it.
-#![cfg_attr(not(all(feature = "github", feature = "service-status")), allow(dead_code))]
 
 use gpui_base::input::InputEvent;
-use zuno_core::{service_status::Health, tokens::Shadow};
+use zuno_core::tokens::Shadow;
 use zuno_shell::gpui::{
     AnyElement, App, Div, ElementId, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, LineCap,
     MouseButton, ParentElement as _, PathBuilder, PathStyle, Pixels, Point, SharedString,
@@ -98,24 +97,6 @@ impl Look {
 
     pub fn info(&self) -> Hsla {
         rgb(0x2F6BEB).into()
-    }
-
-    pub fn health(&self, health: Health) -> Hsla {
-        match health {
-            Health::Up => self.ok(),
-            Health::Degraded => self.warn(),
-            Health::Down => self.bad(),
-            Health::Unknown => self.ink(0.12),
-        }
-    }
-
-    pub fn health_text(&self, health: Health) -> Hsla {
-        match health {
-            Health::Up => self.ok_text(),
-            Health::Degraded => self.warn_text(),
-            Health::Down => self.bad_text(),
-            Health::Unknown => self.tertiary(),
-        }
     }
 
     pub fn semibold(&self) -> FontWeight {
@@ -262,11 +243,6 @@ pub fn open(url: impl Into<String>) {
             eprintln!("address not opened: {e}");
         }
     });
-}
-
-/// Relative age: the i18n key and count of `secs` ago, like the hub's Recent list.
-pub fn ago(secs: i64) -> (&'static str, u64) {
-    zuno_core::hub::relative_time(secs.max(0) as u64)
 }
 
 // ---- Settings pages ---------------------------------------------------------------------------------

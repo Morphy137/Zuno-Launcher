@@ -31,13 +31,12 @@ use super::{
     flyout::{self, Card, Kind},
     layout::{self, Content, PartKind},
     motion::MotionExt as _,
-    netflyout::Which,
     shape::{self, Stops},
 };
 use crate::state::Store;
 
 /// Parts that slide to their new place when the section changes (the apps fade in instead).
-pub const FLIP_PARTS: [PartKind; 15] = [
+pub const FLIP_PARTS: [PartKind; 14] = [
     PartKind::Left,
     PartKind::Divider,
     PartKind::WellsDivider,
@@ -50,7 +49,6 @@ pub const FLIP_PARTS: [PartKind; 15] = [
     PartKind::Games,
     PartKind::Agents,
     PartKind::Github,
-    PartKind::Status,
     PartKind::Media,
     PartKind::Actions,
 ];
@@ -125,8 +123,7 @@ pub fn content(view: &DockView, cx: &App) -> Content {
         agents: super::agents::width(cx),
         #[cfg(not(feature = "agents"))]
         agents: None,
-        github: super::netflyout::github_width(cx),
-        status: super::netflyout::status_width(cx),
+        github: super::github::width(cx),
         open_apps: super::open_apps::well_width(cx),
         discord: super::discord::well_width(cx),
         media: super::media::measure(view.media.as_ref(), cx),
@@ -203,8 +200,7 @@ fn part_of_flyout(kind: Kind) -> PartKind {
         Kind::Games => PartKind::Games,
         Kind::Agents => PartKind::Agents,
         Kind::Subs => PartKind::Renewal,
-        Kind::Net(Which::Github) => PartKind::Github,
-        Kind::Net(Which::Status) => PartKind::Status,
+        Kind::Github => PartKind::Github,
     }
 }
 
@@ -243,7 +239,7 @@ impl Dock {
         #[cfg(feature = "agents")]
         self.agents_pointer(at);
         self.subs_pointer(at);
-        self.net_pointer(at);
+        self.github_pointer(at);
         self.holds_pointer(at);
         let hit = self.hit(at);
         self.actions_pointer(hit, at, cx);
@@ -342,7 +338,7 @@ impl Dock {
             #[cfg(not(feature = "agents"))]
             Kind::Agents => {}
             Kind::Subs => self.close_subs(cx),
-            Kind::Net(_) => self.close_net(cx),
+            Kind::Github => self.close_github(cx),
         }
     }
 }
@@ -380,7 +376,9 @@ impl Dock {
             if self.subs.open {
                 open.push(Kind::Subs);
             }
-            open.extend(self.net.open.map(Kind::Net));
+            if self.github.open {
+                open.push(Kind::Github);
+            }
         }
         let pointed = self.pointer_on.and_then(Kind::of).filter(|kind| open.contains(kind));
         pointed.or_else(|| open.first().copied())
@@ -1079,34 +1077,29 @@ impl Render for Dock {
             );
             hits.push((Control::Discord, rect(x, well_y, w, u(WELL_HEIGHT))));
         }
-        let mut net_anchors = [0.0f32; 2];
-        for (i, which, kind, widget_kind, control) in [
-            (0, Which::Github, PartKind::Github, WidgetKind::Github, Control::Github),
-            (1, Which::Status, PartKind::Status, WidgetKind::ServiceStatus, Control::Status),
-        ] {
-            if let Some((x, w)) = x_of(kind, self)
-                && let Some(inner) = self.net_well(which, &theme, window, cx)
-            {
-                net_anchors[i] = x + w / 2.0;
-                push_well(
-                    &mut parts,
-                    &mut dragged_el,
-                    drag_kind,
-                    widget_kind,
-                    well(x, w, &theme)
-                        .id(("net-well", i))
-                        .role(Role::Group)
-                        .aria_label(inner.label)
-                        .child(inner.content)
-                        .child(carve())
-                        .into_any_element(),
-                );
-                // The button first: the first hit wins.
-                if let Some((bx, by, bw, bh)) = inner.button {
-                    hits.push((Control::GithubRerun, rect(x + u(bx), well_y + u(by), u(bw), u(bh))));
-                }
-                hits.push((control, rect(x, well_y, w, u(WELL_HEIGHT))));
+        let mut github_anchor = 0.0f32;
+        if let Some((x, w)) = x_of(PartKind::Github, self)
+            && let Some(inner) = self.github_well(&theme, cx)
+        {
+            github_anchor = x + w / 2.0;
+            push_well(
+                &mut parts,
+                &mut dragged_el,
+                drag_kind,
+                WidgetKind::Github,
+                well(x, w, &theme)
+                    .id("github-well")
+                    .role(Role::Group)
+                    .aria_label(inner.label)
+                    .child(inner.content)
+                    .child(carve())
+                    .into_any_element(),
+            );
+            // The button first: the first hit wins.
+            if let Some((bx, by, bw, bh)) = inner.button {
+                hits.push((Control::GithubRerun, rect(x + u(bx), well_y + u(by), u(bw), u(bh))));
             }
+            hits.push((Control::Github, rect(x, well_y, w, u(WELL_HEIGHT))));
         }
         if let (Some(media), Some((x, w))) = (self.view.media.clone(), x_of(PartKind::Media, self))
             && let Some(content_media) = row_content.media
@@ -1228,10 +1221,7 @@ impl Render for Dock {
                 #[cfg(feature = "agents")]
                 Kind::Agents => self.render_agents(agents_anchor, bottom, &theme, window, cx),
                 Kind::Subs => self.render_subs(subs_anchor, bottom, &theme, window, cx),
-                Kind::Net(which) => {
-                    let anchor = net_anchors[usize::from(which == Which::Status)];
-                    self.render_net(which, anchor, bottom, &theme, window, cx)
-                }
+                Kind::Github => self.render_github(github_anchor, bottom, &theme, window, cx),
                 #[allow(unreachable_patterns)]
                 _ => None,
             };

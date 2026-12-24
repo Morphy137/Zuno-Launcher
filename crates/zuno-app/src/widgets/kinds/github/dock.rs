@@ -1,5 +1,5 @@
 //! The dock well (who waits for me, how CI is doing) and the preview that opens under it. The dock
-//! places both (`dock::netflyout`).
+//! places both (`dock::github`).
 
 use zuno_core::{
     github::model::{CheckState, Ci, Pr, Review},

@@ -7,8 +7,8 @@ use crate::{
     catalog::model::{AppKind, CatalogApp},
     focus::FocusSettings,
     widgets::{
-        self, AgentUsageSettings, AgentsSettings, DesktopWidget, DiscordSettings, GithubSettings,
-        ServiceStatusSettings, Subscription, Widget, WidgetKind, WidgetSurfaces, subs::Options as SubscriptionOptions,
+        self, AgentUsageSettings, AgentsSettings, DesktopWidget, DiscordSettings, GithubSettings, Subscription, Widget,
+        WidgetKind, WidgetSurfaces, subs::Options as SubscriptionOptions,
     },
 };
 
@@ -389,27 +389,6 @@ impl Config {
     pub fn edit_discord(&mut self, f: impl FnOnce(&mut DiscordSettings)) -> bool {
         let Some(settings) = self.widgets.iter_mut().find_map(|w| match w {
             Widget::Discord(settings) => Some(settings),
-            _ => None,
-        }) else {
-            return false;
-        };
-        let before = settings.clone();
-        f(settings);
-        *settings != before
-    }
-
-    /// The Service status widget's settings, when it is placed.
-    pub fn service_status(&self) -> Option<&ServiceStatusSettings> {
-        self.widgets.iter().find_map(|w| match w {
-            Widget::ServiceStatus(settings) => Some(settings),
-            _ => None,
-        })
-    }
-
-    /// Changes the Service status settings. False when it is not placed or nothing changes.
-    pub fn edit_service_status(&mut self, f: impl FnOnce(&mut ServiceStatusSettings)) -> bool {
-        let Some(settings) = self.widgets.iter_mut().find_map(|w| match w {
-            Widget::ServiceStatus(settings) => Some(settings),
             _ => None,
         }) else {
             return false;

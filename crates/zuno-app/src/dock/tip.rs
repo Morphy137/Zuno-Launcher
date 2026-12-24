@@ -145,7 +145,7 @@ pub fn text(dock: &Dock, control: Control, cx: &App) -> (SharedString, Option<Sh
         // The preview says it all.
         Control::Games | Control::GamesDone => (SharedString::default(), None),
         Control::Agents | Control::AgentsAllow | Control::AgentsDeny => (SharedString::default(), None),
-        Control::Github | Control::GithubRerun | Control::Status => (SharedString::default(), None),
+        Control::Github | Control::GithubRerun => (SharedString::default(), None),
         Control::Previous => (t(cx, "dock.media.previous"), None),
         // Never shown: the actions well has its preview.
         Control::Actions | Control::Action(_) => (SharedString::default(), None),
@@ -341,7 +341,7 @@ impl Dock {
                 | Control::Discord
                 | Control::Usage
         );
-        let net = super::netflyout::owner(tip.control).is_some();
+        let net = matches!(tip.control, Control::Github | Control::GithubRerun);
         self.tip.visible && !self.card_open() && !inline_item && !games && !net
     }
 
@@ -504,8 +504,8 @@ impl Dock {
             self.leave_agents();
             return;
         }
-        if self.net.open.is_some() && self.mode == Mode::Expanded {
-            self.leave_net();
+        if self.github.open && self.mode == Mode::Expanded {
+            self.leave_github();
             return;
         }
         if self.apps_preview_open() && self.mode == Mode::Expanded {

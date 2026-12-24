@@ -793,8 +793,7 @@ pub(super) fn surface_toggles(prefix: &str, kind: WidgetKind, theme: &Theme, cx:
         feature = "zuno-actions",
         feature = "agents",
         feature = "discord",
-        feature = "github",
-        feature = "service-status"
+        feature = "github"
     )),
     allow(dead_code)
 )]
@@ -868,15 +867,6 @@ fn widgets_page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Ve
                 return Vec::new();
             };
             let header = widget_header(WidgetKind::Github, "widgets.github.settings.subtitle", Some(options), cx);
-            return vec![header, columns];
-        }
-        #[cfg(feature = "service-status")]
-        Some(WidgetKind::ServiceStatus) => {
-            let Some((options, columns)) = crate::widgets::kinds::service_status::settings::panes(window, cx) else {
-                return Vec::new();
-            };
-            let header =
-                widget_header(WidgetKind::ServiceStatus, "widgets.serviceStatus.settings.subtitle", Some(options), cx);
             return vec![header, columns];
         }
         Some(WidgetKind::OpenApps) => return open_apps::page(hub, window, cx),

@@ -6,7 +6,10 @@ use zuno_core::{
         Agent, gemini_installed,
         install::{self, Command, Status},
     },
-    widgets::agents::{AgentsSettings, Category, DockShows, Requests, Rule, Then},
+    widgets::{
+        WidgetKind,
+        agents::{AgentsSettings, Category, DockShows, Requests, Rule, Then},
+    },
 };
 use zuno_shell::gpui::{
     AnyElement, App, Div, ElementId, Global, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -21,7 +24,7 @@ use super::{
     feed,
     ui::{self, Look},
 };
-use crate::{hub, picture::Shape, state::Store};
+use crate::{hub, picture::Shape, state::Store, widgets::live};
 
 fn set(cx: &mut App, f: impl FnOnce(&mut AgentsSettings)) {
     hub::edit(cx, |c| c.edit_agents(f));
@@ -211,7 +214,7 @@ fn install_hooks(cx: &mut App) {
         Err(e) => t_with(cx, "widgets.agents.settings.failed", &[("error", &e)]),
     };
     *cx.default_global::<InstallUi>() = InstallUi { previewing: false, message: Some(message) };
-    cx.refresh_windows();
+    live::changed(WidgetKind::Agents, cx);
 }
 
 fn uninstall_hooks(cx: &mut App) {
@@ -224,7 +227,7 @@ fn uninstall_hooks(cx: &mut App) {
         Err(e) => t_with(cx, "widgets.agents.settings.failed", &[("error", &e)]),
     };
     *cx.default_global::<InstallUi>() = InstallUi { previewing: false, message: Some(message) };
-    cx.refresh_windows();
+    live::changed(WidgetKind::Agents, cx);
 }
 
 fn agent_row(
@@ -340,7 +343,7 @@ fn agents(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
                         Button::secondary("agents-install-cancel", t(cx, "widgets.agents.settings.cancel")).on_click(
                             |_, cx| {
                                 cx.default_global::<InstallUi>().previewing = false;
-                                cx.refresh_windows();
+                                live::changed(WidgetKind::Agents, cx);
                             },
                         ),
                     ),
@@ -348,7 +351,7 @@ fn agents(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
     } else {
         let open_preview: fn(&mut App) = |cx| {
             *cx.default_global::<InstallUi>() = InstallUi { previewing: true, message: None };
-            cx.refresh_windows();
+            live::changed(WidgetKind::Agents, cx);
         };
         let mut links = div().flex().flex_wrap().gap(look.px(16.0));
         links = match hooks {

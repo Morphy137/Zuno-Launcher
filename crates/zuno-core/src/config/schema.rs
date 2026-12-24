@@ -12,7 +12,7 @@ use crate::{
 };
 
 /// Bump when a change needs a migration step in [`super::migrate`].
-pub const CURRENT_VERSION: u32 = 11;
+pub const CURRENT_VERSION: u32 = 12;
 
 /// Reading is tolerant (see [`lenient`]): a section or list entry this build cannot use never makes
 /// the file unreadable. The entries it leaves out stay in [`Config::unparsed`] and are written back
