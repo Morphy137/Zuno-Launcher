@@ -658,7 +658,9 @@ impl Render for WidgetWindow {
                 theme.corners(media::card_radius(Host::Desktop(self.surface.raw_handle()), self.media.as_ref(), cx))
             }
             // The designed board has its own radius.
-            WidgetKind::GameReminders if widget_size == WidgetSize::Large => theme.corners(14.0),
+            WidgetKind::GameReminders | WidgetKind::RunningSets if widget_size == WidgetSize::Large => {
+                theme.corners(14.0)
+            }
             _ => theme.card_radius(),
         };
         let mut card = super::dress(card, self.kind, radius);
