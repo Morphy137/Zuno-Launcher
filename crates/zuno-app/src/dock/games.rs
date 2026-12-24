@@ -42,6 +42,8 @@ pub(super) struct State {
     current_snapshot: Option<WellSnapshot>,
     outgoing: Option<WellSnapshot>,
     progress: motion::Value,
+    /// How far the complete button of the current item has filled.
+    checked: motion::Value,
 }
 
 impl Default for State {
@@ -53,6 +55,7 @@ impl Default for State {
             current_snapshot: None,
             outgoing: None,
             progress: motion::Value::new(1.0),
+            checked: motion::Value::new(0.0),
         }
     }
 }
@@ -66,7 +69,20 @@ impl State {
     }
 
     pub(super) fn transition_running(&self, now: Instant) -> bool {
-        self.outgoing.is_some() && self.progress.running(now)
+        self.outgoing.is_some() && self.progress.running(now) || self.checked.running(now)
+    }
+
+    /// Fills or empties the complete button when the item in the well is completed or reopened; a
+    /// new item starts as it is.
+    fn sync_check(&mut self, key: &WellKey, done: bool, motion: &Motion, now: Instant) -> f32 {
+        let target = f32::from(u8::from(done));
+        let duration = motion.duration_fast();
+        if self.current_key.as_ref() != Some(key) || duration.is_zero() {
+            self.checked.set(target);
+        } else {
+            self.checked.go(target, motion::Curve::new(Duration::ZERO, duration, motion.spring), now);
+        }
+        self.checked.at(now)
     }
 
     /// Updates transition tracking for the well's current item, returning `(outgoing, progress)`
@@ -140,8 +156,9 @@ impl Dock {
         let check_hot = self.pointer_on == Some(Control::GamesDone);
         let well = games::dock::inspect(data, hovered, cx);
         let expanded = self.mode == Mode::Expanded;
+        let checked = self.games.sync_check(&well.key, well.snapshot.done, &theme.tokens().motion, now);
         let outgoing = self.games.sync_well(expanded, well.key, well.snapshot.clone(), &theme.tokens().motion, now);
-        let content = games::dock::render_well(theme, &well.snapshot, outgoing, check_hot);
+        let content = games::dock::render_well(theme, &well.snapshot, outgoing, check_hot, checked);
         Some(games::dock::Well { content, check: well.check, label: well.label })
     }
 

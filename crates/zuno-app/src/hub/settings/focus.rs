@@ -478,7 +478,7 @@ impl Page<'_> {
             ))
     }
 
-    /// Scene, end sound and what starts on its own.
+    /// Scene, how the end of a phase is told and what starts on its own.
     fn options(&self, cx: &mut Context<Hub>) -> Div {
         let theme = &self.theme;
         let s = |v: f32| theme.px(v);
@@ -535,6 +535,12 @@ impl Page<'_> {
                     .flex()
                     .flex_col()
                     .gap(s(8.0))
+                    .child(switch(
+                        "focus-end-notice",
+                        t(cx, "settings.focus.notice"),
+                        self.settings.end_notice,
+                        |s, v| s.end_notice = v,
+                    ))
                     .child(switch(
                         "focus-auto-breaks",
                         t(cx, "settings.focus.autoBreaks"),

@@ -13,7 +13,13 @@
 //! only clip them to a rectangle. An icon with its own shape keeps its transparency; only a bare
 //! glyph gets an opaque plate.
 
-use std::{collections::HashMap, path::Path, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use image::{Frame, ImageBuffer, Rgba, RgbaImage, imageops};
 use zuno_shell::gpui::{
@@ -101,6 +107,24 @@ struct Pictures {
 }
 
 impl Global for Pictures {}
+
+/// How long an answer of [`is_file`] stands.
+const CHECKED_FOR: Duration = Duration::from_secs(60);
+
+/// Whether `path` is a file, asked to the disk at most once a minute: drawing asks on every frame.
+pub fn is_file(path: &Path) -> bool {
+    thread_local! {
+        static SEEN: RefCell<HashMap<PathBuf, (bool, Instant)>> = RefCell::default();
+    }
+    SEEN.with_borrow_mut(|seen| {
+        if let Some((found, _)) = seen.get(path).filter(|(_, at)| at.elapsed() < CHECKED_FOR) {
+            return *found;
+        }
+        let found = path.is_file();
+        seen.insert(path.to_path_buf(), (found, Instant::now()));
+        found
+    })
+}
 
 /// A picture embedded in `zuno.exe` (`id` names it, such as its asset path), for a box of `size`
 /// logical px.

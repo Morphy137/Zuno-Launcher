@@ -629,6 +629,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     hovering it opens the 260 × 290 preview card.
   - **Cards:** no ⋯ button; right-click opens Focus settings, desktop and remove. The rail icon is 48 px.
   - **End sound:** a chime synthesized in memory, the Windows notification sound, or none (`PlaySoundW`).
+  - **End notice** (2026-12-24): a silent Windows notification with what comes next, on by default.
+  - **Progress** (2026-12-24): the sun or the moon crosses a dotted arc over the sky with the phase.
+  - **Restarts** (2026-12-24): the session is kept in `focus-session.json` (local app data, wall clock). A phase that
+    ended while Zuno was closed advances silently, one phase at most; finished rounds expire after 8 hours.
   - **While focusing:** "Lower music volume" turns media apps (those with a system media session) down to 30 %
     through Core Audio and restores them. "Hide Discord previews" is exposed as `zuno_core::focus::quiet()` for
     the widgets that show them.
@@ -646,6 +650,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - Once everything is completed, every surface shows "All done" under the game icons, which keep taking turns.
     With "Skip completed" off the completed reminders keep rotating instead.
   - A held (hovered) rotation keeps its place, not its time: completing the shown reminder brings up the next.
+  - A completed reminder is seen done for about 650 ms before the rotation goes on. Energy and time left are rings and
+    repetitions are marks (2026-12-24); the board's game chips scroll sideways, so every game can be reached.
   - The widget rotates through the reminders that are on, most urgent first or in the user's order; "Skip
     completed" and "Pause on hover" are options. Dock well and preview, rail ring, panel card, desktop S / M and
     a 500 px Large board (spotlight, one energy tile per game, scrollable agenda by Today / This week / Later;
@@ -763,6 +769,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - Totals: there is no exchange-rate source (nothing is fetched), so totals only add entries in the chosen
     currency; other currencies are listed with their own symbol. "Yearly plans as monthly cost" off shows this
     month's real charges instead of the monthly equivalent. The runway's "Due" adds the charges it shows.
+  - The month is a bar with one part per charge, as wide as its price and in the service's colour, the paid ones dimmed
+    (2026-12-24). Runway logos on close days stand at two heights; charges of the same day share a count badge.
   - No polling: days are computed when a surface is built, and the desktop card recounts at local midnight.
     Reminders are Windows toasts, once per subscription and charge date (`subscription-reminders.json` in the
     cache folder, local to the PC), checked at start, on config changes and as the day changes.
