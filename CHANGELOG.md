@@ -7,6 +7,7 @@
 - **Window artwork**: position the hub decoration by dragging it in the settings preview.
 
 ### Fixes
+- **Music**: the dock preview shows the song title (it showed the album), its volume knob follows the level, and it has no empty space at the bottom. The turntable desktop card fills its space with times, shuffle and repeat, and long titles are no longer cut at the bottom. Spinning covers use less than half the CPU.
 - Window artwork stays clear of the title bar, search footer and widgets panel.
 - Icon controls no longer draw translucent backplates, and selected icons no longer show rendering artifacts.
 - Settings cards are more compact, with shorter texts and hints shown on hover.

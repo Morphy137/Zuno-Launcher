@@ -384,7 +384,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - **Surfaces:** dock well (artwork and the chosen buttons; title or artwork only as options) over an accent
     glow; a hover preview with progress and volume instead of button tooltips; the cover as the rail icon; a
     compact panel card with play / pause only; desktop cards (round, square, turntable) at S / M / L. Music
-    cards have no ⋯ button: right-click or the menu key opens the menu.
+    cards have no ⋯ button: right-click or the menu key opens the menu. The preview names the song, then artist and
+    album; its height comes from the artwork look and the progress / times settings, never from the track. The three
+    desktop looks share one row of five controls.
   - **Volume:** the playing app's audio session (Core Audio), else the system volume; the wheel over the well
     changes it in 5 % steps (can be turned off). A click on the artwork or title opens the player (can be
     turned off).

@@ -95,8 +95,9 @@ fn glow(
         .into_any_element()
 }
 
-/// Shuffle, previous, play, next, repeat.
-fn controls(kit: &Kit, now: &Now, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Shuffle, previous, play, next, repeat; `play` is the diameter of the play button.
+fn controls(kit: &Kit, now: &Now, play: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+    let side = |v: f32| v * play / 50.0;
     let c = &kit.theme.tokens().colors;
     let info = &now.info;
     let toggled = |on: bool| if on { hsla(now.accent) } else { hsla(c.text_tertiary) };
@@ -105,7 +106,7 @@ fn controls(kit: &Kit, now: &Now, window: &mut Window, cx: &mut App) -> AnyEleme
         kit,
         "music-shuffle",
         "shuffle",
-        18.0,
+        side(18.0),
         toggled(info.shuffle),
         MediaCommand::ToggleShuffle,
         info.can_shuffle,
@@ -117,7 +118,7 @@ fn controls(kit: &Kit, now: &Now, window: &mut Window, cx: &mut App) -> AnyEleme
         kit,
         "music-previous",
         "previous",
-        22.0,
+        side(22.0),
         main,
         MediaCommand::Previous,
         info.can_previous,
@@ -125,12 +126,12 @@ fn controls(kit: &Kit, now: &Now, window: &mut Window, cx: &mut App) -> AnyEleme
         window,
         cx,
     );
-    let play = parts::play_button(kit, now, "music-play", (50.0, 22.0), window, cx);
+    let play = parts::play_button(kit, now, "music-play", (play, side(22.0)), window, cx);
     let next = parts::transport(
         kit,
         "music-next",
         "next",
-        22.0,
+        side(22.0),
         main,
         MediaCommand::Next,
         info.can_next,
@@ -142,7 +143,7 @@ fn controls(kit: &Kit, now: &Now, window: &mut Window, cx: &mut App) -> AnyEleme
         kit,
         "music-repeat",
         if info.repeat == Repeat::One { "repeatOne" } else { "repeat" },
-        18.0,
+        side(18.0),
         toggled(info.repeat != Repeat::Off),
         MediaCommand::CycleRepeat,
         info.can_repeat,
@@ -166,7 +167,7 @@ fn controls(kit: &Kit, now: &Now, window: &mut Window, cx: &mut App) -> AnyEleme
 
 /// A line of the card's own height, so the card measures the same whatever the text.
 fn line(kit: &Kit, text: impl Into<zuno_shell::gpui::SharedString>, size: f32, height: f32) -> zuno_shell::gpui::Div {
-    ui::ellipsis(text).h(kit.px(height)).line_height(kit.px(height)).text_size(kit.text(size))
+    ui::ellipsis(text).flex_none().h(kit.px(height)).line_height(kit.px(height)).text_size(kit.text(size))
 }
 
 fn time_row(kit: &Kit, now: &Now) -> Option<zuno_shell::gpui::Div> {
@@ -177,10 +178,19 @@ fn time_row(kit: &Kit, now: &Now) -> Option<zuno_shell::gpui::Div> {
             .flex()
             .justify_between()
             .text_size(kit.text(10.0))
+            .line_height(kit.px(13.0))
             .text_color(hsla(c.text_tertiary))
             .child(elapsed)
             .child(total),
     )
+}
+
+/// The progress bar with the times under it.
+fn progress(kit: &Kit, now: &Now, height: f32) -> Option<zuno_shell::gpui::Div> {
+    let c = &kit.theme.tokens().colors;
+    let bar = now.progress().map(|p| parts::bar(kit.px(height), p, hsla(now.accent), hsla(c.track)));
+    let times = time_row(kit, now);
+    (bar.is_some() || times.is_some()).then(|| div().flex().flex_col().gap(kit.px(4.0)).children(bar).children(times))
 }
 
 fn round(kit: &Kit, now: &Now, art: &mut Artwork, step: u16, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -208,7 +218,7 @@ fn round(kit: &Kit, now: &Now, art: &mut Artwork, step: u16, window: &mut Window
         .size(kit.px(184.0))
         .children(now.progress().map(|p| parts::ring(kit.px(184.0), kit.px(5.0), p, hsla(now.accent))))
         .child(div().absolute().left(kit.px(8.0)).top(kit.px(8.0)).child(cover));
-    let controls = controls(kit, now, window, cx);
+    let controls = controls(kit, now, 50.0, window, cx);
     div()
         .relative()
         .w_full()
@@ -230,18 +240,11 @@ fn round(kit: &Kit, now: &Now, art: &mut Artwork, step: u16, window: &mut Window
                 .gap(kit.px(2.0))
                 .child(
                     line(kit, now.info.title.clone(), 17.0, 22.0)
-                        .flex_none()
                         .w_full()
                         .text_center()
                         .font_weight(zuno_shell::gpui::FontWeight::BOLD),
                 )
-                .child(
-                    line(kit, now.artist(cx), 12.0, 16.0)
-                        .flex_none()
-                        .w_full()
-                        .text_center()
-                        .text_color(hsla(c.text_secondary)),
-                ),
+                .child(line(kit, now.artist(cx), 12.0, 16.0).w_full().text_center().text_color(hsla(c.text_secondary))),
         )
         .child(controls)
         .into_any_element()
@@ -281,7 +284,7 @@ fn square(kit: &Kit, now: &Now, art: &mut Artwork, window: &mut Window, cx: &mut
     } else {
         format!("{} · {}", now.artist(cx), now.info.album).into()
     };
-    let controls = controls(kit, now, window, cx);
+    let controls = controls(kit, now, 50.0, window, cx);
     div()
         .w_full()
         .h_full()
@@ -301,14 +304,7 @@ fn square(kit: &Kit, now: &Now, art: &mut Artwork, window: &mut Window, cx: &mut
                 .child(line(kit, now.info.title.clone(), 16.0, 21.0).font_weight(zuno_shell::gpui::FontWeight::BOLD))
                 .child(line(kit, detail, 12.0, 16.0).text_color(hsla(c.text_secondary))),
         )
-        .children(now.progress().map(|p| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(kit.px(4.0))
-                .child(parts::bar(kit.px(4.0), p, hsla(now.accent), hsla(c.track)))
-                .children(time_row(kit, now))
-        }))
+        .children(progress(kit, now, 4.0))
         .child(controls)
         .into_any_element()
 }
@@ -436,32 +432,7 @@ fn turntable(kit: &Kit, now: &Now, art: &mut Artwork, step: u16, window: &mut Wi
     let blobs = [Blob { x: -40.0, y: 120.0, w: 240.0, h: 180.0, blur: 60.0, opacity: 0.16 }];
     let behind = glow(kit, now, art, (260.0, 325.0), 16.0, &blobs, window);
     let deck = deck(kit, now, art, step, window, cx);
-    let info = &now.info;
-    let previous = parts::transport(
-        kit,
-        "music-previous",
-        "previous",
-        16.0,
-        hsla(c.glyph),
-        MediaCommand::Previous,
-        info.can_previous,
-        t(cx, "dock.media.previous"),
-        window,
-        cx,
-    );
-    let play = parts::play_button(kit, now, "music-play", (38.0, 17.0), window, cx);
-    let next = parts::transport(
-        kit,
-        "music-next",
-        "next",
-        16.0,
-        hsla(c.glyph),
-        MediaCommand::Next,
-        info.can_next,
-        t(cx, "dock.media.next"),
-        window,
-        cx,
-    );
+    let controls = controls(kit, now, 42.0, window, cx);
     div()
         .relative()
         .w_full()
@@ -470,44 +441,23 @@ fn turntable(kit: &Kit, now: &Now, art: &mut Artwork, step: u16, window: &mut Wi
         .flex_col()
         .items_center()
         .justify_between()
-        .gap(kit.px(10.0))
+        .gap(kit.px(6.0))
         .px(kit.px(12.0))
-        .py(kit.px(16.0))
+        .py(kit.px(14.0))
         .child(behind)
         .child(deck)
         .child(
             div()
+                .flex_none()
                 .w_full()
+                .px(kit.px(4.0))
                 .flex()
                 .flex_col()
-                .gap(kit.px(10.0))
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .gap(kit.px(10.0))
-                        .px(kit.px(4.0))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap(kit.px(1.0))
-                                .child(
-                                    line(kit, now.info.title.clone(), 14.0, 19.0)
-                                        .font_weight(zuno_shell::gpui::FontWeight::BOLD),
-                                )
-                                .child(line(kit, now.artist(cx), 11.0, 15.0).text_color(hsla(c.text_secondary))),
-                        )
-                        .child(previous)
-                        .child(play)
-                        .child(next),
-                )
-                .children(now.progress().map(|p| {
-                    div().w_full().px(kit.px(4.0)).child(parts::bar(kit.px(3.0), p, hsla(now.accent), hsla(c.track)))
-                })),
+                .gap(kit.px(1.0))
+                .child(line(kit, now.info.title.clone(), 14.0, 19.0).font_weight(zuno_shell::gpui::FontWeight::BOLD))
+                .child(line(kit, now.artist(cx), 11.0, 15.0).text_color(hsla(c.text_secondary))),
         )
+        .children(progress(kit, now, 3.0).map(|el| el.w_full().px(kit.px(4.0))))
+        .child(controls)
         .into_any_element()
 }
