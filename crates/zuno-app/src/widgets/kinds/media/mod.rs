@@ -15,9 +15,9 @@ use zuno_core::{
     catalog::lookup::Lookup,
     config::{Config, Item, Target},
     dock::media::{self, MediaCommand, MediaInfo},
-    tokens::Rgba,
+    tokens::{DurationToken, EasingToken, Rgba},
     widgets::{
-        MediaSettings, Widget, WidgetKind, WidgetSize,
+        MediaSettings, Widget, WidgetKind,
         media::{ArtworkLook, Player, Timeline, classify, clock},
     },
     window::{
@@ -34,6 +34,7 @@ use zuno_ui::{
     Theme,
     components::Glyph,
     i18n::t,
+    motion::{Transition, animate, child_id},
     theme::{TextSize, hsla},
 };
 
@@ -138,6 +139,8 @@ pub struct Now {
     /// Never [`ArtworkLook::Match`].
     pub look: ArtworkLook,
     pub accent: Rgba,
+    /// The accent it settles on ([`Now::glide_accent`]): what stands in for a missing cover.
+    pub art_accent: Rgba,
     pub on_accent: Rgba,
     pub cover: Option<Cover>,
     /// The playing app's catalog icon and name.
@@ -162,9 +165,22 @@ impl Now {
             info: info.clone(),
             player,
             accent,
+            art_accent: accent,
             cover,
             settings,
         }
+    }
+
+    /// Moves the accent of the surface `id` from the last track's to this one's, along with the
+    /// cover.
+    pub fn glide_accent(mut self, id: &'static str, window: &mut Window, cx: &mut App) -> Now {
+        let transition = Transition::token(cx, DurationToken::Normal, EasingToken::Standard);
+        let t = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
+        let [r, g, b] = [("r", self.accent.r), ("g", self.accent.g), ("b", self.accent.b)].map(|(channel, v)| {
+            t(animate(child_id(&id.into(), channel), f32::from(v) / 255.0, transition, window, cx))
+        });
+        self.accent = Rgba { r, g, b, a: self.accent.a };
+        self
     }
 
     pub fn artist(&self, cx: &App) -> SharedString {
@@ -226,27 +242,22 @@ pub fn is_shown(hwnd: isize) -> bool {
 pub fn card_radius(host: Host, info: Option<&MediaInfo>, cx: &App) -> f32 {
     match (host, info) {
         (Host::Desktop(_), Some(info)) => desktop::radius(settings(cx).look.of(classify(&info.source))),
+        (Host::Desktop(_), None) => 14.0,
         _ => 8.0,
     }
 }
 
-fn idle(size: WidgetSize, desktop: bool, theme: &Theme, cx: &App) -> AnyElement {
+fn idle(theme: &Theme, cx: &App) -> AnyElement {
     let c = &theme.tokens().colors;
-    let (pad, side, text) = match size {
-        WidgetSize::Small => (10.0, 24.0, TextSize::Small),
-        WidgetSize::Medium => (12.0, 28.0, TextSize::Small),
-        WidgetSize::Large => (16.0, 36.0, TextSize::Control),
-    };
     div()
-        .when(desktop, |el| el.w_full().flex_1().h_full().min_h_0().justify_center())
         .flex()
         .items_center()
         .gap(theme.px(10.0))
-        .p(theme.px(pad))
-        .child(idle_ring(side, 2.0, side * 0.5, theme))
+        .p(theme.px(12.0))
+        .child(idle_ring(28.0, 2.0, 14.0, theme))
         .child(
             ui::ellipsis(t(cx, "widgets.media.idle"))
-                .text_size(theme.text_size(text))
+                .text_size(theme.text_size(TextSize::Small))
                 .text_color(hsla(c.text_secondary)),
         )
         .into_any_element()
@@ -256,19 +267,55 @@ fn idle(size: WidgetSize, desktop: bool, theme: &Theme, cx: &App) -> AnyElement 
 pub fn body(
     media: Option<&MediaInfo>,
     host: Host,
-    size: WidgetSize,
+    width: f32,
     art: &mut Artwork,
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
-    let desktop = matches!(host, Host::Desktop(_));
     let theme = Theme::for_window(window, cx).clone();
-    let Some(info) = media else { return vec![idle(size, desktop, &theme, cx)] };
-    let now = Now::of(info, &theme, cx);
-    vec![match host {
-        Host::Panel(hwnd) => panel(&now, hwnd, art, theme, window, cx),
-        Host::Desktop(hwnd) => desktop::card(&now, hwnd, size, art, theme, window, cx),
-    }]
+    // Music starting or ending: one state fades out before the other fades in, so the last
+    // session is kept while it leaves.
+    let last = window.use_keyed_state("music-last", cx, |_, _| None::<MediaInfo>);
+    let transition = Transition::token(cx, DurationToken::Normal, EasingToken::Standard);
+    let on = animate("music-stage", f32::from(u8::from(media.is_some())), transition, window, cx);
+    let info = match media {
+        Some(info) => {
+            last.update(cx, |last, _| {
+                if last.as_ref() != Some(info) {
+                    *last = Some(info.clone());
+                }
+            });
+            Some(info.clone())
+        }
+        None if on > 0.5 => last.read(cx).clone(),
+        None => None,
+    };
+    let (content, opacity) = match info.filter(|_| on > 0.5) {
+        Some(info) => {
+            let now = Now::of(&info, &theme, cx).glide_accent("music-accent", window, cx);
+            let content = match host {
+                Host::Panel(hwnd) => panel(&now, hwnd, art, theme, window, cx),
+                Host::Desktop(hwnd) => desktop::card(&now, hwnd, width, art, theme, window, cx),
+            };
+            (content, on * 2.0 - 1.0)
+        }
+        None => {
+            let content = match host {
+                Host::Panel(_) => idle(&theme, cx),
+                Host::Desktop(_) => desktop::idle(width, theme, cx),
+            };
+            (content, 1.0 - on * 2.0)
+        }
+    };
+    let fill = matches!(host, Host::Desktop(_));
+    vec![
+        div()
+            .w_full()
+            .when(fill, |el| el.h_full())
+            .when(opacity < 1.0, |el| el.opacity(opacity.max(0.0)))
+            .child(content)
+            .into_any_element(),
+    ]
 }
 
 /// Opens the player on a click, when the setting allows it.
@@ -306,20 +353,22 @@ fn panel(now: &Now, hwnd: isize, art: &mut Artwork, theme: Theme, window: &mut W
                 .flex()
                 .flex_col()
                 .gap(kit.px(1.0))
+                .opacity(parts::track_arrival("music-title", now, window, cx))
                 .child(ui::ellipsis(now.info.title.clone()).text_size(kit.px(12.0)).font_weight(kit.theme.semibold()))
                 .child(ui::ellipsis(now.artist(cx)).text_size(kit.px(11.0)).text_color(hsla(c.text_secondary))),
         )
         .child(parts::play_button(&kit, now, "music-play", (30.0, 13.0), window, cx));
     let time =
         |text: SharedString| div().flex_none().text_size(kit.px(9.0)).text_color(hsla(c.text_tertiary)).child(text);
-    let times = now.times();
-    let progress = now.progress().map(|p| {
+    let played = parts::played("music-played", now, window, cx);
+    let times = played.times.clone();
+    let progress = played.share.map(|_| {
         div()
             .flex()
             .items_center()
             .gap(kit.px(8.0))
             .children(times.clone().map(|(elapsed, _)| time(elapsed)))
-            .child(parts::bar(kit.px(3.0), p, hsla(now.accent), hsla(c.track)).flex_1())
+            .child(parts::seek_bar(&kit, "music-seek", now, 3.0, &played, window, cx).flex_1())
             .children(times.map(|(_, total)| time(total)))
     });
     div()

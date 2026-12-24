@@ -5,7 +5,7 @@ use zuno_core::{
     dock::media::{MediaCommand, Repeat},
     tokens::{Rgba, Shadow},
     widgets::{
-        WidgetSize,
+        WidgetKind,
         media::{ArtworkLook, Player},
     },
 };
@@ -15,16 +15,17 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     Theme,
-    i18n::t,
+    components::Glyph,
+    i18n::{t, t_with},
     motion::{Transition, animate},
     theme::hsla,
 };
 
 use super::{
     Artwork, Blob, Now, art,
-    parts::{self, Kit},
+    parts::{self, Kit, Played},
 };
-use crate::hub::ui;
+use crate::{hub::ui, state::Store};
 
 pub fn radius(look: ArtworkLook) -> f32 {
     if look == ArtworkLook::Vinyl { 16.0 } else { 14.0 }
@@ -33,7 +34,7 @@ pub fn radius(look: ArtworkLook) -> f32 {
 pub fn card(
     now: &Now,
     hwnd: isize,
-    size: WidgetSize,
+    width: f32,
     art: &mut Artwork,
     theme: Theme,
     window: &mut Window,
@@ -45,12 +46,46 @@ pub fn card(
         ArtworkLook::Vinyl => 260.0,
         _ => 300.0,
     };
-    let kit = Kit::new(theme, size.width() / design);
+    let rest = zuno_core::config::Config::desktop_widget(&Store::of(cx).config, WidgetKind::Media)
+        .map_or(width, |w| w.size.width_for(WidgetKind::Media));
+    let kit = Kit::new(theme, width / design).raster(rest / design);
     match now.look {
         ArtworkLook::Square => square(&kit, now, art, window, cx),
         ArtworkLook::Vinyl => turntable(&kit, now, art, step, window, cx),
         _ => round(&kit, now, art, step, window, cx),
     }
+}
+
+/// Nothing plays: the empty ring with its note over the text, in the middle of the card.
+pub fn idle(width: f32, theme: Theme, cx: &App) -> AnyElement {
+    let kit = Kit::new(theme, width / 240.0);
+    let c = &kit.theme.tokens().colors;
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(kit.px(14.0))
+        .p(kit.px(16.0))
+        .child(
+            div()
+                .relative()
+                .flex_none()
+                .size(kit.px(72.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(parts::ring(kit.px(72.0), kit.px(3.0), 0.0, hsla(c.glyph)))
+                .child(Glyph::new("music").size(28.0 * kit.k).color(hsla(c.text_secondary))),
+        )
+        .child(
+            line(&kit, t(cx, "widgets.media.idle"), 13.0, 18.0)
+                .w_full()
+                .text_center()
+                .text_color(hsla(c.text_secondary)),
+        )
+        .into_any_element()
 }
 
 /// Whether the card's window is on top at its own centre: a covered widget does not spin.
@@ -170,9 +205,9 @@ fn line(kit: &Kit, text: impl Into<zuno_shell::gpui::SharedString>, size: f32, h
     ui::ellipsis(text).flex_none().h(kit.px(height)).line_height(kit.px(height)).text_size(kit.text(size))
 }
 
-fn time_row(kit: &Kit, now: &Now) -> Option<zuno_shell::gpui::Div> {
+fn time_row(kit: &Kit, played: &Played) -> Option<zuno_shell::gpui::Div> {
     let c = &kit.theme.tokens().colors;
-    let (elapsed, total) = now.times()?;
+    let (elapsed, total) = played.times.clone()?;
     Some(
         div()
             .flex()
@@ -186,10 +221,10 @@ fn time_row(kit: &Kit, now: &Now) -> Option<zuno_shell::gpui::Div> {
 }
 
 /// The progress bar with the times under it.
-fn progress(kit: &Kit, now: &Now, height: f32) -> Option<zuno_shell::gpui::Div> {
-    let c = &kit.theme.tokens().colors;
-    let bar = now.progress().map(|p| parts::bar(kit.px(height), p, hsla(now.accent), hsla(c.track)));
-    let times = time_row(kit, now);
+fn progress(kit: &Kit, now: &Now, height: f32, window: &mut Window, cx: &mut App) -> Option<zuno_shell::gpui::Div> {
+    let played = parts::played("music-played", now, window, cx);
+    let bar = played.share.map(|_| parts::seek_bar(kit, "music-seek", now, height, &played, window, cx));
+    let times = time_row(kit, &played);
     (bar.is_some() || times.is_some()).then(|| div().flex().flex_col().gap(kit.px(4.0)).children(bar).children(times))
 }
 
@@ -212,12 +247,19 @@ fn round(kit: &Kit, now: &Now, art: &mut Artwork, step: u16, window: &mut Window
             .shadow(vec![kit.theme.ring(c.stroke)]),
     );
     let cover = super::opens_player("music-open", now, disc, window, cx);
+    let played = parts::played("music-played", now, window, cx);
     let ringed = div()
         .relative()
         .flex_none()
         .size(kit.px(184.0))
-        .children(now.progress().map(|p| parts::ring(kit.px(184.0), kit.px(5.0), p, hsla(now.accent))))
-        .child(div().absolute().left(kit.px(8.0)).top(kit.px(8.0)).child(cover));
+        .child(div().absolute().left(kit.px(8.0)).top(kit.px(8.0)).child(cover))
+        .children(parts::seek_ring(kit, "music-seek", now, (184.0, 5.0), &played, window, cx));
+    let arrival = parts::track_arrival("music-title", now, window, cx);
+    // While a position is being chosen its time takes the artist's line.
+    let detail = match &played.choosing {
+        Some((elapsed, total)) => t_with(cx, "widgets.media.timeOf", &[("elapsed", elapsed), ("total", total)]),
+        None => now.artist(cx),
+    };
     let controls = controls(kit, now, 50.0, window, cx);
     div()
         .relative()
@@ -238,13 +280,14 @@ fn round(kit: &Kit, now: &Now, art: &mut Artwork, step: u16, window: &mut Window
                 .flex()
                 .flex_col()
                 .gap(kit.px(2.0))
+                .opacity(arrival)
                 .child(
                     line(kit, now.info.title.clone(), 17.0, 22.0)
                         .w_full()
                         .text_center()
                         .font_weight(zuno_shell::gpui::FontWeight::BOLD),
                 )
-                .child(line(kit, now.artist(cx), 12.0, 16.0).w_full().text_center().text_color(hsla(c.text_secondary))),
+                .child(line(kit, detail, 12.0, 16.0).w_full().text_center().text_color(hsla(c.text_secondary))),
         )
         .child(controls)
         .into_any_element()
@@ -301,10 +344,11 @@ fn square(kit: &Kit, now: &Now, art: &mut Artwork, window: &mut Window, cx: &mut
                 .flex()
                 .flex_col()
                 .gap(kit.px(2.0))
+                .opacity(parts::track_arrival("music-title", now, window, cx))
                 .child(line(kit, now.info.title.clone(), 16.0, 21.0).font_weight(zuno_shell::gpui::FontWeight::BOLD))
                 .child(line(kit, detail, 12.0, 16.0).text_color(hsla(c.text_secondary))),
         )
-        .children(progress(kit, now, 4.0))
+        .children(progress(kit, now, 4.0, window, cx))
         .child(controls)
         .into_any_element()
 }
@@ -454,10 +498,11 @@ fn turntable(kit: &Kit, now: &Now, art: &mut Artwork, step: u16, window: &mut Wi
                 .flex()
                 .flex_col()
                 .gap(kit.px(1.0))
+                .opacity(parts::track_arrival("music-title", now, window, cx))
                 .child(line(kit, now.info.title.clone(), 14.0, 19.0).font_weight(zuno_shell::gpui::FontWeight::BOLD))
                 .child(line(kit, now.artist(cx), 11.0, 15.0).text_color(hsla(c.text_secondary))),
         )
-        .children(progress(kit, now, 3.0).map(|el| el.w_full().px(kit.px(4.0))))
+        .children(progress(kit, now, 3.0, window, cx).map(|el| el.w_full().px(kit.px(4.0))))
         .child(controls)
         .into_any_element()
 }

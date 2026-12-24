@@ -33,7 +33,9 @@ pub fn own_card(place: CardPlace, on_menu: MenuAction, window: &mut Window, cx: 
         CardPlace::Desktop(size) => (size, "desktop"),
     };
     let snapshot = snapshot(cx);
-    let body = card(&snapshot, Place::Widget(size), key, window, cx);
+    // The desktop window sizes the card, also on its way to another size.
+    let desktop = matches!(place, CardPlace::Desktop(_));
+    let body = card(&snapshot, Place::Widget(size), key, window, cx).when(desktop, |el| el.h_full());
     let theme = Theme::for_window(window, cx).clone();
     let id: ElementId = SharedString::from(format!("{key}:focus")).into();
     let focus = focus_handle(&id, window, cx);
@@ -46,6 +48,7 @@ pub fn own_card(place: CardPlace, on_menu: MenuAction, window: &mut Window, cx: 
         .track_focus(&focus)
         .key_context(CONTEXT)
         .w_full()
+        .when(desktop, |el| el.h_full())
         .role(Role::Group)
         .aria_label(t(cx, SPEC.label))
         .on_mouse_down(MouseButton::Right, move |e, window, cx| {

@@ -34,6 +34,7 @@ use super::{
     layout,
 };
 use crate::{
+    hub::ui::NavTargets,
     state::Store,
     widgets::kinds::media::{self as music, Artwork, Blob, Now, parts::Kit},
 };
@@ -229,7 +230,9 @@ impl Dock {
                 .child(div().absolute().left(px(u(9.0))).top(px(u(9.0))).child(note))
                 .child(line(10.5, 11.0, t(cx, "widgets.media.idle"), idle).text_color(hsla(c.text_secondary)));
         };
-        let now = Now::of(&info, theme, cx);
+        let now = Now::of(&info, theme, cx).glide_accent("well-accent", window, cx);
+        let arrival = music::parts::track_arrival("well-title", &now, window, cx);
+        let pop = music::parts::glyph_pop("well-play", info.playing, window, cx);
         let glow_w = (w / z).min(110.0);
         let opacity = if theme.tokens().dock.well_glow > 0.5 { 0.5 } else { 0.35 };
         let device = (
@@ -256,7 +259,7 @@ impl Dock {
                 .object_fit(zuno_shell::gpui::ObjectFit::Fill)
                 .rounded(px(u(theme.tokens().dock.well_radius))),
         );
-        let cover = crate::widgets::kinds::media::parts::cover(
+        let cover = music::parts::cover(
             &kit,
             &now,
             &mut self.music.art,
@@ -271,11 +274,21 @@ impl Dock {
         if media.text {
             let width = layout::MEDIA_TEXT;
             if info.artist.is_empty() {
-                well = well.child(line(10.5, 11.0, info.title.clone().into(), width).font_weight(theme.semibold()));
+                well = well.child(
+                    line(10.5, 11.0, info.title.clone().into(), width).font_weight(theme.semibold()).opacity(arrival),
+                );
             } else {
                 well = well
-                    .child(line(4.0, 11.0, info.title.clone().into(), width).font_weight(theme.semibold()))
-                    .child(line(17.0, 10.0, info.artist.clone().into(), width).text_color(hsla(c.text_secondary)));
+                    .child(
+                        line(4.0, 11.0, info.title.clone().into(), width)
+                            .font_weight(theme.semibold())
+                            .opacity(arrival),
+                    )
+                    .child(
+                        line(17.0, 10.0, info.artist.clone().into(), width)
+                            .text_color(hsla(c.text_secondary))
+                            .opacity(arrival),
+                    );
             }
         }
         let info_w = u(layout::media_info_width(media));
@@ -341,7 +354,11 @@ impl Dock {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(Glyph::new(glyph).size(glyph_size * grow * press).color(color)),
+                    .child(
+                        Glyph::new(glyph)
+                            .size(glyph_size * grow * press * if control == Control::PlayPause { pop } else { 1.0 })
+                            .color(color),
+                    ),
             );
             hit_buttons.push((control, enabled));
         }
@@ -389,35 +406,24 @@ impl Dock {
         let z = theme.tokens().ui_scale;
         let u = |v: f32| px(v * z);
         let c = &theme.tokens().colors;
-        let now = Now::of(&info, theme, cx);
+        let now = Now::of(&info, theme, cx).glide_accent("preview-accent", window, cx);
         let step = now.animate("music-preview", self.hwnd, true, window, cx);
         let kit = Kit::new(theme.clone(), 1.0);
         let round = now.look == ArtworkLook::Round;
+        let played = music::parts::played("preview-played", &now, window, cx);
+        let arrival = music::parts::track_arrival("preview-title", &now, window, cx);
         let art = &mut self.music.art;
         let cover = if round {
-            let disc = crate::widgets::kinds::media::parts::disc(&kit, &now, art, "preview-art", 50.0, step, window);
+            let disc = music::parts::disc(&kit, &now, art, "preview-art", 50.0, step, window);
             div()
                 .relative()
                 .flex_none()
                 .size(u(62.0))
-                .children(
-                    now.progress()
-                        .map(|p| crate::widgets::kinds::media::parts::ring(u(62.0), u(3.0), p, hsla(now.accent))),
-                )
                 .child(disc.absolute().left(u(6.0)).top(u(6.0)))
+                .children(music::parts::seek_ring(&kit, "preview-seek", &now, (62.0, 3.0), &played, window, cx))
         } else {
             let side = if now.look == ArtworkLook::Vinyl { 48.0 } else { 56.0 };
-            crate::widgets::kinds::media::parts::cover(
-                &kit,
-                &now,
-                art,
-                ("preview-record", "preview-art"),
-                side,
-                8.0,
-                true,
-                step,
-                window,
-            )
+            music::parts::cover(&kit, &now, art, ("preview-record", "preview-art"), side, 8.0, true, step, window)
         };
         let title: SharedString = info.title.clone().into();
         let detail: SharedString = match (info.artist.is_empty(), info.album.is_empty()) {
@@ -425,11 +431,12 @@ impl Dock {
             (true, false) => info.album.clone().into(),
             _ => now.artist(cx),
         };
-        let times = now.times();
+        let times = played.times.clone();
         // The ring shows the progress of a round cover, so its times go with the text.
         let ring_times = times
             .as_ref()
             .filter(|_| round)
+            .or(played.choosing.as_ref().filter(|_| round))
             .map(|(elapsed, total)| t_with(cx, "widgets.media.timeOf", &[("elapsed", elapsed), ("total", total)]));
         let head = div()
             .flex()
@@ -452,6 +459,7 @@ impl Dock {
                     .flex()
                     .flex_col()
                     .gap(u(2.0))
+                    .opacity(arrival)
                     .child(
                         div()
                             .text_size(u(12.0))
@@ -477,9 +485,7 @@ impl Dock {
                             .child(text)
                     })),
             )
-            .when(now.look != ArtworkLook::Vinyl, |el| {
-                el.child(crate::widgets::kinds::media::parts::source_icon(&kit, &now, 16.0))
-            });
+            .when(now.look != ArtworkLook::Vinyl, |el| el.child(music::parts::source_icon(&kit, &now, 16.0)));
         // The rows come from the settings only: a track without a duration keeps their room.
         let (bar_h, times_h) = (3.0, 13.0);
         let rows = [(now.settings.progress, bar_h), (now.settings.times, times_h)];
@@ -496,12 +502,7 @@ impl Dock {
                 .flex_col()
                 .gap(u(4.0))
                 .when(now.settings.progress, |el| {
-                    el.child(crate::widgets::kinds::media::parts::bar(
-                        u(bar_h),
-                        now.progress().unwrap_or(0.0),
-                        hsla(now.accent),
-                        hsla(c.track),
-                    ))
+                    el.child(music::parts::seek_bar(&kit, "preview-seek", &now, bar_h, &played, window, cx))
                 })
                 .children(times.map(|(elapsed, total)| {
                     div()
@@ -514,7 +515,40 @@ impl Dock {
                         .child(total)
                 }))
         });
-        let level = self.music.volume;
+        // The transport is always here: the well may show only the artwork.
+        let play_d = 32.0;
+        // The buttons register as arrow-key targets of the hub; the dock takes no keys.
+        let nav = cx.default_global::<NavTargets>().0.len();
+        let skip = |id, glyph, command, enabled, label, window: &mut Window, cx: &mut Context<Self>| {
+            let label = t(cx, label);
+            music::parts::transport(&kit, id, glyph, 16.0, hsla(c.glyph), command, enabled, label, window, cx)
+        };
+        let previous = skip(
+            "preview-previous",
+            "previous",
+            MediaCommand::Previous,
+            info.can_previous,
+            "dock.media.previous",
+            window,
+            cx,
+        );
+        let play = music::parts::play_button(&kit, &now, "preview-play", (play_d, 14.0), window, cx);
+        let next = skip("preview-next", "next", MediaCommand::Next, info.can_next, "dock.media.next", window, cx);
+        cx.default_global::<NavTargets>().0.truncate(nav);
+        let controls = div()
+            .h(u(play_d))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(u(22.0))
+            .child(previous)
+            .child(play)
+            .child(next);
+        // Under the pointer the knob is where it points; a wheel step or the first reading glides.
+        let level = self.music.volume.map(|level| {
+            let transition = if self.music.sliding { Transition::INSTANT } else { Transition::hover(cx) };
+            animate("preview-level", level, transition, window, cx)
+        });
         let knob = 12.0;
         let track = self.music.track.clone();
         let white = zuno_shell::gpui::white();
@@ -544,35 +578,30 @@ impl Dock {
                     // Half the knob passes the end of the track.
                     .pr(u(knob / 2.0))
                     .child(
-                        crate::widgets::kinds::media::parts::bar(
-                            u(4.0),
-                            level.unwrap_or(0.0),
-                            hsla(c.glyph),
-                            hsla(c.track),
-                        )
-                        .relative()
-                        .w_full()
-                        .child(
-                            canvas(move |bounds, _, _| track.set(bounds), |_, _, _, _| {})
-                                .absolute()
-                                .left_0()
-                                .top_0()
-                                .size_full(),
-                        )
-                        .children(level.map(|level| {
-                            div()
-                                .absolute()
-                                .left(relative(level))
-                                .ml(u(-knob / 2.0))
-                                .top(u((4.0 - knob) / 2.0))
-                                .size(u(knob))
-                                .rounded_full()
-                                .bg(white)
-                                .shadow(vec![
-                                    theme.ring(c.stroke_strong),
-                                    theme.shadow(&Shadow::new(0.0, 1.0, 2.0, c.shadow)),
-                                ])
-                        })),
+                        music::parts::bar(u(4.0), level.unwrap_or(0.0), hsla(c.glyph), hsla(c.track))
+                            .relative()
+                            .w_full()
+                            .child(
+                                canvas(move |bounds, _, _| track.set(bounds), |_, _, _, _| {})
+                                    .absolute()
+                                    .left_0()
+                                    .top_0()
+                                    .size_full(),
+                            )
+                            .children(level.map(|level| {
+                                div()
+                                    .absolute()
+                                    .left(relative(level))
+                                    .ml(u(-knob / 2.0))
+                                    .top(u((4.0 - knob) / 2.0))
+                                    .size(u(knob))
+                                    .rounded_full()
+                                    .bg(white)
+                                    .shadow(vec![
+                                        theme.ring(c.stroke_strong),
+                                        theme.shadow(&Shadow::new(0.0, 1.0, 2.0, c.shadow)),
+                                    ])
+                            })),
                     ),
             );
         let head_h = match now.look {
@@ -580,7 +609,7 @@ impl Dock {
             ArtworkLook::Square => 56.0,
             _ => 62.0,
         };
-        let height = 12.0 + head_h + 10.0 + progress_h.map_or(0.0, |h| h + 10.0) + 14.0 + 12.0;
+        let height = 12.0 + head_h + 10.0 + progress_h.map_or(0.0, |h| h + 10.0) + play_d + 10.0 + 14.0 + 12.0;
         let at = flyout::slot(f32::from(well.center().x), PREVIEW_W * z, body_h, self.screen_width(window), z);
         let element = div()
             .id("media-preview")
@@ -612,6 +641,7 @@ impl Dock {
             }))
             .child(head)
             .children(progress)
+            .child(controls)
             .child(volume_row);
         let bounds = Bounds::new(at, size(u(PREVIEW_W), u(height)));
         Some(Card::new(element.into_any_element(), bounds, theme))

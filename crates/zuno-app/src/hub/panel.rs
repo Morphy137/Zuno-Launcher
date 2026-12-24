@@ -444,8 +444,14 @@ fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Contex
     }
     let actions = actions(cx);
     let host = widgets::Host::Panel(hub.surface.raw_handle());
-    let live =
-        widgets::Live { media: hub.media.as_ref(), art: &mut hub.art, host, actions: &actions, on_menu: &on_menu };
+    let live = widgets::Live {
+        media: hub.media.as_ref(),
+        art: &mut hub.art,
+        host,
+        actions: &actions,
+        on_menu: &on_menu,
+        width: 0.0,
+    };
     let size = WidgetSize::Medium;
     let body = widgets::body(widget, size, live, window, cx);
     let mut card = WidgetCard::new(SharedString::from(format!("wcard:{}", kind_key(kind))), label)
