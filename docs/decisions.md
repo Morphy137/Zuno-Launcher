@@ -711,6 +711,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     Discord itself notifies. Servers are learnt from notifications and listed in the settings.
   - **Kept** for 15 minutes to 1 day (default 1 hour), also after Windows drops the notification. Zuno cannot know
     what was read; the badge counts conversations. Favourite people come first.
+  - **Seen** (2026-12-24): one or every conversation can be marked as seen. It is kept in memory only, hides it in Zuno
+    until its next message, and never touches Windows' notification or Discord.
   - **Privacy:** text is withheld while a Focus session asks for it (`zuno_core::focus::quiet()`) or, with "Hide in
     Focus sessions", during any focus phase. "Hide while screen sharing" has no public API: it reads the capture
     records Windows keeps under `CapabilityAccessManager\ConsentStore\graphicsCapture*`; it covers apps that use
@@ -788,12 +790,17 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   or an export), or the GitHub CLI login (`gh auth token`, asked only on request, kept in memory).
   - GraphQL for pull requests, repositories and contributions; REST with ETags for workflow runs and jobs.
     Refresh every 1–15 min (default 2), repositories and the calendar every 30 min.
+  - That pace holds only while a surface shows the widget (2026-12-24). Unseen, it asks at most every 5 minutes for the
+    notifications, or not at all when they are off, and refreshes on appearing when the data is old. A failed refresh
+    keeps the data and says why and how old it is.
+  - Desktop heights: S 184, L 640, so nothing is cut off. Each counter opens its list on GitHub.
   - Re-run asks GitHub to run the failed jobs (needs Actions write). **Merge is not done by Zuno**: the merge
     icon opens the pull request, where checks and merge options are visible.
   - Avatars are coloured initials (nothing is downloaded). The add-widget picker shows a generic glyph.
   - Differences from the design: no "Open links in" option (the default browser is the only choice), no
     "Add" for repositories outside the account, the run is labelled with its repository instead of a PR number.
   - Debug builds only: `ZUNO_GITHUB_FIXTURE=1` shows recorded answers, for screenshots without an account.
+    It and `ZUNO_DISCORD_SAMPLE` also accept the path of a script file, to see data arrive.
 - **Service status was removed** (owner, 2026-12-24): not needed. Its config entries are dropped on load (schema v12).
 - Surfaces: dock well with a hover preview (dock timer 31), rail ring, panel card, desktop S (the panel
   card) / M / L and a settings page; its strings live in `resources/locales/net.{en,es}.json`.
