@@ -255,11 +255,15 @@ fn tone(theme: &Theme, entry: &Entry<'_>) -> Hsla {
     }
 }
 
+/// Time moves a ring a little between any two frames: easing that would never end. A change of up to
+/// this much applies at once.
+const CREEP: f32 = 0.01;
+
 /// The game's icon inside the ring of its reminder ([`fraction`]), `size` px across.
 pub fn medal(theme: &Theme, key: &str, entry: &Entry<'_>, size: f32, window: &mut Window, cx: &mut App) -> AnyElement {
     let id = row_id("games-medal", key, entry);
     let data = Transition::data(cx);
-    let full = animate(child_id(&id, "full"), fraction(entry), data, window, cx);
+    let full = gauge::jump(child_id(&id, "full"), fraction(entry), CREEP, data, window, cx);
     let done = animate(child_id(&id, "done"), f32::from(u8::from(entry.done)), data, window, cx);
     let open = Entry { done: false, ..*entry };
     let color = mix(tone(theme, &open), hsla(theme.tokens().colors.success), done);
