@@ -379,17 +379,17 @@ mod tests {
     #[test]
     fn distinct_models_and_unpriced_activity_remain_visible() {
         let mut names = names();
-        names.models.push("gpt-6.1-terra".into());
+        names.models.push("gpt-9-nova".into());
         let records = [record(60, 1, 0, 1, 10), record(30, 2, 0, 1, 20)];
         let snap = snapshot(&records, &names, &AgentUsageSettings::default(), NOW, NOW);
         assert_eq!(
             snap.today.models.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
-            ["gpt-5.4-mini", "gpt-6.1-terra"]
+            ["gpt-5.4-mini", "gpt-9-nova"]
         );
         assert_eq!(snap.today.hours[12].tokens_by_family[Family::Gpt.index()], 30.0);
         assert_eq!(
             snap.today.hours[12].models.iter().map(|m| (m.name.as_str(), m.tokens)).collect::<Vec<_>>(),
-            [("gpt-5.4-mini", 10), ("gpt-6.1-terra", 20)]
+            [("gpt-5.4-mini", 10), ("gpt-9-nova", 20)]
         );
         assert!(snap.today.hours[11].models.is_empty());
         assert_eq!(snap.today.totals.unpriced_tokens, 20);

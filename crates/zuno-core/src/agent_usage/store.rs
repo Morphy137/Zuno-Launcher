@@ -56,7 +56,8 @@ struct File {
 #[derive(Clone)]
 enum Tail {
     Telemetry(Agent),
-    Claude,
+    /// The windows its refused requests ran into.
+    Claude(Vec<limits::Limit>),
     Codex(CodexSession),
     Gemini(GeminiSession),
 }
@@ -71,7 +72,7 @@ impl Tail {
         match agent {
             Agent::Codex => Self::Codex(CodexSession::for_file(&file)),
             Agent::GeminiCli => Self::Gemini(GeminiSession::for_file(&file, gemini_project(path, root))),
-            Agent::ClaudeCode | Agent::OpenCode => Self::Claude,
+            Agent::ClaudeCode | Agent::OpenCode => Self::Claude(Vec::new()),
             Agent::Antigravity => Self::Telemetry(agent),
         }
     }
@@ -79,9 +80,23 @@ impl Tail {
     fn line(&mut self, text: &str) -> Option<Entry> {
         match self {
             Self::Telemetry(agent) => super::telemetry::line(*agent, text),
-            Self::Claude => parse::claude(text),
+            Self::Claude(used_up) => {
+                if let Some(limit) = parse::claude_limit(text) {
+                    limits::observe(used_up, limit);
+                }
+                parse::claude(text)
+            }
             Self::Codex(session) => session.line(text),
             Self::Gemini(session) => session.line(text),
+        }
+    }
+
+    /// The quota samples this log carried.
+    fn limits(&self) -> &[limits::Limit] {
+        match self {
+            Self::Claude(limits) => limits,
+            Self::Codex(session) => &session.limits,
+            Self::Telemetry(_) | Self::Gemini(_) => &[],
         }
     }
 }
@@ -194,17 +209,8 @@ impl Store {
     /// Quota samples come from the same incremental scan and an optional local status line.
     pub fn limits(&self, now: i64, settings: &AgentUsageSettings) -> Vec<limits::Limit> {
         let mut out = Vec::new();
-        if settings.codex {
-            let samples = self
-                .files
-                .values()
-                .filter_map(|file| match &file.tail {
-                    Tail::Codex(session) => Some(session.limits.iter().copied()),
-                    _ => None,
-                })
-                .flatten();
-            limits::merge(&mut out, samples, now);
-        }
+        let samples = self.files.values().flat_map(|file| file.tail.limits()).copied();
+        limits::merge(&mut out, samples.filter(|limit| limit.agent.is_on(settings)), now);
         if settings.claude {
             limits::merge(&mut out, limits::claude(), now);
         }
@@ -338,17 +344,7 @@ impl Store {
                 stats.changed |= self.insert(agent, entry, now);
             }
         }
-        if let Tail::Codex(session) = &tail {
-            let previous = self
-                .files
-                .get(&path)
-                .and_then(|file| match &file.tail {
-                    Tail::Codex(old) => Some(old.limits.as_slice()),
-                    _ => None,
-                })
-                .unwrap_or_default();
-            stats.changed |= previous != session.limits;
-        }
+        stats.changed |= self.files.get(&path).map_or(&[][..], |file| file.tail.limits()) != tail.limits();
         self.files.insert(path, File { len, modified, created, listed: scan, offset, tail });
     }
 
@@ -421,9 +417,13 @@ impl Store {
     }
 }
 
+/// A log changed this recently may still be open. Windows only updates a folder listing when the
+/// writer closes the file, so its real size takes a `stat`.
+const OPEN_FOR: Duration = Duration::from_secs(3 * 86_400);
+
 /// Every `*.jsonl` (and compressed `*.jsonl.zst`) below `root`, with the metadata the folder
-/// listing already carries (no extra `stat` per file). Gemini CLI's are the `*.jsonl` and older
-/// `*.json` of its `chats` folders.
+/// listing already carries (an extra `stat` only for recent files). Gemini CLI's are the
+/// `*.jsonl` and older `*.json` of its `chats` folders.
 fn logs(root: &Path, agent: Agent) -> Vec<(PathBuf, Metadata)> {
     let gemini = agent == Agent::GeminiCli;
     let mut out = Vec::new();
@@ -442,7 +442,10 @@ fn logs(root: &Path, agent: Agent) -> Vec<(PathBuf, Metadata)> {
                 name.ends_with(".jsonl") || name.ends_with(".jsonl.zst")
             }) && let Ok(meta) = entry.metadata()
             {
-                out.push((entry.path(), meta));
+                let path = entry.path();
+                let recent = meta.modified().is_ok_and(|at| at.elapsed().is_ok_and(|age| age < OPEN_FOR));
+                let meta = recent.then(|| path.metadata().ok()).flatten().unwrap_or(meta);
+                out.push((path, meta));
             }
         }
     }

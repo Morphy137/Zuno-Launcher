@@ -23,7 +23,8 @@ pub struct Limit {
     pub observed_at: i64,
 }
 
-fn update(out: &mut Vec<Limit>, next: Limit) {
+/// Keeps the newest valid sample of each agent and window.
+pub(super) fn observe(out: &mut Vec<Limit>, next: Limit) {
     if !(0.0..=100.0).contains(&next.used_percent)
         || next.window_minutes == 0
         || next.observed_at <= 0
@@ -43,7 +44,7 @@ pub fn merge(out: &mut Vec<Limit>, incoming: impl IntoIterator<Item = Limit>, no
     out.retain(|sample| sample.observed_at <= now);
     for sample in incoming {
         if sample.observed_at <= now {
-            update(out, sample);
+            observe(out, sample);
         }
     }
     out.retain(|sample| now < sample.resets_at);
@@ -69,7 +70,7 @@ pub(super) fn codex_bucket(out: &mut Vec<Limit>, bucket: &Value, observed_at: i6
     for key in ["primary", "secondary"] {
         let Some(window) = bucket.get(key) else { continue };
         if let Ok(w) = CodexWindow::deserialize(window) {
-            update(
+            observe(
                 out,
                 Limit {
                     agent: Agent::Codex,
@@ -104,7 +105,7 @@ fn claude_sample(bytes: &[u8]) -> Vec<Limit> {
         if let (Some(used_percent), Some(resets_at)) =
             (window["used_percentage"].as_f64(), window["resets_at"].as_i64())
         {
-            update(&mut out, Limit { agent: Agent::ClaudeCode, used_percent, window_minutes, resets_at, observed_at });
+            observe(&mut out, Limit { agent: Agent::ClaudeCode, used_percent, window_minutes, resets_at, observed_at });
         }
     }
     out
