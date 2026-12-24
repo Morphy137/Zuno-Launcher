@@ -89,7 +89,12 @@ impl RenderOnce for Glyph {
         let glyph_size = box_size * (1.0 + 0.08 * t);
         let offset = (box_size - glyph_size) / 2.0;
         root.child(
-            svg().path(path).absolute().left(offset).top(offset).size(glyph_size)
+            svg()
+                .path(path)
+                .absolute()
+                .left(offset)
+                .top(offset)
+                .size(glyph_size)
                 .text_color(mix(base, accent, t))
                 .with_transformation(Transformation::rotate(radians(self.rotation.to_radians()))),
         )

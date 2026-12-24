@@ -57,7 +57,7 @@ pub use slider::Slider;
 pub use swatch::{Swatch, SwatchStyle};
 pub use theme_card::ThemeCard;
 pub use tile::{ContextHandler, Tile, TileStatus};
-pub use titlebar::{TitleBar, TITLE_BAR_HEIGHT};
+pub use titlebar::{TITLE_BAR_HEIGHT, TitleBar};
 pub use toggle::Toggle;
 pub use tooltip::{Label, Tooltip};
 

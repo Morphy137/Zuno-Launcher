@@ -34,8 +34,7 @@ pub(super) fn stable_left(left: Pixels, work_width: i32, frame_width: i32, scale
 
 /// A square fitting box positioned along the safe area's available travel.
 pub(super) fn bounds(viewport: Size<Pixels>, safe: Bounds<Pixels>, decoration: &Decoration) -> Bounds<Pixels> {
-    let side = (viewport.width.min(viewport.height).max(px(0.0))
-        * (f32::from(decoration.size.clamp(10, 70)) / 100.0))
+    let side = (viewport.width.min(viewport.height).max(px(0.0)) * (f32::from(decoration.size.clamp(10, 70)) / 100.0))
         .min(safe.size.width)
         .min(safe.size.height);
     let x = safe.origin.x + (safe.size.width - side) * (f32::from(decoration.x.min(100)) / 100.0);
@@ -93,7 +92,12 @@ impl Art {
         cx: &mut App,
     ) -> Option<ImageSource> {
         let active = self.select(Some(decoration), cx)?;
-        Some(picture::scoped_file(active.id.clone(), &active.path, bake_size(side, window.scale_factor()), Fit::Contain))
+        Some(picture::scoped_file(
+            active.id.clone(),
+            &active.path,
+            bake_size(side, window.scale_factor()),
+            Fit::Contain,
+        ))
     }
 
     pub(super) fn render(
@@ -150,10 +154,16 @@ mod tests {
         );
         decoration.x = 100;
         decoration.y = 100;
-        assert_eq!(bounds(viewport, Bounds::new(point(px(0.0), px(0.0)), viewport), &decoration).origin, point(px(600.0), px(200.0)));
+        assert_eq!(
+            bounds(viewport, Bounds::new(point(px(0.0), px(0.0)), viewport), &decoration).origin,
+            point(px(600.0), px(200.0))
+        );
         decoration.x = 50;
         decoration.y = 50;
-        assert_eq!(bounds(viewport, Bounds::new(point(px(0.0), px(0.0)), viewport), &decoration).origin, point(px(300.0), px(100.0)));
+        assert_eq!(
+            bounds(viewport, Bounds::new(point(px(0.0), px(0.0)), viewport), &decoration).origin,
+            point(px(300.0), px(100.0))
+        );
     }
 
     #[test]

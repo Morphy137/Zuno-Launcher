@@ -24,7 +24,7 @@ Approved scope for the first usable version. Decisions behind it live in `decisi
 
 ## Out of scope (later)
 Multiple docks, vertical/floating docks, "Edit dock" drag mode (presets only),
-other widgets (AI quotas, messages, weather), several widgets of one kind, visual layout editor, taskbar integration, plugins, final logo.
+a weather widget, several widgets of one kind, visual layout editor, taskbar integration, plugins, final logo.
 
 ## Performance budget
 - Idle CPU (dock hidden): ~0 %, no timers or polling in the UI.

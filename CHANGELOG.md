@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Features
+- **Icon families**: choose Phosphor Duotone (default) or Tabler Outline for every interface, widget and title bar glyph, independently of the theme.
+- **Window artwork**: position the hub decoration by dragging it in the settings preview.
+
+### Fixes
+- Window artwork stays clear of the title bar, search footer and widgets panel.
+- Icon controls no longer draw translucent backplates, and selected icons no longer show rendering artifacts.
+- Settings cards are more compact, with shorter texts and hints shown on hover.
+- Codex sessions from before Zuno connected no longer send notifications, and one that starts right after connecting is no longer missed.
+
 ## [0.4.0] - 2026-12-21
 
 ### Features

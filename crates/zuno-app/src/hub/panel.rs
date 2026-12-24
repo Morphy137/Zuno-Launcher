@@ -444,7 +444,8 @@ fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Contex
     }
     let actions = actions(cx);
     let host = widgets::Host::Panel(hub.surface.raw_handle());
-    let live = widgets::Live { media: hub.media.as_ref(), art: &mut hub.art, host, actions: &actions, on_menu: &on_menu };
+    let live =
+        widgets::Live { media: hub.media.as_ref(), art: &mut hub.art, host, actions: &actions, on_menu: &on_menu };
     let size = WidgetSize::Medium;
     let body = widgets::body(widget, size, live, window, cx);
     let mut card = WidgetCard::new(SharedString::from(format!("wcard:{}", kind_key(kind))), label)
@@ -692,16 +693,14 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             .tooltip(Tooltip::text(tooltip))
             .on_mouse_down(MouseButton::Right, move |e, _, cx| {
                 cx.stop_propagation();
-                let _ = icon_menu.update(cx, |hub, cx| {
-                    hub.open_menu(e.position, MenuSpec::Widget { kind, target: None }, cx)
-                });
+                let _ = icon_menu
+                    .update(cx, |hub, cx| hub.open_menu(e.position, MenuSpec::Widget { kind, target: None }, cx));
             })
             .on_action(move |_: &ShowContextMenu, window, cx| {
                 let at =
                     ui::anchor_bounds(&key_id, window, cx).map_or_else(|| window.mouse_position(), |b| b.bottom_left());
-                let _ = icon_key_menu.update(cx, |hub, cx| {
-                    hub.open_menu(at, MenuSpec::Widget { kind, target: None }, cx)
-                });
+                let _ =
+                    icon_key_menu.update(cx, |hub, cx| hub.open_menu(at, MenuSpec::Widget { kind, target: None }, cx));
             })
             .children(content)
             .when(i.ring, |el| el.child(focus_ring(&theme, s(size / 2.0), 1.0)));
