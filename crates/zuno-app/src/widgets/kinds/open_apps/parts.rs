@@ -105,6 +105,10 @@ pub fn ring(theme: &Theme, size: f32, stroke: f32, fraction: f32, color: Rgba) -
     .size(theme.px(size))
 }
 
+/// Element ids of the hub panel start with it. There a frame redraws the whole hub and readings
+/// never stop, so only changes nobody would miss are eased and the chart steps instead of sliding.
+pub const PANEL: &str = "apps-p";
+
 /// How a history is drawn.
 #[derive(Clone, Copy)]
 pub struct Spark {
@@ -116,7 +120,8 @@ pub struct Spark {
     pub color: Rgba,
 }
 
-/// Bars of a history, oldest first. They move one place to the left when `reading` changes.
+/// Bars of a history, oldest first. They move one place to the left when `reading` changes (at once
+/// in the [`PANEL`]).
 #[allow(clippy::too_many_arguments)]
 pub fn spark(
     id: &str,
@@ -128,7 +133,8 @@ pub fn spark(
     cx: &mut App,
 ) -> AnyElement {
     let step = SharedString::from(format!("{id}:{reading}"));
-    let waiting = animate_from(step, 1.0, 0.0, Transition::enter(cx), window, cx);
+    let waiting =
+        if id.starts_with(PANEL) { 0.0 } else { animate_from(step, 1.0, 0.0, Transition::enter(cx), window, cx) };
     let max = animate(SharedString::from(format!("{id}:max")), look.max.max(1.0), Transition::data(cx), window, cx);
     let (slots, scale) = (look.slots, theme.tokens().ui_scale);
     // One more than fits: the oldest one leaves while the newest comes in.
@@ -180,8 +186,9 @@ pub fn moving_bytes(id: String, bytes: u64, window: &mut Window, cx: &mut App) -
 
 /// `value`, eased when it moved `least` or more since the last time it was. Nobody sees a bar move
 /// a pixel, and every reading changes every figure a little: those take their new value at once,
-/// so a quiet PC draws one frame per reading.
+/// so a quiet PC draws one frame per reading. The [`PANEL`] takes three times as much to move.
 pub fn eased(id: String, value: f32, least: f32, window: &mut Window, cx: &mut App) -> f32 {
+    let least = if id.starts_with(PANEL) { 3.0 * least } else { least };
     let id = SharedString::from(id);
     let anchor = window.use_keyed_state(motion::child_id(&id.clone().into(), "anchor"), cx, |_, _| value);
     let target = anchor.update(cx, |anchor, _| {

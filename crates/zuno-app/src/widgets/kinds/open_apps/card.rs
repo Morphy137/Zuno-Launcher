@@ -63,7 +63,7 @@ pub fn body(size: WidgetSize, host: Host, actions: &Actions, window: &mut Window
             // The way in may start on an older reading: draw the current one.
             let snapshot = Monitor::snapshot(cx).unwrap_or(snapshot);
             let surface = match (desktop, size) {
-                (false, _) => "apps-p",
+                (false, _) => parts::PANEL,
                 (true, WidgetSize::Large) => "apps-l",
                 (true, WidgetSize::Medium) => "apps-m",
                 (true, WidgetSize::Small) => "apps-s",

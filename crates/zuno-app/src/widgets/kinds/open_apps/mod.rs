@@ -12,7 +12,6 @@ use zuno_ui::{
     Theme,
     components::Glyph,
     i18n::{plural, t},
-    motion::{Transition, animate},
     theme::hsla,
 };
 
@@ -81,8 +80,8 @@ pub fn rail(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let top = snapshot.as_ref().and_then(|snapshot| {
         Monitor::get(cx).read(cx).selection(snapshot, &options).apps.first().map(|u| (*u).clone())
     });
-    let cpu = snapshot.as_ref().and_then(|s| s.system.cpu).unwrap_or(0.0) / 100.0;
-    let cpu = animate("apps-rail:cpu", cpu, Transition::data(cx), window, cx);
+    let cpu = snapshot.as_ref().and_then(|s| s.system.cpu).unwrap_or(0.0);
+    let cpu = parts::moving(format!("{}:rail:cpu", parts::PANEL), cpu, window, cx) / 100.0;
     let ring = parts::ring(&theme, RAIL, 3.4, cpu, c.accent).absolute().left_0().top_0();
     let centre = match &top {
         Some(usage) => parts::circular_tile(&theme, usage, 28.0, false),

@@ -338,7 +338,7 @@ fn latest_run(look: &Look, run: Run, window: &mut Window, cx: &mut App) -> Div {
         .flex_1()
         .min_w_0();
     let failure = parts::Failure { id: "github-run-failure", look: look.clone(), run: Some(run.clone()), inline: true };
-    let title = div().mx(look.px(-6.0)).flex().items_center().gap(look.px(2.0)).child(title).child(failure);
+    let title = div().ml(look.px(-6.0)).flex().items_center().gap(look.px(2.0)).child(title).child(failure);
     div().flex_none().flex().flex_col().gap(look.px(8.0)).child(title).child(parts::Pipeline {
         id: "github-run-steps",
         look: look.clone(),
