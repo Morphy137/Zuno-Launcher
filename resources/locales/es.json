@@ -410,6 +410,7 @@
   "settings.music.scrollVolume": "Rueda sobre el widget: volumen",
   "settings.music.clickOpens": "Clic abre el reproductor",
   "widgets.media.openPlayer": "Abrir el reproductor",
+  "widgets.media.seek": "Posición en la canción",
   "widgets.media.shuffle": "Aleatorio",
   "widgets.media.repeat": "Repetir",
   "widgets.media.volume": "Volumen",

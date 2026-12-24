@@ -2,15 +2,16 @@
 //! keeps it, never activated by a click) holding the same card as the hub's panel, on a soft
 //! desktop shadow (v13 A). The window is the card plus room for its shadow, and grows while the
 //! widget menu is open so the menu fits; the card never moves on screen when the window does.
+//! A new size glides: the window takes the room of both sizes at once and only the card moves in it.
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Instant};
 
 use zuno_core::{
     dock::media::MediaInfo,
     hub::WidgetView,
     placement::{layout::Frame, native},
     platform,
-    tokens::sizes::Elevation,
+    tokens::{DurationToken, EasingToken, sizes::Elevation},
     widgets::{WidgetKind, WidgetSize, desktop},
 };
 use zuno_shell::{
@@ -26,6 +27,7 @@ use zuno_ui::{
     Theme,
     components::{ContextMenu, MenuEntry, WidgetCard},
     i18n::t,
+    motion::{Transition, lerp},
     style::Numeric as _,
     theme::{TextSize, hsla},
 };
@@ -100,6 +102,64 @@ struct Menu {
     target: Option<MenuTarget>,
 }
 
+/// A card on screen: its top-left in physical px and its size in logical px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Shape {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+}
+
+impl Shape {
+    fn towards(self, to: Shape, t: f32) -> Shape {
+        Shape { x: lerp(self.x, to.x, t), y: lerp(self.y, to.y, t), w: lerp(self.w, to.w, t), h: lerp(self.h, to.h, t) }
+    }
+
+    /// The window around it (x, y, right, bottom), physical px.
+    fn window(self, pad: &Pad, scale: f32) -> (i32, i32, i32, i32) {
+        let (x, y) =
+            (self.x.round() as i32 - to_physical(pad.left, scale), self.y.round() as i32 - to_physical(pad.top, scale));
+        (x, y, x + window_width(self.w, pad, scale), y + window_height(self.h, pad, scale))
+    }
+}
+
+/// The card as last laid out.
+#[derive(Clone, Copy)]
+struct Laid {
+    size: WidgetSize,
+    shape: Shape,
+}
+
+/// The card on its way to a new size.
+#[derive(Clone, Copy)]
+struct Resize {
+    from: Laid,
+    start: Instant,
+    transition: Transition,
+}
+
+/// Share of a resize in which the old content leaves; the new one comes in during the rest.
+const CONTENT_OUT: f32 = 0.35;
+
+impl Resize {
+    fn shape(&self, to: Shape, now: Instant) -> Shape {
+        self.from.shape.towards(to, self.transition.progress(now.saturating_duration_since(self.start)))
+    }
+
+    /// Which size's content shows and its opacity: the layouts differ, so one leaves before the
+    /// other comes in.
+    fn content(&self, to: WidgetSize, now: Instant) -> (WidgetSize, f32) {
+        let elapsed = now.saturating_duration_since(self.start).as_secs_f32();
+        let t = (elapsed / self.transition.duration.as_secs_f32().max(f32::EPSILON)).min(1.0);
+        if t < CONTENT_OUT {
+            (self.from.size, 1.0 - t / CONTENT_OUT)
+        } else {
+            (to, (t - CONTENT_OUT) / (1.0 - CONTENT_OUT))
+        }
+    }
+}
+
 struct Move {
     cursor: (i32, i32),
     card: (i32, i32),
@@ -126,6 +186,9 @@ pub struct WidgetWindow {
     inset: (f32, f32),
     /// Last `place` call (x, y, w, h) and the scale it used.
     placed: Option<((i32, i32, i32, i32), f32)>,
+    laid: Option<Laid>,
+    resize: Option<Resize>,
+    resize_task: Option<Task<()>>,
     drag: Option<Move>,
     menu: Option<Menu>,
     menu_task: Option<Task<()>>,
@@ -171,6 +234,9 @@ impl WidgetWindow {
             card_at,
             inset: (MARGIN.left, MARGIN.top),
             placed: None,
+            laid: None,
+            resize: None,
+            resize_task: None,
             drag: None,
             menu: None,
             menu_task: None,
@@ -195,6 +261,7 @@ impl WidgetWindow {
     /// Moves the card to `at` (physical px).
     pub fn move_to(&mut self, at: (i32, i32), cx: &mut Context<Self>) {
         self.card_at = at;
+        self.resize = None;
         self.relayout(cx);
     }
 
@@ -253,14 +320,18 @@ impl WidgetWindow {
         let rect = Frame::new(self.card_at.0, self.card_at.1, to_physical(card.0, scale), to_physical(card.1, scale));
         let area = Frame::new(work.left, work.top, work.width(), work.height());
         self.card_at = desktop::clamp_into(rect, area);
-        let (left, top) = (to_physical(pad.left, scale), to_physical(pad.top, scale));
-        let rect = (
-            self.card_at.0 - left,
-            self.card_at.1 - top,
-            window_width(card.0, &pad, scale),
-            window_height(card.1, &pad, scale),
-        );
-        self.inset = (left as f32 / scale, top as f32 / scale);
+        let size = self.size(cx);
+        let shape = Shape { x: self.card_at.0 as f32, y: self.card_at.1 as f32, w: card.0, h: card.1 };
+        self.glide(Laid { size, shape }, cx);
+        let (mut x, mut y, mut right, mut bottom) = shape.window(&pad, scale);
+        if let Some(resize) = &self.resize {
+            // Room for the whole way at once: resizing the window on every frame would flicker.
+            let from = resize.from.shape;
+            let old = from.window(&self::pad((from.w, from.h), None, zoom), scale);
+            (x, y, right, bottom) = (x.min(old.0), y.min(old.1), right.max(old.2), bottom.max(old.3));
+        }
+        let rect = (x, y, right - x, bottom - y);
+        self.inset = ((self.card_at.0 - x) as f32 / scale, (self.card_at.1 - y) as f32 / scale);
         if self.placed != Some((rect, scale)) {
             self.placed = Some((rect, scale));
             // Outside this update, or GPUI misses the new size (see `Surface::place_exact`).
@@ -269,6 +340,36 @@ impl WidgetWindow {
         }
         self.track_open_apps(cx);
         cx.notify();
+    }
+
+    /// Lays the card out at `to`: a new size glides there from where the card is now. Anything else
+    /// (a new place, interface size or DPI) applies at once.
+    fn glide(&mut self, to: Laid, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let before = self.laid.replace(to);
+        let Some(before) = before.filter(|b| b.size != to.size) else { return };
+        let shown = match &self.resize {
+            Some(resize) => Laid { size: resize.content(before.size, now).0, shape: resize.shape(before.shape, now) },
+            None => before,
+        };
+        let transition = Transition::of(&Theme::widget(cx).tokens().motion, DurationToken::Normal, EasingToken::Enter);
+        if transition.duration.is_zero() || self.ghost || !self.surface.is_visible() {
+            self.resize = None;
+            return;
+        }
+        self.resize = Some(Resize { from: shown, start: now, transition });
+        self.resize_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(transition.duration).await;
+            let _ = this.update(cx, |this, cx| this.end_resize(cx));
+        }));
+    }
+
+    /// The card takes its new size now, and the window gives back the room it no longer needs.
+    fn end_resize(&mut self, cx: &mut Context<Self>) {
+        if self.resize.take().is_some() {
+            self.resize_task = None;
+            self.relayout(cx);
+        }
     }
 
     /// Tells Open apps where its card is, or that it is not on screen (a hidden ghost is not).
@@ -355,6 +456,7 @@ impl WidgetWindow {
         if self.ghost || self.drag.as_ref().is_some_and(|d| d.active) {
             return;
         }
+        self.end_resize(cx);
         let zoom = Theme::widget(cx).tokens().ui_scale;
         let (rows, seps) = menu_counts(target.is_some(), crate::hub::has_settings(self.kind));
         let size = (MENU_WIDTH * zoom, (MENU_CHROME + rows as f32 * MENU_ROW + seps as f32 * MENU_SEPARATOR) * zoom);
@@ -413,6 +515,7 @@ impl WidgetWindow {
         }
         // A move whose release never arrived ends here.
         self.drop_card(cx);
+        self.end_resize(cx);
         let Some(cursor) = platform::cursor_pos() else { return };
         let Some(((x, y, _, _), _)) = self.placed else { return };
         let others = Desktop::get(cx).map(|d| d.read(cx).card_rects(self.kind, cx)).unwrap_or_default();
@@ -509,20 +612,33 @@ impl Render for WidgetWindow {
         let theme = Theme::widget(cx).clone();
         let c = &theme.tokens().colors;
         let zoom = theme.tokens().ui_scale;
-        let card_width = self.card_width(cx);
-        let card_height = self.card_height(cx);
+        let target = (self.size(cx), self.card_width(cx), self.card_height(cx));
 
         let rescaled = self.placed.is_some_and(|(_, s)| (s - self.surface.scale()).abs() > f32::EPSILON);
-        let resized = self.placed.is_some_and(|((_, _, w, h), s)| {
-            let pad = pad((card_width, card_height), None, zoom);
-            self.menu.is_none() && (w != window_width(card_width, &pad, s) || h != window_height(card_height, &pad, s))
-        });
+        let resized = self.laid.is_some_and(|l| (l.size, l.shape.w, l.shape.h) != target);
         if rescaled || resized {
             cx.defer_in(window, |this, _, cx| this.relayout(cx));
         }
+        // The card stays as laid out until the window has been placed for a new size.
+        let (mut widget_size, mut card_width, mut card_height) =
+            self.laid.map_or(target, |l| (l.size, l.shape.w, l.shape.h));
+        let (mut left, mut top) = self.inset;
+        let mut content = 1.0;
+        if let (Some(resize), Some(laid)) = (&self.resize, self.laid) {
+            let now = Instant::now();
+            let shape = resize.shape(laid.shape, now);
+            let scale = self.surface.scale();
+            left += (shape.x - laid.shape.x) / scale;
+            top += (shape.y - laid.shape.y) / scale;
+            (card_width, card_height) = (shape.w, shape.h);
+            // The Music cards scale as one piece.
+            if self.kind != WidgetKind::Media {
+                (widget_size, content) = resize.content(laid.size, now);
+            }
+            window.request_animation_frame();
+        }
 
         let label = t(cx, spec(self.kind).label);
-        let widget_size = self.size(cx);
         let view = cx.entity().downgrade();
         let on_menu: TargetMenuAction = Rc::new(move |at, target, _, cx| {
             let _ = view.update(cx, |this, cx| this.open_menu(at, target, cx));
@@ -538,6 +654,7 @@ impl Render for WidgetWindow {
                     host,
                     actions: &self.actions,
                     on_menu: &on_menu,
+                    width: card_width / zoom,
                 };
                 body(view, widget_size, live, window, cx)
             }
@@ -562,18 +679,19 @@ impl Render for WidgetWindow {
             card = card.child(child);
         }
         let card = own.unwrap_or_else(|| card.into_any_element());
+        let backdrop = if content < 1.0 { super::backdrop(self.kind, &theme, cx) } else { c.card_solid };
         let shadow = theme.elevation(Elevation::DESKTOP, c.shadow_popup);
         let card = div()
             .id("desktop-card")
             .absolute()
-            .left(px(self.inset.0))
-            .top(px(self.inset.1))
+            .left(px(left))
+            .top(px(top))
             .w(px(card_width))
             .h(px(card_height))
             .overflow_hidden()
             .rounded(theme.px(radius))
             // Card tints of dark themes are see-through: the desktop must not show through.
-            .bg(hsla(c.card_solid))
+            .bg(hsla(backdrop))
             .shadow(vec![shadow])
             .when(self.ghost, |el| el.opacity(0.9))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
@@ -584,7 +702,7 @@ impl Render for WidgetWindow {
                     this.open_menu(e.position, None, cx);
                 }),
             )
-            .child(card);
+            .child(div().size_full().when(content < 1.0, |el| el.opacity(content)).child(card));
 
         let menu = self.menu.as_ref().map(|menu| {
             let at = point(px(self.inset.0 + menu.at.0), px(self.inset.1 + menu.at.1));
@@ -652,6 +770,25 @@ mod tests {
             }
         }
         assert!(differs, "summing the pads before rounding really is off by a pixel somewhere");
+    }
+
+    #[test]
+    fn a_resize_starts_and_ends_on_its_cards_and_swaps_the_content_once() {
+        let small = Laid { size: WidgetSize::Small, shape: Shape { x: 100.0, y: 50.0, w: 208.0, h: 260.0 } };
+        let large = Shape { x: 80.0, y: 50.0, w: 300.0, h: 374.0 };
+        let transition = Transition {
+            duration: std::time::Duration::from_millis(100),
+            easing: zuno_core::tokens::CubicBezier::LINEAR,
+        };
+        let start = Instant::now();
+        let resize = Resize { from: small, start, transition };
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        assert_eq!(resize.shape(large, at(0)), small.shape);
+        assert_eq!(resize.shape(large, at(50)), Shape { x: 90.0, y: 50.0, w: 254.0, h: 317.0 });
+        assert_eq!(resize.shape(large, at(100)), large);
+        assert_eq!(resize.content(WidgetSize::Large, at(0)), (WidgetSize::Small, 1.0));
+        assert_eq!(resize.content(WidgetSize::Large, at(35)).0, WidgetSize::Large);
+        assert_eq!(resize.content(WidgetSize::Large, at(100)), (WidgetSize::Large, 1.0));
     }
 
     #[test]

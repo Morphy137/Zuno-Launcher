@@ -385,15 +385,22 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     glow; a hover preview with progress and volume instead of button tooltips; the cover as the rail icon; a
     compact panel card with play / pause only; desktop cards (round, square, turntable) at S / M / L. Music
     cards have no ⋯ button: right-click or the menu key opens the menu. The preview names the song, then artist and
-    album; its height comes from the artwork look and the progress / times settings, never from the track. The three
-    desktop looks share one row of five controls.
+    album, and always has previous, play / pause and next, since the well may show only the artwork; its height
+    comes from the artwork look and the progress / times settings, never from the track. The three desktop looks
+    share one row of five controls.
+  - **Position:** a press or drag on the progress bar (panel, preview, square and turntable cards) or on the ring
+    (round card and preview) seeks on release, only when the player allows it. The chosen position stays shown until
+    the player reports one, at most 1.5 s.
+  - **Motion:** covers cross-fade, the accent and the title follow, jumps of the position glide (the normal tick does
+    not animate), and starting or ending playback fades one state out before the other comes in. All of it takes
+    `durationNormal` and asks for no frames afterwards.
   - **Volume:** the playing app's audio session (Core Audio), else the system volume; the wheel over the well
     changes it in 5 % steps (can be turned off). A click on the artwork or title opens the player (can be
     turned off).
   - **Cost:** progress ticks once a second and round artwork spins at 20 fps, only while playing and visible
     (not under other windows, not with motion off); the dock well and rail never spin.
-  - With no session the panel and desktop cards say "Nothing playing" next to an empty track ring with the music
-    glyph; the rail shows that same ring as a bare 48 px live icon (no card, no shadow), as the designed ring
+  - With no session the panel card says "Nothing playing" next to an empty track ring with the music glyph, and the
+    desktop card shows the ring over the text, centered; the rail shows that same ring as a bare 48 px live icon (no card, no shadow), as the designed ring
     without progress or cover; the dock well hides unless "Hide when nothing plays" is off.
   - **Left out, no public Windows API:** like, lyrics, release year and output device switching.
   - Settings: Settings › Widgets › Music. Defaults are not written, so an untouched entry stays
@@ -441,6 +448,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   uses a deterministic fixed `(width, height)` preset per `(WidgetKind, WidgetSize)` (`WidgetSize::size_for`, scaled
   by interface size) and never resizes dynamically with live data, empty/loading transitions, or tab/game switches;
   variable lists scroll inside an internal `ScrollArea` while hub panel cards retain auto-height.
+  Choosing another size glides (`durationNormal`, off with motion off): the window takes the room of both sizes at once
+  and gives it back at the end, and only the card moves inside it. The Music card scales as one piece; the others fade
+  the old layout out and the new one in.
 - Dragging a desktop widget moves it (5 px threshold, unless locked) with gentle snapping: within 16 px an
   edge lands 12 px inside the work area or 12 px beside another widget, or lines up with its edge. The card
   moves **frozen** (owner feedback, 2026-12-13: its content re-rendered on every step): only the window moves

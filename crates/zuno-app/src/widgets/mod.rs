@@ -163,6 +163,16 @@ pub fn dress(card: WidgetCard, kind: WidgetKind, radius: f32) -> WidgetCard {
     if kind == WidgetKind::Media { card.bare() } else { card }
 }
 
+/// What shows behind the content of a desktop card of `kind` while it changes size.
+pub fn backdrop(kind: WidgetKind, theme: &zuno_ui::Theme, cx: &App) -> zuno_core::tokens::Rgba {
+    #[cfg(feature = "focus")]
+    if kind == WidgetKind::Focus {
+        return kinds::focus::scene::palette(kinds::focus::snapshot(cx).scene).base;
+    }
+    let _ = (kind, cx);
+    theme.tokens().colors.card_solid
+}
+
 /// Corner radius of a desktop card of `kind` that draws its own card ([`own_card`]).
 pub fn own_radius(kind: WidgetKind, size: WidgetSize) -> f32 {
     match kind {
@@ -226,12 +236,14 @@ pub struct Live<'a> {
     pub actions: &'a Actions,
     #[cfg_attr(not(feature = "game-reminders"), allow(dead_code))]
     pub on_menu: &'a TargetMenuAction,
+    /// Width of a desktop card now, logical px before the widget scale (it moves while resizing).
+    pub width: f32,
 }
 
 /// The inside of a widget card.
 pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     match view {
-        WidgetView::Media => kinds::media::body(live.media, live.host, size, live.art, window, cx),
+        WidgetView::Media => kinds::media::body(live.media, live.host, live.width, live.art, window, cx),
         WidgetView::RunningSets { sets } => kinds::running_sets::body(sets, size, live.host, live.actions, window, cx),
         // Draw their own card ([`own_card`]).
         WidgetView::AgentUsage { .. }

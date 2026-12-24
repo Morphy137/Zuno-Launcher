@@ -3,7 +3,12 @@
 //! glows). Each surface keeps its images in an [`Artwork`]; one is rebuilt only when its inputs
 //! change, so a still widget costs nothing.
 
-use std::{collections::HashMap, rc::Rc, sync::Arc, time::Instant};
+use std::{
+    collections::HashMap,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use image::{Frame, RgbaImage, imageops};
 use zuno_core::{dock::media, tokens::Rgba, widgets::media::dominant_color};
@@ -101,6 +106,10 @@ pub struct Artwork {
     /// The unturned pixels of the slots that spin: scaling the cover again on every frame costs
     /// far more than turning it.
     stills: HashMap<&'static str, Still>,
+    /// What each cover slot shows ([`Artwork::turning`]'s source).
+    sources: HashMap<&'static str, u64>,
+    /// Covers just replaced, fading out over the new ones.
+    leaving: HashMap<&'static str, (Arc<RenderImage>, Instant)>,
 }
 
 impl Artwork {
@@ -147,6 +156,12 @@ impl Artwork {
             u64::from(cover.map_or(0, |c| c.generation)),
             if cover.is_none() { color_stamp(accent) } else { 0 },
         ]);
+        if self.sources.insert(name, source).is_some_and(|old| old != source)
+            && let Some(old) = self.images.remove(name)
+            && let Some((older, _)) = self.leaving.insert(name, (old.image, Instant::now()))
+        {
+            let _ = window.drop_image(older);
+        }
         let mut used = self.stills.remove(name).filter(|s| s.size == size && s.stamp == source);
         let image = self.image(name, size, stamp(&[source, u64::from(step)]), window, |w, h| {
             let still =
@@ -164,12 +179,35 @@ impl Artwork {
         image
     }
 
+    /// The cover `name` showed before and its opacity, while it fades out over `fade`.
+    pub fn leaving(
+        &mut self,
+        name: &'static str,
+        fade: Duration,
+        window: &mut Window,
+    ) -> Option<(Arc<RenderImage>, f32)> {
+        let (image, since) = self.leaving.get(name)?;
+        let gone = since.elapsed().as_secs_f32() / fade.as_secs_f32().max(f32::EPSILON);
+        if gone < 1.0 {
+            window.request_animation_frame();
+            return Some((image.clone(), 1.0 - gone));
+        }
+        if let Some((image, _)) = self.leaving.remove(name) {
+            let _ = window.drop_image(image);
+        }
+        None
+    }
+
     /// Drops the images, also from the window's texture atlas (the surface is hidden).
     pub fn clear(&mut self, window: &mut Window) {
         for (_, kept) in self.images.drain() {
             let _ = window.drop_image(kept.image);
         }
+        for (_, (image, _)) in self.leaving.drain() {
+            let _ = window.drop_image(image);
+        }
         self.stills.clear();
+        self.sources.clear();
     }
 }
 

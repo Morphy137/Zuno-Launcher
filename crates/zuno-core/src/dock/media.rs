@@ -61,6 +61,8 @@ pub struct MediaInfo {
     pub can_next: bool,
     pub can_shuffle: bool,
     pub can_repeat: bool,
+    /// The player lets others change the position.
+    pub can_seek: bool,
     pub shuffle: bool,
     pub repeat: Repeat,
     /// Generation of the current artwork ([`artwork`]); 0 when the session has none.
@@ -85,6 +87,8 @@ pub enum MediaCommand {
     ToggleShuffle,
     /// Off → all → one → off.
     CycleRepeat,
+    /// To this position of the track, in ms.
+    Seek(u64),
 }
 
 /// Current time on the clock of [`Timeline::updated_ms`].
@@ -330,6 +334,7 @@ impl Tracked {
         info.can_next = controls.IsNextEnabled().unwrap_or(true);
         info.can_shuffle = controls.IsShuffleEnabled().unwrap_or(false);
         info.can_repeat = controls.IsRepeatEnabled().unwrap_or(false);
+        info.can_seek = controls.IsPlaybackPositionEnabled().unwrap_or(false);
         info.shuffle = playback.IsShuffleActive().and_then(|v| v.Value()).unwrap_or(false);
         info.repeat = match playback.AutoRepeatMode().and_then(|v| v.Value()) {
             Ok(AutoRepeat::List) => Repeat::All,
@@ -535,6 +540,12 @@ impl<'a> Watcher<'a> {
                 };
                 session.TryChangeAutoRepeatModeAsync(next).map(drop)
             }
+            // The position counts from the start the player reports, which is not always zero.
+            MediaCommand::Seek(ms) => session
+                .GetTimelineProperties()
+                .and_then(|t| t.StartTime())
+                .and_then(|start| session.TryChangePlaybackPositionAsync(start.Duration + ms as i64 * 10_000))
+                .map(drop),
         };
         if let Err(e) = result {
             eprintln!("media command {command:?} failed: {e:?}");

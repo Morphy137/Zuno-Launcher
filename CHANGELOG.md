@@ -4,6 +4,8 @@
 
 ### Features
 - **Icon families**: choose Phosphor Duotone (default) or Tabler Outline for every interface, widget and title bar glyph, independently of the theme.
+- **Music**: previous, play / pause and next in the dock preview, and a press or drag on the progress bar or ring jumps to that point of the track (when the player allows it). Track changes, playback starting or ending, jumps and the volume are animated, and the desktop card with nothing playing is centered.
+- **Desktop widgets**: changing the size of a widget is animated.
 - **Window artwork**: position the hub decoration by dragging it in the settings preview.
 
 ### Fixes
