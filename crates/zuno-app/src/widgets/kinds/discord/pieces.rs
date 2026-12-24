@@ -199,10 +199,12 @@ impl RenderOnce for People {
         people.sort_by(|a, b| b.place.total_cmp(&a.place));
         div().relative().flex_none().w(paint.px(self.width)).h(paint.px(self.size)).children(people.into_iter().map(
             |row| -> AnyElement {
-                paint
-                    .avatar(&row.item.who, self.size)
-                    .border_2()
-                    .border_color(self.ring)
+                div()
+                    .size(paint.px(self.size))
+                    .p(paint.px(2.0))
+                    .rounded_full()
+                    .bg(self.ring)
+                    .child(paint.avatar(&row.item.who, self.size - 4.0))
                     .absolute()
                     .left(paint.px(start + row.place * self.step))
                     .top(paint.px((1.0 - row.opacity) * 4.0))

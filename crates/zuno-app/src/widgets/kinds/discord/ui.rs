@@ -118,7 +118,9 @@ impl Paint {
 
     /// One line, cut with an ellipsis when it does not fit.
     pub fn line(&self, text: impl Into<SharedString>, size: f32, color: Hsla) -> Div {
-        self.text(text, size, color).min_w_0().overflow_hidden().text_ellipsis()
+        // Room for the tail of a "g", which the clip would cut; it takes no space.
+        let tail = self.px(3.0);
+        self.text(text, size, color).min_w_0().overflow_hidden().text_ellipsis().pb(tail).mb(-tail)
     }
 
     pub fn icon(&self, name: &str, size: f32, color: Hsla) -> AnyElement {

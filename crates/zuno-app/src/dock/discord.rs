@@ -38,8 +38,9 @@ const PAD_RIGHT: f32 = sizes::WELL_PAD_COMPACT;
 const TILE: f32 = 24.0;
 const GAP: f32 = sizes::WELL_PAD_X;
 const AVATAR: f32 = 22.0;
-const OVERLAP: f32 = 13.0;
+const OVERLAP: f32 = 15.0;
 const DOTS: f32 = 12.0;
+const DOTS_GAP: f32 = GAP - 4.0;
 const PEOPLE: usize = 3;
 
 const PREVIEW_WIDTH: f32 = sizes::preview::NARROW;
@@ -47,7 +48,7 @@ const PREVIEW_PAD: f32 = sizes::preview::PAD;
 /// Room for every person the well shows, however many wrote.
 const PEOPLE_W: f32 = AVATAR + (PEOPLE - 1) as f32 * OVERLAP;
 /// The well's one width, whoever wrote.
-const WELL_W: f32 = PAD_LEFT + TILE + GAP + PEOPLE_W + GAP + DOTS + PAD_RIGHT;
+const WELL_W: f32 = PAD_LEFT + TILE + GAP + PEOPLE_W + DOTS_GAP + DOTS + PAD_RIGHT;
 /// Clickable header row that launches Discord directly from the preview.
 const HEADER_H: f32 = 22.0;
 const HEADER_GAP: f32 = 8.0;
@@ -104,7 +105,7 @@ impl Dock {
             .pl(paint.px(PAD_LEFT))
             .child(tile)
             .child(people)
-            .child(paint.icon("dots", DOTS, paint.secondary()))
+            .child(div().ml(paint.px(DOTS_GAP - GAP)).child(paint.icon("dots", DOTS, paint.secondary())))
     }
 
     /// The newest messages under the well while its preview shows, with the room it takes.
@@ -285,7 +286,7 @@ mod tests {
 
     #[test]
     fn compact_well_width_and_avatar_slot() {
-        assert_eq!(PEOPLE_W, 48.0);
+        assert_eq!(PEOPLE_W, 52.0);
         assert_eq!(WELL_W, 114.0);
     }
 }
