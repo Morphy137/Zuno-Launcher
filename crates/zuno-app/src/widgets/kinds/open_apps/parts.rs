@@ -128,7 +128,7 @@ pub fn spark(
     cx: &mut App,
 ) -> AnyElement {
     let step = SharedString::from(format!("{id}:{reading}"));
-    let waiting = animate_from(step, 1.0, 0.0, Transition::data(cx), window, cx);
+    let waiting = animate_from(step, 1.0, 0.0, Transition::enter(cx), window, cx);
     let max = animate(SharedString::from(format!("{id}:max")), look.max.max(1.0), Transition::data(cx), window, cx);
     let (slots, scale) = (look.slots, theme.tokens().ui_scale);
     // One more than fits: the oldest one leaves while the newest comes in.
@@ -167,15 +167,30 @@ pub fn spark(
     .into_any_element()
 }
 
-/// A value of a reading, easing to its new one. `id` names it in its window.
+/// A percentage of a reading, easing to its new one. `id` names it in its window.
 pub fn moving(id: String, value: f32, window: &mut Window, cx: &mut App) -> f32 {
-    animate(SharedString::from(id), value, Transition::data(cx), window, cx)
+    eased(id, value, 4.0, window, cx)
 }
 
 /// Bytes, easing like [`moving`] (megabyte steps).
 pub fn moving_bytes(id: String, bytes: u64, window: &mut Window, cx: &mut App) -> u64 {
-    let mb = moving(id, (bytes >> 20) as f32, window, cx);
+    let mb = eased(id, (bytes >> 20) as f32, 96.0, window, cx);
     (f64::from(mb.max(0.0)) * f64::from(1 << 20)) as u64
+}
+
+/// `value`, eased when it moved `least` or more since the last time it was. Nobody sees a bar move
+/// a pixel, and every reading changes every figure a little: those take their new value at once,
+/// so a quiet PC draws one frame per reading.
+pub fn eased(id: String, value: f32, least: f32, window: &mut Window, cx: &mut App) -> f32 {
+    let id = SharedString::from(id);
+    let anchor = window.use_keyed_state(motion::child_id(&id.clone().into(), "anchor"), cx, |_, _| value);
+    let target = anchor.update(cx, |anchor, _| {
+        if (value - *anchor).abs() >= least {
+            *anchor = value;
+        }
+        *anchor
+    });
+    animate(id, target, Transition::data(cx), window, cx) + value - target
 }
 
 pub fn percent_text(value: f32) -> SharedString {
@@ -566,7 +581,8 @@ pub fn list(
                 .child(content),
         );
     }
-    let height = moving(format!("{}:height", rows.surface), room as f32 * rows.height, window, cx);
+    let height = SharedString::from(format!("{}:height", rows.surface));
+    let height = animate(height, room as f32 * rows.height, Transition::data(cx), window, cx);
     holding(format!("{}:list", rows.surface).into(), cx)
         .flex_none()
         .relative()
@@ -603,7 +619,7 @@ fn app_row(
         })
     });
     let (el, i) = interactive(id.clone(), usage.name.clone(), on, window, cx);
-    let share = moving(format!("{surface}:share:{key}"), share.clamp(0.0, 1.0), window, cx);
+    let share = eased(format!("{surface}:share:{key}"), share.clamp(0.0, 1.0), 0.04, window, cx).clamp(0.0, 1.0);
     let light = if list.options.sort == Sort::Memory { c.chart_memory } else { c.accent };
     let radius = s(theme.corners(6.0));
     let ink = if usage.window.is_some() { c.text_primary } else { c.text_secondary };

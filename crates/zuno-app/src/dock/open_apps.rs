@@ -162,9 +162,9 @@ impl Dock {
         let snapshot = Monitor::snapshot(cx);
         let top = top_apps(cx);
         let layout = sizes::well_stack::layout(top.len());
-        let side = parts::moving("well-apps:side".into(), layout.icon, window, cx);
-        let step = parts::moving("well-apps:step".into(), layout.step, window, cx);
-        let start = parts::moving("well-apps:start".into(), layout.start_x, window, cx);
+        let side = animate("well-apps:side", layout.icon, Transition::data(cx), window, cx);
+        let step = animate("well-apps:step", layout.step, Transition::data(cx), window, cx);
+        let start = animate("well-apps:start", layout.start_x, Transition::data(cx), window, cx);
         let hot = |i: usize| self.pointer_on == Some(Control::OpenAppsIcon(i));
         let hot = (0..top.len()).find(|i| hot(*i)).map(|i| top[i].key.clone());
         let items = top.into_iter().map(|u| (u.key.clone(), u)).collect();
@@ -218,7 +218,8 @@ impl Dock {
         };
         let system = snapshot.as_ref().map(|s| &s.system);
         let cpu_pct = system.and_then(|s| s.cpu);
-        let cpu_now = parts::moving("well-apps:cpu".into(), cpu_pct.unwrap_or(0.0), window, cx);
+        // Always on screen and small: only a change worth seeing is worth its frames.
+        let cpu_now = parts::eased("well-apps:cpu".into(), cpu_pct.unwrap_or(0.0), 10.0, window, cx);
         let used = parts::moving_bytes("well-apps:ram".into(), system.map_or(0, |s| s.memory_used), window, cx);
         let cpu = column(
             t(cx, "widgets.openApps.cpu"),

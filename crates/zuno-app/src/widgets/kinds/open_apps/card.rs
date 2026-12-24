@@ -524,7 +524,7 @@ fn system_tiles(data: &Data, selection: &Selection, window: &mut Window, cx: &mu
         let mut segments: Vec<AnyElement> = Vec::new();
         for (usage, color) in selection.apps.iter().zip(colors) {
             let share = (usage.memory as f32 / total).min(1.0 - taken);
-            let share = parts::moving(format!("{surface}:segment:{}", segments.len()), share, window, cx);
+            let share = parts::eased(format!("{surface}:segment:{}", segments.len()), share, 0.04, window, cx);
             taken += share;
             segments.push(div().h_full().w(relative(share)).bg(hsla(color)).mr(s(1.0)).into_any_element());
         }
