@@ -412,7 +412,8 @@ fn hero(
     let s = |v: f32| theme.px(v);
     let color = accent(entry.game, &theme);
     let mut value = figure(&theme, entry, cx);
-    value.note = note(entry, view, cx);
+    // The marks already say how far a goal is.
+    value.note = if steps.is_some() { schedule_line(cx, entry, view) } else { note(entry, view, cx) };
     let value = swap(child_id(&id, "figure"), entry.done, value, window, cx);
     let ink = value.value.color.unwrap_or(hsla(c.text_secondary));
     let art = entry.game.banner.as_ref().map(std::path::PathBuf::from).filter(|p| picture::is_file(p));
@@ -479,7 +480,7 @@ fn hero(
                                 .child(SharedString::from(entry.game.name.clone())),
                         ),
                 )
-                .child(line(16.0, 21.0).font_weight(BOLD).child(SharedString::from(entry.reminder.name.clone())))
+                .child(line(16.0, 23.0).font_weight(BOLD).child(SharedString::from(entry.reminder.name.clone())))
                 .child(
                     div()
                         .flex()
@@ -793,7 +794,7 @@ fn agenda_row(
                     div()
                         .truncate()
                         .text_size(s(11.0))
-                        .line_height(s(14.0))
+                        .line_height(s(16.0))
                         .font_weight(theme.semibold())
                         .child(SharedString::from(entry.reminder.name.clone())),
                 )

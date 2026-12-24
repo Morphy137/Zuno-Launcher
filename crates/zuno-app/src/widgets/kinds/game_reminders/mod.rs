@@ -650,12 +650,11 @@ fn row(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(s(2.0))
                 .child(
                     div()
                         .truncate()
                         .text_size(s(11.0))
-                        .line_height(s(14.0))
+                        .line_height(s(16.0))
                         .font_weight(theme.semibold())
                         .child(SharedString::from(entry.reminder.name.clone())),
                 )
@@ -935,7 +934,7 @@ fn hero(
                     div()
                         .truncate()
                         .text_size(s(11.0))
-                        .line_height(s(14.0))
+                        .line_height(s(16.0))
                         .font_weight(theme.semibold())
                         .text_color(hsla(c.text_secondary))
                         .child(SharedString::from(entry.reminder.name.clone())),

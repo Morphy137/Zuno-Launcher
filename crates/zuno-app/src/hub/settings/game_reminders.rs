@@ -988,7 +988,7 @@ fn banner(game: &Game, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let color = widget::accent(game, &theme);
-    let art = game.banner.as_ref().map(PathBuf::from).filter(|p| p.is_file());
+    let art = game.banner.as_ref().map(PathBuf::from).filter(|p| picture::is_file(p));
     let has_art = art.is_some();
     let ink = if has_art { c.text_on_accent } else { c.text_primary };
     div()
@@ -1094,7 +1094,7 @@ fn game_column(
     let banner = banner(game, window, cx);
 
     let icon_art = widget::game_icon(&theme, game, 32.0, 8.0, cx);
-    let banner_art = match game.banner.as_ref().map(PathBuf::from).filter(|p| p.is_file()) {
+    let banner_art = match game.banner.as_ref().map(PathBuf::from).filter(|p| picture::is_file(p)) {
         Some(path) => img(picture::file(&path, gpui::size(s(48.0), s(32.0)), Fit::Cover))
             .aspect_ratio(1.5)
             .w(s(48.0))
