@@ -34,7 +34,8 @@ pub fn is_discord(aumid: &str) -> bool {
 }
 
 /// Fixed messages (the ones of the design), for the layout and tests, plus the lines of an
-/// optional script file (`title<TAB>text`), so messages can arrive while it runs. Never talks to
+/// optional script file (`title<TAB>text`), so messages can arrive while it runs. A first line `only`
+/// leaves the fixed ones out and `denied` answers as Windows without access. Never talks to
 /// anything.
 pub struct Sample {
     /// When it was made: the messages keep their times between reads.
@@ -49,8 +50,7 @@ impl Sample {
         Self { base: unix_now(), script, arrived: Vec::new() }
     }
 
-    fn scripted(&mut self) -> Vec<Notice> {
-        let text = self.script.as_ref().and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default();
+    fn scripted(&mut self, text: &str) -> Vec<Notice> {
         let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
         self.arrived.resize(lines.len().max(self.arrived.len()), unix_now());
         let notice = |(i, line): (usize, &&str)| {
@@ -63,6 +63,12 @@ impl Sample {
 
 impl Source for Sample {
     fn read(&mut self) -> Result<Vec<Notice>, SourceError> {
+        let text = self.script.as_ref().and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default();
+        let text = match text.trim_start().split_once('\n').map_or(text.trim(), |(first, _)| first.trim()) {
+            "denied" => return Err(SourceError::Denied),
+            "only" => return Ok(self.scripted(text.trim_start().trim_start_matches("only"))),
+            _ => text.as_str(),
+        };
         let toasts: [(&str, &str, i64); 6] = [
             ("Lena", "are you pushing the build today?", 150),
             ("Lena", "I can test it tonight", 125),
@@ -76,7 +82,7 @@ impl Source for Sample {
             .enumerate()
             .filter_map(|(i, (title, body, ago))| parse(i as u32 + 1, self.base - ago, title, body))
             .collect();
-        notices.extend(self.scripted());
+        notices.extend(self.scripted(text));
         Ok(notices)
     }
 }
