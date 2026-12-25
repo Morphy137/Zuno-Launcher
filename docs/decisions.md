@@ -37,6 +37,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   Win11 `DWMWA_SYSTEMBACKDROP_TYPE` (including `DWMSBT_TRANSIENTWINDOW` for Acrylic). GPUI's
   `WS_EX_NOREDIRECTIONBITMAP` composites the backdrop with the hub's 1 px bottom frame margin (`cyTopHeight = 0`),
   so DWM never paints native caption buttons behind the custom titlebar.
+- **Topmost patch** (`patches/gpui-pre-d3d11-topmost.patch`, one argument): GPUI's renderer takes the upper of the two
+  composition slots a window has instead of the lower one, which leaves the lower one for the hub's materials. Without
+  the patch composing fails and the system backdrops are used, so no default look depends on it. The crate is vendored
+  in `vendor/gpui-pre-d3d11` by the same script.
 - **Strangler migration** (`docs/migration-gpui.md`): `crates/zuno-shell` owns GPUI and all Win32 glue behind a
   Zuno API (window kinds, regions, hotkeys, tray, single instance) so GPUI churn stays in one crate;
   `zuno-core` stays UI-agnostic. The Tauri app kept shipping until phase 8 removed it.
@@ -932,16 +936,24 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     shadow are derived from it; the fill and glyph are darkened (light themes) or lightened (dark themes)
     until they reach 3:1 against the surface (glyph 4.5:1 on dark), and the text on the accent is white or
     dark ink, whichever contrasts more.
-  - **Material**: window background theme default / Mica / Mica Alt / Acrylic / Solid (the dock stays solid),
-    plus a transparency slider (0–100, 50 = the theme). The window paints `backdropTop` → `backdrop` straight
-    over the material; 0 makes them opaque and 100 lowers them to the least alpha at which the theme's text
-    still reaches 4.5:1 over white or black showing through (computed per theme). Panels and cards on top are
-    either fills (light themes, alpha ≥ 0.5: opaque at 0, half their alpha at 100) or tints of the backdrop
-    (dark themes, a few % of white or black), which keep their alpha: raising them turned Graphite cards
-    near-white under light text (owner feedback round 4). Built-in themes keep `backdropTop` translucent (`E0`),
-    and interactive controls use adaptive `control` / `controlHover` fills scaled by `personalize::apply` so they
-    follow the active material and transparency. The slider is disabled for a solid window, which has
-    no material behind it.
+  - **Material**: window background theme default / Mica / Mica Alt / Acrylic / Liquid Glass / Aurora / Solid (the
+    dock and the desktop widgets stay solid), chosen from tiles painted from the same recipe as the window
+    (`zuno-core/src/material_preview.rs`), plus a transparency slider (0–100, 50 = the theme) that is seen on the
+    window while it is dragged.
+    - Each material is a **recipe** (`zuno-core/src/material.rs`): what it looks at (wallpaper or the windows behind),
+      blur, saturation, theme tint, colour clouds, sheen, pointer light, rim, lens band and grain. Windows' own
+      backdrops gave no control over any of it, and under a theme's tint they all looked the same (owner feedback).
+    - `personalize::plain` applies accent, corners and motion; `material::dress` then sets the tint and the fills of
+      panels, cards and controls for the material and the transparency. The tint never goes below the alpha at which
+      the theme's text reaches 4.5:1 with white, black or a vivid colour behind, tested for every theme.
+    - **Liquid Glass** is a barely blurred lens band along the edge around a softly blurred, saturated centre, with
+      little tint, a sheen at the top, a bright rim and a light that follows the pointer (or the window's place on the
+      screen while it moves). Backdrop brushes cannot be bent, so there is no true refraction.
+    - `zuno-shell/src/backdrop` composes it with the public `Windows.UI.Composition` API in the window's lower
+      composition slot. Nothing animates while idle, and the light only moves with the pointer.
+    - The window shows the theme's solid look while it is inactive (as Windows does), with transparency effects off,
+      with energy saver on and on Windows 10; Settings says why when Windows is the reason. If composing fails on
+      Windows 11 the hub falls back to the closest system backdrop.
   - **Shape** offers Sharp, Default and Rounded corners. Default retains each theme's window and control radius tokens. Sharp uses 0 and 2 px, while Rounded uses 12 and 8 px. A 0 px window radius also turns off Windows 11 corner rounding. The main window uses Windows' own corners. The window radius token shapes popups and cards.
     `appearance.dockShape` (`tightNotch` E1 default `10/10`, `floatingIsland` E5 `gap 6 / r16`, `flushTab` E6
     `0/16`) is selectable in Settings › Personalization › Shape and updates the GPUI outline, hit-test region,
@@ -956,7 +968,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     every page (it replaced `prefers-reduced-motion`, so "Full" can override Windows).
   - **Custom themes** (`%APPDATA%\Zuno\themes`, one JSON file per theme, the file name is the id `user-…`):
     "Save as theme" keeps the current colors, material, transparency and corners as a theme (base palette +
-    the tokens that differ), selects it and puts those options back to their defaults so nothing changes on
+    the tokens that differ, before the material dresses them, and an optional `transparency`), selects it and puts those options back to their defaults so nothing changes on
     screen. User themes show as cards after the built-ins with Duplicate, Export and Delete (deleting the theme
     in use falls back to its base). Import validates the file: unknown or invalid tokens are ignored, missing
     ones come from the base theme, and fonts, motion and `url()` values are never read. Exported settings keep

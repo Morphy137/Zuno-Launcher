@@ -16,6 +16,7 @@
 - **Running sets**: every set is a tile in its own colour with the icons of its apps; click one to bring it forward or open it. The dock's current set stands out.
 - **Open apps**: clicking a program opens its window, and the small and medium cards show more programs.
 - **Zuno actions**: keys that cannot run yet are no longer shown, and states and presses are animated.
+- **Window materials**: Mica, Mica Alt and Acrylic now look clearly different from each other, and there are two new ones: Liquid Glass, clear and bright with lit edges that follow the pointer, and Aurora, clouds of the theme's colors. Settings shows each one as a preview, the transparency slider is seen on the window while it moves, and a hint tells when Windows has transparency turned off.
 - **Window artwork**: position the hub decoration by dragging it in the settings preview.
 
 ### Fixes
