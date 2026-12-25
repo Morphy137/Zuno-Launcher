@@ -110,7 +110,7 @@ fn spec(material: Material) -> Option<Spec> {
         Material::LiquidGlass => Spec {
             source: Source::Behind,
             blur: (9.0, 2.5),
-            saturation: (1.8, 2.0),
+            saturation: (2.2, 2.5),
             tint: (0.64, 0.0),
             depth: 0.05,
             panel: (0.22, 0.12),

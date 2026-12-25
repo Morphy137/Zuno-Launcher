@@ -9,7 +9,11 @@
 mod effect;
 mod support;
 
-use std::{cell::RefCell, collections::HashMap, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use windows::{
     Foundation::TimeSpan,
@@ -60,8 +64,8 @@ pub struct Glide {
 
 impl Glide {
     pub const INSTANT: Self = Self { duration: Duration::ZERO, easing: CubicBezier::LINEAR };
-    /// The light catching up with the pointer.
-    const FOLLOW: Self = Self { duration: Duration::from_millis(140), easing: CubicBezier::new(0.2, 0.7, 0.3, 1.0) };
+    /// The pointer's light coming on or going out.
+    const LIGHT: Self = Self { duration: Duration::from_millis(140), easing: CubicBezier::new(0.2, 0.7, 0.3, 1.0) };
 }
 
 /// What to show.
@@ -78,14 +82,15 @@ pub struct Look {
 const SUBCLASS_ID: usize = 0x5A56;
 /// Radius of the light that follows the pointer, and of its glint on the rim, logical px.
 const LIGHT_RADIUS: f32 = 190.0;
+/// The light moves in steps this far apart: every frame Windows draws here blurs everything behind
+/// again, and a glow this soft looks the same at a fraction of them.
+const FOLLOW_EVERY: Duration = Duration::from_millis(32);
 /// Strokes that make the bevel.
 const BEVEL: usize = 5;
 /// Windows 11 rounds windows by 8 logical px.
 const CORNER: f32 = 8.0;
 /// Place and size of Aurora's clouds, in window sizes: centre x, centre y, width, height.
 const CLOUDS: [[f32; 4]; 3] = [[0.16, 0.10, 1.15, 1.05], [0.98, 0.34, 1.05, 1.15], [0.42, 1.06, 1.30, 0.95]];
-/// How far a cloud drifts towards the pointer, in distances from the window's centre.
-const DRIFT: [f32; 3] = [0.10, -0.07, 0.05];
 
 thread_local! {
     static LAYERS: RefCell<HashMap<isize, Layer>> = RefCell::new(HashMap::new());
@@ -173,8 +178,9 @@ struct Layer {
     look: Look,
     compositor: Compositor,
     _target: DesktopWindowTarget,
-    /// What is behind, barely blurred: the band along the edges of a lens.
-    lens: SpriteVisual,
+    /// What is behind, barely blurred: strips along the edges (left, top, right, bottom), because
+    /// Windows blurs a visual's whole area again on every frame it draws there.
+    lens: [SpriteVisual; 4],
     lens_effect: CompositionEffectBrush,
     behind: SpriteVisual,
     behind_effect: CompositionEffectBrush,
@@ -194,6 +200,8 @@ struct Layer {
     /// Client size, physical px.
     size: (f32, f32),
     pointer: Option<(f32, f32)>,
+    /// When the light last set off after the pointer.
+    followed: Instant,
 }
 
 impl Layer {
@@ -227,8 +235,13 @@ impl Layer {
         // Windows may have no wallpaper to give (a solid desktop color, a remote session).
         let wallpaper_effect =
             c.TryCreateBlurredWallpaperBackdropBrush().and_then(|wallpaper| filtered(&wallpaper)).ok();
-        let lens = sprite(&c, &root)?;
-        lens.SetBrush(&lens_effect)?;
+        let strip = || {
+            let strip = c.CreateSpriteVisual()?;
+            strip.SetBrush(&lens_effect)?;
+            root.Children()?.InsertAtTop(&strip)?;
+            Ok::<_, windows::core::Error>(strip)
+        };
+        let lens = [strip()?, strip()?, strip()?, strip()?];
         let behind = sprite(&c, &root)?;
         behind.SetBrush(&behind_effect)?;
         let behind_clip = c.CreateRectangleClip()?;
@@ -277,6 +290,7 @@ impl Layer {
             active: unsafe { GetForegroundWindow() } == hwnd,
             size: (0.0, 0.0),
             pointer: None,
+            followed: Instant::now(),
         })
     }
 
@@ -330,7 +344,9 @@ impl Layer {
             m.scalar(&self.wallpaper, "Opacity", f32::from(u8::from(from_wallpaper)))?;
             // Hidden layers cost nothing: Windows skips the blur nobody would see.
             m.visible(&self.behind, lively && !from_wallpaper)?;
-            m.visible(&self.lens, lively && !from_wallpaper && r.lens > 0.0)?;
+            for strip in &self.lens {
+                m.visible(strip, lively && !from_wallpaper && r.lens > 0.0)?;
+            }
             m.visible(&self.wallpaper, lively && from_wallpaper)?;
             m.colors(&self.tint.stops, &r.tint)?;
             for (cloud, &wash) in self.clouds.iter().zip(&r.wash) {
@@ -347,7 +363,8 @@ impl Layer {
             m.colors(&rim.glint_stops, &[edge(1.0), clear(r.rim)])?;
             m.visible(&rim.visual, lively && r.rim.a > 0)?;
         } else {
-            for visual in [&self.behind, &self.lens, &self.wallpaper, &self.sheen.visual, &self.light.visual] {
+            let lights = [&self.behind, &self.wallpaper, &self.sheen.visual, &self.light.visual];
+            for visual in self.lens.iter().chain(lights) {
                 m.visible(visual, false)?;
             }
             for cloud in &self.clouds {
@@ -387,6 +404,20 @@ impl Layer {
         self.behind_clip.SetTopRightRadius(inner)?;
         self.behind_clip.SetBottomLeftRadius(inner)?;
         self.behind_clip.SetBottomRightRadius(inner)?;
+
+        // Up to where the rounded corners of the centre end.
+        let depth = lens + corner * 1.5;
+        let tall = (height - 2.0 * depth).max(0.0);
+        let strips = [
+            (0.0, depth, depth, tall),
+            (0.0, 0.0, width, depth),
+            (width - depth, depth, depth, tall),
+            (0.0, height - depth, width, depth),
+        ];
+        for (strip, (x, y, w, h)) in self.lens.iter().zip(strips) {
+            strip.SetOffset(v3(x, y))?;
+            strip.SetSize(v2(w, h))?;
+        }
 
         let line = scale.round().max(1.0);
         self.rim.visual.SetSize(v2(width, height))?;
@@ -436,32 +467,29 @@ impl Layer {
         if self.pointer == at {
             return Ok(());
         }
-        let Some(r) = &self.look.recipe else { return Ok(()) };
-        let before = std::mem::replace(&mut self.pointer, at);
-        if r.light.a == 0 && r.wash[0].a == 0 {
+        if at.is_some() && self.pointer.is_some() && self.followed.elapsed() < FOLLOW_EVERY {
             return Ok(());
         }
-        let still = Glide { duration: Duration::ZERO, ..Glide::FOLLOW };
-        let m = Motion::new(&self.compositor, Glide::FOLLOW)?;
-        if r.light.a > 0 {
-            if let Some((x, y)) = at {
-                // It appears where the pointer comes in instead of flying there.
-                let place = if before.is_none() { &Motion::new(&self.compositor, still)? } else { &m };
-                place.offset(&self.light.visual, v3(x, y))?;
-                place.vector(&self.rim.glint, "EllipseCenter", v2(x, y))?;
-            }
-            let lit = f32::from(u8::from(at.is_some()));
-            m.scalar(&self.light.visual, "Opacity", lit)?;
-            if before.is_none() || at.is_none() {
-                m.scalar(&self.rim.shapes[1], "StrokeThickness", self.scale().round().max(1.0) * 1.5 * lit)?;
+        self.followed = Instant::now();
+        let Some(r) = &self.look.recipe else { return Ok(()) };
+        let before = std::mem::replace(&mut self.pointer, at);
+        if r.light.a == 0 {
+            return Ok(());
+        }
+        if let Some((x, y)) = at {
+            self.light.visual.SetOffset(v3(x, y))?;
+            // Away from the edges it lights nothing, and moving it would redraw the whole window.
+            let near =
+                |(x, y): (f32, f32)| x.min(y).min(self.size.0 - x).min(self.size.1 - y) < LIGHT_RADIUS * self.scale();
+            if near((x, y)) || before.is_none_or(near) {
+                self.rim.glint.SetEllipseCenter(v2(x, y))?;
             }
         }
-        if r.wash[0].a > 0 {
-            let slow = Motion::new(&self.compositor, Glide { duration: Duration::from_millis(600), ..Glide::FOLLOW })?;
-            let (dx, dy) = at.map_or((0.0, 0.0), |(x, y)| (x - self.size.0 / 2.0, y - self.size.1 / 2.0));
-            for (cloud, drift) in self.clouds.iter().zip(DRIFT) {
-                slow.offset(&cloud.visual, v3(dx * drift, dy * drift))?;
-            }
+        if before.is_none() || at.is_none() {
+            let m = Motion::new(&self.compositor, Glide::LIGHT)?;
+            let lit = f32::from(u8::from(at.is_some()));
+            m.scalar(&self.light.visual, "Opacity", lit)?;
+            m.scalar(&self.rim.shapes[1], "StrokeThickness", self.scale().round().max(1.0) * 1.5 * lit)?;
         }
         Ok(())
     }
@@ -530,18 +558,6 @@ impl Motion {
         let animation = self.compositor.CreateScalarKeyFrameAnimation()?;
         animation.InsertKeyFrameWithEasingFunction(1.0, to, &self.easing)?;
         self.start(&on.cast()?, name, &animation.cast()?)
-    }
-
-    fn vector(&self, on: &impl windows::core::Interface, name: &str, to: Vector2) -> Result<()> {
-        let animation = self.compositor.CreateVector2KeyFrameAnimation()?;
-        animation.InsertKeyFrameWithEasingFunction(1.0, to, &self.easing)?;
-        self.start(&on.cast()?, name, &animation.cast()?)
-    }
-
-    fn offset(&self, on: &SpriteVisual, to: Vector3) -> Result<()> {
-        let animation = self.compositor.CreateVector3KeyFrameAnimation()?;
-        animation.InsertKeyFrameWithEasingFunction(1.0, to, &self.easing)?;
-        self.start(&on.cast()?, "Offset", &animation.cast()?)
     }
 
     fn colors(&self, stops: &[CompositionColorGradientStop], to: &[Rgba]) -> Result<()> {
