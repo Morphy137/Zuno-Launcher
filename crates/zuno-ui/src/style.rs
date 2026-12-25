@@ -7,13 +7,18 @@ use std::{
 };
 
 use zuno_shell::gpui::{
-    App, Bounds, Div, ElementId, Entity, FocusHandle, Global, Hsla, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, WindowId, div,
+    AbsoluteLength, App, Bounds, Corners, Div, ElementId, Entity, FocusHandle, Global, Hsla, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    Window, WindowId, div, px,
 };
 
+use zuno_core::tokens::{DurationToken, EasingToken};
+
 use crate::{
+    marker::Marker,
     motion::{Transition, child_id, lerp},
     theme::{Theme, hsla},
+    veil::Veil,
 };
 
 /// Pointer state of one element, kept across frames under its id.
@@ -57,19 +62,34 @@ pub const PRESSED_OPACITY: f32 = 0.65;
 /// Opacity of hovered artwork and links, which take no wash.
 pub const HOVERED_OPACITY: f32 = 0.85;
 
-/// The one hover and press look of everything that answers the pointer. It follows GPUI's own
-/// hover and active state, so it costs nothing while the pointer is elsewhere.
+/// The one hover and press look of everything that answers the pointer: the wash fades, the press
+/// shows at once. It costs nothing while the pointer is elsewhere.
 pub trait Feedback: StatefulInteractiveElement + Styled + Sized {
     /// Wash on hover, dimmed wash while pressed, for elements without a fill of their own. The
     /// hand cursor is [`Self::pressable`]'s: use this one where a left click does nothing.
-    fn reactive(self, theme: &Theme) -> Self {
+    fn reactive(mut self, theme: &Theme) -> Self
+    where
+        Self: ParentElement,
+    {
         let c = &theme.tokens().colors;
         let (hover, pressed) = (hsla(c.subtle_hover), hsla(c.subtle_pressed));
-        self.hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed).opacity(PRESSED_OPACITY))
+        // The wash has the corners the element has so far: round it before.
+        let set = self.style().corner_radii.clone();
+        let corner = |at: Option<AbsoluteLength>| at.map_or(px(0.0), |at| at.to_pixels(px(16.0)));
+        let corners = Corners {
+            top_left: corner(set.top_left),
+            top_right: corner(set.top_right),
+            bottom_right: corner(set.bottom_right),
+            bottom_left: corner(set.bottom_left),
+        };
+        self.active(move |s| s.bg(pressed).opacity(PRESSED_OPACITY)).child(Veil::new(corners, hover, None))
     }
 
     /// [`Self::reactive`] with the hand cursor.
-    fn pressable(self, theme: &Theme) -> Self {
+    fn pressable(self, theme: &Theme) -> Self
+    where
+        Self: ParentElement,
+    {
         self.reactive(theme).cursor_pointer()
     }
 
@@ -85,18 +105,8 @@ pub trait Feedback: StatefulInteractiveElement + Styled + Sized {
     where
         Self: ParentElement,
     {
-        let group: SharedString = group.into();
         let c = &theme.tokens().colors;
-        let (wash, line) = (hsla(c.subtle_hover), hsla(c.stroke_strong));
-        let veil = div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .rounded(radius)
-            .border_1()
-            .border_color(line.opacity(0.0))
-            .group_hover(group.clone(), move |s| s.bg(wash).border_color(line));
+        let veil = Veil::new(Corners::all(radius), hsla(c.subtle_hover), Some(hsla(c.stroke_strong)));
         self.group(group).active(|s| s.opacity(PRESSED_OPACITY)).child(veil)
     }
 }
@@ -153,19 +163,15 @@ pub fn focus_visible(handle: &FocusHandle, window: &Window) -> bool {
     handle.is_focused(window) && window.last_input_was_keyboard()
 }
 
-/// The 2 px accent outline of a focused control, `offset` px outside it (negative: inside).
+/// The 2 px accent outline of a focused control, `offset` px outside it (negative: inside). It
+/// glides there from the control that had the focus.
 pub fn focus_ring(theme: &Theme, radius: Pixels, offset: f32) -> impl IntoElement {
     // Like CSS `outline-offset`: the 2 px line starts `offset` px out, leaving a gap before it.
     let o = theme.px(offset + 2.0);
-    div()
-        .absolute()
-        .top(-o)
-        .left(-o)
-        .right(-o)
-        .bottom(-o)
-        .rounded(radius + o)
-        .border(theme.px(2.0))
-        .border_color(hsla(theme.tokens().colors.accent))
+    let ring =
+        div().size_full().rounded(radius + o).border(theme.px(2.0)).border_color(hsla(theme.tokens().colors.accent));
+    let transition = Transition::of(&theme.tokens().motion, DurationToken::Fast, EasingToken::Enter);
+    div().absolute().top(-o).left(-o).right(-o).bottom(-o).child(Marker::focus(transition, ring))
 }
 
 /// Window bounds of an element from the last frame, kept under `id` (anchors for overlays).
@@ -280,7 +286,7 @@ pub fn press_bounce(clock: &Entity<Option<Instant>>, window: &mut Window, cx: &m
     let Some(start) = *clock.read(cx) else { return 1.0 };
     let scale = press_scale(start.elapsed(), normal, theme);
     if start.elapsed() < normal {
-        window.request_animation_frame();
+        crate::motion::frame(window, cx);
     }
     scale
 }

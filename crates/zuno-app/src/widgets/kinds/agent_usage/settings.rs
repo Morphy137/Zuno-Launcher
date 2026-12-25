@@ -9,7 +9,7 @@ use zuno_core::widgets::{
 use zuno_shell::gpui::{
     AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, rgb,
+    rgb,
 };
 use zuno_ui::{
     InputState,
@@ -19,7 +19,7 @@ use zuno_ui::{
 };
 
 use super::ui::{self, Look};
-use crate::{hub, picture::Shape, state::Store};
+use crate::{hub, picture::Shape, state::Store, widgets::kinds::netui};
 
 fn set(cx: &mut App, f: impl FnOnce(&mut AgentUsageSettings)) {
     hub::edit(cx, |c| c.edit_agent_usage(f));
@@ -94,28 +94,19 @@ fn segmented<T: Copy + PartialEq + 'static>(
     stretch: bool,
     apply: fn(&mut AgentUsageSettings, T),
 ) -> Div {
-    let shadow = zuno_core::tokens::Shadow::new(0.0, 1.0, 2.0, look.theme.tokens().colors.shadow);
-    div().flex().flex_none().p(look.px(2.0)).gap(look.px(2.0)).rounded(look.px(6.0)).bg(look.ink(0.04)).children(
-        options.iter().enumerate().map(|(i, (value, text))| {
-            let (value, selected) = (*value, *value == current);
-            let mut text = look.text(text.clone(), 11.0, if selected { look.primary() } else { look.tertiary() });
-            if selected {
-                text = text.font_weight(look.semibold());
-            }
-            div()
+    let labels = options.iter().map(|(_, text)| text.clone()).collect();
+    let chosen = options.iter().position(|(value, _)| *value == current);
+    let raised = ui::text_on(look);
+    let look = &netui::Look::of(look.theme.clone());
+    netui::segments(look, id, labels, chosen, raised, stretch).children(options.iter().enumerate().map(
+        |(i, (value, text))| {
+            let value = *value;
+            netui::segment(look, text.clone(), chosen == Some(i), stretch)
                 .id((id, i))
-                .h(look.px(24.0))
-                .px(look.px(10.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(stretch, |el| el.flex_1())
-                .rounded(look.px(4.0))
-                .when(selected, |el| el.bg(ui::text_on(look)).shadow(vec![look.theme.shadow(&shadow)]))
-                .child(text)
+                .cursor_pointer()
                 .on_click(move |_, _, cx| set(cx, |s| apply(s, value)))
-        }),
-    )
+        },
+    ))
 }
 
 fn dropdown<T: Copy + PartialEq + 'static>(

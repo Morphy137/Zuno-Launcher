@@ -64,7 +64,20 @@ pub fn jump(
     window: &mut Window,
     cx: &mut App,
 ) -> f32 {
-    let state = window.use_keyed_state(id.into(), cx, |_, _| Tween::settled(target));
+    jump_from(id, target, target, step, transition, window, cx)
+}
+
+/// [`jump`] for something that appears: the first time it eases from `from`.
+pub fn jump_from(
+    id: impl Into<ElementId>,
+    from: f32,
+    target: f32,
+    step: f32,
+    transition: Transition,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    let state = window.use_keyed_state(id.into(), cx, |_, _| Tween::settled(from));
     let now = Instant::now();
     let (value, running) = state.update(cx, |tween, _| {
         if (target - tween.to).abs() > step {
@@ -77,7 +90,7 @@ pub fn jump(
         (tween.value_at(now), tween.is_running(now))
     });
     if running {
-        window.request_animation_frame();
+        zuno_ui::motion::frame(window, cx);
     }
     value
 }

@@ -258,7 +258,7 @@ fn strip(key: &str, games: &[&Game], filter: Option<&str>, window: &mut Window, 
         (strip.handle.clone(), (at > 1.0, at < max - 1.0), redraw)
     });
     if redraw {
-        window.request_animation_frame();
+        zuno_ui::motion::frame(window, cx);
     }
     let mut arrow = |name: &'static str, shown: bool, way: f32| {
         let t = animate(child_id(&id, name), f32::from(u8::from(shown)), Transition::hover(cx), window, cx);

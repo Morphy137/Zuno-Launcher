@@ -264,7 +264,7 @@ fn arrival(id: ElementId, key: impl Hash, transition: Transition, window: &mut W
         (tween.value_at(now), tween.is_running(now))
     });
     if running {
-        window.request_animation_frame();
+        zuno_ui::motion::frame(window, cx);
     }
     value
 }
@@ -361,7 +361,7 @@ pub fn played(id: &'static str, now: &Now, window: &mut Window, cx: &mut App) ->
         (share, moving, pending, s.held)
     });
     if moving {
-        window.request_animation_frame();
+        zuno_ui::motion::frame(window, cx);
     }
     let at = |share: f32| (clock((share * duration as f32) as u64).into(), clock(duration).into());
     let times = match pending {

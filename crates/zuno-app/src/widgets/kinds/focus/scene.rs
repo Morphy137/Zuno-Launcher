@@ -162,7 +162,7 @@ pub fn shown(id: impl Into<ElementId>, scene: Scene, window: &mut Window, cx: &m
         (Shown { from: *from, to: *to, t: tween.value_at(now) }, tween.is_running(now))
     });
     if running {
-        window.request_animation_frame();
+        zuno_ui::motion::frame(window, cx);
     }
     shown
 }

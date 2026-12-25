@@ -32,7 +32,7 @@ use super::{
     ui::{self, Column, Look, OnMenu},
     views,
 };
-use crate::widgets::live;
+use crate::widgets::{kinds::gauge::jump, live};
 
 /// Medium is the designed card; Large draws it this much bigger.
 const LARGE: f32 = 1.2;
@@ -273,7 +273,7 @@ pub(super) fn key_figures(look: &Look, report: &Report, window: &mut Window, cx:
         div().relative().flex_none().size(look.px(38.0)).flex().items_center().justify_center().child(glyph)
     };
     let chat = tile(ui::icon(look, "chat", 17.0, look.secondary())).rounded_full().bg(look.ink(0.05));
-    let used = animate("usage-cache-ring", report.cache_hit, Transition::data(cx), window, cx);
+    let used = jump("usage-cache-ring", report.cache_hit, 0.02, Transition::data(cx), window, cx);
     let color = ui::mix_colors()[0];
     let ring = crate::widgets::kinds::subscriptions::ring(
         &look.theme,

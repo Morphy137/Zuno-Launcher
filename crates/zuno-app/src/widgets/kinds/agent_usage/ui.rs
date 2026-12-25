@@ -19,7 +19,7 @@ use zuno_ui::{
     actions::{Activate, CONTEXT},
     components::Tooltip,
     i18n::t,
-    motion::{Transition, animate, animate_from},
+    motion::{Transition, animate},
     style::{Feedback as _, focus_handle, focus_ring, focus_visible},
     theme::hsla,
 };
@@ -29,6 +29,7 @@ use crate::{
     brand::{self, Brand},
     picture::Shape,
     state::Store,
+    widgets::kinds::gauge::{jump, jump_from},
 };
 
 /// The theme at the scale of the surface being drawn.
@@ -246,16 +247,21 @@ pub fn agent_color(agent: Agent) -> Hsla {
     .into()
 }
 
-/// A figure on its way to `value`.
+/// The share of a bar that is worth a transition: usage creeps while an agent works, and less than
+/// this moves a pixel at most.
+const STEP: f32 = 0.02;
+
+/// A figure on its way to `value`; it does not count through small changes.
 pub fn figure(id: &'static str, value: f64, window: &mut Window, cx: &mut App) -> f64 {
-    let shown = animate(id, value as f32, Transition::data(cx), window, cx);
+    let step = value.abs() as f32 * STEP;
+    let shown = jump(id, value as f32, step, Transition::data(cx), window, cx);
     // f32 only carries the way there; at rest it is the figure itself.
     if shown == value as f32 { value } else { f64::from(shown) }
 }
 
 /// A rounded horizontal bar with `part` of it filled, growing from empty when it appears.
 pub fn meter(look: &Look, id: String, part: f32, height: f32, color: Hsla, window: &mut Window, cx: &mut App) -> Div {
-    let part = animate_from(SharedString::from(id), 0.0, part, Transition::data(cx), window, cx);
+    let part = jump_from(SharedString::from(id), 0.0, part, STEP, Transition::data(cx), window, cx);
     let fill = div().h_full().rounded_full().w(relative(part.clamp(0.0, 1.0))).bg(color);
     let fill = if part > 0.0 { fill.min_w(look.px(height)) } else { fill };
     div().h(look.px(height)).rounded_full().bg(look.ink(0.08)).child(fill)
@@ -294,7 +300,7 @@ pub fn bars(
         let id = SharedString::from(format!("{id}-{i}"));
         let total = column.total();
         let target = if max > 0.0 { (total / max) as f32 } else { 0.0 };
-        let share = animate_from(id.clone(), 0.0, target, data, window, cx);
+        let share = jump_from(id.clone(), 0.0, target, STEP, data, window, cx);
         let mut bar = div().w(look.px(width)).max_w_full().flex().flex_col();
         if total > 0.0 {
             let tall = (share * height).max(2.0);
@@ -340,7 +346,7 @@ pub fn split(look: &Look, id: &str, parts: &[(u64, Hsla)], height: f32, window: 
     }
     for (i, &(value, color)) in parts.iter().enumerate() {
         let id = SharedString::from(format!("{id}-{i}"));
-        let share = animate(id, value as f32 / total as f32, data, window, cx);
+        let share = jump(id, value as f32 / total as f32, STEP, data, window, cx);
         if share <= 0.0 {
             continue;
         }

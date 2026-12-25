@@ -1,27 +1,40 @@
 //! Tooltips and small labels: a popup-coloured chip with caption text.
 
+use std::time::Instant;
+
 use zuno_shell::gpui::{
     self, AnyView, App, AppContext as _, Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
     Window, div,
 };
 
-use crate::theme::{TextSize, Theme, hsla};
+use crate::{
+    motion::Transition,
+    theme::{TextSize, Theme, hsla},
+};
 
 pub struct Tooltip {
     text: SharedString,
+    since: Instant,
 }
 
 impl Tooltip {
     /// For `.tooltip(Tooltip::text(…))` on an interactive element.
     pub fn text(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
         let text = text.into();
-        move |_, cx| cx.new(|_| Tooltip { text: text.clone() }).into()
+        move |_, cx| cx.new(|_| Tooltip { text: text.clone(), since: Instant::now() }).into()
     }
 }
 
 impl Render for Tooltip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        Label::new(self.text.clone()).render_chip(Theme::for_window(window, cx))
+        let enter = Transition::hover(cx);
+        let t = enter.progress(self.since.elapsed());
+        if t < 1.0 {
+            crate::motion::frame(window, cx);
+        }
+        let theme = Theme::for_window(window, cx);
+        let chip = Label::new(self.text.clone()).render_chip(theme);
+        chip.relative().top(theme.px(4.0 * (1.0 - t))).opacity(t)
     }
 }
 

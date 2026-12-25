@@ -13,8 +13,8 @@ use zuno_core::{
 };
 use zuno_shell::gpui::{
     AnyElement, App, Context, CursorStyle, ElementId, FocusHandle, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, Point, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    deferred, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Pixels, Point, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement,
+    Styled as _, Window, deferred, div, prelude::FluentBuilder as _, px,
 };
 use zuno_ui::{
     Theme,
@@ -33,8 +33,9 @@ use crate::widgets::{
 };
 
 use super::{
-    Hub, MenuSpec, edit,
+    Hub, MenuSpec, PANEL_WIDTH, RAIL_WIDTH, edit,
     home::on_hub,
+    part::Part,
     shelf::{Placed, Resize},
     sort::{Drag, list_slot},
     ui::{self, handler, interactive},
@@ -143,6 +144,29 @@ pub fn render(hub: &mut Hub, collapsed: bool, window: &mut Window, cx: &mut Cont
         .child(toggle);
 
     let list = if collapsed { rail(hub, window, cx) } else { cards(hub, window, cx) };
+    // The rail and the cards take each other's place: the one that comes fades in from its side.
+    let form = window.use_keyed_state("widgets-form", cx, |_, _| (collapsed, None::<Instant>));
+    if form.read(cx).0 != collapsed {
+        form.update(cx, |form, _| *form = (collapsed, Some(Instant::now())));
+    }
+    let enter = Transition::enter(cx);
+    let come = form.read(cx).1.map_or(1.0, |since| enter.progress(since.elapsed()));
+    if come < 1.0 {
+        motion::frame(window, cx);
+    }
+    let side = if collapsed { 14.0 } else { -14.0 };
+    // At its final width from the start: the moving edge of the window uncovers it.
+    let width = if collapsed { RAIL_WIDTH } else { PANEL_WIDTH - 18.0 - (23.0 - CARD_GUTTER) };
+    let list = div()
+        .relative()
+        .w(s(width))
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .left(s(side * (1.0 - come)))
+        .opacity(come)
+        .child(list);
     let picker = (!collapsed).then(|| picker(hub, window, cx)).flatten();
     div()
         .id("widgets-panel")
@@ -223,7 +247,7 @@ fn slots(
     let spring = Transition::token(cx, DurationToken::Normal, EasingToken::Spring);
     let (offsets, sliding) = hub.widget_flip.offsets(&keys, hold.as_deref(), spring);
     if moving || sliding {
-        window.request_animation_frame();
+        zuno_ui::motion::frame(window, cx);
     }
     for slot in &mut slots {
         slot.offset = offsets.get(&kind_key(slot.placed.view.kind())).map_or(px(0.0), |o| o.y);
@@ -295,6 +319,7 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
     if slots.is_empty() {
         return div().flex_1().into_any_element();
     }
+    hub.cards.retain(|kind, _| slots.iter().any(|slot| slot.placed.view.kind() == *kind));
     let lifted = lifted_top(hub, window, cx);
     let mut list: Vec<AnyElement> = Vec::new();
     let mut top_layer: Option<AnyElement> = None;
@@ -302,7 +327,7 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
         let Slot { placed: Placed { view: widget, grow, leaving }, index, height, gap, offset } = slot;
         let kind = widget.kind();
         let full = if grow > 0.0 { height / grow } else { 0.0 };
-        let card = panel_card(hub, &widget, full, window, cx);
+        let card = card_part(hub, widget.clone(), full, cx);
         let slot_bounds = ui::bounds(&slot_id(kind), window, cx);
         // One that comes or goes shows as much of itself as it has room for.
         let card = div().w_full().h(s(height)).opacity(grow).when(grow < 1.0, |el| el.overflow_hidden()).child(card);
@@ -312,23 +337,20 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
         }
         let is_lifted = lifted.as_ref().is_some_and(|(k, _)| *k == kind_key(kind));
         if is_lifted {
-            // The slot stays in the list as the accent drop indicator.
+            // The slot stays in the list as the accent drop indicator, which glides to the next one.
+            let drop = div()
+                .size_full()
+                .rounded(s(theme.card_radius()))
+                .bg(hsla(c.accent_glow))
+                .shadow(vec![theme.ring(c.accent)])
+                .opacity(0.7);
+            let drop = zuno_ui::marker::marker("widget-drop", index as u64, drop, window, cx);
             list.push(
-                measured(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .h(s(height))
-                        .rounded(s(theme.card_radius()))
-                        .bg(hsla(c.accent_glow))
-                        .shadow(vec![theme.ring(c.accent)])
-                        .opacity(0.7),
-                    &slot_bounds,
-                )
-                .w_full()
-                .min_w_0()
-                .mb(s(gap))
-                .into_any_element(),
+                measured(div().relative().w_full().min_w_0().h(s(height)).child(drop), &slot_bounds)
+                    .w_full()
+                    .min_w_0()
+                    .mb(s(gap))
+                    .into_any_element(),
             );
             let top = lifted.as_ref().map(|(_, y)| *y).unwrap_or_default();
             let elevation = zuno_core::tokens::sizes::Elevation::LIFTED;
@@ -467,6 +489,13 @@ fn actions(cx: &Context<Hub>) -> widgets::Actions {
             !clicks.update(cx, |hub, _| std::mem::take(&mut hub.swallow_click)).unwrap_or(false)
         }),
     }
+}
+
+/// The card of `widget`, `height` logical px tall, drawing on its own.
+fn card_part(hub: &mut Hub, widget: WidgetView, height: f32, cx: &mut Context<Hub>) -> AnyElement {
+    let part = hub.cards.entry(widget.kind()).or_insert_with(|| Part::new(cx)).clone();
+    let size = StyleRefinement::default().w_full().h(Theme::of(cx).px(height));
+    Part::element(&part, size, move |hub, window, cx| panel_card(hub, &widget, height, window, cx), cx)
 }
 
 /// A widget's card, `height` logical px tall. With another size its old content gives way to the new
@@ -614,6 +643,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
     let theme = Theme::of(cx).clone();
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
+    hub.cards.clear();
     let slots = slots(hub, RAIL_GAP, |_, _, _, _| RAIL_TILE, window, cx);
     let lifted = lifted_top(hub, window, cx);
     let mut list: Vec<AnyElement> = Vec::new();

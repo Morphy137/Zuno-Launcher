@@ -3,20 +3,20 @@
 //! card and grow its icon; a click plays one press. The context menu opens on right click, the
 //! Menu key or Shift+F10.
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Instant};
 
-use zuno_core::tokens::TileMetrics;
+use zuno_core::tokens::{DurationToken, EasingToken, TileMetrics};
 use zuno_shell::gpui::{
-    self, AnyElement, App, Bounds, ElementId, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    Pixels, Point, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, point,
-    prelude::FluentBuilder as _,
+    self, AnyElement, App, Bounds, ElementId, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Pixels, Point, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, point, prelude::FluentBuilder as _,
 };
 
 use super::{AppIcon, Glyph, ItemKind};
 use crate::{
     actions::{Activate, CONTEXT, ShowContextMenu},
     i18n::t,
-    motion::{Transition, animate, child_id},
+    motion::{Transition, animate, child_id, frame},
     style::{
         bounds_state, focus_handle, focus_ring, focus_visible, measured_anchor, pointer, press, press_bounce,
         press_clock, track_pointer,
@@ -145,7 +145,10 @@ impl RenderOnce for Tile {
         let card = animate(child_id(&id, "card"), f32::from(u8::from(raised)), Transition::hover(cx), window, cx);
         let grow = animate(child_id(&id, "grow"), f32::from(u8::from(raised)), Transition::enter(cx), window, cx);
         let clock = press_clock(&id, window, cx);
-        let pressed = press_bounce(&clock, window, cx);
+        // It gives under the pointer, and bounces once it opens.
+        let held = animate(child_id(&id, "held"), f32::from(u8::from(p.pressed)), Transition::hover(cx), window, cx);
+        let pressed = press_bounce(&clock, window, cx) * (1.0 - 0.06 * held);
+        let wave = matches!(self.face, Face::Item { .. }).then(|| wave(&clock, window, cx)).flatten();
         let bounds = bounds_state(&id, window, cx);
         let missing_text = t(cx, "item.missing");
 
@@ -170,7 +173,7 @@ impl RenderOnce for Tile {
                 .flatten()
                 .collect::<Vec<_>>()
                 .join(" — ");
-                (title, item_visual(theme, m.icon, scale, kind, icon, status), missing)
+                (title, item_visual(theme, m.icon, scale, wave, kind, icon, status), missing)
             }
             Face::Set { preview } => (self.name.to_string(), set_visual(theme, &m, scale, preview), false),
         };
@@ -238,11 +241,23 @@ impl RenderOnce for Tile {
     }
 }
 
+/// How far the ring that leaves the icon of something just opened has gone, while it goes.
+fn wave(clock: &Entity<Option<Instant>>, window: &mut Window, cx: &mut App) -> Option<f32> {
+    let out = Transition::token(cx, DurationToken::Slow, EasingToken::Enter);
+    let elapsed = clock.read(cx).as_ref()?.elapsed();
+    if elapsed >= out.duration {
+        return None;
+    }
+    frame(window, cx);
+    Some(out.progress(elapsed))
+}
+
 /// The icon in a fixed box, grown around its centre without moving the label.
 fn item_visual(
     theme: &Theme,
     icon_size: f32,
     scale: f32,
+    wave: Option<f32>,
     kind: ItemKind,
     icon: Option<SharedString>,
     status: Option<TileStatus>,
@@ -278,6 +293,18 @@ fn item_visual(
         .relative()
         .flex_none()
         .size(s(icon_size))
+        .children(wave.map(|t| {
+            let reach = 0.42 * icon_size * t;
+            let side = icon_size + 2.0 * reach;
+            div()
+                .absolute()
+                .left(s(-reach))
+                .top(s(-reach))
+                .size(s(side))
+                .rounded(s(side * 0.28))
+                .border(s(2.0 * (1.0 - t) + 0.5))
+                .border_color(hsla(c.accent).opacity(0.75 * (1.0 - t)))
+        }))
         .child(div().absolute().left(s(offset)).top(s(offset)).child(AppIcon::new(kind, icon).size(grown)))
         .children(badge)
         .into_any_element()

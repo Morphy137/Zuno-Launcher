@@ -24,7 +24,7 @@ use zuno_ui::{
     InputState, Theme,
     components::{Button, ContextMenu, Dropdown, Glyph, MenuEntry, SearchInput, Toggle},
     i18n::{plural, t, t_with},
-    style::focus_ring,
+    style::{focus_ring, mix},
     theme::hsla,
 };
 
@@ -552,6 +552,7 @@ fn list_row(
     };
     let tile = row_of(entry, cx);
     let dim = entry.paused;
+    let on = ui::chosen(&id, selected, window, cx);
     let toggle = Toggle::new(
         SharedString::from(format!("subs-pause:{}", entry.id)),
         !entry.paused,
@@ -568,13 +569,8 @@ fn list_row(
         .py(s(7.0))
         .rounded(theme.radius_control())
         .tooltip(zuno_ui::components::Tooltip::text(t(cx, "subs.rightClick")))
-        .map(|el| {
-            if selected {
-                el.bg(hsla(c.accent_glow)).shadow(vec![theme.ring(c.accent.with_opacity(0.4))])
-            } else {
-                el.bg(hsla(c.subtle_hover).opacity(i.hover))
-            }
-        })
+        .bg(mix(hsla(c.subtle_hover).opacity(i.hover), hsla(c.accent_glow), on))
+        .when(on > 0.0, |el| el.shadow(vec![theme.ring(c.accent.with_opacity(0.4 * on))]))
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |hub, e: &MouseDownEvent, _, cx| hub.open_subs_menu(menu_target.clone(), e.position, cx)),
@@ -689,6 +685,9 @@ fn segments(draft: &Subscription, theme: &Theme, window: &mut Window, cx: &mut C
         ("subs-cycle-yearly", "subs.repeat.yearly", !custom && draft.repeat == Repeat::Yearly),
         ("subs-cycle-custom", "subs.repeat.custom", custom),
     ];
+    let chosen = choices.iter().position(|(_, _, on)| *on);
+    let surface = div().rounded(s(4.0)).bg(hsla(c.control)).shadow(theme.shadows(&theme.tokens().shadows.control));
+    let light = ui::segment_light("subs-cycle", chosen, choices.len(), s(2.0), s(2.0), surface, window, cx);
     let mut items = Vec::new();
     for (index, (id, key, on)) in choices.into_iter().enumerate() {
         let label = t(cx, key);
@@ -730,9 +729,7 @@ fn segments(draft: &Subscription, theme: &Theme, window: &mut Window, cx: &mut C
             .text_size(s(11.0))
             .map(|el| {
                 if on {
-                    el.bg(hsla(c.control))
-                        .shadow(theme.shadows(&theme.tokens().shadows.control))
-                        .font_weight(theme.semibold())
+                    el.font_weight(theme.semibold())
                 } else {
                     el.bg(hsla(c.subtle_hover).opacity(i.hover)).text_color(hsla(c.text_tertiary))
                 }
@@ -741,7 +738,16 @@ fn segments(draft: &Subscription, theme: &Theme, window: &mut Window, cx: &mut C
             .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 0.0)));
         items.push(div().flex_1().flex().child(ui::measure(&element, el, window, cx)).into_any_element());
     }
-    div().flex().gap(s(2.0)).p(s(2.0)).rounded(s(6.0)).bg(hsla(c.subtle)).children(items).into_any_element()
+    div()
+        .relative()
+        .flex()
+        .gap(s(2.0))
+        .p(s(2.0))
+        .rounded(s(6.0))
+        .bg(hsla(c.subtle))
+        .children(light)
+        .children(items)
+        .into_any_element()
 }
 
 /// The editor's "Delete": danger text without a surface.

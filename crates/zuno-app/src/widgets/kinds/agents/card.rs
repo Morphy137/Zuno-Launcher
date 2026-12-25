@@ -88,8 +88,15 @@ fn key_of(place: &str, session: &Session) -> String {
     format!("{place}:{}:{}", session.agent.name(), session.id)
 }
 
-/// Allow and Deny, sharing the width.
-pub fn answers(look: &Look, session: &Session, id: &str, window: &mut Window, cx: &mut App) -> Option<Div> {
+/// Allow and Deny, sharing the width; `narrow` leaves it all to their words.
+pub fn answers(
+    look: &Look,
+    session: &Session,
+    id: &str,
+    narrow: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Div> {
     let rid = session.request.as_ref()?.id;
     let row = div().flex_none().w_full().flex().items_center().gap(look.px(6.0));
     let allow = t(cx, "widgets.agents.allow");
@@ -99,7 +106,7 @@ pub fn answers(look: &Look, session: &Session, id: &str, window: &mut Window, cx
         row.child(ui::button(
             look,
             id("allow"),
-            "check",
+            if narrow { "" } else { "check" },
             Tone::Allow,
             allow,
             move |cx| feed::answer(rid, Decision::Allow, cx),
@@ -109,7 +116,7 @@ pub fn answers(look: &Look, session: &Session, id: &str, window: &mut Window, cx
         .child(ui::button(
             look,
             id("deny"),
-            "close",
+            if narrow { "" } else { "close" },
             Tone::Deny,
             deny,
             move |cx| feed::answer(rid, Decision::Deny, cx),
@@ -122,7 +129,7 @@ pub fn answers(look: &Look, session: &Session, id: &str, window: &mut Window, cx
 /// Allow, Deny, allow for the session and open.
 pub fn actions(look: &Look, session: &Session, id: &str, window: &mut Window, cx: &mut App) -> Option<Div> {
     let rid = session.request.as_ref()?.id;
-    let row = answers(look, session, id, window, cx)?;
+    let row = answers(look, session, id, false, window, cx)?;
     let always = t(cx, "widgets.agents.allowSession");
     let open = t(cx, "widgets.agents.open");
     let owned = session.clone();

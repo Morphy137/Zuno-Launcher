@@ -606,7 +606,8 @@ pub enum Tone {
 /// Height of the request buttons.
 pub const BUTTON_H: f32 = 28.0;
 
-/// A request button. With a label it takes its share of the row; the quiet ones are squares. It
+/// A request button. With a label it takes its share of the row, without its glyph where only the
+/// words fit (an empty `glyph`); the quiet ones are squares. It
 /// answers the pointer, Enter and Space, and says its name to screen readers.
 #[allow(clippy::too_many_arguments)]
 pub fn button(
@@ -647,15 +648,14 @@ pub fn button(
             key(cx)
         });
     let text = |tint: Hsla| look.line(label.clone(), 12.0, tint).font_weight(look.semibold());
+    let mark = |tint: Hsla| (!glyph.is_empty()).then(|| icon(look, glyph, 13.0, tint));
     let filled =
         |el: zuno_shell::gpui::Stateful<Div>, fill: Hsla| el.flex_1().min_w_0().px(look.px(2.0)).bg(fill).dimming();
     match tone {
-        Tone::Allow => {
-            filled(base, color(ALLOW_FILL)).child(icon(look, glyph, 13.0, color(0xFFFFFF))).child(text(color(0xFFFFFF)))
-        }
+        Tone::Allow => filled(base, color(ALLOW_FILL)).children(mark(color(0xFFFFFF))).child(text(color(0xFFFFFF))),
         Tone::Deny => {
             let tint = if look.theme.is_dark() { color(DENY_ON_DARK) } else { color(DENY) };
-            filled(base, tint.opacity(0.12)).child(icon(look, glyph, 13.0, tint)).child(text(tint))
+            filled(base, tint.opacity(0.12)).children(mark(tint)).child(text(tint))
         }
         Tone::Quiet => base
             .flex_none()

@@ -16,6 +16,7 @@ use crate::{
     actions::{
         Activate, CONTEXT, Cancel, FocusNext, FocusPrev, OVERLAY, SelectFirst, SelectLast, SelectNext, SelectPrev,
     },
+    marker::{cascade, marker},
     motion::{Transition, animate, child_id},
     style::{
         bounds_state, focus_handle, focus_ring, focus_visible, just_opened, measured, mix, pointer, presence,
@@ -171,19 +172,18 @@ impl RenderOnce for Dropdown {
         }
         let list_t = presence(&list_id, open, window, cx);
         let current = *highlight.read(cx);
-        let option_t: Vec<f32> = (0..self.options.len())
-            .map(|i| {
-                let item = ElementId::NamedChild(std::sync::Arc::new(list_id.clone()), format!("option-{i}").into());
-                let lit = current == Some(i) || i == self.selected;
-                animate(child_id(&item, "bg"), f32::from(u8::from(lit)), Transition::hover(cx), window, cx)
-            })
-            .collect();
+        let entrance = open.then(|| cascade(child_id(&list_id, "options"), Transition::hover(cx), window, cx));
         let ctl = Rc::new(Ctl { open: open_state.clone(), highlight: highlight.clone(), button: button_focus.clone() });
 
-        let theme = Theme::for_window(window, cx);
+        let theme = &Theme::for_window(window, cx).clone();
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
         let radius = theme.radius_control();
+        // The light behind the current option; it glides to the next one.
+        let mut lit = current.filter(|_| list_t.is_some()).map(|i| {
+            let wash = div().size_full().rounded(radius).bg(hsla(c.subtle_hover));
+            marker(child_id(&list_id, "lit"), i as u64, wash, window, cx)
+        });
         let value = self.options.get(self.selected).cloned().unwrap_or_default();
         let width = self.width.max(longest_option(&self.options, theme, window));
         let mut shadows = vec![theme.ring(c.stroke_strong)];
@@ -209,7 +209,12 @@ impl RenderOnce for Dropdown {
             .aria_label(self.name.clone())
             .aria_expanded(open)
             .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(value))
-            .child(Glyph::new("chevronDown").size(12.0).color(hsla(c.text_secondary)))
+            .child(
+                Glyph::new("chevronDown")
+                    .size(12.0)
+                    .color(hsla(c.text_secondary))
+                    .rotated(-180.0 * list_t.unwrap_or(0.0)),
+            )
             .when(ring, |el| el.child(focus_ring(theme, radius, 1.0)));
         if !self.disabled {
             button = track_pointer(button, &pointer_state);
@@ -263,7 +268,8 @@ impl RenderOnce for Dropdown {
                 .text_color(hsla(c.text_primary))
                 .opacity(t)
                 .children(self.options.iter().enumerate().map(|(i, label)| {
-                    let bg = option_t[i];
+                    let come = entrance.map_or(1.0, |entrance| entrance.at(i));
+                    let lit = if current == Some(i) { lit.take() } else { None };
                     let selected = i == self.selected;
                     let (ctl, on_change, current_value) = (ctl.clone(), self.on_change.clone(), self.selected);
                     let hl = highlight.clone();
@@ -281,7 +287,11 @@ impl RenderOnce for Dropdown {
                         .gap(s(8.0))
                         .px(s(9.0))
                         .rounded(theme.radius_control())
-                        .bg(mix(hsla(c.subtle_hover).opacity(0.0), hsla(c.subtle_hover), bg))
+                        .relative()
+                        .top(s(-6.0 * (1.0 - come)))
+                        .opacity(come)
+                        .children(lit)
+                        .when(selected, |el| el.bg(hsla(c.subtle)))
                         .child(
                             div()
                                 .min_w_0()

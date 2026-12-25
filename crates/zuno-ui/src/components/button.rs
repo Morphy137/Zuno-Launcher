@@ -200,8 +200,9 @@ impl RenderOnce for Button {
                     .text_color(glyph_color)
                     .bg(theme.gradient(&theme.tokens().gradients.accent))
                     .shadow(theme.shadows(&s.toggle))
-                    // `filter: brightness(1.08)` on hover.
-                    .child(div().absolute().inset_0().rounded(radius).bg(gpui::white().opacity(0.08 * hover)));
+                    // `filter: brightness(1.08)` on hover, a shade while pressed.
+                    .child(div().absolute().inset_0().rounded(radius).bg(gpui::white().opacity(0.08 * hover)))
+                    .child(div().absolute().inset_0().rounded(radius).bg(gpui::black().opacity(0.14 * pressed)));
             }
             ButtonVariant::Destructive => {
                 glyph_color = hsla(c.text_on_accent);
@@ -209,7 +210,7 @@ impl RenderOnce for Button {
                     .h(theme.px(32.0))
                     .px(theme.px(14.0))
                     .text_color(glyph_color)
-                    .bg(hsla(c.danger).opacity(1.0 - 0.1 * hover));
+                    .bg(hsla(c.danger).opacity(1.0 - 0.1 * hover - 0.1 * pressed));
             }
             ButtonVariant::Secondary => {
                 glyph_color = hsla(if self.danger { c.danger } else { c.text_primary });
@@ -219,7 +220,7 @@ impl RenderOnce for Button {
                     .h(theme.px(32.0))
                     .px(theme.px(14.0))
                     .text_color(glyph_color)
-                    .bg(mix(hsla(c.control), hsla(c.control_hover), hover))
+                    .bg(mix(mix(hsla(c.control), hsla(c.control_hover), hover), hsla(c.subtle_pressed), pressed))
                     .shadow(shadows);
             }
             ButtonVariant::Subtle => {
@@ -240,6 +241,8 @@ impl RenderOnce for Button {
                     });
             }
         }
+        // It gives under the pointer.
+        el = el.top(theme.px(pressed));
         if self.square {
             el = el.w(theme.px(32.0)).px_0();
             if self.variant == ButtonVariant::Icon {

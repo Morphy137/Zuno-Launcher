@@ -382,6 +382,24 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   size, "Save current layout", "Clear position"); the visual layout editor stays post-MVP. "Launch set"
   places every window at its saved position and shows per-item progress on the tiles.
 
+## Motion (hub)
+- **One language**, all from the motion tokens: what enters decelerates (190 ms), what leaves is shorter (120 ms),
+  springs are only for what the user moves. Lists that enter are staggered by an eighth of the entrance, up to six
+  entries (`marker::cascade`). Everything retargets from where it is, so nothing jumps when interrupted.
+- **One light per list**: the highlight of menus, dropdowns, All apps, Recent and the Settings pages, the raised part
+  of segmented controls, the drop slot and the keyboard ring are one `marker` that glides from item to item.
+- **Places**: a set popup carries its content out of its tile and back into it, a Settings page comes from its side of
+  the list, a drill-in from the right and the way back from the left. Search results glide only along their row; one
+  that changes row fades in there (tiles flying across the grid were rejected before). The rail
+  and the cards are laid out at their final width while the panel folds, and the moving edge uncovers them.
+- **Answers**: controls light on hover, give a pixel or a few percent while pressed, and an app that opens sends a ring
+  out of its icon. A dragged tile leans towards its slot once it is near and slides into it when let go.
+- **Cost**: the left side and every panel card are views of their own (`hub/part.rs`), so a frame redraws only what
+  moves. Readings that creep ease only from a noticeable step (`gauge::jump`), and transitions nobody touched the hub
+  for in two seconds run at 30 to 45 frames a second. Nothing runs for ever. Debug, the eleven widgets at Large: 12.9 %
+  of a core before, 2 to 3 % after, 0.1 to 0.5 % without the live readings.
+- Reduced shortens all of it to 60 %; Off makes it instant, with no ring and no stagger.
+
 ## Widgets
 - **Visual direction** (owner, 2026-12-24): widgets inform graphically where they can (icons, rings, bars, charts) and
   keep text to what a graphic cannot say. Designs are attractive, never a plain list of labels and values.
