@@ -392,7 +392,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     artwork, the player's colour or one of five fixed colours.
   - **Surfaces:** dock well (artwork and the chosen buttons; title or artwork only as options) over an accent
     glow; a hover preview with progress and volume instead of button tooltips; the cover as the rail icon; a
-    compact panel card with play / pause only; desktop cards (round, square, turntable) at S / M / L. Music
+    panel card (Small: cover, play / pause and progress; Medium adds previous, next and volume; Large is the round
+    cover, the artwork or the turntable over every control); desktop cards (round, square, turntable) at S / M / L. Music
     cards have no ⋯ button: right-click or the menu key opens the menu. The preview names the song, then artist and
     album, and always has previous, play / pause and next, since the well may show only the artwork; its height
     comes from the artwork look and the progress / times settings, never from the track. The three desktop looks
@@ -407,8 +408,11 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     changes it in 5 % steps (can be turned off). A click on the artwork or title opens the player (can be
     turned off).
   - **Cost:** progress ticks once a second and round artwork spins at 20 fps, only while playing and visible
-    (not under other windows, not with motion off); the dock well and rail never spin.
-  - With no session the panel card says "Nothing playing" next to an empty track ring with the music glyph, and the
+    (not under other windows, not with motion off). Only desktop cards spin: the dock well and rail never do, nor the
+    panel card (2026-12-25), since each frame there redraws the whole hub. The panel's volume is read when the player
+    changes, on hover and at most every 15 s, off the UI thread.
+  - A debug build started with `ZUNO_MEDIA_SAMPLE=<json file>` follows that scripted player instead of Windows'.
+  - With no session the panel card says "Nothing playing" next to an empty record with the music glyph, and the
     desktop card shows the ring over the text, centered; the rail shows that same ring as a bare 48 px live icon (no card, no shadow), as the designed ring
     without progress or cover; the dock well hides unless "Hide when nothing plays" is off.
   - **Left out, no public Windows API:** like, lyrics, release year and output device switching.
@@ -418,7 +422,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   its apps, open ones lit and closed ones calm. No app counts: what does not fit is a "more" glyph. The dock's current
   set has a stronger tint, a ring and a solid emblem. Clicking an app brings it forward or opens it, clicking the set
   opens it in the hub, and "Open all" lives only in the right-click menu. Kept current by window WinEvents only while
-  a surface shows it. Desktop heights: S 132, M 200, L 264.
+  a surface shows it. Desktop heights: S 132, M 200, L 264. In the panel, Small puts up to three sets side by side (more
+  are two columns), Medium and Large stack them, and Large ends with the sets that rest. With none in use the card is
+  the user's sets as calm tiles that open them.
 - Subscriptions: manual, local entries; the 1.0 model and surfaces are described under "Subscriptions 1.0" below.
 - The expanded panel gives every widget one of three card sizes, saved in `widgetSurfaces[kind].size` (owner request
   2026-12-25; it replaced the one-line `compact` view, which became Small). Heights are the same for every widget
@@ -426,7 +432,13 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   mix of cards lines up. The size decides how much a card tells, never its height: Small is one graphic summary as in
   the "App · panel expanded" frames of the Widgets design page, Medium adds the main detail and Large the whole
   picture. Cards carry no title row. Folding the whole panel leaves the sizes intact.
-  A visible hint explains right-click options and drag-to-move. Return to panel in the desktop menu
+  - **Resize:** the menu offers the other two sizes; dragging a card's bottom edge (a short bar shows on it while the
+    pointer is over the card) gives a little and then snaps to the next size, saved on release; Alt+Shift+Down / Up does
+    the same for the card that has the focus.
+  - **Motion:** cards that are added, removed, moved or resized glide and their neighbours follow. Slots come from the
+    known heights, not from the last frame's bounds, so nothing jumps. A dragged card takes a neighbour's place when its
+    edge passes the neighbour's centre, so cards of different heights never swap back and forth.
+  Return to panel in the desktop menu
   removes the desktop placement and enables the panel in one edit, preserving Dock visibility.
 - **Desktop widgets** (phase 6, GPUI build; owner picked v13 **A — Card**): the theme's widget card on an
   opaque base (dark themes' see-through card tints never show the wallpaper) and a soft `0 4 12` desktop
@@ -704,7 +716,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     single, top-only and has no lock. A config that has them keeps them.
   - **Default keys:** Auto-hide, Next set, Theme and Search (also in the dock well), then Shape, Show over fullscreen,
     Hide dock and Settings. The grid leaves no holes.
-  - Surfaces: panel card (right-click: widget menu; no menu button), rail 2 × 2, desktop card S/M/L, dock well
+  - Surfaces: panel card (right-click: widget menu; no menu button; the keys fill it, so fewer keys are bigger ones,
+    and it has no title: Small drops the labels from seven keys on, Large draws the dock the keys control, with its
+    shape, over them unless "Show dock status" is off), rail 2 × 2, desktop card S/M/L, dock well
     (the first 2/3/4/6 keys marked for it) with a hover preview of every key, and Settings › Widgets › Zuno
     actions. Right-clicking anywhere on the card, dock well or preview opens the widget menu, with **Edit key** as
     the top entry before a separator when right-clicking a specific key; in the settings grid right-click still
@@ -783,10 +797,12 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     (day clamped to short months); saving without touching the next charge keeps the anchor.
   - Surfaces: all subscription logos are circular across every surface (`rounded_full`), without a cycle ring
     around the logo on the dock well, panel card or desktop Small card (the 48 px cycle progress ring stays only on
-    the compact rail, and an empty rail wraps the calendar glyph in an idle track ring). Dock well and month calendar
+    the compact rail, and an empty rail wraps the calendar glyph in an idle track ring). The panel card is the next
+    charge over the month's bar (Small), plus the next 30 days as a line with
+    logos and the month's cost (Medium), or those days as five weeks from this one (Large). Dock well and month calendar
     (Monday first; a charge day shows only the circular logo with a circular hover veil, amber ring inside the
     highlight window, past charges at 40 %; hovering a charge day lists its charges, other days do nothing), rail
-    ring with a days badge, panel card, desktop card (Small = panel card, Medium 460 px, Large 552 px; runway of
+    ring with a days badge, panel card, desktop card (Small = next charge and list, Medium 460 px, Large 552 px; runway of
     the next 30 days and the upcoming list) and the settings page (options, list with pause and catalog stacked in the
     left column beside the editor on the right).
   - Totals: there is no exchange-rate source (nothing is fetched), so totals only add entries in the chosen
