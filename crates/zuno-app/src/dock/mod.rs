@@ -292,8 +292,6 @@ pub struct Dock {
     pressed: Option<Control>,
     /// Hover and press of every control, eased.
     touch: touch::Touch,
-    /// Where the pointer lights the well it is on.
-    light: Option<Point<Pixels>>,
     images: Images,
     #[cfg(feature = "game-reminders")]
     games: games::State,
@@ -416,7 +414,6 @@ impl Dock {
             hovered: None,
             pressed: None,
             touch: Default::default(),
-            light: None,
             images: Images::default(),
             #[cfg(feature = "game-reminders")]
             games: Default::default(),
@@ -1232,7 +1229,6 @@ impl Dock {
         self.strip.clear();
         self.slots.clear();
         self.touch.clear();
-        self.light = None;
     }
 
     fn schedule_rescan(&self) {
@@ -1876,8 +1872,13 @@ impl Dock {
         }
     }
 
-    /// The mark of the item at `index` breathes until its window shows (or the wait is over).
+    /// The mark of the app at `index` breathes until its window shows (or the wait is over).
+    /// Folders and scripts have no window of their own to wait for.
     fn show_opening(&mut self, index: usize, cx: &mut Context<Self>) {
+        let item = self.view.section().and_then(|s| s.items.get(index));
+        if item.is_none_or(|item| matches!(item.kind, "folder" | "script")) {
+            return;
+        }
         self.slots.launched(index, Instant::now());
         self.notch.set_timer(TIMER_OPENING, ms(tokens::icons::OPENING_MAX) + 20);
         cx.notify();

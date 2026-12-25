@@ -267,12 +267,12 @@ impl Dock {
         };
 
         let new_slot = target_slot(drag_x + dragged_w / 2.0, strip_lo, layout::GAP * z, kind, &widths);
-        if new_slot != current_slot {
-            if let Some(drag) = self.well_drag.as_mut() {
-                let item = drag.order.remove(current_slot);
-                let insert_at = new_slot.min(drag.order.len());
-                drag.order.insert(insert_at, item);
-            }
+        if new_slot != current_slot
+            && let Some(drag) = self.well_drag.as_mut()
+        {
+            let item = drag.order.remove(current_slot);
+            let insert_at = new_slot.min(drag.order.len());
+            drag.order.insert(insert_at, item);
         }
     }
 

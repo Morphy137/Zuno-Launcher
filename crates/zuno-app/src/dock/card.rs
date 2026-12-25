@@ -302,6 +302,11 @@ impl Dock {
         let new_window = button("card-new", "plus", if count > 0 { "dock.card.newWindow" } else { "dock.card.open" })
             .on_click(cx.listener(move |this, _, _, cx| {
                 let id = id.clone();
+                if count == 0
+                    && let Some(index) = this.card_item()
+                {
+                    this.show_opening(index, cx);
+                }
                 this.card_action(cx, move |_, cx| {
                     let store = Store::of(cx);
                     if let Some(item) = store.find_item(&id) {

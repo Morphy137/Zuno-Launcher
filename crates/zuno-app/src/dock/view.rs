@@ -232,7 +232,6 @@ impl Dock {
         self.holds_pointer(at);
         let hit = self.hit(at);
         self.actions_pointer(hit, at, cx);
-        self.move_light(hit, at, cx);
         if hit == self.pointer_on {
             return;
         }
@@ -945,7 +944,9 @@ impl Render for Dock {
             let part = PartKind::from_widget_kind(kind);
             if let (Some((_, height, _)), Some((x, w))) = (lifted.filter(|(on, ..)| *on == part), x_of(part, self)) {
                 let shadow = theme.elevation(super::tokens::strip::LIFT, c.shadow_popup);
-                parts.push(hollow(x, w).shadow(vec![shadow]).opacity(height).into_any_element());
+                // Light wells are see-through: the ones under it must not show.
+                let base = hollow(x, w).bg(hsla(c.surface_solid)).shadow(vec![shadow]);
+                parts.push(base.opacity(height).into_any_element());
             }
             let alpha = alpha_of(part, self);
             parts.push(if alpha < 1.0 {
