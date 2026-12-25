@@ -377,7 +377,7 @@ fn arm(on: f32) -> [Point2; 3] {
     [mix((198.7, 6.0), (213.2, 8.6)), mix((206.0, 128.0), (140.0, 116.0)), mix((206.8, 142.0), (131.6, 128.3))]
 }
 
-fn deck(
+pub(super) fn deck(
     kit: &Kit,
     now: &Now,
     art: &mut Artwork,
