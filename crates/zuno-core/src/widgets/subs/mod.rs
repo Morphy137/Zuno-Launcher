@@ -5,7 +5,6 @@
 //! A renewal repeats from its stored date (the anchor): the day is clamped to short months and
 //! comes back in longer ones, so editing without touching the date never moves it.
 
-pub mod money;
 pub mod presets;
 pub mod remind;
 pub mod report;
@@ -14,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 pub use self::report::{Charge, Data, Row};
 use super::Date;
+pub use crate::money;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

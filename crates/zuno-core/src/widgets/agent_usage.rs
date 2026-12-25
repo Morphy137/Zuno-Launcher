@@ -4,6 +4,8 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::money::CURRENCIES;
+
 /// A block of the desktop card, in the order the user puts them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -106,6 +108,9 @@ impl ActivityColors {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AgentUsageSettings {
+    /// The currency amounts are shown in, one of [`CURRENCIES`].
+    #[serde(deserialize_with = "currency")]
+    pub currency: String,
     pub claude: bool,
     pub codex: bool,
     pub opencode: bool,
@@ -125,7 +130,7 @@ pub struct AgentUsageSettings {
     pub range: Range,
     pub activity_colors: ActivityColors,
     pub alert_daily: bool,
-    /// USD per day.
+    /// Per day, in `currency`.
     pub daily_limit: f64,
     pub alert_spike: bool,
     /// At 75 % and 90 % of each limit window.
@@ -139,6 +144,7 @@ pub struct AgentUsageSettings {
 impl Default for AgentUsageSettings {
     fn default() -> Self {
         Self {
+            currency: "USD".into(),
             claude: true,
             codex: true,
             opencode: true,
@@ -180,6 +186,12 @@ fn default_sections() -> Vec<SectionChoice> {
     Section::ALL.iter().map(|&section| SectionChoice { section, shown: true }).collect()
 }
 
+fn currency<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let raw = serde_json::Value::deserialize(deserializer)?;
+    let known = raw.as_str().and_then(|code| CURRENCIES.into_iter().find(|c| c.eq_ignore_ascii_case(code.trim())));
+    Ok(known.unwrap_or("USD").to_string())
+}
+
 /// Skips unknown and repeated entries and appends the sections a file does not name.
 fn sections<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<SectionChoice>, D::Error> {
     let raw = Vec::<serde_json::Value>::deserialize(deserializer)?;
@@ -212,6 +224,18 @@ mod tests {
         assert!(settings.claude && settings.count_cache && !settings.any_alert());
         // Files written before OpenCode and Gemini CLI were read turn them on.
         assert!(settings.opencode && settings.gemini);
+    }
+
+    #[test]
+    fn an_unknown_currency_falls_back_to_dollars() {
+        for (json, code) in [
+            ("{}", "USD"),
+            (r#"{"currency":"clp"}"#, "CLP"),
+            (r#"{"currency":"XYZ"}"#, "USD"),
+            (r#"{"currency":3}"#, "USD"),
+        ] {
+            assert_eq!(serde_json::from_str::<AgentUsageSettings>(json).unwrap().currency, code, "{json}");
+        }
     }
 
     #[test]

@@ -62,6 +62,12 @@ pub fn price(row: &Row) -> String {
     money::format(row.price, &row.currency)
 }
 
+/// Prices or totals longer than `$999.99`, which need wider columns.
+pub fn has_long_amounts(data: &Data) -> bool {
+    let long = |text: String| text.chars().count() > 7;
+    data.rows.iter().any(|row| long(price(row))) || long(total(data, data.monthly))
+}
+
 /// A total in the totals currency.
 pub fn total(data: &Data, amount: f64) -> String {
     money::format(amount, &data.options.currency)

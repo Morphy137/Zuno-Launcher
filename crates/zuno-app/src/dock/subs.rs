@@ -33,9 +33,9 @@ pub(super) struct State {
     area: Option<Bounds<Pixels>>,
 }
 
-/// The well's width in unscaled px, for the row layout: fixed, whatever the next charge says.
+/// The well's width in unscaled px, for the row layout: the same whatever the next charge says.
 pub(super) fn width(dock: &DockView) -> Option<f32> {
-    dock.subscriptions.as_ref().map(|_| calendar::WIDTH)
+    dock.subscriptions.as_ref().map(|data| calendar::width(data))
 }
 
 impl Dock {

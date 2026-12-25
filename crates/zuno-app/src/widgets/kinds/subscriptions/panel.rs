@@ -22,7 +22,8 @@ use zuno_ui::{
 
 use super::{
     super::gauge::{self, Run},
-    amber, counting, date_text, logo, month_bar, month_short, open_editor, price, renewal, rising, short_days, total,
+    amber, counting, date_text, has_long_amounts, logo, month_bar, month_short, open_editor, price, renewal, rising,
+    short_days, total,
 };
 use crate::{
     hub::ui::{self, handler, interactive},
@@ -147,7 +148,7 @@ fn line(theme: &Theme, row: &Row, data: &Data, window: &mut Window, cx: &mut App
         .child(
             div()
                 .flex_none()
-                .w(s(46.0))
+                .w(s(if has_long_amounts(data) { 68.0 } else { 46.0 }))
                 .flex()
                 .justify_end()
                 .font_weight(FontWeight::BOLD)

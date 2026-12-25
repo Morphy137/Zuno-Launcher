@@ -150,11 +150,15 @@ fn parse_price(text: &str) -> Option<f64> {
     if text.is_empty() {
         return Some(0.0);
     }
-    text.replace(',', ".").parse::<f64>().ok().filter(|p| p.is_finite() && *p >= 0.0)
+    money::parse(text)
 }
 
-fn price_text(price: f64) -> String {
-    if price == 0.0 { String::new() } else { format!("{price:.2}") }
+fn price_text(price: f64, currency: &str) -> String {
+    if price == 0.0 { String::new() } else { format!("{price:.*}", money::decimals(currency)) }
+}
+
+fn currencies(current: &str) -> Vec<(String, SharedString)> {
+    money::choices(current).into_iter().map(|code| (code.clone(), money::label(&code).into())).collect()
 }
 
 /// A row as the widget would draw it, for the logo tile and the dates.
@@ -178,7 +182,13 @@ impl Hub {
         });
         match stored {
             Some(entry) => self.load_draft(Some(entry.clone()), entry, window, cx),
-            None => self.load_draft(None, Subscription::blank(widgets::today()), window, cx),
+            None => {
+                let mut entry = Subscription::blank(widgets::today());
+                if let Some((_, options)) = Store::of(cx).config.subscriptions() {
+                    entry.currency = options.currency.clone();
+                }
+                self.load_draft(None, entry, window, cx)
+            }
         }
         self.settings.subs.name.update(cx, |s, cx| s.focus(window, cx));
     }
@@ -196,7 +206,7 @@ impl Hub {
         let ui = &mut self.settings.subs;
         ui.name.update(cx, |s, cx| s.set_value(entry.name.clone(), window, cx));
         ui.plan.update(cx, |s, cx| s.set_value(entry.plan.clone(), window, cx));
-        ui.price.update(cx, |s, cx| s.set_value(price_text(entry.price), window, cx));
+        ui.price.update(cx, |s, cx| s.set_value(price_text(entry.price, &entry.currency), window, cx));
         ui.date.update(cx, |s, cx| s.set_value(next.to_string(), window, cx));
         ui.every.update(cx, |s, cx| s.set_value(entry.every.to_string(), window, cx));
         ui.failed = false;
@@ -446,10 +456,7 @@ fn options_card(options: &Options, theme: &Theme, cx: &mut Context<Hub>) -> AnyE
     let mut shadows = vec![theme.ring(c.card_stroke)];
     shadows.extend(theme.shadows(&theme.tokens().shadows.card_raised));
     let highlight = HIGHLIGHTS.iter().map(|&n| (n, plural(cx, "subs.days", u64::from(n), &[]))).collect::<Vec<_>>();
-    let currencies = money::CURRENCIES
-        .iter()
-        .map(|&code| (code.to_string(), SharedString::from(format!("{code} ({})", money::symbol(code).trim()))))
-        .collect::<Vec<_>>();
+    let currencies = currencies(&options.currency);
     let selected = options.currency.clone();
     let currency = choose(
         "subs-opt-currency",
@@ -736,7 +743,7 @@ fn segments(draft: &Subscription, theme: &Theme, window: &mut Window, cx: &mut C
             })
             .child(label)
             .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 0.0)));
-        items.push(div().flex_1().flex().child(ui::measure(&element, el, window, cx)).into_any_element());
+        items.push(div().flex_1().child(ui::measure(&element, el, window, cx).w_full()).into_any_element());
     }
     div()
         .relative()
@@ -825,10 +832,7 @@ fn editor_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Context
     let text_field = |state: &Entity<InputState>, key: &str, window: &mut Window, cx: &mut Context<Hub>| {
         ui::field(state, t(cx, key), 32.0, window, cx).into_any_element()
     };
-    let currencies = money::CURRENCIES
-        .iter()
-        .map(|&code| (code.to_string(), SharedString::from(format!("{code} ({})", money::symbol(code).trim()))))
-        .collect::<Vec<_>>();
+    let currencies = currencies(&entry.currency);
     let currency = choose(
         "subs-currency",
         t(cx, "subs.currency"),
