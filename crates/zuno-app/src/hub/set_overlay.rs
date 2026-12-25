@@ -4,7 +4,7 @@
 //! layout panel (each item's saved monitor and size, Save current layout, Clear position).
 //!
 //! GPUI 0.3 has no element transforms, so the growth is a clip box moving from the tile's rect
-//! to the popup's while the popup itself stays at its resting place (no scaling).
+//! to the popup's with the popup's content centred in it (no scaling).
 
 use zuno_core::{
     dialog::PickKind,
@@ -149,8 +149,9 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
         .child(
             div()
                 .absolute()
-                .left(-clip.origin.x)
-                .top(-clip.origin.y)
+                // Centred in the box, so it travels with it.
+                .left((clip.size.width - full_size.width) / 2.0)
+                .top_0()
                 .w(full_size.width)
                 .opacity((t * 1.4).clamp(0.0, 1.0))
                 .child(measured(content, &content_bounds)),
