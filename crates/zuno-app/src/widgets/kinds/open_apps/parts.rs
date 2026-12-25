@@ -576,8 +576,12 @@ pub fn list(
     let id = |part: &str| SharedString::from(format!("{}:{part}", rows.surface));
     let height = animate(id("height"), room as f32 * rows.height, Transition::data(cx), window, cx);
     let filled = (room * usize::from(!usages.is_empty())) as f32 / usages.len().max(1) as f32;
-    let tall = rows.height * filled.clamp(1.0, STRETCH);
+    let full = rows.height;
+    let tall = full * filled.clamp(1.0, STRETCH);
     let rows = &Rows { height: animate(id("row"), tall, Transition::data(cx), window, cx), ..*rows };
+    // The few that still leave room stand in the middle of it.
+    let spare = if usages.is_empty() { 0.0 } else { (room as f32 * full - usages.len() as f32 * tall).max(0.0) / 2.0 };
+    let spare = animate(id("spare"), spare, Transition::data(cx), window, cx);
     let unknown = list.snapshot.apps.is_empty() && list.snapshot.background.is_empty();
     let ghost = animate(id("ghosts"), f32::from(u8::from(unknown)), Transition::enter(cx), window, cx);
 
@@ -593,7 +597,7 @@ pub fn list(
                 .absolute()
                 .left_0()
                 .right_0()
-                .top(s(row.place * rows.height))
+                .top(s(spare + row.place * rows.height))
                 .h(s(rows.height))
                 .opacity(row.opacity)
                 .child(content),
@@ -645,7 +649,8 @@ pub fn freshness(surface: &str, window: &mut Window, cx: &mut App) -> f32 {
     animate(SharedString::from(format!("{surface}:fresh")), target, Transition::data(cx), window, cx)
 }
 
-/// One program: its icon, name and figures, and its share of the heaviest one's load. A click brings its window forward; End task has its own place after the row.
+/// One program: its icon, name and figures, and its share of the heaviest one's load. A click brings
+/// its window forward; End task has its own place after the row.
 #[allow(clippy::too_many_arguments)]
 fn app_row(
     rows: &Rows,
