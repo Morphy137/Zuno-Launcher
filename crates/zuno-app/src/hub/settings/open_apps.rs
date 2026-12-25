@@ -8,7 +8,7 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     InputState, Theme,
-    components::{Dropdown, Glyph, SearchInput, Toggle},
+    components::{Dropdown, Glyph, SearchInput, Tick, Toggle},
     i18n::{plural, t, t_with},
     style::focus_ring,
     theme::hsla,
@@ -91,13 +91,7 @@ fn checkbox(
         window,
         cx,
     );
-    let mark = div().flex_none().size(s(16.0)).flex().items_center().justify_center().rounded(s(4.0)).map(|el| {
-        if checked {
-            el.bg(hsla(c.accent)).child(Glyph::new("check").size(12.0).color(hsla(c.text_on_accent)))
-        } else {
-            el.bg(hsla(c.control)).shadow(vec![theme.ring(c.stroke_strong)])
-        }
-    });
+    let mark = Tick::new(id, checked);
     let el = el
         .role(Role::CheckBox)
         .flex()

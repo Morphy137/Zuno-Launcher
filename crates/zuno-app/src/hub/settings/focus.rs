@@ -294,9 +294,7 @@ impl Page<'_> {
                 .text_size(theme.text_size(TextSize::Small))
                 .map(|el| {
                     if selected {
-                        let mut shadows = vec![theme.ring(c.card_stroke)];
-                        shadows.extend(theme.shadows(&theme.tokens().shadows.card));
-                        el.bg(hsla(c.control)).font_weight(theme.semibold()).shadow(shadows)
+                        el.font_weight(theme.semibold())
                     } else {
                         el.text_color(hsla(c.text_secondary)).bg(mix(
                             hsla(c.subtle_hover).opacity(0.0),
@@ -309,6 +307,11 @@ impl Page<'_> {
                 .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 0.0)));
             segments.push(ui::measure(&id, el, window, cx).flex_1().flex());
         }
+        let mut shadows = vec![theme.ring(c.card_stroke)];
+        shadows.extend(theme.shadows(&theme.tokens().shadows.card));
+        let surface = div().rounded(theme.radius_control()).bg(hsla(c.control)).shadow(shadows);
+        let chosen = EXTENSIONS.iter().position(|seconds| *seconds == extend);
+        let light = ui::segment_light("focus-extend", chosen, EXTENSIONS.len(), s(1.0), s(0.0), surface, window, cx);
         let label = t(cx, "settings.focus.label");
         pane(theme, t(cx, "settings.focus.sessions"))
             .child(row(Field::Focus, "settings.focus.length.focus", "settings.focus.unit.minutes", window, cx))
@@ -318,7 +321,14 @@ impl Page<'_> {
             .child(divider(theme))
             .child(
                 div().flex().flex_col().gap(s(5.0)).child(small_label(theme, t(cx, "settings.focus.extend"))).child(
-                    div().flex().p(s(1.0)).rounded(theme.radius_control()).bg(hsla(c.subtle)).children(segments),
+                    div()
+                        .relative()
+                        .flex()
+                        .p(s(1.0))
+                        .rounded(theme.radius_control())
+                        .bg(hsla(c.subtle))
+                        .children(light)
+                        .children(segments),
                 ),
             )
             .child(

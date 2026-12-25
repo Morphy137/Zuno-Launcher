@@ -19,7 +19,7 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     Theme,
-    components::{AppIcon, Dropdown, Glyph, ItemKind, Toggle},
+    components::{AppIcon, Dropdown, Glyph, ItemKind, Tick, Toggle},
     i18n::t,
     style::{bounds_state, focus_ring, measured, mix},
     theme::hsla,
@@ -390,6 +390,7 @@ fn look_tiles(settings: &MediaSettings, window: &mut Window, cx: &mut Context<Hu
             window,
             cx,
         );
+        let on = ui::chosen(&id, selected, window, cx);
         let el = el
             .role(Role::RadioButton)
             .aria_selected(selected)
@@ -402,18 +403,14 @@ fn look_tiles(settings: &MediaSettings, window: &mut Window, cx: &mut Context<Hu
             .justify_center()
             .gap(s(8.0))
             .rounded(s(8.0))
-            .bg(if selected {
-                hsla(c.accent).opacity(0.08)
-            } else {
-                mix(hsla(c.control), hsla(c.control_hover), i.hover)
-            })
-            .shadow(vec![theme.ring(if selected { c.accent } else { c.card_stroke })])
+            .bg(mix(mix(hsla(c.control), hsla(c.control_hover), i.hover), hsla(c.accent).opacity(0.08), on))
+            .shadow(vec![theme.ring(c.accent.mix(on, c.card_stroke))])
             .child(sample(look, &theme))
             .child(
                 ui::ellipsis(name)
                     .max_w_full()
                     .text_size(s(10.0))
-                    .text_color(hsla(if selected { c.accent } else { c.text_secondary }))
+                    .text_color(mix(hsla(c.text_secondary), hsla(c.accent), on))
                     .when(selected, |el| el.font_weight(theme.semibold())),
             )
             .when(i.ring, |el| el.child(focus_ring(&theme, s(8.0), 1.0)));
@@ -554,7 +551,6 @@ const BUTTONS: [Button; 5] = [
 
 fn controls(settings: &MediaSettings, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
     let theme = Theme::of(cx).clone();
-    let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let mut checks = Vec::new();
     for (index, (key, get, set)) in BUTTONS.into_iter().enumerate() {
@@ -568,13 +564,7 @@ fn controls(settings: &MediaSettings, window: &mut Window, cx: &mut Context<Hub>
             window,
             cx,
         );
-        let tick = div().flex_none().size(s(16.0)).flex().items_center().justify_center().rounded(s(4.0)).map(|el| {
-            if checked {
-                el.bg(hsla(c.accent)).child(Glyph::new("check").size(12.0).color(hsla(c.text_on_accent)))
-            } else {
-                el.bg(hsla(c.control)).shadow(vec![theme.ring(c.stroke_strong)])
-            }
-        });
+        let tick = Tick::new(id.clone(), checked);
         let el = el
             .role(Role::CheckBox)
             .aria_toggled(if checked { zuno_shell::gpui::Toggled::True } else { zuno_shell::gpui::Toggled::False })

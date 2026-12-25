@@ -12,9 +12,8 @@ use zuno_shell::gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, rgb,
 };
 use zuno_ui::{
-    components::{Button, Glyph},
+    components::{Button, Glyph, Tick},
     i18n::{plural, t, t_with},
-    theme::hsla,
 };
 
 use super::{
@@ -314,13 +313,6 @@ fn check(
     on: bool,
     apply: fn(&mut GithubSettings, bool),
 ) -> impl IntoElement {
-    let c = &look.theme.tokens().colors;
-    let mark = div().flex_none().size(look.px(14.0)).rounded(look.px(3.0)).flex().items_center().justify_center();
-    let mark = if on {
-        mark.bg(hsla(c.accent)).child(Glyph::new("check").size(10.0).color(netui::text_on_color()))
-    } else {
-        mark.shadow(vec![look.theme.ring(c.stroke_strong)])
-    };
     div()
         .id(id)
         .cursor_pointer()
@@ -328,7 +320,7 @@ fn check(
         .items_center()
         .gap(look.px(8.0))
         .pl(look.px(36.0))
-        .child(mark)
+        .child(Tick::new(id, on).size(14.0))
         .child(look.text(t(cx, &format!("widgets.github.settings.{key}")), 11.0, look.secondary()))
         .on_click(move |_, _, cx| set(cx, |s| apply(s, !on)))
 }

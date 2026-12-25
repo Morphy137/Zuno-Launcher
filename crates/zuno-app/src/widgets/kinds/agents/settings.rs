@@ -16,7 +16,7 @@ use zuno_shell::gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, rgb,
 };
 use zuno_ui::{
-    components::{Button, Dropdown, Toggle},
+    components::{Button, Dropdown, Tick, Toggle},
     i18n::{plural, t, t_with},
     marker::Lit,
 };
@@ -514,22 +514,13 @@ fn checkbox(
     on: bool,
     apply: fn(&mut AgentsSettings, bool),
 ) -> AnyElement {
-    let accent = look.theme.tokens().colors.accent;
-    let box_ =
-        div().flex_none().size(look.px(16.0)).rounded(look.px(4.0)).flex().items_center().justify_center().map(|el| {
-            if on {
-                el.bg(zuno_ui::theme::hsla(accent)).child(ui::icon(look, "tick", 12.0, rgb(0xFFFFFF).into()))
-            } else {
-                el.border_1().border_color(look.ink(0.25)).bg(look.card())
-            }
-        });
     div()
         .id(id)
         .flex()
         .items_center()
         .gap(look.px(10.0))
         .cursor_pointer()
-        .child(box_)
+        .child(Tick::new(id, on))
         .child(look.text(title, 12.0, look.primary()))
         .on_click(move |_, _, cx| set(cx, |s| apply(s, !on)))
         .into_any_element()

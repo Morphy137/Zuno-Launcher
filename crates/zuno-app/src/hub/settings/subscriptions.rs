@@ -24,7 +24,7 @@ use zuno_ui::{
     InputState, Theme,
     components::{Button, ContextMenu, Dropdown, Glyph, MenuEntry, SearchInput, Toggle},
     i18n::{plural, t, t_with},
-    style::focus_ring,
+    style::{focus_ring, mix},
     theme::hsla,
 };
 
@@ -552,6 +552,7 @@ fn list_row(
     };
     let tile = row_of(entry, cx);
     let dim = entry.paused;
+    let on = ui::chosen(&id, selected, window, cx);
     let toggle = Toggle::new(
         SharedString::from(format!("subs-pause:{}", entry.id)),
         !entry.paused,
@@ -568,13 +569,8 @@ fn list_row(
         .py(s(7.0))
         .rounded(theme.radius_control())
         .tooltip(zuno_ui::components::Tooltip::text(t(cx, "subs.rightClick")))
-        .map(|el| {
-            if selected {
-                el.bg(hsla(c.accent_glow)).shadow(vec![theme.ring(c.accent.with_opacity(0.4))])
-            } else {
-                el.bg(hsla(c.subtle_hover).opacity(i.hover))
-            }
-        })
+        .bg(mix(hsla(c.subtle_hover).opacity(i.hover), hsla(c.accent_glow), on))
+        .when(on > 0.0, |el| el.shadow(vec![theme.ring(c.accent.with_opacity(0.4 * on))]))
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |hub, e: &MouseDownEvent, _, cx| hub.open_subs_menu(menu_target.clone(), e.position, cx)),

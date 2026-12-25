@@ -23,7 +23,7 @@ use zuno_ui::{
     InputState, Theme,
     components::{Button, Dropdown, ScrollArea, SearchInput, Toggle},
     i18n::{t, t_with},
-    style::focus_ring,
+    style::{focus_ring, mix},
     theme::hsla,
 };
 
@@ -432,6 +432,7 @@ fn keys_panel(
                 window,
                 cx,
             );
+            let lit = ui::chosen(&id, chosen, window, cx);
             let dragged = Dragged { id: key.id.clone(), glyph: key.glyph().to_string().into() };
             let (remove, entity) = (key.id.clone(), cx.entity());
             let radius = s(8.0);
@@ -446,10 +447,8 @@ fn keys_panel(
                 .gap(s(6.0))
                 .rounded(radius)
                 .tooltip(zuno_ui::components::Tooltip::text(t(cx, "widgets.zunoActions.hint")))
-                .map(|el| match chosen {
-                    true => el.bg(tint(c.accent, 0x0F)).shadow(vec![theme.ring(Rgba { a: 0x40, ..c.accent })]),
-                    false => el.bg(hsla(c.subtle_hover).opacity(i.hover)),
-                })
+                .bg(mix(hsla(c.subtle_hover).opacity(i.hover), tint(c.accent, 0x0F), lit))
+                .when(lit > 0.0, |el| el.shadow(vec![theme.ring(Rgba { a: (64.0 * lit) as u8, ..c.accent })]))
                 .child(glyph(key.glyph(), 22.0, ink, theme))
                 .child(div().max_w_full().px(s(4.0)).truncate().text_size(s(10.0)).text_color(ink).child(name))
                 .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
@@ -543,6 +542,7 @@ fn icon_row(draft: &Key, all: bool, theme: &Theme, window: &mut Window, cx: &mut
             window,
             cx,
         );
+        let on = ui::chosen(&id, selected, window, cx);
         let radius = s(6.0);
         let el = el
             .flex_none()
@@ -551,11 +551,8 @@ fn icon_row(draft: &Key, all: bool, theme: &Theme, window: &mut Window, cx: &mut
             .items_center()
             .justify_center()
             .rounded(radius)
-            .map(|el| match selected {
-                true => el.bg(tint(c.accent, 0x14)),
-                false => el.bg(hsla(c.subtle_hover).opacity(i.hover)),
-            })
-            .child(glyph(name, 18.0, hsla(if selected { c.accent } else { c.text_secondary }), theme))
+            .bg(mix(hsla(c.subtle_hover).opacity(i.hover), tint(c.accent, 0x14), on))
+            .child(glyph(name, 18.0, mix(hsla(c.text_secondary), hsla(c.accent), on), theme))
             .when(i.ring, |el| el.child(focus_ring(theme, radius, 1.0)));
         cells.push(ui::measure(&id, el, window, cx).flex_none().into_any_element());
     }

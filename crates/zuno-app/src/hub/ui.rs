@@ -233,6 +233,11 @@ pub fn rows_light(
     Some(div().absolute().left_0().right_0().top(top).h(height).child(marker).into_any_element())
 }
 
+/// How chosen the option `id` is, eased: 1 for the one in use.
+pub fn chosen(id: &ElementId, on: bool, window: &mut Window, cx: &mut App) -> f32 {
+    animate(child_id(id, "chosen"), f32::from(u8::from(on)), Transition::enter(cx), window, cx)
+}
+
 /// The raised segment under the choice of a segmented control, which glides to another one. First
 /// child of the control's `relative` row: `count` equal segments `gap` apart, `pad` from its edges.
 #[allow(clippy::too_many_arguments)]
