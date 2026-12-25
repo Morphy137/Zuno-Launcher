@@ -287,49 +287,13 @@ fn size_id(kind: WidgetKind) -> ElementId {
     SharedString::from(format!("widget-size:{}", kind_key(kind))).into()
 }
 
-/// The panel without widgets: the place of a card, which opens the picker.
-fn vacant(window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
-    let id: ElementId = "widgets-vacant".into();
-    let open = handler(on_hub(cx, |hub, _, cx| {
-        hub.picker_open = true;
-        cx.notify();
-    }));
-    let come = motion::animate_from(child_id(&id, "come"), 0.0, 1.0, Transition::data(cx), window, cx);
-    let (el, i) = interactive(id.clone(), t(cx, "widgets.add"), Some(open), window, cx);
-    let theme = Theme::of(cx).clone();
-    let c = &theme.tokens().colors;
-    let s = |v: f32| theme.px(v);
-    let radius = s(theme.card_radius());
-    let el = el
-        .w_full()
-        .h(s(WidgetSize::Small.panel_height()))
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(s(10.0))
-        .opacity(come)
-        .rounded(radius)
-        .border_1()
-        .border_dashed()
-        .border_color(mix(hsla(c.stroke_strong), hsla(c.accent), i.hover))
-        .bg(hsla(c.subtle_hover).opacity(i.hover))
-        .cursor_pointer()
-        .text_size(theme.text_size(TextSize::Caption))
-        .text_color(mix(hsla(c.text_secondary), hsla(c.text_primary), i.hover))
-        .child(Glyph::new("plus").size(18.0).color(mix(hsla(c.text_secondary), hsla(c.accent_glyph), i.hover)))
-        .child(t(cx, "widgets.add"))
-        .when(i.ring, |el| el.child(focus_ring(&theme, radius, 1.0)));
-    let place = ui::measure(&id, el, window, cx).w_full();
-    div().flex_1().min_h_0().pr(s(CARD_GUTTER)).child(place).into_any_element()
-}
-
 fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
     let theme = Theme::of(cx).clone();
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let slots = slots(hub, PANEL_GAP, card_height, window, cx);
     if slots.is_empty() {
-        return vacant(window, cx);
+        return div().flex_1().into_any_element();
     }
     let lifted = lifted_top(hub, window, cx);
     let mut list: Vec<AnyElement> = Vec::new();
@@ -408,7 +372,7 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
                     .update(cx, |hub, cx| hub.open_menu(e.position, MenuSpec::Widget { kind, target: None }, cx));
             })
             .child(card)
-            .when(ring, |el| el.child(focus_ring(&theme, s(theme.card_radius()), 1.0)))
+            .when(ring, |el| el.child(focus_ring(&theme, s(theme.card_radius()), -2.0)))
             .child(grip);
         list.push(measured(el, &slot_bounds).w_full().min_w_0().mb(s(gap)).into_any_element());
     }
@@ -456,7 +420,7 @@ fn grip(hub: &Hub, kind: WidgetKind, near: bool, window: &mut Window, cx: &mut C
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let view = cx.entity().downgrade();
-    let thick = 4.0;
+    let thick = 5.0;
     // Half over the card's padding, half over the gap under it.
     let reach = PANEL_GAP + 4.0;
     track_pointer(div().id(id), &state)
@@ -1040,7 +1004,7 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
     Some(deferred(panel).with_priority(2).into_any_element())
 }
 
-/// Live drag over the panel or rail: the slot under the dragged entry's centre takes it.
+/// Live drag over the panel or rail: the dragged entry takes the place of the ones it passes.
 pub fn drag_widget(hub: &mut Hub, position: Point<Pixels>, cx: &mut Context<Hub>) {
     let Some(drag) = hub.widget_drag.as_mut() else { return };
     let was_active = drag.active;
@@ -1058,9 +1022,8 @@ pub fn drag_widget(hub: &mut Hub, position: Point<Pixels>, cx: &mut Context<Hub>
     let gap = f32::from(Theme::of(cx).px(if hub.widgets_collapsed(cx) { RAIL_GAP } else { PANEL_GAP }));
     let Some(drag) = hub.widget_drag.as_mut() else { return };
     let index = drag.index();
-    let height = heights.get(index).copied().unwrap_or(0.0);
-    let centre = f32::from(position.y - drag.grab.y - list.origin.y) + height / 2.0;
-    drag.place(list_slot(&heights, gap, centre));
+    let top = f32::from(position.y - drag.grab.y - list.origin.y);
+    drag.place(list_slot(&heights, gap, index, top));
     cx.notify();
 }
 
