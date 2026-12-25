@@ -43,7 +43,7 @@ pub fn desktop_card(
     let pad = if large { 20.0 } else { 16.0 };
     let header = header(&look, data.as_deref(), cx);
     let content = match &data {
-        None => panel::blank(&look, true, window, cx).flex_1().min_h_0().pb(look.px(pad)),
+        None => panel::blank(&look, 84.0, true, window, cx).flex_1().min_h_0().pb(look.px(pad)),
         Some(data) => {
             let run = data.run.clone().filter(|r| settings.show_run && !r.jobs.is_empty());
             let lists = div()
@@ -68,7 +68,7 @@ pub fn desktop_card(
                     look: look.clone(),
                     data: data.clone(),
                     settings: settings.clone(),
-                    bare: false,
+                    tiles: parts::Tiles::Named,
                 }))
                 .child(
                     div()
@@ -347,13 +347,9 @@ fn latest_run(look: &Look, run: Run, window: &mut Window, cx: &mut App) -> Div {
     })
 }
 
-/// The contribution squares, as large as `width` allows, with the streak and the total beside them.
-fn heatmap(look: &Look, graph: &Contributions, settings: &GithubSettings, width: f32, cx: &App) -> Div {
-    const FIGURES: f32 = 112.0;
-    const GAP: f32 = 16.0;
-    let today = api::today();
-    let weeks = settings.graph.weeks();
-    let columns = streak::weeks(graph, today, weeks);
+/// A column of squares per week, `step` design px apart, the last one this week.
+pub fn contributions(look: &Look, graph: &Contributions, weeks: usize, step: f32) -> impl IntoElement + use<> {
+    let columns = streak::weeks(graph, api::today(), weeks);
     let max = graph.days.iter().map(|(_, n)| *n).max().unwrap_or(0);
     // GitHub's own greens, for light and for dark surfaces.
     let shades = if look.theme.is_dark() {
@@ -361,11 +357,10 @@ fn heatmap(look: &Look, graph: &Contributions, settings: &GithubSettings, width:
     } else {
         [0x9BE9A8, 0x40C463, 0x30A14E, 0x216E39]
     };
-    let step = ((width - FIGURES - GAP) / weeks as f32).min(12.5);
     let cell = step * 0.83;
     let (side, pace) = (look.px(cell), look.px(step));
     let (radius, quiet) = (look.px((cell * 0.22).max(1.0)), look.ink(0.07));
-    let squares = canvas(
+    canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
             for (x, week) in columns.iter().enumerate() {
@@ -383,7 +378,16 @@ fn heatmap(look: &Look, graph: &Contributions, settings: &GithubSettings, width:
     )
     .flex_none()
     .w(look.px(step * weeks as f32))
-    .h(look.px(step * 6.0 + cell));
+    .h(look.px(step * 6.0 + cell))
+}
+
+/// The contribution squares, as large as `width` allows, with the streak and the total beside them.
+fn heatmap(look: &Look, graph: &Contributions, settings: &GithubSettings, width: f32, cx: &App) -> Div {
+    const FIGURES: f32 = 112.0;
+    const GAP: f32 = 16.0;
+    let today = api::today();
+    let weeks = settings.graph.weeks();
+    let squares = contributions(look, graph, weeks, ((width - FIGURES - GAP) / weeks as f32).min(12.5));
     let key = match settings.graph {
         Graph::Months3 => "months3",
         Graph::Months6 => "months6",

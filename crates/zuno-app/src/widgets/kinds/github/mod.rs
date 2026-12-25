@@ -261,7 +261,7 @@ pub(crate) mod parts {
     }
 
     /// What broke in the latest run, with a button that runs it again. It opens and closes with
-    /// the failure.
+    /// the failure, and with it the room above it.
     #[derive(IntoElement)]
     pub struct Failure {
         pub id: &'static str,
@@ -298,7 +298,7 @@ pub(crate) mod parts {
             .tooltip(Tooltip::text(again))
             .child(icon(look, "rerun", 12.0, look.bad_text()));
             let row = div().flex_none().h(look.px(height * open)).overflow_hidden();
-            let row = if self.inline { row.max_w(look.px(200.0)) } else { row.w_full() };
+            let row = if self.inline { row.max_w(look.px(200.0)) } else { row.w_full().mt(look.px(8.0 * open)) };
             row.children(shown.value.map(|text| {
                 div()
                     .h(look.px(height))
@@ -317,6 +317,17 @@ pub(crate) mod parts {
         }
     }
 
+    /// How [`Counters`] draws its numbers.
+    #[derive(Clone, Copy, PartialEq)]
+    pub enum Tiles {
+        /// A tile with its name.
+        Named,
+        /// A tile with its icon, for a narrow card.
+        Bare,
+        /// One low pill.
+        Pill,
+    }
+
     /// The four numbers, each opening its list on GitHub: to review, my pull requests, CI failing
     /// and (when wanted) issues assigned.
     #[derive(IntoElement)]
@@ -325,8 +336,7 @@ pub(crate) mod parts {
         pub look: Look,
         pub data: Arc<Data>,
         pub settings: GithubSettings,
-        /// Without the names, for a narrow card.
-        pub bare: bool,
+        pub tiles: Tiles,
     }
 
     impl RenderOnce for Counters {
@@ -343,7 +353,14 @@ pub(crate) mod parts {
             if self.settings.show_issues {
                 tiles.push(("issue", look.ok(), snapshot.issues as usize, "issues", pages.issues));
             }
-            let mut row = div().flex_none().w_full().flex().gap(look.px(if self.bare { 6.0 } else { 8.0 }));
+            let named = self.tiles == Tiles::Named;
+            let (gap, pad, glyph_size, figure_size) = match self.tiles {
+                Tiles::Named => (8.0, 10.0, 14.0, 20.0),
+                Tiles::Bare => (6.0, 8.0, 14.0, 16.0),
+                Tiles::Pill => (5.0, 4.0, 12.0, 12.0),
+            };
+            let radius = look.px(if self.tiles == Tiles::Pill { 12.0 } else { look.theme.corners(8.0) });
+            let mut row = div().flex_none().w_full().flex().gap(look.px(gap));
             for (glyph, color, value, key, page) in tiles {
                 let name = t(cx, &format!("widgets.github.kpi.{key}"));
                 let id = SharedString::from(format!("{}:{key}", self.id));
@@ -354,7 +371,7 @@ pub(crate) mod parts {
                     id: SharedString::from(format!("{id}:figure")).into(),
                     look: look.clone(),
                     text: value.to_string().into(),
-                    size: if self.bare { 16.0 } else { 20.0 },
+                    size: figure_size,
                     color: mix(look.tertiary(), look.primary(), lit),
                     weight: look.bold(),
                 };
@@ -364,22 +381,26 @@ pub(crate) mod parts {
                     .flex()
                     .flex_col()
                     .gap(look.px(2.0))
-                    .when(self.bare, |el| el.items_center())
-                    .p(look.px(if self.bare { 8.0 } else { 10.0 }))
+                    .when(!named, |el| el.items_center())
+                    .p(look.px(pad))
                     .bg(mix(look.ink(0.04), color.opacity(0.11), lit))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(look.px(if self.bare { 4.0 } else { 6.0 }))
-                            .child(icon(look, glyph, 14.0, mix(look.tertiary(), mix(color, look.primary(), 0.3), lit)))
+                            .gap(look.px(if named { 6.0 } else { 4.0 }))
+                            .child(icon(
+                                look,
+                                glyph,
+                                glyph_size,
+                                mix(look.tertiary(), mix(color, look.primary(), 0.3), lit),
+                            ))
                             .child(figure),
                     )
-                    .when(!self.bare, |el| el.child(look.clipped(name.clone(), 11.0, look.secondary())));
+                    .when(named, |el| el.child(look.clipped(name.clone(), 11.0, look.secondary())));
                 let label = format!("{name}: {value}");
-                let radius = look.px(look.theme.corners(8.0));
                 let tile = control(content, id, look, radius, label, move |_| netui::open(page.clone()), window, cx);
-                row = row.child(tile.when(self.bare, |el| el.tooltip(Tooltip::text(name))));
+                row = row.child(tile.when(!named, |el| el.tooltip(Tooltip::text(name))));
             }
             row
         }
