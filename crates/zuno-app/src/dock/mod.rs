@@ -33,16 +33,18 @@ mod motion;
 mod open_apps;
 mod running;
 mod shape;
+mod slots;
+mod strip;
 mod subs;
 mod tip;
 mod tokens;
+mod touch;
 mod view;
 mod wheel;
 #[cfg_attr(not(feature = "zuno-actions"), path = "zuno_actions_off.rs")]
 mod zuno_actions;
 
 use std::{
-    collections::HashMap,
     time::{Duration, Instant},
 };
 
@@ -147,6 +149,8 @@ const TIMER_USAGE: usize = 24;
 /// A show that never got its first frames on screen starts anyway after `SHOW_WAIT_MS`.
 const TIMER_SHOW: usize = 25;
 const SHOW_WAIT_MS: u32 = 100;
+/// The wait for a launched app's window is over.
+const TIMER_OPENING: usize = 27;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -236,14 +240,6 @@ enum Gate {
     Armed(Option<Point<Pixels>>),
 }
 
-/// A section switch in flight: parts slide from where they were (FLIP) while the apps fade in.
-#[derive(Clone, Debug)]
-pub struct Switch {
-    pub at: Instant,
-    /// Old minus new absolute x, logical px, per sliding part.
-    pub offsets: Vec<(layout::PartKind, f32)>,
-}
-
 pub struct Dock {
     surface: Surface,
     hwnd: isize,
@@ -272,7 +268,11 @@ pub struct Dock {
     content: motion::Value,
     /// Surface opacity: drops only at the very end of a collapse.
     surface_alpha: motion::Value,
-    switch: Option<Switch>,
+    /// Where the dividers and wells are on their way to, and the app icons.
+    strip: strip::Strip,
+    slots: slots::Slots,
+    /// What a well that just went away showed: it fades out with it.
+    parting: DockView,
     /// The shape is at rest: the shadow may show under it.
     settled: bool,
     /// A wider previous shape kept clickable while a narrower section animates in.
@@ -292,7 +292,10 @@ pub struct Dock {
     /// The control a label belongs to; outlives `pointer_on` for a short grace.
     hovered: Option<Control>,
     pressed: Option<Control>,
-    presses: Vec<(Control, Instant)>,
+    /// Hover and press of every control, eased.
+    touch: touch::Touch,
+    /// Where the pointer lights the well it is on.
+    light: Option<Point<Pixels>>,
     images: Images,
     #[cfg(feature = "game-reminders")]
     games: games::State,
@@ -314,8 +317,6 @@ pub struct Dock {
     well_menu: Option<menu::WellMenu>,
     /// Active or armed drag-to-reorder of a dock widget well.
     well_drag: Option<drag::WellDrag>,
-    /// Per-well horizontal FLIP / drop-settle offsets (screen-canvas logical px).
-    well_offsets: HashMap<WidgetKind, motion::Value>,
     card: Option<card::Card>,
     #[cfg_attr(not(feature = "open-apps"), allow(dead_code))]
     apps_preview: open_apps::Preview,
@@ -399,7 +400,9 @@ impl Dock {
             morph: Morph::default(),
             content: motion::Value::new(0.0),
             surface_alpha: motion::Value::new(0.0),
-            switch: None,
+            strip: Default::default(),
+            slots: Default::default(),
+            parting: empty_view(),
             settled: false,
             union_width: None,
             wheel: wheel::WheelSteps::default(),
@@ -411,7 +414,8 @@ impl Dock {
             pointer_on: None,
             hovered: None,
             pressed: None,
-            presses: Vec::new(),
+            touch: Default::default(),
+            light: None,
             images: Images::default(),
             #[cfg(feature = "game-reminders")]
             games: Default::default(),
@@ -426,7 +430,6 @@ impl Dock {
             last_preview_mode: Store::of(cx).config.dock.preview_mode,
             well_menu: None,
             well_drag: None,
-            well_offsets: HashMap::new(),
             card: None,
             apps_preview: Default::default(),
             focus_preview: None,
@@ -807,7 +810,13 @@ impl Dock {
     /// Keeps `scroll_x` (live value and target) within `0.0..=max_scroll`, snapping to `0.0` when
     /// the dock fits without scrolling.
     pub(super) fn clamp_scroll(&mut self, max_scroll: f32, now: Instant) {
+        let before = self.scroll_x.at(now);
         clamp_scroll_value(&mut self.scroll_x, max_scroll, now);
+        // The row lost its overflow: the parts slide from where they were seen.
+        let moved = self.scroll_x.at(now) - before;
+        if moved.abs() > 0.5 {
+            self.strip.shift(moved, now);
+        }
     }
 
     fn notch_outline(&self, window: &Window, cx: &App) -> Outline {
@@ -1198,9 +1207,29 @@ impl Dock {
             view.focus = crate::widgets::kinds::focus::dock_well(cx);
         }
         if view != self.view {
-            self.view = view;
+            let old = std::mem::replace(&mut self.view, view);
+            self.part_with(old);
             cx.notify();
         }
+    }
+
+    /// Keeps what `old` showed for the wells that fade out now.
+    fn part_with(&mut self, old: DockView) {
+        let last = &mut self.parting;
+        last.running_set = old.running_set.or(last.running_set.take());
+        last.focus = old.focus.or(last.focus.take());
+        last.media = old.media.or(last.media.take());
+        last.games = old.games.or(last.games.take());
+        last.subscriptions = old.subscriptions.or(last.subscriptions.take());
+        last.actions = old.actions.or(last.actions.take());
+    }
+
+    /// The row's motion starts over: the next frame shows everything where it belongs.
+    fn rest_row(&mut self) {
+        self.strip.clear();
+        self.slots.clear();
+        self.touch.clear();
+        self.light = None;
     }
 
     fn schedule_rescan(&self) {
@@ -1215,7 +1244,9 @@ impl Dock {
         let well = crate::widgets::kinds::focus::dock_well(cx);
         let resize = well.is_some() != self.view.focus.is_some();
         let changed = well != self.view.focus;
-        self.view.focus = well;
+        if let Some(old) = std::mem::replace(&mut self.view.focus, well) {
+            self.parting.focus = Some(old);
+        }
         if resize {
             if self.view.focus.is_none() {
                 self.focus_preview = None;
@@ -1280,14 +1311,15 @@ impl Dock {
         // Also re-asserts the z-order over other topmost windows.
         self.surface.show(window);
         let now = Instant::now();
-        self.switch = None;
         self.well_drag = None;
-        self.well_offsets.clear();
         self.scroll_x.set(0.0);
         self.last_scroll_x = 0.0;
         self.union_width = None;
         self.settled = false;
         self.gate = Gate::Closed;
+        if !was_leaving {
+            self.rest_row();
+        }
         if was_leaving {
             // On screen already: it heads back out from where it is.
             self.start_show(window, cx);
@@ -1362,7 +1394,6 @@ impl Dock {
         self.gate = Gate::Closed;
         self.well_menu = None;
         self.well_drag = None;
-        self.well_offsets.clear();
         self.close_card(cx);
         self.close_all_previews(cx);
         self.sync_open_apps(cx);
@@ -1402,9 +1433,8 @@ impl Dock {
         self.content.set(0.0);
         self.morph.settle_at(self.notch_outline(window, cx));
         self.hide_shadow();
-        self.switch = None;
+        self.rest_row();
         self.well_drag = None;
-        self.well_offsets.clear();
         self.scroll_x.set(0.0);
         self.last_scroll_x = 0.0;
         self.union_width = None;
@@ -1507,7 +1537,6 @@ impl Dock {
             }
             NotchEvent::Timer(TIMER_SWITCH) => {
                 self.union_width = None;
-                self.switch = None;
                 if self.mode == Mode::Expanded {
                     self.settled = true;
                 }
@@ -1521,6 +1550,8 @@ impl Dock {
             NotchEvent::Timer(github::TIMER_GITHUB) => self.github_timer(window, cx),
             NotchEvent::Timer(TIMER_DISCORD) => self.hold_timer(TIMER_DISCORD, window, cx),
             NotchEvent::Timer(TIMER_USAGE) => self.hold_timer(TIMER_USAGE, window, cx),
+            // Launched apps that never showed a window stop waiting.
+            NotchEvent::Timer(TIMER_OPENING) => cx.notify(),
             NotchEvent::Timer(TIMER_TIP) => self.tip_delay_elapsed(cx),
             NotchEvent::Timer(TIMER_GRACE) => {
                 self.hovered = None;
@@ -1644,7 +1675,7 @@ impl Dock {
             && self.mode != Mode::Hidden
             && !self.pointer_over_dock()
             && self.well_drag.is_none()
-            && !self.well_offsets_running(Instant::now())
+            && !self.strip.running(Instant::now())
         {
             self.collapse(true, window, cx);
         }
@@ -1666,11 +1697,19 @@ impl Dock {
 
     // ---- Actions --------------------------------------------------------------------------------
 
+    /// Shows the set at `index`, which comes in from the side its dot is on.
     fn switch_to(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let direction = switch_direction(self.view.active, index, self.view.sections.len());
+        self.roll_to(index, direction, window, cx);
+    }
+
+    /// Shows the set at `index`; `direction` is 1 when it comes in from below, -1 from above.
+    fn roll_to(&mut self, index: usize, direction: f32, window: &mut Window, cx: &mut Context<Self>) {
         let Some(target) = self.view.sections.get(index) else { return };
         if index == self.view.active {
             return;
         }
+        self.slots.direction = direction;
         let id = target.id.clone();
         self.well_drag = None;
         self.cancel_preview_intent();
@@ -1685,7 +1724,7 @@ impl Dock {
         let full = self.full_outline(&row, window, cx);
         let m = self.theme(cx).tokens().motion.clone();
         let now = Instant::now();
-        let old_scroll = self.scroll_x.at(now);
+        self.strip.shift(-self.scroll_x.at(now), now);
         self.scroll_x.set(0.0);
         self.last_scroll_x = 0.0;
         self.morph.retarget(full, motion::Curve::new(Duration::ZERO, m.duration_fast(), m.enter), now);
@@ -1693,18 +1732,6 @@ impl Dock {
         if fast.is_zero() {
             return;
         }
-        let z = self.zoom(cx);
-        let content_left = |o: &Outline| o.left + o.shoulder;
-        let offsets = view::FLIP_PARTS
-            .iter()
-            .filter_map(|&kind| {
-                let (a, b) = (old_row.part(kind)?, row.part(kind)?);
-                let scroll_dx = if kind.is_pinned() { 0.0 } else { old_scroll };
-                let dx = (content_left(&old_full) + a.x * z - scroll_dx) - (content_left(&full) + b.x * z);
-                (dx.abs() > 0.01).then_some((kind, dx))
-            })
-            .collect();
-        self.switch = Some(Switch { at: now, offsets });
         self.union_width = Some(old_full.width.max(full.width));
         self.settled = false;
         self.notch.set_timer(TIMER_SWITCH, ms(fast) + 20);
@@ -1721,7 +1748,7 @@ impl Dock {
         }
         let next = (self.view.active as isize + delta).rem_euclid(count) as usize;
         if self.mode == Mode::Expanded {
-            self.switch_to(next, window, cx);
+            self.roll_to(next, if delta < 0 { -1.0 } else { 1.0 }, window, cx);
             return;
         }
         let id = self.view.sections[next].id.clone();
@@ -1836,6 +1863,7 @@ impl Dock {
                 }
             }
             _ => {
+                self.show_opening(index, cx);
                 // ShellExecute can block on slow shell extensions: keep the UI thread free.
                 std::thread::spawn(move || match zuno_core::launch::launch(&item) {
                     Ok(()) => crate::state::record_recent(&recent, &item),
@@ -1845,9 +1873,11 @@ impl Dock {
         }
     }
 
-    fn press(&mut self, control: Control) {
-        self.presses.retain(|(c, _)| *c != control);
-        self.presses.push((control, Instant::now()));
+    /// The mark of the item at `index` breathes until its window shows (or the wait is over).
+    fn show_opening(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.slots.launched(index, Instant::now());
+        self.notch.set_timer(TIMER_OPENING, ms(tokens::icons::OPENING_MAX) + 20);
+        cx.notify();
     }
 
     fn click(&mut self, control: Control, window: &mut Window, cx: &mut Context<Self>) {
@@ -1876,9 +1906,6 @@ impl Dock {
             Control::Item(i) => {
                 self.close_all_previews(cx);
                 self.hide_tooltip(cx);
-                if self.animations(cx) {
-                    self.press(control);
-                }
                 self.activate_item(i, cx);
             }
             Control::Previous
@@ -1915,12 +1942,7 @@ impl Dock {
             }
             #[cfg(not(feature = "agents"))]
             Control::AgentsAllow | Control::AgentsDeny => {}
-            Control::Action(i) => {
-                if self.animations(cx) {
-                    self.press(control);
-                }
-                self.actions_click(i, cx);
-            }
+            Control::Action(i) => self.actions_click(i, cx),
             Control::OpenAppsIcon(i) => {
                 self.close_all_previews(cx);
                 self.open_apps_click(i, cx);
@@ -1942,6 +1964,16 @@ impl Dock {
         }
         cx.notify();
     }
+}
+
+/// The side set `to` comes from when `from` is shown: 1 below, -1 above. More than three sets turn
+/// like a wheel, so the first one follows the last.
+fn switch_direction(from: usize, to: usize, count: usize) -> f32 {
+    let next = match count {
+        0..=3 => to > from,
+        _ => (to + count - from) % count <= count / 2,
+    };
+    if next { 1.0 } else { -1.0 }
 }
 
 /// Preview kind whose well body toggles on left-click in [`PreviewMode::Click`].

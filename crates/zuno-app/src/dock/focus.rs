@@ -88,7 +88,7 @@ impl Dock {
         for (k, (control, glyph, glyph_size, x, alpha, key)) in controls.into_iter().enumerate() {
             let hot = self.hot(control);
             let scale = animate(("focus-scale", k), if hot { 1.10 } else { 1.0 }, hover, window, cx);
-            let press = if self.active(control) { 0.9 } else { 1.0 };
+            let press = self.touch.scale(control, super::tokens::press::GLYPH, std::time::Instant::now());
             el = el.child(
                 div()
                     .id(("focus-control", k))

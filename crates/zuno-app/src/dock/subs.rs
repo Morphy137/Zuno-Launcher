@@ -41,7 +41,7 @@ pub(super) fn width(dock: &DockView) -> Option<f32> {
 impl Dock {
     /// The well's content.
     pub(super) fn subs_well(&mut self, theme: &Theme, window: &mut Window, cx: &mut App) -> Option<calendar::Well> {
-        let data = self.view.subscriptions.as_deref()?;
+        let data = self.view.subscriptions.as_deref().or(self.parting.subscriptions.as_deref())?;
         Some(calendar::well(theme, data, window, cx))
     }
 
