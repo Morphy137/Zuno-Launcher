@@ -8,6 +8,7 @@ use zuno_core::{
         report::{ModelUse, Snapshot},
         store::unix_now,
     },
+    money::symbol,
     tokens::{Rgba, sizes},
     widgets::{WidgetKind, agent_usage::DockShows},
 };
@@ -21,7 +22,7 @@ use zuno_ui::{
 
 use super::{
     card::level,
-    feed,
+    currency, feed,
     format::{self, money},
     gauges,
     ui::{self, Column, Look},
@@ -37,8 +38,14 @@ const CELL_GAP: f32 = 2.0;
 const GRID: f32 = 12.0 * CELL + 11.0 * CELL_GAP;
 /// Families listed in the preview: two rows, the costliest first.
 const PREVIEW_MODELS: usize = 4;
-/// The cost and tokens column (`$999.99`, `99.9M tok` in tabular digits; longer truncates).
+/// The cost and tokens column (`$999.99`, `99.9M tok` in tabular digits; longer truncates), and
+/// the one for amounts such as `CL$134,351`.
 const TEXT_W: f32 = 54.0;
+const WIDE_TEXT_W: f32 = 82.0;
+
+fn text_width() -> f32 {
+    if symbol(&currency::shown().code).chars().count() > 1 { WIDE_TEXT_W } else { TEXT_W }
+}
 
 pub const PREVIEW_WIDTH: f32 = sizes::preview::REGULAR;
 pub const PREVIEW_HEIGHT: f32 = sizes::preview::USAGE_HEIGHT;
@@ -68,7 +75,7 @@ fn lines(shows: DockShows, data: Option<&Snapshot>, cx: &App) -> (SharedString, 
 /// Fixed width of the well for `shows`, independent of how many sources are active.
 fn width_for(shows: DockShows) -> f32 {
     let grid = if shows == DockShows::Cost { 0.0 } else { GAP + 1.0 + GAP + GRID };
-    PAD_LEFT + STACK_W + GAP + TEXT_W + grid + PAD_RIGHT
+    PAD_LEFT + STACK_W + GAP + text_width() + grid + PAD_RIGHT
 }
 
 /// The well's width for its settings, whatever today's numbers or source count are; `None` when
@@ -198,7 +205,7 @@ pub fn well(theme: Theme, height: f32, window: &mut Window, cx: &mut App) -> Div
         .child(
             div()
                 .flex_none()
-                .w(look.px(TEXT_W))
+                .w(look.px(text_width()))
                 .flex()
                 .flex_col()
                 .child(

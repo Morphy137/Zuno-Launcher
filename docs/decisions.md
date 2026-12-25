@@ -599,6 +599,12 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     `resources/pricing/agent-models.json` table. Tokens without a price stay visible. An incomplete total
     shows a lower bound or a dash when no cost is known. API estimates can differ from subscription bills.
     A local snapshot caches aggregates, including project names, for startup.
+  - **Currency** (2026-12-25). Everything is summed in USD and converted when printed, with one rate for the day
+    (`zuno-core::rates`): a public CC0 file with every rate, from jsDelivr or its Cloudflare mirror, that carries
+    nothing about the user. It is asked for at most once a day, only while another currency than USD is chosen and
+    the widget is in use, and kept in the cache folder. Without a rate the amounts stay in USD and the settings say so.
+    The daily limit is stored in the chosen currency and becomes a round amount when that changes. ARS uses the
+    official rate.
   - **[Quota sources](agent-quotas.md)**. Codex session logs and the optional Claude Code status line
     provide independent usage windows. Only an explicit refresh starts Codex App Server, which can
     contact the provider. Zuno discards expired observations and derives no quotas from token counts.
@@ -875,8 +881,12 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     ring with a days badge, panel card, desktop card (Small = next charge and list, Medium 460 px, Large 552 px; runway of
     the next 30 days and the upcoming list) and the settings page (options, list with pause and catalog stacked in the
     left column beside the editor on the right).
-  - Totals: there is no exchange-rate source (nothing is fetched), so totals only add entries in the chosen
-    currency; other currencies are listed with their own symbol. "Yearly plans as monthly cost" off shows this
+  - Currencies (2026-12-25): USD, EUR, CLP, ARS, MXN, BRL, GBP, CAD and JPY (`zuno-core::money`, shared with Agent
+    usage). AUD, INR, CHF, SEK and PLN are no longer offered; an entry that has one keeps it. A new entry starts in the
+    currency of the totals. Prices take either separator (`12.990`, `1.299,50`), CLP and JPY have no cents, and long
+    amounts widen the price columns and the dock well.
+  - Totals: nothing is converted, so totals only add entries in the chosen currency; other currencies are listed
+    with their own symbol. "Yearly plans as monthly cost" off shows this
     month's real charges instead of the monthly equivalent. The runway's "Due" adds the charges it shows.
   - The month is a bar with one part per charge, as wide as its price and in the service's colour, the paid ones dimmed
     (2026-12-24). Runway logos on close days stand at two heights; charges of the same day share a count badge.

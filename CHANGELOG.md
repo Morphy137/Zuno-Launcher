@@ -12,6 +12,7 @@
 - **Focus**: the sun or the moon crosses the sky with the phase, a notification tells when it ends (can be turned off), and the session survives a restart.
 - **Game reminders**: energy and time left are rings, the rotation and completing a reminder are animated, and every game can be reached in the large board.
 - **Subscriptions**: the month is a bar with every service in its colour, and logos of close charges no longer overlap.
+- **Currencies**: Chilean and Argentine pesos join the Mexican one in Subscriptions, and less common currencies leave the list. Agent usage can show its costs in any of them at the exchange rate of the day.
 - **Discord**: mark one or all conversations as seen, in a redesigned and animated list. Reading the notifications costs about a fifth of what it did.
 - **GitHub**: counters open their lists, old data says why and can be retried, nothing is fetched needlessly while hidden, and the small and large cards no longer cut their content.
 - **Agents**: Claude Code sessions are followed without hooks, OpenCode is supported, and a closed terminal ends its session. Permission requests show the whole command and a countdown, and can be answered by keyboard in the panel.
@@ -26,6 +27,7 @@
 
 ### Fixes
 - **Open apps** shows its last reading, dimmed, from the first moment Zuno starts until the current one arrives, and the dock no longer changes width while its widgets load.
+- **Subscriptions**: a price typed with a thousands separator, such as 12.990, is no longer read as 12.99.
 - **Music**: the dock preview shows the song title (it showed the album), its volume knob follows the level, and it has no empty space at the bottom. The turntable desktop card fills its space with times, shuffle and repeat, and long titles are no longer cut at the bottom. Spinning covers use less than half the CPU.
 - **Widgets panel**: dragging a card no longer swaps it with the next one at the slightest move.
 - Widgets hidden behind other windows slow their readings down, and new data redraws only the widget it belongs to: ten covered desktop widgets use about a tenth of the CPU they did.

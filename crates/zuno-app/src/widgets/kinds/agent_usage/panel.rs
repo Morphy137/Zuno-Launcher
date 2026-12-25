@@ -123,11 +123,13 @@ pub fn panel_card(size: WidgetSize, on_menu: OnMenu, window: &mut Window, cx: &m
 fn cost_today(data: &Snapshot, window: &mut Window, cx: &mut App) -> String {
     let totals = &data.today.totals;
     let cost = ui::figure("usage-panel-today", totals.cost, window, cx);
-    format::cost(&zuno_core::agent_usage::report::Totals { cost, ..totals.clone() })
+    format::cost_short(&zuno_core::agent_usage::report::Totals { cost, ..totals.clone() })
 }
 
 fn small(look: &Look, data: &Snapshot, window: &mut Window, cx: &mut App) -> Div {
     let cost = cost_today(data, window, cx);
+    // "CL$95,710" leaves the bars the room "$91.05" does.
+    let size = if cost.chars().count() > 7 { 16.0 } else { 20.0 };
     let tokens = ui::figure("usage-panel-tokens", data.today.totals.tokens as f64, window, cx) as u64;
     let figures = div()
         .id("usage-panel-figures")
@@ -136,7 +138,7 @@ fn small(look: &Look, data: &Snapshot, window: &mut Window, cx: &mut App) -> Div
         .flex()
         .flex_col()
         .gap(look.px(1.0))
-        .child(look.text(cost, 20.0, look.primary()).truncate().numeric().font_weight(look.bold()))
+        .child(look.text(cost, size, look.primary()).truncate().numeric().font_weight(look.bold()))
         .child(
             div()
                 .flex()
@@ -228,7 +230,7 @@ fn medium(look: &Look, data: &Snapshot, window: &mut Window, cx: &mut App) -> Di
         window,
     );
     let total = ui::figure("usage-panel-week", report.totals.cost, window, cx);
-    let total = format::cost(&zuno_core::agent_usage::report::Totals { cost: total, ..report.totals.clone() });
+    let total = format::cost_short(&zuno_core::agent_usage::report::Totals { cost: total, ..report.totals.clone() });
     let week = div()
         .h(look.px(23.0))
         .flex()

@@ -26,6 +26,7 @@ use zuno_shell::gpui::{App, AppContext as _, Global, Task};
 use zuno_ui::i18n::t_with;
 
 use super::{
+    currency,
     format::{duration, money, percent, tokens},
     ui::agent_name,
 };
@@ -210,6 +211,9 @@ pub fn shown_changed(shown: bool, cx: &mut App) {
 pub fn sync(cx: &mut App) {
     let config = &Store::of(cx).config;
     let settings = config.widget_active(WidgetKind::AgentUsage).then(|| config.agent_usage().cloned()).flatten();
+    if let Some(settings) = &settings {
+        currency::sync(&settings.currency, cx);
+    }
     let feed = cx.default_global::<Feed>();
     if feed.settings == settings {
         return;
@@ -282,6 +286,8 @@ fn refresh(cx: &mut App) {
         return;
     }
     let Some(settings) = feed.settings.clone() else { return };
+    currency::keep_fresh(&settings.currency, cx);
+    let feed = cx.default_global::<Feed>();
     feed.scanning = true;
     let generation = feed.generation;
     feed.timer = None;
@@ -383,10 +389,16 @@ fn schedule(cx: &mut App) {
 /// Tells what the last reading crossed.
 fn alert(cx: &mut App) {
     let feed = cx.default_global::<Feed>();
-    let (Some(snapshot), Some(settings)) = (feed.data.clone(), feed.settings.clone()) else { return };
+    let (Some(snapshot), Some(mut settings)) = (feed.data.clone(), feed.settings.clone()) else { return };
     if !settings.any_alert() {
         return;
     }
+    // Usage is summed in dollars; a limit whose rate is unknown waits for it.
+    match currency::in_dollars(settings.daily_limit, &settings.currency, cx) {
+        Some(limit) => settings.daily_limit = limit,
+        None => settings.alert_daily = false,
+    }
+    let feed = cx.default_global::<Feed>();
     let before = feed.sent.get_or_insert_with(Sent::load).clone();
     let mut sent = before.clone();
     let due = alerts::due(&snapshot, &settings, snapshot.usual_hour, unix_now(), &mut sent);
