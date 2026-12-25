@@ -1,4 +1,4 @@
-//! The panel card. Small is the next charge in its cycle ring over the month as a thin bar. Medium
+//! The panel card. Small is the next charge over the month as a thin bar. Medium
 //! adds the next 30 days as a line with each charge's logo on its day, and the month's cost. Large
 //! draws those days as weeks. The small desktop card lives here too: the next charge and a list.
 
@@ -156,8 +156,8 @@ fn line(theme: &Theme, row: &Row, data: &Data, window: &mut Window, cx: &mut App
     ui::measure(&id, el, window, cx).into_any_element()
 }
 
-/// The next charge: its `mark` (`ring` px with a cycle ring, a bare logo without one), when and how much.
-fn head(theme: &Theme, row: &Row, data: &Data, ring: Option<f32>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// The next charge: its logo, when and how much.
+fn head(theme: &Theme, row: &Row, data: &Data, mark: f32, window: &mut Window, cx: &mut App) -> AnyElement {
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let id: ElementId = SharedString::from(format!("subs-next:{}", row.id)).into();
@@ -176,10 +176,6 @@ fn head(theme: &Theme, row: &Row, data: &Data, ring: Option<f32>, window: &mut W
         (row.days.to_string().into(), Some(plural(cx, "subs.unit", row.days as u64, &[])))
     };
     let size = if unit.is_some() { 20.0 } else { 13.0 };
-    let mark = match ring {
-        Some(side) => cycle(theme, row, data, side, window, cx),
-        None => logo(theme, row, 40.0),
-    };
     let mut runs = vec![Run { text: big, size, weight: FontWeight::BOLD, color }];
     runs.extend(unit.map(|text| Run { text, size: 10.0, weight: theme.semibold(), color }));
     let el = el
@@ -191,7 +187,7 @@ fn head(theme: &Theme, row: &Row, data: &Data, ring: Option<f32>, window: &mut W
         .px(s(4.0))
         .rounded(theme.radius_control())
         .pressable(theme)
-        .child(mark)
+        .child(logo(theme, row, mark))
         .child(
             div()
                 .flex_1()
@@ -262,23 +258,6 @@ fn month(theme: &Theme, data: &Data, window: &mut Window, cx: &mut App) -> Div {
     )
 }
 
-/// A logo in the ring of its billing cycle, amber while the charge is near.
-fn cycle(theme: &Theme, row: &Row, data: &Data, side: f32, window: &mut Window, cx: &mut App) -> AnyElement {
-    let c = &theme.tokens().colors;
-    let color = if data.soon(row.days) { amber(theme) } else { hsla(c.accent) };
-    let elapsed = animate("subs-panel-cycle", row.progress.clamp(0.0, 1.0), Transition::data(cx), window, cx);
-    div()
-        .relative()
-        .flex_none()
-        .size(theme.px(side))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(gauge::ring(theme, side, 3.2, elapsed, color, hsla(c.track)))
-        .child(logo(theme, row, side - 14.0))
-        .into_any_element()
-}
-
 /// Room inside the card, logical px.
 fn inside(size: WidgetSize) -> (f32, f32, f32) {
     let pad = match size {
@@ -298,8 +277,8 @@ pub fn panel_card(data: &Data, size: WidgetSize, on_menu: OnMenu, window: &mut W
         None => blank(&theme, size, window, cx),
         Some(first) => {
             let next = swap("subs-panel-next", first.id.clone(), first.clone(), window, cx);
-            let ring = if size == WidgetSize::Large { 48.0 } else { 44.0 };
-            let first = head(&theme, &next.value, data, Some(ring), window, cx);
+            let mark = if size == WidgetSize::Large { 46.0 } else { 42.0 };
+            let first = head(&theme, &next.value, data, mark, window, cx);
             let content = div().size_full().flex().flex_col().justify_between().child(rising(&next, &theme, first));
             match size {
                 WidgetSize::Small => content.child(month_bar(&theme, "panel", data, (width, 6.0), 0.0, window, cx)),
@@ -691,7 +670,7 @@ pub fn desktop_small_card(data: &Data, on_menu: OnMenu, window: &mut Window, cx:
         })
         .collect();
     let next = swap("subs-panel-next", next.id.clone(), next.clone(), window, cx);
-    let first = head(&theme, &next.value, data, None, window, cx);
+    let first = head(&theme, &next.value, data, 40.0, window, cx);
     let mut content = div().flex().flex_col().gap(s(10.0)).child(rising(&next, &theme, first));
     if listed.is_empty() {
         content = content.child(div().flex_1());
