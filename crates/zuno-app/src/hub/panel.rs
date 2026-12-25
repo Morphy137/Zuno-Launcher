@@ -8,7 +8,7 @@ use std::rc::Rc;
 use zuno_core::{
     hub::WidgetView,
     tokens::{DurationToken, EasingToken},
-    widgets::{WidgetKind, WidgetSize, zuno_actions::Command},
+    widgets::{PANEL_GAP, WidgetKind, WidgetSize, zuno_actions::Command},
 };
 use zuno_shell::gpui::{
     AnyElement, App, Context, ElementId, FocusHandle, InteractiveElement as _, IntoElement, MouseButton,
@@ -20,7 +20,7 @@ use zuno_ui::{
     actions::ShowContextMenu,
     components::{Glyph, ScrollArea, Tooltip, WidgetCard},
     i18n::{t, t_with},
-    motion::{Transition, animate, child_id},
+    motion::{self, Transition, animate, child_id},
     style::{Numeric as _, bounds_state, focus_ring, measured, mix, presence},
     theme::{TextSize, hsla},
 };
@@ -309,7 +309,7 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
             .relative()
             .flex()
             .flex_col()
-            .gap(s(10.0))
+            .gap(s(PANEL_GAP))
             .id("widget-list")
             .role(Role::List)
             .children(slots)
@@ -338,84 +338,33 @@ fn actions(cx: &Context<Hub>) -> widgets::Actions {
     }
 }
 
+/// A widget's card at the height of its size; another size glides to it while the card's old
+/// content gives way to the new one.
 fn panel_card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
     let kind = widget.kind();
-    let compact = crate::state::Store::of(cx).config.widget_surfaces(kind).compact;
-    let theme = Theme::of(cx).clone();
-    let c = &theme.tokens().colors;
-    let s = |n| theme.px(n);
-    let title = t(cx, label_key(kind));
-    let action = t_with(cx, if compact { "widgets.expandOne" } else { "widgets.compactOne" }, &[("name", &title)]);
-    let id: ElementId = SharedString::from(format!("widget-toggle:{}", kind_key(kind))).into();
-    let (button, i) = interactive(
-        id.clone(),
-        action.clone(),
-        Some(handler(move |_, cx| {
-            edit(cx, |config| config.toggle_widget_compact(kind));
-        })),
-        window,
-        cx,
-    );
-    let button = button
-        .flex_none()
-        .size(s(32.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(theme.radius_control())
-        .bg(hsla(c.subtle_hover).opacity(i.hover))
-        .cursor_pointer()
-        .tooltip(Tooltip::text(action))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(
-            Glyph::new("chevronDown")
-                .size(if i.pressed { 15.0 } else { 16.0 })
-                .rotated(if compact { 0.0 } else { 180.0 })
-                .color(hsla(c.glyph)),
-        )
-        .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 1.0)));
-    let mut text = div().flex_1().min_w_0().child(
-        div()
-            .truncate()
-            .text_size(theme.text_size(TextSize::Body))
-            .font_weight(theme.semibold())
-            .text_color(hsla(c.text_primary))
-            .child(title),
-    );
-    if compact {
-        let summary = match widget {
-            #[cfg(feature = "game-reminders")]
-            WidgetView::GameReminders { data } => crate::widgets::kinds::game_reminders::rail::content(data, 1.0, cx).1,
-            _ => rail_hint(hub, widget, cx),
-        };
-        text = text.child(
-            div()
-                .truncate()
-                .text_size(theme.text_size(TextSize::Caption))
-                .text_color(hsla(c.text_secondary))
-                .child(summary.replace('\n', " · ")),
-        );
-    }
+    let size = crate::state::Store::of(cx).config.widget_surfaces(kind).size;
+    let id: ElementId = SharedString::from(format!("widget-size:{}", kind_key(kind))).into();
+    let height = animate(child_id(&id, "height"), size.panel_height(), Transition::data(cx), window, cx);
+    let shown = motion::swap(id, size, size, window, cx);
+    let card = card(hub, widget, shown.value, window, cx);
+    let theme = Theme::of(cx);
     div()
         .w_full()
         .min_w_0()
+        .h(theme.px(height))
         .flex()
         .flex_col()
-        .gap(s(4.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(s(4.0))
-                .pl(s(4.0))
-                .child(text)
-                .child(ui::measure(&id, button, window, cx).flex_none()),
-        )
-        .when(!compact, |el| el.child(card(hub, widget, window, cx)))
+        .child(div().w_full().flex_1().min_h_0().opacity(0.25 + 0.75 * shown.opacity).child(card))
         .into_any_element()
 }
 
-fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
+fn card(
+    hub: &mut Hub,
+    widget: &WidgetView,
+    size: WidgetSize,
+    window: &mut Window,
+    cx: &mut Context<Hub>,
+) -> AnyElement {
     let kind = widget.kind();
     let view = cx.entity().downgrade();
     let on_menu: widgets::TargetMenuAction = Rc::new(move |at, target, _, cx| {
@@ -427,7 +376,7 @@ fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Contex
         return zuno_actions::card(
             "panel-actions",
             view,
-            WidgetSize::Medium,
+            size,
             false,
             Rc::new(move |id, _, cx| {
                 // The click that ends a card drag is not a key press.
@@ -442,7 +391,7 @@ fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Contex
         );
     }
     let label = t(cx, label_key(kind));
-    if let Some(card) = widgets::own_card(widget, widgets::CardPlace::Panel, on_menu.clone(), window, cx) {
+    if let Some(card) = widgets::own_card(widget, widgets::CardPlace::Panel(size), on_menu.clone(), window, cx) {
         return card;
     }
     let actions = actions(cx);
@@ -455,10 +404,10 @@ fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Contex
         on_menu: &on_menu,
         width: 0.0,
     };
-    let size = WidgetSize::Medium;
     let body = widgets::body(widget, size, live, window, cx);
     let mut card = WidgetCard::new(SharedString::from(format!("wcard:{}", kind_key(kind))), label)
         .size(size)
+        .fill_height()
         .on_menu(move |at, window, cx| on_menu(at, None, window, cx));
     card = widgets::dress(card, kind, Theme::of(cx).card_radius());
     for child in body {
@@ -916,7 +865,7 @@ pub fn drag_widget(hub: &mut Hub, position: Point<Pixels>, cx: &mut Context<Hub>
     let kinds: Vec<WidgetKind> = shown(hub).iter().map(|w| w.kind()).collect();
     let heights: Vec<f32> =
         kinds.iter().map(|k| ui::anchor(&slot_id(*k), cx).map_or(0.0, |b| f32::from(b.size.height))).collect();
-    let gap = f32::from(Theme::of(cx).px(if hub.widgets_collapsed(cx) { 12.0 } else { 10.0 }));
+    let gap = f32::from(Theme::of(cx).px(if hub.widgets_collapsed(cx) { 12.0 } else { PANEL_GAP }));
     let Some(drag) = hub.widget_drag.as_mut() else { return };
     let index = drag.index();
     let height = heights.get(index).copied().unwrap_or(0.0);

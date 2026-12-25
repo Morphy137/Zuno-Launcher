@@ -45,7 +45,7 @@ const SLOP: f32 = 5.0;
 pub fn own_card(place: CardPlace, on_menu: MenuAction, window: &mut Window, cx: &mut App) -> AnyElement {
     let data = feed::data(cx);
     match place {
-        CardPlace::Panel => {
+        CardPlace::Panel(_) => {
             let paint = Paint::new(Theme::for_window(window, cx).clone(), 1.0);
             let content = compact(&paint, &data, false, window, cx);
             shell("discord-panel-card", content, 8.0, false, &paint, &data, on_menu, window, cx)

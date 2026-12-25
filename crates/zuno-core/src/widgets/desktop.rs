@@ -20,6 +20,10 @@ pub enum WidgetSize {
     Large,
 }
 
+/// Height of a Small card in the hub panel and the gap between cards, logical px.
+pub const PANEL_UNIT: f32 = 84.0;
+pub const PANEL_GAP: f32 = 10.0;
+
 impl WidgetSize {
     pub const ALL: [WidgetSize; 3] = [WidgetSize::Small, WidgetSize::Medium, WidgetSize::Large];
 
@@ -90,6 +94,18 @@ impl WidgetSize {
     /// Fixed card `(width, height)` of `kind` in logical px at 100 % interface size.
     pub fn size_for(self, kind: WidgetKind) -> (f32, f32) {
         (self.width_for(kind), self.height_for(kind))
+    }
+
+    /// Height of any card of this size in the hub panel, logical px at 100 % interface size. One
+    /// unit is [`PANEL_UNIT`]; Medium and Large take the room of two and three Small cards with
+    /// their gaps, so columns of different widgets line up.
+    pub fn panel_height(self) -> f32 {
+        let units = match self {
+            WidgetSize::Small => 1.0,
+            WidgetSize::Medium => 2.0,
+            WidgetSize::Large => 3.0,
+        };
+        units * PANEL_UNIT + (units - 1.0) * PANEL_GAP
     }
 
     /// Card width in logical px at 100 % interface size (Medium is the panel's card width).

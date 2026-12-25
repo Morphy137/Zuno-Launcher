@@ -260,7 +260,13 @@ fn month(theme: &Theme, data: &Data, window: &mut Window, cx: &mut App) -> Div {
 }
 
 /// The panel card; `on_menu` opens the widget menu.
-pub fn panel_card(data: &Data, on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn panel_card(
+    data: &Data,
+    _size: zuno_core::widgets::WidgetSize,
+    on_menu: OnMenu,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     card(data, false, on_menu, window, cx)
 }
 

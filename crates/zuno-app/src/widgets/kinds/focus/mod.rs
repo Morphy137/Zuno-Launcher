@@ -5,7 +5,6 @@ pub mod runtime;
 pub mod scene;
 
 use zuno_core::dock::view::FocusWell;
-use zuno_core::widgets::WidgetSize;
 use zuno_shell::gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
@@ -32,7 +31,7 @@ pub const SPEC: Spec = Spec { key: "focus", label: "widgets.kind.focus", glyph: 
 /// The whole card, in the panel or on the desktop: right click and the menu key open the widget menu.
 pub fn own_card(place: CardPlace, on_menu: MenuAction, window: &mut Window, cx: &mut App) -> AnyElement {
     let (size, key) = match place {
-        CardPlace::Panel => (WidgetSize::Medium, "panel"),
+        CardPlace::Panel(size) => (size, "panel"),
         CardPlace::Desktop(size) => (size, "desktop"),
     };
     let snapshot = snapshot(cx);
@@ -64,7 +63,7 @@ pub fn own_card(place: CardPlace, on_menu: MenuAction, window: &mut Window, cx: 
     match place {
         // The desktop window draws the corners and shadow of every card.
         CardPlace::Desktop(_) => el.into_any_element(),
-        CardPlace::Panel => {
+        CardPlace::Panel(_) => {
             let c = &theme.tokens().colors;
             let mut shadows = vec![theme.ring(c.card_stroke)];
             shadows.extend(theme.shadows(&theme.tokens().shadows.card_raised));

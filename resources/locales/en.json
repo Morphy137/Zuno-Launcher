@@ -34,8 +34,6 @@
   "recent.empty": "Apps you launch will show up here.",
   "allApps.loading": "Scanning your apps…",
   "allApps.empty": "No apps found.",
-  "widgets.compactOne": "Collapse {name}",
-  "widgets.expandOne": "Expand {name}",
   "widgets.title": "Widgets",
   "widgets.add": "Add widget",
   "widgets.collapse": "Collapse widgets",

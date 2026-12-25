@@ -420,9 +420,12 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   opens it in the hub, and "Open all" lives only in the right-click menu. Kept current by window WinEvents only while
   a surface shows it. Desktop heights: S 132, M 200, L 264.
 - Subscriptions: manual, local entries; the 1.0 model and surfaces are described under "Subscriptions 1.0" below.
-- The expanded panel offers an independent compact view per widget saved in the optional
-  `widgetSurfaces[kind].compact` flag (defaults to false). A title
-  and live one-line summary replace the body. Folding the whole panel leaves those choices intact.
+- The expanded panel gives every widget one of three card sizes, saved in `widgetSurfaces[kind].size` (owner request
+  2026-12-25; it replaced the one-line `compact` view, which became Small). Heights are the same for every widget
+  (`WidgetSize::panel_height`): Small 84, Medium 178 and Large 272 px, a grid of 84 px units with 10 px gaps, so any
+  mix of cards lines up. The size decides how much a card tells, never its height: Small is one graphic summary as in
+  the "App · panel expanded" frames of the Widgets design page, Medium adds the main detail and Large the whole
+  picture. Cards carry no title row. Folding the whole panel leaves the sizes intact.
   A visible hint explains right-click options and drag-to-move. Return to panel in the desktop menu
   removes the desktop placement and enables the panel in one edit, preserving Dock visibility.
 - **Desktop widgets** (phase 6, GPUI build; owner picked v13 **A — Card**): the theme's widget card on an
@@ -459,7 +462,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   (a few px around the card do not reach the desktop below) and grows while the menu is open. Every desktop widget
   uses a deterministic fixed `(width, height)` preset per `(WidgetKind, WidgetSize)` (`WidgetSize::size_for`, scaled
   by interface size) and never resizes dynamically with live data, empty/loading transitions, or tab/game switches;
-  variable lists scroll inside an internal `ScrollArea` while hub panel cards retain auto-height.
+  variable lists scroll inside an internal `ScrollArea`. Hub panel cards have fixed heights of their own.
   Choosing another size glides (`durationNormal`, off with motion off): the window takes the room of both sizes at once
   and gives it back at the end, and only the card moves inside it. The Music card scales as one piece; the others fade
   the old layout out and the new one in.

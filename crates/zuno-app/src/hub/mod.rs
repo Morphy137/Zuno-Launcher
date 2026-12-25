@@ -1365,6 +1365,19 @@ impl Hub {
                         edit(cx, |c| c.set_widget_dock(kind, !in_dock));
                     })),
                 );
+                if config.widget_in_panel(kind) && !config.hub.widgets.collapsed {
+                    let current = config.widget_surfaces(kind).size;
+                    for size in widgets::WidgetSize::ALL.into_iter().filter(|s| *s != current) {
+                        let entry = MenuEntry::new(
+                            text(crate::widgets::size_label(size)),
+                            on(Box::new(move |_, _, cx| {
+                                edit(cx, |c| c.set_widget_panel_size(kind, size));
+                            })),
+                        );
+                        entries.push(if std::mem::take(&mut sep_next) { entry.separated() } else { entry });
+                    }
+                    sep_next = true;
+                }
                 entries.push(if sep_next { dock_entry.separated() } else { dock_entry });
                 entries.push(MenuEntry::new(
                     text(if on_desktop { "widgets.menu.removeFromDesktop" } else { "widgets.desktop.place" }),

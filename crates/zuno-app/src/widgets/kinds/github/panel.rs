@@ -146,7 +146,12 @@ pub fn blank(look: &Look, big: bool, window: &mut Window, cx: &mut App) -> Div {
 }
 
 /// The card of the panel: the latest run's pipeline, its error and who is waiting for a review.
-pub fn panel_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn panel_card(
+    _size: zuno_core::widgets::WidgetSize,
+    on_menu: OnMenu,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     card(false, on_menu, window, cx)
 }
 

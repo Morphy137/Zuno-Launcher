@@ -34,8 +34,6 @@
   "recent.empty": "Las apps que abras aparecerán aquí.",
   "allApps.loading": "Buscando tus apps…",
   "allApps.empty": "No se encontraron apps.",
-  "widgets.compactOne": "Compactar {name}",
-  "widgets.expandOne": "Expandir {name}",
   "widgets.title": "Widgets",
   "widgets.add": "Añadir widget",
   "widgets.collapse": "Contraer widgets",

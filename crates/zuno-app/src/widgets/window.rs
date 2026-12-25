@@ -409,12 +409,7 @@ impl WidgetWindow {
         entries.push(if entries.is_empty() { lock_entry } else { lock_entry.separated() });
         let current = self.size(cx);
         for size in WidgetSize::ALL.into_iter().filter(|s| *s != current) {
-            let key = match size {
-                WidgetSize::Small => "widgets.desktop.size.small",
-                WidgetSize::Medium => "widgets.desktop.size.medium",
-                WidgetSize::Large => "widgets.desktop.size.large",
-            };
-            entries.push(MenuEntry::new(t(cx, key), move |_, cx| {
+            entries.push(MenuEntry::new(t(cx, super::size_label(size)), move |_, cx| {
                 if let Some(desktop) = Desktop::get(cx) {
                     desktop.update(cx, |d, cx| d.set_size(kind, size, cx));
                 }
