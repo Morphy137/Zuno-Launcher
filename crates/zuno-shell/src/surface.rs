@@ -16,7 +16,7 @@ use windows::Win32::{
     UI::WindowsAndMessaging::{HWND_BOTTOM, HWND_TOPMOST},
 };
 
-use crate::{dpi, region::Region, win};
+use crate::{backdrop, dpi, region::Region, win};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SurfaceKind {
@@ -294,6 +294,17 @@ impl Surface {
 
     pub fn is_visible(&self) -> bool {
         win::is_visible(self.hwnd())
+    }
+
+    /// Composes `look` behind the content, gliding from what showed before. `false` when Windows
+    /// cannot: the view then paints its own background.
+    pub fn show_material(&self, look: &backdrop::Look, glide: backdrop::Glide) -> bool {
+        backdrop::show(self.hwnd(), look, glide)
+    }
+
+    /// Lets go of the composed material, once the view paints an opaque background again.
+    pub fn remove_material(&self) {
+        backdrop::remove(self.hwnd());
     }
 
     /// Limits hit-testing (and painting) to `region`, in logical client px. Clicks outside reach

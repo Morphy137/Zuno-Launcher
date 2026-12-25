@@ -8,6 +8,7 @@
 
 #![cfg(windows)]
 
+pub mod backdrop;
 pub mod dpi;
 pub mod hotkey;
 pub mod instance;

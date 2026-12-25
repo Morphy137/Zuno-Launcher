@@ -328,6 +328,8 @@ pub enum MaterialPref {
     Mica,
     MicaAlt,
     Acrylic,
+    LiquidGlass,
+    Aurora,
     Solid,
 }
 

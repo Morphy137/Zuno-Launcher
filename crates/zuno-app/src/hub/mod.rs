@@ -12,6 +12,7 @@
 mod decoration;
 mod home;
 pub(crate) mod launch;
+mod material;
 mod native;
 mod panel;
 mod set_overlay;
@@ -37,7 +38,6 @@ use zuno_core::{
         session::{Progress, Report},
     },
     platform,
-    theme::Material,
     tokens::{DurationToken, EasingToken},
     widgets::{self, WidgetKind},
 };
@@ -46,8 +46,8 @@ use zuno_shell::{
     gpui::{
         self, App, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle, Focusable as _,
         InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
-        ParentElement as _, Pixels, Point, Render, SharedString, Styled as _, Task, Window, WindowBackgroundAppearance,
-        WindowHandle, actions, div, point, prelude::FluentBuilder as _, px, size,
+        ParentElement as _, Pixels, Point, Render, SharedString, Styled as _, Task, Window, WindowHandle, actions, div,
+        point, prelude::FluentBuilder as _, px, size,
     },
 };
 use zuno_ui::{
@@ -230,6 +230,8 @@ pub struct Hub {
     windows_task: Option<Task<()>>,
     root_focus: FocusHandle,
     apps_focus: FocusHandle,
+    backing: material::Backing,
+    glide: material::ThemeGlide,
 }
 
 /// Opens the hub window hidden; it renders nothing until the first [`Hub::show`].
@@ -333,7 +335,10 @@ impl Hub {
             windows_task: None,
             root_focus: cx.focus_handle(),
             apps_focus: cx.focus_handle(),
+            backing: material::Backing::default(),
+            glide: material::ThemeGlide::new(cx),
         };
+        hub.watch_transparency(window, cx);
         hub.apply_material(window, cx);
         hub.restore_placement(window, cx);
         for kind in WidgetKind::ALL {
@@ -609,6 +614,7 @@ impl Hub {
 
     pub fn theme_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.apply_material(window, cx);
+        self.blend_theme(window, cx);
         self.apply_min_size(cx);
         let zoom = self.zoom(cx);
         let from = std::mem::replace(&mut self.zoom_applied, zoom);
@@ -677,30 +683,6 @@ impl Hub {
             window,
             cx,
         );
-    }
-
-    fn background(&self, cx: &App) -> WindowBackgroundAppearance {
-        match Theme::of(cx).tokens().materials.window {
-            Material::Mica => WindowBackgroundAppearance::MicaBackdrop,
-            Material::MicaAlt => WindowBackgroundAppearance::MicaAltBackdrop,
-            Material::Acrylic => WindowBackgroundAppearance::Blurred,
-            Material::Solid => WindowBackgroundAppearance::Opaque,
-        }
-    }
-
-    /// DWM side of the theme: system backdrop, dark frame tint, corner rounding and (for Solid
-    /// windows) caption row colour.
-    pub fn apply_material(&self, window: &mut Window, cx: &App) {
-        let tokens = Theme::of(cx).tokens();
-        let translucent = tokens.materials.window != Material::Solid;
-        window.set_background_appearance(self.background(cx));
-        platform::set_dark_frame(self.hwnd, tokens.scheme.is_dark());
-        platform::hide_accent_border(self.hwnd);
-        platform::set_rounded_corners(self.hwnd, tokens.rounded_window);
-        if !translucent {
-            let top = tokens.colors.surface_top;
-            platform::set_caption_color(self.hwnd, [top.r, top.g, top.b]);
-        }
     }
 
     /// Feeds read while a surface shows their widget.
@@ -1848,11 +1830,6 @@ impl Render for Hub {
         let quick = settings::render_quick(self, window, cx);
         let settings_overlays = settings::overlays(self, window, cx);
 
-        let backdrop = if tokens.materials.window == Material::Solid {
-            &tokens.gradients.window_solid
-        } else {
-            &tokens.gradients.window_backdrop
-        };
         let ornament_opacity =
             if self.searching() || self.page == Page::AllApps { 0.4 } else { 1.0 - 0.6 * shown.clamp(0.0, 1.0) };
         let decoration =
@@ -1877,7 +1854,7 @@ impl Render for Hub {
             .text_size(theme.text_size(TextSize::Body))
             .text_color(hsla(c.text_primary))
             // No edge or corner radius of its own: DWM clips the window to the Windows corners.
-            .bg(theme.gradient(backdrop))
+            .when_some(self.backing.paint(tokens), |el, backdrop| el.bg(theme.gradient(backdrop)))
             .on_action(cx.listener(Self::escape))
             .on_action(cx.listener(|hub, _: &ShowContextMenu, window, cx| {
                 if hub.root_focus.is_focused(window)
@@ -1905,6 +1882,7 @@ impl Render for Hub {
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .children(self.backing.grain(tokens).map(material::grain))
             .child(zuno_ui::surface::window_decoration_with_opacity(&theme, ornament_opacity))
             .children(decoration)
             .child(stage)

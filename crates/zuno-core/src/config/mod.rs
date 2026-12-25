@@ -545,6 +545,14 @@ mod tests {
     }
 
     #[test]
+    fn every_material_reads_back() {
+        for name in ["theme", "mica", "micaAlt", "acrylic", "liquidGlass", "aurora", "solid"] {
+            let cfg = parse(&format!(r#"{{ "version": 9, "appearance": {{ "material": "{name}" }} }}"#)).unwrap();
+            assert_eq!(serde_json::to_value(cfg.appearance.material).unwrap(), name);
+        }
+    }
+
+    #[test]
     fn appearance_patches_change_only_known_options() {
         let patch = |json: &str| serde_json::from_str::<AppearancePatch>(json).unwrap();
         let base = Appearance { theme: "midnight".into(), accent: Some("#112233".into()), ..Appearance::default() };
