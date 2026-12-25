@@ -608,6 +608,12 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - **Apps** are the programs with a window, named and drawn like the catalog, plus the processes they started.
     Everything else is **background**: the heaviest 1–3 show below, minus the never list (System Idle Process,
     Antimalware Service and Zuno by default).
+  - **System processes are hidden** (owner, 2026-12-25): no surface lists Windows' own processes nor what End task
+    may not end, while the CPU and RAM totals still count them. It is a rule, not a list of names
+    (`zuno_core::open_apps::system`), and a program with a window of its own is always kept. **Show system processes**
+    (off) brings them back; the never list works either way.
+  - **Panel cards** (2026-12-25): S two rings and the three heaviest icons, M meters and four rows, L the CPU chart,
+    the RAM by app and six rows. A short list stretches its rows a little and stands in the middle.
   - **Icons:** running apps and background processes resolve icons via a lazy STA worker cached in
     `%LOCALAPPDATA%\Zuno\process-icons` (250-file cap): catalog → packaged AUMID → embedded exe icon (guarded by
     `ExtractIconExW(-1) > 0`) → bounded 50 ms window `HICON` fallback → glyph. Resolved paths persist in a
@@ -625,6 +631,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     re-reveals before dropping the thread to zero background threads and 0 % idle CPU (deactivating all surfaces
     shuts down immediately and clears cached state). Measured (debug build): 0 ms of CPU in 45 s hidden, 0.4 %
     of one core while sampling.
+  - **At start** (2026-12-25): the feeds start before the windows are made, and the last reading, kept in
+    `open-apps-snapshot.json` (local app data, written when it settles, every 10 minutes and on stop), fills the
+    first frame. It is dimmed and End task waits until the first live reading, so it never passes for a current one;
+    without it the lists show their outlines. The dock wells take their final width from the first frame.
   - **Surfaces:** dock well and hover preview (up to 8 apps), rail icon (48 px CPU ring, heaviest app, app
     count), panel card and desktop S/M (compact list), desktop L (500 px: totals, table, sort switch). Its card
     has no ⋯ button: right click opens the menu, which also leads to **Settings › Widgets › Open apps**.
@@ -646,6 +656,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - **Progress** (2026-12-24): the sun or the moon crosses a dotted arc over the sky with the phase.
   - **Restarts** (2026-12-24): the session is kept in `focus-session.json` (local app data, wall clock). A phase that
     ended while Zuno was closed advances silently, one phase at most; finished rounds expire after 8 hours.
+  - **Panel cards** (2026-12-25): the scene fills the three heights, S with the time under its arc beside the buttons.
+    M and L count the focus sessions finished today (L with their minutes), kept in `focus-today.json` (local app data).
   - **While focusing:** "Lower music volume" turns media apps (those with a system media session) down to 30 %
     through Core Audio and restores them. "Hide Discord previews" is exposed as `zuno_core::focus::quiet()` for
     the widgets that show them.
@@ -670,6 +682,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     a 500 px Large board (spotlight, one energy tile per game, scrollable agenda by Today / This week / Later;
     the desktop spotlight banner uses a bare centered check glyph with no white circular plate, and the all-done
     banner shares the exact 112 px spotlight height).
+  - Panel cards (2026-12-25): S is the reminder whose turn it is with the rings of the next two, M adds three rows, L
+    a spotlight and five rows, completed ones last. With few rows the current reminder stands under a large ring, and
+    with no games the rings wait for the first one, which a click adds.
   - Right-clicking anywhere on the card (or dock preview) opens the widget menu; on a specific reminder's hero,
     row, energy tile or agenda row, **Edit reminder** sits as the top entry before a separator.
   - Dock well: the value (`223/240`, a countdown, Done) starts at the name's x like every well that
@@ -873,7 +888,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   silhouettes under 60 % fill automatically get an opaque rounded `cardSolid` backing plate, and Agent usage keeps
   circular icons with a `2 px` opaque well cutout ring when stacked). Only the dock bar grows, with the number of wells. Well widths
   (unscaled px): Subscriptions 195, Running sets 135, Focus 126, Agent usage 119 (cost) / 240 (activity or quotas),
-  Open apps 183, Discord 114 (room for three people, centering 1–2), Game reminders 115, Agents 135 (diff off) / 185 (diff on; the
+  Open apps 189, Discord 114 (room for three people, centering 1–2), Game reminders 115, Agents 135 (diff off) / 185 (diff on; the
   request pill flexes with Allow and Deny inside the same width), GitHub by what it shows (Reviews 152, CI 86
   passing / 112 failing with re-run button, Both 239), Music by its settings (text column 98 and
   the chosen buttons, e.g. 206 with 3 buttons; nothing playing spans the same width), Zuno actions by key count (118

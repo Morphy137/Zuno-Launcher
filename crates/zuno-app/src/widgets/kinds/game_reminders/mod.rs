@@ -1,6 +1,7 @@
 //! Game reminders: the pieces every surface shares (art, bars, the check button, texts), the
-//! desktop cards here, the large one in [`board`], the hub panel's in [`panel`], the rail icon in [`rail`], the dock well and its
-//! preview in [`dock`], notifications in [`alerts`] and the single redraw timer in [`ticker`].
+//! desktop cards here, the large one in [`board`], the hub panel's in [`panel`], the rail
+//! icon in [`rail`], the dock well and its preview in [`dock`], notifications in [`alerts`] and the
+//! single redraw timer in [`ticker`].
 
 pub mod alerts;
 mod board;
