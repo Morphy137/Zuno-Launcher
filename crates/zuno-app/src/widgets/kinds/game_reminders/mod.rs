@@ -1,10 +1,11 @@
-//! Game reminders: the pieces every surface shares (art, bars, the check button, texts), the panel
-//! card here, the desktop board in [`board`], the rail icon in [`rail`], the dock well and its
+//! Game reminders: the pieces every surface shares (art, bars, the check button, texts), the
+//! desktop cards here, the large one in [`board`], the hub panel's in [`panel`], the rail icon in [`rail`], the dock well and its
 //! preview in [`dock`], notifications in [`alerts`] and the single redraw timer in [`ticker`].
 
 pub mod alerts;
 mod board;
 pub mod dock;
+mod panel;
 pub mod rail;
 pub mod ticker;
 
@@ -761,7 +762,7 @@ pub fn leading(
     (sliding(&lead, theme, content), matches!(lead.value, Lead::Empty))
 }
 
-/// The card body: the panel's and the desktop's. Small shows the current reminder, Medium adds
+/// The card body: the panel's ([`panel`]) and the desktop's, where Small shows the current reminder, Medium adds
 /// what comes next, Large is the full board.
 pub fn body(
     data: &GameReminders,
@@ -778,6 +779,11 @@ pub fn body(
     let hover = pointer(&id, window, cx);
     let hovered = hover.read(cx).hovered;
     let now = Now::of(data, &key, hovered, cx);
+    if !desktop {
+        let content = panel::body(data, size, &now, &key, on_menu, window, cx);
+        let root = div().id(id).w_full().flex_1().min_h_0().flex().flex_col().child(content);
+        return vec![track_pointer(root, &hover).into_any_element()];
+    }
     let theme = Theme::for_window(window, cx).clone();
     let s = |v: f32| theme.px(v);
     let mut center = false;
@@ -788,17 +794,16 @@ pub fn body(
         let mut out = vec![lead];
         let next = now.next(QUEUED);
         if size == WidgetSize::Small || nothing {
-            center = desktop;
+            center = true;
         } else if now.current().is_none() {
             out.push(rest(&theme, &now, cx));
-        } else if desktop || !next.is_empty() {
+        } else {
             let count = now.rotation.len();
             if count > 1 {
                 let marks = marks(&theme, &key, count, now.index, (12.0, 4.0), window, cx);
                 out.push(div().w_full().flex().justify_center().child(marks).into_any_element());
             }
-            let slots = if desktop { QUEUED } else { next.len() };
-            out.push(queue(&theme, &key, &next, slots, 33.0, on_menu, window, cx));
+            out.push(queue(&theme, &key, &next, QUEUED, 33.0, on_menu, window, cx));
         }
         out
     };
@@ -806,7 +811,9 @@ pub fn body(
     let root = div()
         .id(id)
         .w_full()
-        .when(desktop, |el| el.flex_1().min_h_0().h_full())
+        .flex_1()
+        .min_h_0()
+        .h_full()
         .flex()
         .flex_col()
         .when(center, |el| el.justify_center())
