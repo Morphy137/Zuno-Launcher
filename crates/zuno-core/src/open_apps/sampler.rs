@@ -508,7 +508,8 @@ impl Sampler {
                     if key.is_empty() {
                         continue;
                     }
-                    let name = label(&mut self.labels, &path).description.clone().unwrap_or_else(|| stem(&file).to_string());
+                    let name =
+                        label(&mut self.labels, &path).description.clone().unwrap_or_else(|| stem(&file).to_string());
                     (key, name, None)
                 }
             };
@@ -946,7 +947,8 @@ mod tests {
         assert_eq!(icon.as_deref(), Some("spotify-stem"));
 
         // Known Windows background names stay intact.
-        let (key, name, icon) = sampler.background_identity("SearchHost.exe", r"c:\windows\searchhost.exe", None, false);
+        let (key, name, icon) =
+            sampler.background_identity("SearchHost.exe", r"c:\windows\searchhost.exe", None, false);
         assert_eq!((key.as_str(), name.as_str(), icon), ("Windows Search", "Windows Search", None));
 
         // Unique non-host exe with shortcut args matches catalog.
@@ -1032,7 +1034,8 @@ mod tests {
             super::super::order(&mut apps, super::super::Sort::Usage);
             let (hidden, kept): (Vec<_>, Vec<_>) = snapshot.background.iter().partition(|u| u.system);
             for (title, list) in [("HIDDEN", hidden), ("KEPT", kept)] {
-                let names: Vec<_> = list.iter().map(|u| format!("{} [{}] x{}", u.name, u.exe, u.processes.len())).collect();
+                let names: Vec<_> =
+                    list.iter().map(|u| format!("{} [{}] x{}", u.name, u.exe, u.processes.len())).collect();
                 println!("{title}: {}", names.join(", "));
             }
             let windows: Vec<_> = apps.iter().map(|u| (&u.name, u.system, u.protected)).collect();

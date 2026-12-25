@@ -165,7 +165,7 @@ fn metrics(place: Place) -> Metrics {
             texts: (0.0, 132.0),
             names: (130.0, 104.0),
             button_x: 182.0,
-            sky: 128.0,
+            sky: 112.0,
             ..MEDIUM
         },
         Place::Panel(WidgetSize::Medium) => Metrics {
@@ -507,11 +507,9 @@ pub fn card(snapshot: &Snapshot, place: Place, key: &'static str, window: &mut W
     let tally = animate(id("today"), f32::from(u8::from(counted)), fill, window, cx);
     let tally = (tally > 0.0).then(|| {
         let text = match m.today {
-            Tally::Minutes => t_with(
-                cx,
-                "widgets.focus.todayMinutes",
-                &[("count", &today.sessions), ("minutes", &today.minutes)],
-            ),
+            Tally::Minutes => {
+                t_with(cx, "widgets.focus.todayMinutes", &[("count", &today.sessions), ("minutes", &today.minutes)])
+            }
             _ => t_with(cx, "widgets.focus.today", &[("count", &today.sessions)]),
         };
         div()

@@ -311,13 +311,12 @@ fn background_pane(
         .flex()
         .items_center()
         .gap(s(10.0))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(div().text_size(s(12.0)).child(label.clone()))
-                .child(line(theme, t(cx, "settings.openApps.system.desc"), 10.0, true)),
-        )
+        .child(div().flex_1().min_w_0().child(div().text_size(s(12.0)).child(label.clone())).child(line(
+            theme,
+            t(cx, "settings.openApps.system.desc"),
+            10.0,
+            true,
+        )))
         .child(
             Toggle::new("open-apps-system", options.show_system, label)
                 .on_change(|v, _, cx| set(cx, |o| o.show_system = v)),

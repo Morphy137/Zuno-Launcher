@@ -9,8 +9,8 @@ use zuno_core::{
     widgets::{WidgetKind, WidgetSize},
 };
 use zuno_shell::gpui::{
-    AnyElement, App, BorrowAppContext as _, Div, FontWeight, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Window, div, prelude::FluentBuilder as _, relative,
+    AnyElement, App, BorrowAppContext as _, Div, FontWeight, IntoElement, ParentElement as _, SharedString,
+    Styled as _, Window, div, prelude::FluentBuilder as _, relative,
 };
 use zuno_ui::{
     Theme,
@@ -357,7 +357,8 @@ fn large_header(data: &Data, window: &mut Window, cx: &mut App) -> AnyElement {
     let Data { theme, options, snapshot, surface, .. } = data;
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
-    let mut summary = vec![plural(cx, "widgets.openApps.appCount", snapshot.open(options).count() as u64, &[]).to_string()];
+    let mut summary =
+        vec![plural(cx, "widgets.openApps.appCount", snapshot.open(options).count() as u64, &[]).to_string()];
     let (sorted, sorts): (&str, &[(Sort, &str)]) = (
         match options.sort {
             Sort::Usage => "widgets.openApps.sortedBy.usage",

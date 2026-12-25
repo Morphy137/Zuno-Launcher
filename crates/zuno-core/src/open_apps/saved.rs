@@ -78,7 +78,13 @@ mod tests {
         };
         let snapshot = Snapshot {
             reading: 41,
-            system: System { cpu: Some(12.5), memory_used: 5, memory_total: 10, cpu_history: vec![1.0], ..System::default() },
+            system: System {
+                cpu: Some(12.5),
+                memory_used: 5,
+                memory_total: 10,
+                cpu_history: vec![1.0],
+                ..System::default()
+            },
             apps: vec![usage("Editor", false)],
             background: vec![usage("svchost", true), usage("Sync", false)],
             ..Snapshot::default()

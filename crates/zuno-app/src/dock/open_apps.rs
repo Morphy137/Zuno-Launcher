@@ -197,7 +197,13 @@ impl Dock {
             let full = sizes::well_stack::layout(sizes::well_stack::MAX);
             let at = |i: usize| s(full.start_x + i as f32 * full.step);
             div().absolute().inset_0().opacity(ghost).children((0..sizes::well_stack::MAX).rev().map(|i| {
-                div().absolute().left(at(i)).top(s((side - full.icon) / 2.0)).size(s(full.icon)).rounded(s(6.0)).bg(hsla(c.track))
+                div()
+                    .absolute()
+                    .left(at(i))
+                    .top(s((side - full.icon) / 2.0))
+                    .size(s(full.icon))
+                    .rounded(s(6.0))
+                    .bg(hsla(c.track))
             }))
         });
         let fresh = parts::freshness("well-apps", window, cx);

@@ -137,7 +137,9 @@ fn heaviest(data: &Data, surface: &str, room: usize, window: &mut Window, cx: &m
             .flex_col()
             .items_center()
             .when(target.is_some(), |el| el.cursor_pointer().dimming())
-            .map(|el| zuno_shell::gpui::StatefulInteractiveElement::tooltip(el, zuno_ui::components::Tooltip::text(name)))
+            .map(|el| {
+                zuno_shell::gpui::StatefulInteractiveElement::tooltip(el, zuno_ui::components::Tooltip::text(name))
+            })
             .child(
                 div()
                     .h(s(RING))
@@ -148,14 +150,15 @@ fn heaviest(data: &Data, surface: &str, room: usize, window: &mut Window, cx: &m
                     .gap(s(5.0))
                     .child(parts::dock_icon(theme, usage, ICON))
                     .child(
-                        div().w(s(ICON)).h(s(3.0)).rounded_full().bg(hsla(c.track)).child(
-                            div().h_full().w(relative(share)).min_w(s(3.0)).rounded_full().bg(hsla(light)),
-                        ),
+                        div()
+                            .w(s(ICON))
+                            .h(s(3.0))
+                            .rounded_full()
+                            .bg(hsla(c.track))
+                            .child(div().h_full().w(relative(share)).min_w(s(3.0)).rounded_full().bg(hsla(light))),
                     ),
             )
-            .child(
-                parts::text(theme, figure, CAPTION, c.text_secondary, FontWeight::SEMIBOLD).numeric().mt(s(4.0)),
-            )
+            .child(parts::text(theme, figure, CAPTION, c.text_secondary, FontWeight::SEMIBOLD).numeric().mt(s(4.0)))
             .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 0.0)));
         cells.push(
             div()
@@ -201,9 +204,11 @@ const MEDIUM_HEAD: f32 = 26.0;
 const LARGE_ROWS: usize = 6;
 const LARGE_ROW: f32 = 28.0;
 const LARGE_HEAD: f32 = 62.0;
+/// How far the large card's content reaches into the card's wider padding, to keep the names whole.
+const REACH: f32 = 6.0;
 
 /// The list of `room` programs, and of as many more as fit where the totals are switched off.
-fn list(data: &Data, room: usize, height: f32, head: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+fn list(data: &Data, room: usize, height: f32, head: f32, reach: f32, window: &mut Window, cx: &mut App) -> AnyElement {
     let Data { theme, options, snapshot, surface, .. } = data;
     let room = if options.cpu || options.memory { room } else { room + (head / height) as usize };
     let rows = parts::Rows {
@@ -222,7 +227,7 @@ fn list(data: &Data, room: usize, height: f32, head: f32, window: &mut Window, c
         parts::figures(&rows, &list, usage, theme, window, cx)
     });
     // The rows' own padding lines their icons up with what is above them.
-    div().flex_none().mx(theme.px(-4.0)).child(list).into_any_element()
+    div().flex_none().mx(theme.px(-4.0 - reach)).child(list).into_any_element()
 }
 
 fn medium(data: &Data, base: Div, window: &mut Window, cx: &mut App) -> Div {
@@ -245,9 +250,15 @@ fn medium(data: &Data, base: Div, window: &mut Window, cx: &mut App) -> Div {
                     .child(parts::text(theme, t(cx, label), 10.0, c.text_secondary, FontWeight::BOLD))
                     .child(parts::text(theme, value, 13.0, c.text_primary, FontWeight::BOLD).numeric()),
             )
-            .child(div().w_full().h(s(5.0)).rounded_full().overflow_hidden().bg(hsla(c.track)).child(
-                div().h_full().w(relative(share.clamp(0.0, 1.0))).rounded_full().bg(hsla(color)),
-            ))
+            .child(
+                div()
+                    .w_full()
+                    .h(s(5.0))
+                    .rounded_full()
+                    .overflow_hidden()
+                    .bg(hsla(c.track))
+                    .child(div().h_full().w(relative(share.clamp(0.0, 1.0))).rounded_full().bg(hsla(color))),
+            )
     };
     let head = div()
         .flex_none()
@@ -256,8 +267,15 @@ fn medium(data: &Data, base: Div, window: &mut Window, cx: &mut App) -> Div {
         .gap(s(14.0))
         .when(options.cpu, |el| el.child(meter("widgets.openApps.cpu", machine.cpu, c.accent)))
         .when(options.memory, |el| el.child(meter("widgets.openApps.ram", machine.memory, c.chart_memory)));
-    base.when(options.cpu || options.memory, |el| el.child(head))
-        .child(list(data, MEDIUM_ROWS, MEDIUM_ROW, MEDIUM_HEAD, window, cx))
+    base.when(options.cpu || options.memory, |el| el.child(head)).child(list(
+        data,
+        MEDIUM_ROWS,
+        MEDIUM_ROW,
+        MEDIUM_HEAD,
+        0.0,
+        window,
+        cx,
+    ))
 }
 
 fn large(data: &Data, base: Div, window: &mut Window, cx: &mut App) -> Div {
@@ -300,9 +318,9 @@ fn large(data: &Data, base: Div, window: &mut Window, cx: &mut App) -> Div {
             tile(t(cx, "widgets.openApps.ram"), machine.memory.1, chart).flex_grow(1.0).flex_basis(relative(0.44)),
         );
     }
-    let head = div().flex_none().h(s(LARGE_HEAD)).flex().gap(s(8.0)).children(tiles);
+    let head = div().flex_none().mx(s(-REACH)).h(s(LARGE_HEAD)).flex().gap(s(8.0)).children(tiles);
     base.when(options.cpu || options.memory, |el| el.child(head))
-        .child(list(data, LARGE_ROWS, LARGE_ROW, LARGE_HEAD, window, cx))
+        .child(list(data, LARGE_ROWS, LARGE_ROW, LARGE_HEAD, REACH, window, cx))
 }
 
 #[cfg(test)]

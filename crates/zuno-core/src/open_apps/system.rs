@@ -84,7 +84,8 @@ mod tests {
 
     #[test]
     fn packaged_parts_of_windows_are_system_and_store_apps_are_not() {
-        let widgets = r"c:\program files\windowsapps\microsoftwindows.client.webexperience_1_x64__cw5n1h2txyewy\widgets.exe";
+        let widgets =
+            r"c:\program files\windowsapps\microsoftwindows.client.webexperience_1_x64__cw5n1h2txyewy\widgets.exe";
         assert!(system(&user("Widgets.exe", widgets), MICROSOFT));
         let search = Process {
             aumid: Some("microsoftwindows.client.cbs_cw5n1h2txyewy!cortanaui"),
@@ -103,11 +104,9 @@ mod tests {
     fn what_the_user_cannot_end_is_system() {
         let tool = user("tool.exe", r"c:\apps\tool.exe");
         assert!(!system(&tool, Some("Acme")));
-        for held in [
-            Process { endable: false, ..tool },
-            Process { service: true, ..tool },
-            Process { path: "", ..tool },
-        ] {
+        for held in
+            [Process { endable: false, ..tool }, Process { service: true, ..tool }, Process { path: "", ..tool }]
+        {
             assert!(system(&held, Some("Acme")), "{held:?}");
         }
     }
