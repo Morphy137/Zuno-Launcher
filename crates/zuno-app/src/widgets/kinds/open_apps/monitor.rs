@@ -191,7 +191,7 @@ impl Monitor {
         self.teardown = None;
         let options = store.config.open_apps();
         let mut hasher = DefaultHasher::new();
-        (options.interval_seconds(), options.gpu, options.history_len()).hash(&mut hasher);
+        (options.interval_seconds(), options.gpu, options.history_len(), options.show_system).hash(&mut hasher);
         for app in store.apps.iter() {
             (&app.id, &app.icon).hash(&mut hasher);
         }

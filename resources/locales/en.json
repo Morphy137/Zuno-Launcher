@@ -670,6 +670,8 @@
   "settings.openApps.background": "Background processes",
   "settings.openApps.background.show": "Show the heaviest ones below the apps",
   "settings.openApps.background.count": "How many",
+  "settings.openApps.system": "Show system processes",
+  "settings.openApps.system.desc": "Windows' own and the ones Zuno may not end. They always count in the totals.",
   "settings.openApps.never": "Never list",
   "settings.openApps.never.desc": "System noise you don't care about",
   "settings.openApps.never.add": "Add a process name",

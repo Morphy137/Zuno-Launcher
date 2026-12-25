@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::widgets::Widget;
 
 pub mod group;
+mod system;
 
 #[cfg(windows)]
 pub mod end;
@@ -112,6 +113,8 @@ pub struct Options {
     pub memory_as: MemoryAs,
     pub background: bool,
     pub background_count: u32,
+    /// Also lists Windows' own processes and the ones Zuno may not end.
+    pub show_system: bool,
     /// Process names (or display names) never listed as background load.
     pub never: Vec<String>,
     pub ask_before_ending: bool,
@@ -132,6 +135,7 @@ impl Default for Options {
             memory_as: MemoryAs::Gigabytes,
             background: true,
             background_count: 2,
+            show_system: false,
             never: DEFAULT_NEVER.map(String::from).to_vec(),
             ask_before_ending: true,
             close_politely: true,
@@ -221,7 +225,10 @@ pub struct Usage {
     pub history: Vec<f32>,
     /// Smoothed overall cost, what "Overall usage" orders by.
     pub score: f32,
+    /// End task is not offered: Windows or Zuno needs it, or it is out of Zuno's reach.
     pub protected: bool,
+    /// Part of Windows, or nothing the user could close: listed only when they ask for it.
+    pub system: bool,
 }
 
 /// The whole machine.
@@ -258,6 +265,19 @@ pub struct Snapshot {
     pub background: Vec<Usage>,
 }
 
+impl Snapshot {
+    /// The programs with a window the settings let show, unordered.
+    pub fn open<'a>(&'a self, options: &Options) -> impl Iterator<Item = &'a Usage> + use<'a> {
+        let system = options.show_system;
+        self.apps.iter().filter(move |u| system || !u.system)
+    }
+
+    /// The background programs the settings let show, unordered.
+    fn behind<'a>(&'a self, options: &Options) -> impl Iterator<Item = &'a Usage> {
+        self.background.iter().filter(|u| (options.show_system || !u.system) && !excluded(u, &options.never))
+    }
+}
+
 pub fn percent(part: u64, total: u64) -> f32 {
     if total == 0 { 0.0 } else { (part as f64 / total as f64 * 100.0) as f32 }
 }
@@ -289,14 +309,14 @@ pub struct Selection<'a> {
 }
 
 pub fn select<'a>(snapshot: &'a Snapshot, options: &Options, sort: Sort) -> Selection<'a> {
-    let mut apps: Vec<&Usage> = snapshot.apps.iter().collect();
+    let mut apps: Vec<&Usage> = snapshot.open(options).collect();
     order(&mut apps, sort);
     let shown = options.shown.max(1) as usize;
     let more = apps.len().saturating_sub(shown);
     apps.truncate(shown);
     let mut background: Vec<&Usage> = Vec::new();
     if options.background {
-        background = snapshot.background.iter().filter(|u| !excluded(u, &options.never)).collect();
+        background = snapshot.behind(options).collect();
         // The heaviest are picked by overall cost, whatever the apps are sorted by.
         order(&mut background, Sort::Usage);
         background.truncate(options.background_count.clamp(1, 3) as usize);
@@ -307,7 +327,7 @@ pub fn select<'a>(snapshot: &'a Snapshot, options: &Options, sort: Sort) -> Sele
 /// Highest-cost visible and background programs in one list.
 pub fn top_usage<'a>(snapshot: &'a Snapshot, options: &Options, limit: usize) -> Vec<&'a Usage> {
     let mut rows: Vec<_> =
-        snapshot.apps.iter().chain(&snapshot.background).filter(|u| !excluded(u, &options.never)).collect();
+        snapshot.open(options).filter(|u| !excluded(u, &options.never)).chain(snapshot.behind(options)).collect();
     order(&mut rows, options.sort);
     rows.truncate(limit);
     rows
@@ -396,6 +416,31 @@ mod tests {
     }
 
     #[test]
+    fn system_processes_show_only_when_asked_for() {
+        let system = |mut usage: Usage| {
+            usage.system = true;
+            usage
+        };
+        let snapshot = Snapshot {
+            apps: vec![usage("Files", "explorer.exe", 1.0, 1), system(usage("Start", "startmenu.exe", 9.0, 1))],
+            background: vec![system(usage("svchost", "svchost.exe", 30.0, 4)), usage("Sync", "sync.exe", 1.0, 1)],
+            ..Snapshot::default()
+        };
+        let mut options = Options::default();
+        let names = |options: &Options| {
+            let selection = select(&snapshot, options, Sort::Cpu);
+            let all = selection.apps.iter().chain(&selection.background).map(|u| u.name.clone()).collect::<Vec<_>>();
+            (all, top_usage(&snapshot, options, 9).len(), snapshot.open(options).count())
+        };
+        assert_eq!(names(&options), (vec!["Files".into(), "Sync".into()], 2, 1));
+        options.show_system = true;
+        assert_eq!(names(&options), (["Start", "Files", "svchost", "Sync"].map(String::from).to_vec(), 4, 2));
+        // The never list goes on counting.
+        options.never_show("svchost");
+        assert_eq!(names(&options).1, 3);
+    }
+
+    #[test]
     fn protected_processes_are_recognised_by_file_name() {
         assert!(is_protected("Explorer.EXE"));
         assert!(is_protected("zuno.exe"));
@@ -412,6 +457,7 @@ mod tests {
         let options: Options = serde_json::from_str("{\"shown\":8}").unwrap();
         assert_eq!((options.interval, options.shown, options.background_count), (2, 8, 2));
         assert!(options.cpu && options.memory && options.gpu && options.process_count && !options.disk);
+        assert!(!options.show_system);
         assert_eq!(options.history_len(), 15);
         assert_eq!(format_bytes(3 << 29), "1.5 GB");
         assert_eq!(format_bytes(50 << 20), "50 MB");

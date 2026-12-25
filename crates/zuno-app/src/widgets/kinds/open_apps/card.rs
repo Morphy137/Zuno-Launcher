@@ -147,7 +147,7 @@ fn compact(data: &Data, size: WidgetSize, desktop: bool, window: &mut Window, cx
 
     let mut footer = Vec::new();
     if !desktop {
-        let hidden = snapshot.apps.len().saturating_sub(usages.len());
+        let hidden = snapshot.open(options).count().saturating_sub(usages.len());
         if hidden > 0 {
             footer.push(plural(cx, "widgets.openApps.moreApps", hidden as u64, &[]).to_string());
         }
@@ -408,7 +408,7 @@ fn large_header(data: &Data, window: &mut Window, cx: &mut App) -> AnyElement {
     let Data { theme, options, snapshot, surface, .. } = data;
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
-    let mut summary = vec![plural(cx, "widgets.openApps.appCount", snapshot.apps.len() as u64, &[]).to_string()];
+    let mut summary = vec![plural(cx, "widgets.openApps.appCount", snapshot.open(options).count() as u64, &[]).to_string()];
     let (sorted, sorts): (&str, &[(Sort, &str)]) = (
         match options.sort {
             Sort::Usage => "widgets.openApps.sortedBy.usage",

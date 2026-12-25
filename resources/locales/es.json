@@ -670,6 +670,8 @@
   "settings.openApps.background": "Procesos en segundo plano",
   "settings.openApps.background.show": "Mostrar los más pesados bajo las apps",
   "settings.openApps.background.count": "Cuántos",
+  "settings.openApps.system": "Mostrar procesos del sistema",
+  "settings.openApps.system.desc": "Los de Windows y los que Zuno no puede finalizar. Siempre cuentan en los totales.",
   "settings.openApps.never": "Nunca listar",
   "settings.openApps.never.desc": "Ruido del sistema que no te interesa",
   "settings.openApps.never.add": "Añade el nombre de un proceso",

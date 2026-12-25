@@ -14,7 +14,7 @@ use windows::Win32::{
     Foundation::CloseHandle,
     System::{
         Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize},
-        Threading::{GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+        Threading::{GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE},
     },
 };
 
@@ -23,7 +23,7 @@ use super::{
     gpu::Gpu,
     group,
     icons::{IconCache, IconRequest, SharedIconCache},
-    is_protected, score, sys,
+    is_protected, score, sys, system,
 };
 use crate::{
     catalog::{CatalogApp, lookup::Lookup},
@@ -118,6 +118,8 @@ impl Catalog {
 struct Facts {
     path: String,
     aumid: Option<String>,
+    /// Windows would let Zuno end it.
+    endable: bool,
 }
 
 #[derive(Clone, Default)]
@@ -144,6 +146,7 @@ struct Totals {
     gpu: f32,
     disk: f64,
     protected: bool,
+    system: bool,
 }
 
 enum GpuSlot {
@@ -184,7 +187,11 @@ pub struct Sampler {
     facts: HashMap<ProcessRef, Facts>,
     /// Per window handle: owner PID, the PID that runs the app, and its identity.
     windows: HashMap<isize, (u32, Option<u32>, WindowIdentity)>,
-    descriptions: HashMap<String, Option<String>>,
+    labels: HashMap<String, sys::Label>,
+    /// The Windows folder, lower-cased.
+    windows_dir: String,
+    /// Reads the names of Windows' own processes, which are listed only when asked for.
+    name_system: bool,
     gpu: GpuSlot,
     history: HashMap<String, VecDeque<f32>>,
     scores: HashMap<String, f32>,
@@ -213,7 +220,9 @@ impl Sampler {
             at: None,
             facts: HashMap::new(),
             windows: HashMap::new(),
-            descriptions: HashMap::new(),
+            labels: HashMap::new(),
+            windows_dir: sys::windows_dir(),
+            name_system: false,
             gpu: GpuSlot::new(gpu),
             history: HashMap::new(),
             scores: HashMap::new(),
@@ -317,6 +326,8 @@ impl Sampler {
             assigned[i] = None;
         }
 
+        let system = self.system_processes(&processes, &nodes, &assigned);
+
         let mut apps: HashMap<String, Totals> = HashMap::new();
         let mut background: HashMap<String, Totals> = HashMap::new();
         let mut idle = 0.0;
@@ -327,7 +338,9 @@ impl Sampler {
                 continue;
             }
             let used = gpu.as_ref().and_then(|g| g.processes.get(&process.pid)).copied().unwrap_or(0.0);
-            let protected = process.pid == own || protected_name(&process.name);
+            let key = ProcessRef { pid: process.pid, created: process.created };
+            let endable = self.facts.get(&key).is_some_and(|f| f.endable);
+            let protected = process.pid == own || protected_name(&process.name) || !endable;
             let totals = match &assigned[i] {
                 Some(key) => {
                     let totals = apps.entry(key.clone()).or_default();
@@ -349,12 +362,15 @@ impl Sampler {
                     }
                     // Only the app's own windows decide whether End task is offered: a protected
                     // helper is skipped when ending.
-                    totals.protected |= protected && nodes[i].window.is_some();
+                    if nodes[i].window.is_some() {
+                        totals.protected |= protected;
+                        totals.system |= system::is_system_app(&process.name);
+                    }
                     totals
                 }
                 None => {
                     let (key, name, icon) =
-                        self.background_identity(&process.name, &nodes[i].path, aumids[i].as_deref());
+                        self.background_identity(&process.name, &nodes[i].path, aumids[i].as_deref(), system[i]);
                     let totals = background.entry(key).or_default();
                     if totals.name.is_empty() {
                         totals.name = name;
@@ -370,10 +386,11 @@ impl Sampler {
                         totals.aumid = aumids[i].clone();
                     }
                     totals.protected |= protected;
+                    totals.system = system[i];
                     totals
                 }
             };
-            totals.processes.push(ProcessRef { pid: process.pid, created: process.created });
+            totals.processes.push(key);
             totals.cpu += cpu;
             totals.memory += process.memory;
             totals.gpu += used;
@@ -415,6 +432,54 @@ impl Sampler {
         }
     }
 
+    /// Which of the processes that belong to no open app are part of Windows or cannot be ended.
+    fn system_processes(
+        &mut self,
+        processes: &[sys::Process],
+        nodes: &[group::Node],
+        assigned: &[Option<String>],
+    ) -> Vec<bool> {
+        let services = processes.iter().find(|p| p.pid == 4).map_or(0, |p| p.session);
+        let own = unsafe { GetCurrentProcessId() };
+        let judge = |i: usize, system_host: bool, labels: &mut HashMap<String, sys::Label>| {
+            let (process, node) = (&processes[i], &nodes[i]);
+            if assigned[i].is_some() || process.pid == own {
+                return false;
+            }
+            let facts = self.facts.get(&ProcessRef { pid: process.pid, created: process.created });
+            let process = system::Process {
+                name: &process.name,
+                path: &node.path,
+                aumid: facts.and_then(|f| f.aumid.as_deref()),
+                service: process.session == services,
+                endable: facts.is_some_and(|f| f.endable),
+                system_host,
+            };
+            system::is_system(&process, &self.windows_dir, || label(labels, &node.path).company.clone())
+        };
+        let mut labels = std::mem::take(&mut self.labels);
+        let alone: Vec<bool> = (0..processes.len()).map(|i| judge(i, false, &mut labels)).collect();
+        // Web views start more of themselves: the first ancestor of another kind is their host.
+        let by_pid: HashMap<u32, usize> = nodes.iter().enumerate().map(|(i, n)| (n.pid, i)).collect();
+        let hosted = |i: usize| {
+            let mut child = i;
+            for _ in 0..8 {
+                let Some(&parent) = by_pid.get(&nodes[child].parent) else { return false };
+                if nodes[parent].created > nodes[child].created || nodes[parent].barrier {
+                    return false;
+                }
+                if nodes[parent].path != nodes[i].path {
+                    return alone[parent];
+                }
+                child = parent;
+            }
+            false
+        };
+        let all = (0..processes.len()).map(|i| alone[i] || (hosted(i) && judge(i, true, &mut labels))).collect();
+        self.labels = labels;
+        all
+    }
+
     /// Marks the processes that show a window with their app and returns each app's metadata.
     fn window_apps(&mut self, nodes: &mut [group::Node]) -> HashMap<String, WindowMeta> {
         let by_pid: HashMap<u32, usize> = nodes.iter().enumerate().map(|(i, n)| (n.pid, i)).collect();
@@ -441,7 +506,7 @@ impl Sampler {
                     if key.is_empty() {
                         continue;
                     }
-                    let name = describe(&mut self.descriptions, &path).unwrap_or_else(|| stem(&file).to_string());
+                    let name = label(&mut self.labels, &path).description.clone().unwrap_or_else(|| stem(&file).to_string());
                     (key, name, None)
                 }
             };
@@ -464,7 +529,10 @@ impl Sampler {
         image: &str,
         path: &str,
         aumid: Option<&str>,
+        system: bool,
     ) -> (String, String, Option<String>) {
+        // The same image can be both: a script of the user's and one of Windows.
+        let own = |key: String| if system { format!("{key}|system") } else { key };
         let lower = image.to_ascii_lowercase();
         let known = match lower.as_str() {
             "searchapp.exe"
@@ -477,14 +545,15 @@ impl Sampler {
             _ => None,
         };
         if let Some(name) = known {
-            return (name.to_string(), name.to_string(), None);
+            return (own(name.to_string()), name.to_string(), None);
         }
         if let Some(app) = self.catalog.find(path, aumid) {
-            return (app.id.clone(), app.name.clone(), app.icon.clone());
+            return (own(app.id.clone()), app.name.clone(), app.icon.clone());
         }
         let key = if path.is_empty() { lower } else { path.to_string() };
-        let name = describe(&mut self.descriptions, path).unwrap_or_else(|| stem(image).to_string());
-        (key, name, None)
+        let described =
+            if system && !self.name_system { None } else { label(&mut self.labels, path).description.clone() };
+        (own(key), described.unwrap_or_else(|| stem(image).to_string()), None)
     }
 
     fn finish(
@@ -515,7 +584,8 @@ impl Sampler {
                 } else {
                     now
                 };
-                let icon_path = if t.icon.is_some() {
+                // Nobody sees the icons of what no list shows.
+                let icon_path = if t.icon.is_some() || (t.system && !self.name_system) {
                     None
                 } else {
                     icon_cache_key(&key, &t.exe_path, t.aumid.as_deref(), t.hwnd).and_then(|cache_key| {
@@ -543,6 +613,7 @@ impl Sampler {
                     disk: t.disk,
                     score: smoothed,
                     protected: t.protected,
+                    system: t.system,
                 }
             })
             .collect()
@@ -577,11 +648,12 @@ fn push(history: &mut VecDeque<f32>, value: f32, len: usize) {
     }
 }
 
-fn describe(cache: &mut HashMap<String, Option<String>>, path: &str) -> Option<String> {
-    if path.is_empty() {
-        return None;
-    }
-    cache.entry(path.to_string()).or_insert_with(|| sys::description(path)).clone()
+/// What an image says about itself, read once.
+fn label<'a>(cache: &'a mut HashMap<String, sys::Label>, path: &str) -> &'a sys::Label {
+    cache.entry(path.to_string()).or_insert_with_key(|path| match path.is_empty() {
+        true => sys::Label::default(),
+        false => sys::label(path),
+    })
 }
 
 fn facts(pid: u32) -> Facts {
@@ -589,8 +661,12 @@ fn facts(pid: u32) -> Facts {
         return Facts::default();
     }
     unsafe {
-        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return Facts::default() };
+        let (query, end) = (PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE);
+        let all = OpenProcess(query | end, false, pid);
+        let endable = all.is_ok();
+        let Ok(process) = all.or_else(|_| OpenProcess(query, false, pid)) else { return Facts::default() };
         let facts = Facts {
+            endable,
             path: desktop::image_of(process).unwrap_or_default().to_lowercase(),
             aumid: desktop::aumid_of(process).map(|a| a.to_lowercase()),
         };
@@ -685,7 +761,7 @@ pub fn spawn(
 ) -> Handle {
     let (wake, woken) = mpsc::channel::<Wake>();
     let icon_wake = wake.clone();
-    let (gpu, history_len) = (options.gpu, options.history_len());
+    let (gpu, history_len, name_system) = (options.gpu, options.history_len(), options.show_system);
     let interval = Duration::from_secs(u64::from(options.interval_seconds()));
     let thread = std::thread::Builder::new().name("zuno-open-apps".into()).spawn(move || {
         let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
@@ -698,6 +774,7 @@ pub fn spawn(
                 }),
             );
             let mut sampler = Sampler::with_icons(apps, gpu, icons);
+            sampler.name_system = name_system;
             let emit_prime = last.is_none();
             if let Some(last) = &last {
                 sampler.resume(last);
@@ -818,17 +895,17 @@ mod tests {
             Sampler::with_icons(apps, false, IconCache::new(None, SharedIconCache::new(), Arc::new(|| {})));
 
         // Background process matching catalog gets friendly name + catalog icon.
-        let (key, name, icon) = sampler.background_identity("Spotify.exe", r"c:\apps\spotify\spotify.exe", None);
+        let (key, name, icon) = sampler.background_identity("Spotify.exe", r"c:\apps\spotify\spotify.exe", None, false);
         assert_eq!(key, r"win32:c:\apps\spotify\spotify.exe");
         assert_eq!(name, "Spotify");
         assert_eq!(icon.as_deref(), Some("spotify-stem"));
 
         // Known Windows background names stay intact.
-        let (key, name, icon) = sampler.background_identity("SearchHost.exe", r"c:\windows\searchhost.exe", None);
+        let (key, name, icon) = sampler.background_identity("SearchHost.exe", r"c:\windows\searchhost.exe", None, false);
         assert_eq!((key.as_str(), name.as_str(), icon), ("Windows Search", "Windows Search", None));
 
         // Unique non-host exe with shortcut args matches catalog.
-        let (_, name, icon) = sampler.background_identity("tool.exe", r"c:\apps\tool\tool.exe", None);
+        let (_, name, icon) = sampler.background_identity("tool.exe", r"c:\apps\tool\tool.exe", None, false);
         assert_eq!(name, "Custom Tool");
         assert_eq!(icon.as_deref(), Some("tool-stem"));
 
@@ -908,6 +985,13 @@ mod tests {
             println!("{:?}", snapshot.system);
             let mut apps: Vec<&Usage> = snapshot.apps.iter().collect();
             super::super::order(&mut apps, super::super::Sort::Usage);
+            let (hidden, kept): (Vec<_>, Vec<_>) = snapshot.background.iter().partition(|u| u.system);
+            for (title, list) in [("HIDDEN", hidden), ("KEPT", kept)] {
+                let names: Vec<_> = list.iter().map(|u| format!("{} [{}] x{}", u.name, u.exe, u.processes.len())).collect();
+                println!("{title}: {}", names.join(", "));
+            }
+            let windows: Vec<_> = apps.iter().map(|u| (&u.name, u.system, u.protected)).collect();
+            println!("WINDOWS (name, system, protected): {windows:?}");
             for u in apps.iter().take(8) {
                 println!(
                     "{:30} {:5.1}% {:6} MB gpu {:4.1} x{}",
