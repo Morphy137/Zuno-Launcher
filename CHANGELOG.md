@@ -6,7 +6,8 @@
 - **Icon families**: choose Phosphor Duotone (default) or Tabler Outline for every interface, widget and title bar glyph, independently of the theme.
 - **Music**: previous, play / pause and next in the dock preview, and a press or drag on the progress bar or ring jumps to that point of the track (when the player allows it). Track changes, playback starting or ending, jumps and the volume are animated, and the desktop card with nothing playing is centered.
 - **Widgets panel**: Music, Running sets, Zuno actions and Subscriptions are redrawn at three sizes that show more the bigger they are, also with nothing to show. Drag a card's bottom edge to change its size, or press Alt+Shift+Up / Down on it. Cards glide when they are added, removed, moved or resized.
-- **Desktop widgets**: changing the size of a widget is animated.
+- **Desktop widgets**: changing the size of a widget is animated. Cards fade in and out, lift when you pick them up, are drawn into the place they snap to and land softly, and a locked one shows its lock when you try to move it.
+- **Dock motion**: everything answers as soon as you press it, icons roll in from the side of the set you choose, the mark under an app breathes until its window opens, widgets open and close in the room the others make, and a dragged one shows the slot it will fall into. Labels, menus and the app card no longer appear or vanish abruptly.
 - **Side panel**: the Open apps, Focus and Game reminders cards are drawn for each of the three sizes, with rings, charts and bars. Focus counts the sessions finished today.
 - **Focus**: the sun or the moon crosses the sky with the phase, a notification tells when it ends (can be turned off), and the session survives a restart.
 - **Game reminders**: energy and time left are rings, the rotation and completing a reminder are animated, and every game can be reached in the large board.

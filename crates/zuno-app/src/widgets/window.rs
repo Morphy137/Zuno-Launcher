@@ -2,16 +2,20 @@
 //! keeps it, never activated by a click) holding the same card as the hub's panel, on a soft
 //! desktop shadow (v13 A). The window is the card plus room for its shadow, and grows while the
 //! widget menu is open so the menu fits; the card never moves on screen when the window does.
-//! A new size glides: the window takes the room of both sizes at once and only the card moves in it.
+//! It rises when the pointer is over it and while it is held, and lands when it is dropped
+//! ([`super::afloat`]). A new size glides: the window takes the room of both sizes at once and only the card moves in it.
 
-use std::{rc::Rc, time::Instant};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use zuno_core::{
     dock::media::MediaInfo,
     hub::WidgetView,
     placement::{layout::Frame, native},
     platform,
-    tokens::{DurationToken, EasingToken, sizes::Elevation},
+    tokens::{DurationToken, EasingToken, Motion, sizes::Elevation},
     widgets::{WidgetKind, WidgetSize, desktop},
 };
 use zuno_shell::{
@@ -19,13 +23,13 @@ use zuno_shell::{
     dpi::to_physical,
     gpui::{
         AnyElement, App, Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-        MouseUpEvent, ParentElement as _, Pixels, Point, Render, SharedString, Styled as _, Task, Window, div, point,
-        prelude::FluentBuilder as _, px,
+        MouseUpEvent, ParentElement as _, Pixels, Point, Render, SharedString, StatefulInteractiveElement as _,
+        Styled as _, Task, Window, div, point, prelude::FluentBuilder as _, px,
     },
 };
 use zuno_ui::{
     Theme,
-    components::{ContextMenu, MenuEntry, WidgetCard},
+    components::{ContextMenu, Glyph, MenuEntry, WidgetCard},
     i18n::t,
     motion::{Transition, lerp},
     style::Numeric as _,
@@ -33,7 +37,9 @@ use zuno_ui::{
 };
 
 use super::{
-    Actions, Artwork, CardPlace, Host, Live, MenuTarget, TargetMenuAction, body,
+    Actions, Artwork, CardPlace, Host, Live, MenuTarget, TargetMenuAction,
+    afloat::{Afloat, Magnet},
+    body,
     desktop::Desktop,
     kinds::{media, open_apps},
     live, own_card, spec,
@@ -56,6 +62,10 @@ const DRAG_THRESHOLD: f32 = 5.0;
 /// Snapping reach and the gap kept to screen edges and other widgets, logical px.
 const SNAP: f32 = 16.0;
 const GAP: f32 = 12.0;
+/// The lock badge, logical px.
+const LOCK: f32 = 40.0;
+/// Between two steps of a card drawn into its place while the pointer rests.
+const STEP: Duration = Duration::from_millis(8);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pad {
@@ -152,6 +162,9 @@ impl Resize {
     /// Which size's content shows and its opacity: the layouts differ, so one leaves before the
     /// other comes in.
     fn content(&self, to: WidgetSize, now: Instant) -> (WidgetSize, f32) {
+        if self.from.size == to {
+            return (to, 1.0);
+        }
         let elapsed = now.saturating_duration_since(self.start).as_secs_f32();
         let t = (elapsed / self.transition.duration.as_secs_f32().max(f32::EPSILON)).min(1.0);
         if t < CONTENT_OUT {
@@ -171,6 +184,10 @@ struct Move {
     offset: (i32, i32),
     scale: f32,
     active: bool,
+    /// Draws the card into the place it snaps to.
+    magnets: (Magnet, Magnet),
+    /// Moves it there also while the pointer rests.
+    task: Option<Task<()>>,
     displays: Vec<zuno_core::placement::layout::Display>,
     others: Vec<Frame>,
 }
@@ -192,6 +209,14 @@ pub struct WidgetWindow {
     resize: Option<Resize>,
     resize_task: Option<Task<()>>,
     drag: Option<Move>,
+    /// Where the card was let go: it glides from there into its place.
+    dropped: Option<(i32, i32)>,
+    afloat: Afloat,
+    hovered: bool,
+    /// Pressed while locked, at this screen point: a drag shows the lock.
+    refused: Option<(i32, i32)>,
+    was_locked: Option<bool>,
+    lock_task: Option<Task<()>>,
     menu: Option<Menu>,
     menu_task: Option<Task<()>>,
     /// Still following a drag out of the hub (floating, not saved yet).
@@ -237,6 +262,12 @@ impl WidgetWindow {
             resize: None,
             resize_task: None,
             drag: None,
+            dropped: None,
+            afloat: Afloat::new(ghost),
+            hovered: false,
+            refused: None,
+            was_locked: None,
+            lock_task: None,
             menu: None,
             menu_task: None,
             ghost,
@@ -279,14 +310,52 @@ impl WidgetWindow {
     pub fn settle(&mut self, cx: &mut Context<Self>) {
         self.ghost = false;
         self.surface.set_floating(false);
+        self.afloat.enter(false, &motion(cx), Instant::now());
+        self.lift(cx);
+        cx.notify();
+    }
+
+    /// The card goes away; returns how long until its window can close.
+    pub fn leave(&mut self, cx: &mut Context<Self>) -> Duration {
+        self.close_menu(cx);
+        self.drag = None;
+        cx.notify();
+        let gone = self.afloat.leave(&motion(cx), Instant::now());
+        if self.surface.is_visible() { gone } else { Duration::ZERO }
+    }
+
+    /// The card is as high as it is held.
+    fn lift(&mut self, cx: &mut Context<Self>) {
+        let hovered = self.hovered && !self.locked(cx) && !self.afloat.leaving;
+        let held = self.ghost || self.moving();
+        self.afloat.lift(held, hovered, &motion(cx), Instant::now());
+        cx.notify();
+    }
+
+    fn show_lock(&mut self, cx: &mut Context<Self>) {
+        let look = self.afloat.show_lock(&motion(cx), Instant::now());
+        self.lock_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(look).await;
+            let _ = this.update(cx, |this, cx| {
+                this.afloat.drop_lock(&motion(cx), Instant::now());
+                cx.notify();
+            });
+        }));
         cx.notify();
     }
 
     fn size(&self, cx: &App) -> WidgetSize {
+        // One that goes away is no longer in the config: it keeps its look.
+        if let Some(laid) = self.laid.filter(|_| self.afloat.leaving) {
+            return laid.size;
+        }
         Store::of(cx).config.desktop_widget(self.kind).map(|w| w.size).unwrap_or_default()
     }
 
     fn locked(&self, cx: &App) -> bool {
+        if self.afloat.leaving {
+            return self.was_locked == Some(true);
+        }
         Store::of(cx).config.desktop_widget(self.kind).is_some_and(|w| w.locked)
     }
 
@@ -321,7 +390,13 @@ impl WidgetWindow {
         self.card_at = desktop::clamp_into(rect, area);
         let size = self.size(cx);
         let shape = Shape { x: self.card_at.0 as f32, y: self.card_at.1 as f32, w: card.0, h: card.1 };
-        self.glide(Laid { size, shape }, cx);
+        if let (Some((x, y)), Some(laid)) = (self.dropped.take(), &mut self.laid) {
+            (laid.shape.x, laid.shape.y) = (x as f32, y as f32);
+            self.glide(Laid { size, shape }, true, cx);
+        } else {
+            self.glide(Laid { size, shape }, false, cx);
+        }
+        self.afloat.enter(self.ghost, &motion(cx), Instant::now());
         let (mut x, mut y, mut right, mut bottom) = shape.window(&pad, scale);
         if let Some(resize) = &self.resize {
             // Room for the whole way at once: resizing the window on every frame would flicker.
@@ -340,17 +415,18 @@ impl WidgetWindow {
         cx.notify();
     }
 
-    /// Lays the card out at `to`: a new size glides there from where the card is now. Anything else
-    /// (a new place, interface size or DPI) applies at once.
-    fn glide(&mut self, to: Laid, cx: &mut Context<Self>) {
+    /// Lays the card out at `to`: a new size, and a card just `dropped`, glide there from where the
+    /// card is now. Anything else (a new place, interface size or DPI) applies at once.
+    fn glide(&mut self, to: Laid, dropped: bool, cx: &mut Context<Self>) {
         let now = Instant::now();
         let before = self.laid.replace(to);
-        let Some(before) = before.filter(|b| b.size != to.size) else { return };
+        let Some(before) = before.filter(|b| b.size != to.size || (dropped && b.shape != to.shape)) else { return };
         let shown = match &self.resize {
             Some(resize) => Laid { size: resize.content(before.size, now).0, shape: resize.shape(before.shape, now) },
             None => before,
         };
-        let transition = Transition::of(&Theme::widget(cx).tokens().motion, DurationToken::Normal, EasingToken::Enter);
+        let over = if before.size == to.size { DurationToken::Fast } else { DurationToken::Normal };
+        let transition = Transition::of(&motion(cx), over, EasingToken::Enter);
         if transition.duration.is_zero() || self.ghost || !self.surface.is_visible() {
             self.resize = None;
             return;
@@ -435,7 +511,7 @@ impl WidgetWindow {
         if zuno_ui::components::just_dismissed(&"desktop-menu".into(), cx) {
             return;
         }
-        if self.ghost || self.drag.as_ref().is_some_and(|d| d.active) {
+        if self.ghost || self.afloat.leaving || self.moving() {
             return;
         }
         self.end_resize(cx);
@@ -492,7 +568,12 @@ impl WidgetWindow {
     // ---- Moving -----------------------------------------------------------------------------------
 
     fn press(&mut self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.ghost || self.locked(cx) || self.menu.as_ref().is_some_and(|m| m.open) {
+        if self.ghost || self.afloat.leaving || self.menu.as_ref().is_some_and(|m| m.open) {
+            return;
+        }
+        if self.locked(cx) {
+            self.refused = platform::cursor_pos();
+            cx.notify();
             return;
         }
         // A move whose release never arrived ends here.
@@ -509,14 +590,17 @@ impl WidgetWindow {
             offset: (x - self.card_at.0, y - self.card_at.1),
             scale: self.surface.scale(),
             active: false,
+            magnets: Default::default(),
+            task: None,
             displays: native::displays(),
             others,
         });
         cx.notify();
     }
 
-    /// While the card moves only the window does: it is frozen on its last frame (no relayout,
-    /// no redraw, live content waits) and floats over every window until it is dropped.
+    /// While the card moves only the window does: once lifted it is frozen on its last frame (no
+    /// relayout, no redraw, live content waits), and it floats over every window until it is
+    /// dropped.
     fn pointer_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         if event.pressed_button != Some(MouseButton::Left) {
             // The release went elsewhere (focus or capture changed mid-move).
@@ -524,7 +608,18 @@ impl WidgetWindow {
             return;
         }
         let Some(cursor) = platform::cursor_pos() else { return };
-        let zoom = Theme::widget(cx).tokens().ui_scale;
+        let threshold = DRAG_THRESHOLD * self.surface.scale();
+        let far = |from: (i32, i32)| (cursor.0 - from.0).abs().max((cursor.1 - from.1).abs()) as f32 >= threshold;
+        if self.refused.take_if(|from| far(*from)).is_some() {
+            self.show_lock(cx);
+        }
+        self.follow(cursor, cx);
+    }
+
+    /// Moves the held card with the pointer at `cursor` (screen px).
+    fn follow(&mut self, cursor: (i32, i32), cx: &mut Context<Self>) {
+        let theme = Theme::widget(cx);
+        let (zoom, m) = (theme.tokens().ui_scale, theme.tokens().motion.clone());
         let Some(drag) = self.drag.as_mut() else { return };
         let (dx, dy) = (cursor.0 - drag.cursor.0, cursor.1 - drag.cursor.1);
         if !drag.active {
@@ -533,9 +628,11 @@ impl WidgetWindow {
                 return;
             }
             drag.active = true;
-            self.surface.freeze();
             self.surface.set_floating(true);
+            self.lift(cx);
+            self.freeze_lifted(m.duration(DurationToken::Faster), cx);
         }
+        let Some(drag) = self.drag.as_mut() else { return };
         let moved = Frame::new(drag.card.0 + dx, drag.card.1 + dy, drag.size.0, drag.size.1);
         let work = drag
             .displays
@@ -544,11 +641,41 @@ impl WidgetWindow {
             .or(drag.displays.first())
             .map_or(moved, |d| d.work);
         let (reach, gap) = (to_physical(SNAP * zoom, drag.scale), to_physical(GAP * zoom, drag.scale));
-        let at = desktop::snap(moved, work, &drag.others, reach, gap);
-        if at != self.card_at {
-            self.card_at = at;
+        let (x, y) = desktop::snap(moved, work, &drag.others, reach, gap);
+        let now = Instant::now();
+        let at = (drag.magnets.0.at(moved.x, x, &m, now), drag.magnets.1.at(moved.y, y, &m, now));
+        self.card_at = (x, y);
+        if self.dropped.replace(at) != Some(at) {
             self.surface.move_to(at.0 + drag.offset.0, at.1 + drag.offset.1);
         }
+        if (drag.magnets.0.running(now) || drag.magnets.1.running(now)) && drag.task.is_none() {
+            drag.task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(STEP).await;
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(drag) = &mut this.drag {
+                        drag.task = None;
+                        if let Some(cursor) = platform::cursor_pos() {
+                            this.follow(cursor, cx);
+                        }
+                    }
+                });
+            }));
+        }
+    }
+
+    /// Freezes the held card on its lifted look.
+    fn freeze_lifted(&mut self, lifting: Duration, cx: &mut Context<Self>) {
+        let pressed = self.drag.as_ref().map(|d| d.cursor);
+        cx.spawn(async move |this, cx| {
+            // A little longer, so the last step has been drawn.
+            cx.background_executor().timer(lifting + 4 * STEP).await;
+            let _ = this.update(cx, |this, _| {
+                if this.moving() && this.drag.as_ref().map(|d| d.cursor) == pressed {
+                    this.surface.freeze();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Capture phase, so the click that ends a move never reaches a control of the card.
@@ -563,6 +690,9 @@ impl WidgetWindow {
     /// this update, as the thaw may resize the window for a new DPI) is laid out once, clamped
     /// into its display's work area and saved there, and draws its content again.
     fn drop_card(&mut self, cx: &mut Context<Self>) {
+        if self.refused.take().is_some() {
+            cx.notify();
+        }
         let Some(drag) = self.drag.take() else { return };
         cx.notify();
         if !drag.active {
@@ -576,6 +706,7 @@ impl WidgetWindow {
         cx.spawn(async move |this, cx| {
             surface.thaw();
             let _ = this.update(cx, |this, cx| {
+                this.lift(cx);
                 this.relayout(cx);
                 let (kind, rect) = (this.kind, this.card_rect(cx));
                 if let Some(desktop) = Desktop::get(cx) {
@@ -619,6 +750,19 @@ impl Render for WidgetWindow {
             }
             window.request_animation_frame();
         }
+
+        let locked = self.locked(cx);
+        if self.was_locked.replace(locked).is_some_and(|was| was != locked) {
+            cx.defer_in(window, |this, _, cx| {
+                this.show_lock(cx);
+                this.lift(cx);
+            });
+        }
+        let now = Instant::now();
+        if self.afloat.running(now) {
+            window.request_animation_frame();
+        }
+        top += self.afloat.offset(now) * zoom;
 
         let label = t(cx, spec(self.kind).label);
         let view = cx.entity().downgrade();
@@ -664,7 +808,7 @@ impl Render for WidgetWindow {
         }
         let card = own.unwrap_or_else(|| card.into_any_element());
         let backdrop = if content < 1.0 { super::backdrop(self.kind, &theme, cx) } else { c.card_solid };
-        let shadow = theme.elevation(Elevation::DESKTOP, c.shadow_popup);
+        let shadow = theme.elevation(self.afloat.shadow(now), c.shadow_popup);
         let card = div()
             .id("desktop-card")
             .absolute()
@@ -677,7 +821,11 @@ impl Render for WidgetWindow {
             // Card tints of dark themes are see-through: the desktop must not show through.
             .bg(hsla(backdrop))
             .shadow(vec![shadow])
-            .when(self.ghost, |el| el.opacity(0.9))
+            .opacity(self.afloat.opacity(now))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                this.hovered = *hovered;
+                this.lift(cx);
+            }))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
             .on_mouse_down(
                 MouseButton::Right,
@@ -686,7 +834,24 @@ impl Render for WidgetWindow {
                     this.open_menu(e.position, None, cx);
                 }),
             )
-            .child(div().size_full().when(content < 1.0, |el| el.opacity(content)).child(card));
+            .child(div().size_full().when(content < 1.0, |el| el.opacity(content)).child(card))
+            .children((self.afloat.lock(now) > 0.0).then(|| {
+                let shown = self.afloat.lock(now);
+                let side = LOCK * zoom * (0.8 + 0.2 * shown);
+                div()
+                    .absolute()
+                    .left(px((card_width - side) / 2.0))
+                    .top(px((card_height - side) / 2.0))
+                    .size(px(side))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(side / 2.0))
+                    .bg(hsla(c.surface_solid))
+                    .shadow(vec![theme.ring(c.card_stroke), theme.elevation(Elevation::DESKTOP, c.shadow_popup)])
+                    .opacity(shown)
+                    .child(Glyph::new("lock").size(18.0).color(hsla(c.text_primary)))
+            }));
 
         let menu = self.menu.as_ref().map(|menu| {
             let at = point(px(self.inset.0 + menu.at.0), px(self.inset.1 + menu.at.1));
@@ -711,10 +876,14 @@ impl Render for WidgetWindow {
             .text_color(hsla(c.text_primary))
             .child(card)
             .children(menu)
-            .when(self.drag.is_some(), |el| {
+            .when(self.drag.is_some() || self.refused.is_some(), |el| {
                 el.child(window_pointer(cx.entity().downgrade(), Self::pointer_move, Some(Self::release)))
             })
     }
+}
+
+fn motion(cx: &App) -> Motion {
+    Theme::widget(cx).tokens().motion.clone()
 }
 
 /// Exact `(rows, separators)` produced by [`WidgetWindow::entries`] for sizing the popup window.
