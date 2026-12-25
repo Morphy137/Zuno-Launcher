@@ -106,7 +106,7 @@ impl Config {
     /// entry default to both enabled; unconfigured widgets have both off.
     pub fn widget_surfaces(&self, kind: WidgetKind) -> WidgetSurfaces {
         if !self.widget_entry(kind) {
-            return WidgetSurfaces { panel: false, dock: false, compact: false };
+            return WidgetSurfaces { panel: false, dock: false, ..Default::default() };
         }
         self.widget_surfaces.get(&kind).copied().unwrap_or_default()
     }
@@ -142,15 +142,15 @@ impl Config {
             return false;
         }
         self.widgets.push(kind.create());
-        self.widget_surfaces.insert(kind, WidgetSurfaces { panel: false, dock: false, compact: false });
+        self.widget_surfaces.insert(kind, WidgetSurfaces { panel: false, dock: false, ..Default::default() });
         true
     }
 
-    /// Changes only the presentation of the widget in the expanded panel.
-    pub fn toggle_widget_compact(&mut self, kind: WidgetKind) {
+    /// Size of the widget's card in the expanded hub panel.
+    pub fn set_widget_panel_size(&mut self, kind: WidgetKind, size: crate::widgets::WidgetSize) {
         let mut surfaces = self.widget_surfaces(kind);
-        if surfaces.panel {
-            surfaces.compact = !surfaces.compact;
+        if surfaces.panel && surfaces.size != size {
+            surfaces.size = size;
             self.set_surface_flags(kind, surfaces);
         }
     }
@@ -914,20 +914,29 @@ mod tests {
     }
 
     #[test]
-    fn compact_panel_widgets_round_trip_independently() {
+    fn panel_sizes_round_trip_independently() {
+        use crate::widgets::WidgetSize;
         let mut cfg = Config::default();
         let kind = WidgetKind::OpenApps;
         cfg.set_widget_panel(kind, true);
         let before = cfg.clone();
-        cfg.toggle_widget_compact(kind);
+        cfg.set_widget_panel_size(kind, WidgetSize::Large);
         let mut restored = crate::config::parse(&serde_json::to_string(&cfg).unwrap()).unwrap();
-        assert!(restored.widget_surfaces(kind).compact);
-        assert!(!restored.widget_surfaces(WidgetKind::Media).compact);
-        assert!(restored.widget_in_panel(kind));
-        assert!(!restored.widget_in_dock(kind));
-        assert!(!restored.widget_on_desktop(kind));
-        restored.toggle_widget_compact(kind);
+        assert_eq!(restored.widget_surfaces(kind).size, WidgetSize::Large);
+        assert_eq!(restored.widget_surfaces(WidgetKind::Media).size, WidgetSize::Medium);
+        assert!(restored.widget_in_panel(kind) && !restored.widget_in_dock(kind));
+        restored.set_widget_panel_size(kind, WidgetSize::Medium);
         assert_eq!(restored, before);
+    }
+
+    #[test]
+    fn a_compact_panel_card_becomes_a_small_one() {
+        use crate::widgets::WidgetSize;
+        let mut json = serde_json::to_value(Config::default()).unwrap();
+        json["widgetSurfaces"] = serde_json::json!({ "media": { "panel": true, "dock": true, "compact": true } });
+        let cfg = crate::config::parse(&json.to_string()).unwrap();
+        assert_eq!(cfg.widget_surfaces(WidgetKind::Media).size, WidgetSize::Small);
+        assert!(!serde_json::to_string(&cfg).unwrap().contains("compact\":true"));
     }
 
     #[test]

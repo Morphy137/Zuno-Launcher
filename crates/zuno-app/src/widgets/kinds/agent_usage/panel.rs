@@ -34,7 +34,7 @@ const PANEL_H: f32 = 244.0;
 const AROUND_CHART: f32 = 120.0;
 
 /// The card of the panel: the last 7 days.
-pub fn panel_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn panel_card(_size: WidgetSize, on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
     card(false, on_menu, window, cx)
 }
 

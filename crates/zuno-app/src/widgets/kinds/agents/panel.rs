@@ -27,7 +27,12 @@ const RING: f32 = 40.0;
 const ROW_H: f32 = RING + 6.0 + 13.0;
 
 /// The card of the panel: the most urgent sessions side by side.
-pub fn panel_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn panel_card(
+    _size: zuno_core::widgets::WidgetSize,
+    on_menu: OnMenu,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let focus = focus_handle(&ElementId::from("agents-panel-card"), window, cx);
     let ring = focus_visible(&focus, window);
     let look = Look::new(cx);
