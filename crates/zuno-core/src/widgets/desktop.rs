@@ -23,6 +23,8 @@ pub enum WidgetSize {
 /// Height of a Small card in the hub panel and the gap between cards, logical px.
 pub const PANEL_UNIT: f32 = 84.0;
 pub const PANEL_GAP: f32 = 10.0;
+/// Width of any card in the hub panel, logical px.
+pub const PANEL_WIDTH: f32 = 239.0;
 
 impl WidgetSize {
     pub const ALL: [WidgetSize; 3] = [WidgetSize::Small, WidgetSize::Medium, WidgetSize::Large];
