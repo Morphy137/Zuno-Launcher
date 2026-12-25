@@ -5,7 +5,7 @@
 #[cfg(feature = "agent-usage")]
 mod card;
 #[cfg(feature = "agent-usage")]
-mod currency;
+pub mod currency;
 #[cfg(feature = "agent-usage")]
 pub mod dock;
 #[cfg(feature = "agent-usage")]

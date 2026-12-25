@@ -71,7 +71,7 @@ fn columns(look: &Look, first: AnyElement, due: AnyElement, price: AnyElement) -
 const BOLD: FontWeight = FontWeight::BOLD;
 
 fn header(look: &Look, data: &Data, window: &mut Window, cx: &mut App) -> Div {
-    let monthly = counting("subs-monthly", data.monthly, |v| total(data, v), window, cx);
+    let monthly = counting("subs-monthly", data.monthly, |v| super::monthly(data, v), window, cx);
     let theme = look.theme;
     let c = &theme.tokens().colors;
     let month = month_long(cx, data.today.month);

@@ -1201,6 +1201,7 @@ impl Dock {
             active_open,
             running,
             today: widgets::today(),
+            rates: crate::widgets::exchange::rates(cx),
         });
         #[cfg(feature = "focus")]
         {

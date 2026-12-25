@@ -602,7 +602,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - **Currency** (2026-12-25). Everything is summed in USD and converted when printed, with one rate for the day
     (`zuno-core::rates`): a public CC0 file with every rate, from jsDelivr or its Cloudflare mirror, that carries
     nothing about the user. It is asked for at most once a day, only while another currency than USD is chosen and
-    the widget is in use, and kept in the cache folder. Without a rate the amounts stay in USD and the settings say so.
+    the widget is in use (or Subscriptions has something to convert), and kept in the cache folder. Without a rate the amounts stay in USD and the settings say so.
     The daily limit is stored in the chosen currency and becomes a round amount when that changes. ARS uses the
     official rate.
   - **[Quota sources](agent-quotas.md)**. Codex session logs and the optional Claude Code status line
@@ -885,8 +885,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     usage). AUD, INR, CHF, SEK and PLN are no longer offered; an entry that has one keeps it. A new entry starts in the
     currency of the totals. Prices take either separator (`12.990`, `1.299,50`), CLP and JPY have no cents, and long
     amounts widen the price columns and the dock well.
-  - Totals: nothing is converted, so totals only add entries in the chosen currency; other currencies are listed
-    with their own symbol. "Yearly plans as monthly cost" off shows this
+  - Totals add every currency (2026-12-25), converted to the chosen one with the day's rate shared with Agent usage;
+    each price stays in its own currency. A total with converted prices starts with "≈", and the settings name the
+    rates and their day. The rates are asked for only while an active entry is in another currency than the totals. A
+    price without a rate is left out of the totals and of the month's bar, and the settings say so. "Yearly plans as monthly cost" off shows this
     month's real charges instead of the monthly equivalent. The runway's "Due" adds the charges it shows.
   - The month is a bar with one part per charge, as wide as its price and in the service's colour, the paid ones dimmed
     (2026-12-24). Runway logos on close days stand at two heights; charges of the same day share a count badge.

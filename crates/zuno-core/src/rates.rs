@@ -11,7 +11,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    money::CURRENCIES,
+    money::{CURRENCIES, RETIRED},
     net::http::{self, Request},
 };
 
@@ -40,6 +40,11 @@ impl Rates {
         if code == "USD" { Some(1.0) } else { self.per_usd.get(code).copied().filter(|r| r.is_finite() && *r > 0.0) }
     }
 
+    /// `amount` of `from` in `to`; `None` when a rate is missing.
+    pub fn convert(&self, amount: f64, from: &str, to: &str) -> Option<f64> {
+        if from == to { Some(amount) } else { Some(amount / self.of(from)? * self.of(to)?) }
+    }
+
     pub fn is_stale(&self, now: i64) -> bool {
         !(0..FRESH).contains(&(now - self.fetched))
     }
@@ -53,6 +58,7 @@ impl Rates {
         let answer: Answer = serde_json::from_slice(body).ok()?;
         let per_usd: BTreeMap<_, _> = CURRENCIES
             .iter()
+            .chain(&RETIRED)
             .filter_map(|code| Some((code.to_string(), *answer.usd.get(&code.to_lowercase())?)))
             .filter(|(_, rate)| rate.is_finite() && *rate > 0.0)
             .collect();
@@ -97,6 +103,16 @@ mod tests {
         for body in [&b"<html>"[..], br#"{"date":"2026-12-25","usd":{}}"#, br#"{"date":"2026-12-25"}"#] {
             assert_eq!(Rates::parse(body, 0), None);
         }
+    }
+
+    #[test]
+    fn amounts_go_through_the_dollar() {
+        let rates = Rates::parse(br#"{"date":"2026-12-25","usd":{"clp":1000,"ars":1600,"aud":1.5}}"#, 0).unwrap();
+        assert_eq!(rates.convert(10.0, "USD", "CLP"), Some(10_000.0));
+        assert_eq!(rates.convert(8_000.0, "ARS", "CLP"), Some(5_000.0));
+        assert_eq!(rates.convert(3.0, "AUD", "USD"), Some(2.0), "no longer offered, still converted");
+        assert_eq!(rates.convert(3.0, "EUR", "EUR"), Some(3.0), "needs no rate");
+        assert_eq!(rates.convert(3.0, "EUR", "USD"), None);
     }
 
     #[test]

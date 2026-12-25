@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 pub use self::report::{Charge, Data, Row};
 use super::Date;
 pub use crate::money;
+use crate::rates::Rates;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -357,6 +358,26 @@ impl Default for Options {
 }
 
 impl Options {
+    /// `amount` of `currency` in the totals currency; `None` while that needs a rate nobody has.
+    pub fn in_totals(&self, amount: f64, currency: &str, rates: Option<&Rates>) -> Option<f64> {
+        if currency == self.currency { Some(amount) } else { rates?.convert(amount, currency, &self.currency) }
+    }
+
+    /// The currencies of the active entries that the totals have to convert, by code.
+    pub fn foreign(&self, entries: &[Subscription]) -> Vec<String> {
+        let mut codes: Vec<String> =
+            entries.iter().filter(|e| e.active() && e.currency != self.currency).map(|e| e.currency.clone()).collect();
+        codes.sort();
+        codes.dedup();
+        codes
+    }
+
+    /// What every active entry costs a month, shown on the surfaces or not.
+    pub fn monthly_total(&self, entries: &[Subscription], rates: Option<&Rates>) -> f64 {
+        let active = entries.iter().filter(|e| e.active());
+        active.filter_map(|e| self.in_totals(e.monthly_cost(), &e.currency, rates)).sum()
+    }
+
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }

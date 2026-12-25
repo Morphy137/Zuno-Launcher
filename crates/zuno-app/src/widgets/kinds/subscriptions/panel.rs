@@ -298,7 +298,7 @@ pub fn panel_card(data: &Data, size: WidgetSize, on_menu: OnMenu, window: &mut W
 
 /// What the month costs and what is left of it, over the month as a bar.
 fn cost(theme: &Theme, data: &Data, window: &mut Window, cx: &mut App) -> Div {
-    let monthly = counting("subs-panel-monthly", data.monthly, |v| total(data, v), window, cx);
+    let monthly = counting("subs-panel-monthly", data.monthly, |v| super::monthly(data, v), window, cx);
     let left = counting("subs-panel-left", data.left, |v| total(data, v), window, cx);
     let bar = month_bar(theme, "panel", data, (PANEL_WIDTH - 24.0, 8.0), 0.0, window, cx);
     let c = &theme.tokens().colors;

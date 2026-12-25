@@ -4,6 +4,7 @@
 
 mod afloat;
 mod desktop;
+pub mod exchange;
 pub mod kinds;
 pub mod live;
 mod window;

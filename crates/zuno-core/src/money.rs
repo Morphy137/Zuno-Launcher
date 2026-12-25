@@ -2,6 +2,9 @@
 
 pub const CURRENCIES: [&str; 9] = ["USD", "EUR", "CLP", "ARS", "MXN", "BRL", "GBP", "CAD", "JPY"];
 
+/// No longer offered; an entry that has one keeps it, so it still needs its rate.
+pub const RETIRED: [&str; 5] = ["AUD", "INR", "CHF", "SEK", "PLN"];
+
 /// The currencies to choose from, with `current` among them even if it is no longer offered.
 pub fn choices(current: &str) -> Vec<String> {
     let mut codes: Vec<String> = CURRENCIES.map(String::from).to_vec();

@@ -312,7 +312,7 @@ pub fn preview(
         .flex()
         .justify_between()
         .child(pair(month, data.today.year.to_string().into()))
-        .child(pair(total(data, data.monthly).into(), t(cx, "subs.perMonthShort")));
+        .child(pair(super::monthly(data, data.monthly).into(), t(cx, "subs.perMonthShort")));
     let letters = t(cx, "subs.weekdays");
     let weekdays = div().flex().children(letters.split(' ').map(|l| {
         div()
@@ -397,7 +397,7 @@ mod tests {
         let today = Date::parse("2026-12-25").unwrap();
         let with = |price: f64, currency: &str| {
             let entry = Subscription { price, currency: currency.into(), ..Subscription::blank(today) };
-            Data::build(&[entry], &Options { currency: currency.into(), ..Options::default() }, &[], today)
+            Data::build(&[entry], &Options { currency: currency.into(), ..Options::default() }, &[], today, None)
         };
         assert_eq!(TEXT_X, 38.0);
         assert_eq!(width(&with(15.49, "USD")), 195.0);

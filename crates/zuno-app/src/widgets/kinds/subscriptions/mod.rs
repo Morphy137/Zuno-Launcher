@@ -8,6 +8,7 @@ pub mod card;
 pub mod dock;
 pub mod panel;
 pub mod rail;
+pub mod rates;
 
 use std::path::{Path, PathBuf};
 
@@ -65,12 +66,21 @@ pub fn price(row: &Row) -> String {
 /// Prices or totals longer than `$999.99`, which need wider columns.
 pub fn has_long_amounts(data: &Data) -> bool {
     let long = |text: String| text.chars().count() > 7;
-    data.rows.iter().any(|row| long(price(row))) || long(total(data, data.monthly))
+    data.rows.iter().any(|row| long(price(row))) || long(monthly(data, data.monthly))
 }
 
 /// A total in the totals currency.
 pub fn total(data: &Data, amount: f64) -> String {
     money::format(amount, &data.options.currency)
+}
+
+/// The monthly total, "≈" telling that it holds converted prices.
+pub fn monthly(data: &Data, amount: f64) -> String {
+    approximate(total(data, amount), data.converted)
+}
+
+pub fn approximate(amount: String, converted: bool) -> String {
+    if converted { format!("\u{2248}\u{202f}{amount}") } else { amount }
 }
 
 pub fn month_long(cx: &App, month: u32) -> SharedString {
@@ -259,10 +269,10 @@ pub fn month_bar(
     let charges: Vec<_> = data
         .month
         .iter()
-        .filter(|charge| data.rows[charge.row].currency == data.options.currency)
+        .filter(|charge| data.rows[charge.row].worth.is_some())
         .filter(|charge| data.options.show_paid || charge.date >= data.today)
         .collect();
-    let prices: Vec<f64> = charges.iter().map(|charge| data.rows[charge.row].price).collect();
+    let prices: Vec<f64> = charges.iter().filter_map(|charge| data.rows[charge.row].worth).collect();
     let parts = charges
         .iter()
         .zip(shares(&prices))
