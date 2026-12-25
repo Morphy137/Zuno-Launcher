@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Features
+- **New icon**: a white Z with the dot of an open app on an orange, pink and violet tile, in the taskbar, the tray, the installer and the title bar.
 - **Icon families**: choose Phosphor Duotone (default) or Tabler Outline for every interface, widget and title bar glyph, independently of the theme.
 - **Music**: previous, play / pause and next in the dock preview, and a press or drag on the progress bar or ring jumps to that point of the track (when the player allows it). Track changes, playback starting or ending, jumps and the volume are animated, and the desktop card with nothing playing is centered.
 - **Widgets panel**: Music, Running sets, Zuno actions and Subscriptions are redrawn at three sizes that show more the bigger they are, also with nothing to show. Drag a card's bottom edge to change its size, or press Alt+Shift+Up / Down on it. Cards glide when they are added, removed, moved or resized.
