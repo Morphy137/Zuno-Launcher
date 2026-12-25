@@ -695,6 +695,8 @@
   "widgets.focus.next.focus": "Next · {count} min focus",
   "widgets.focus.next.break": "Next · {count} min break",
   "widgets.focus.next.longBreak": "Next · {count} min long break",
+  "widgets.focus.today": "{count} today",
+  "widgets.focus.todayMinutes": "{count} today · {minutes} min",
   "widgets.focus.start": "Start",
   "widgets.focus.pause": "Pause",
   "widgets.focus.resume": "Resume",

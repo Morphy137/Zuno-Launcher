@@ -8,7 +8,7 @@ use zuno_core::{
     focus::{
         self, Dot, FocusSettings, Phase, Quiet, Ranges, Scene, SceneChoice, Timer,
         native::{self, Ducker},
-        saved::{self, Session},
+        saved::{self, Session, Today},
         sun,
     },
     widgets::{self, Date, WidgetKind},
@@ -33,6 +33,7 @@ struct Runtime {
     ducker: Option<Ducker>,
     /// Counts the jumps of the countdown (another phase, stop, added time).
     jumps: u32,
+    today: Today,
 }
 
 impl Global for Runtime {}
@@ -69,6 +70,7 @@ pub struct Snapshot {
     pub scene: Scene,
     /// Changes when the time jumps instead of counting down, so a surface can animate it.
     pub jumps: u32,
+    pub today: Today,
 }
 
 impl Snapshot {
@@ -119,6 +121,7 @@ pub fn sync(cx: &mut App) {
                 location: Location::Unknown,
                 ducker: None,
                 jumps: 0,
+                today: Today::load(),
             });
             arm_tick(cx);
         }
@@ -157,13 +160,13 @@ pub fn command(command: Command, cx: &mut App) {
 
 pub fn snapshot(cx: &App) -> Snapshot {
     let now = Instant::now();
-    let (settings, timer, jumps) = match cx.try_global::<Runtime>() {
-        Some(runtime) => (runtime.settings.clone(), runtime.timer.clone(), runtime.jumps),
+    let (settings, timer, jumps, today) = match cx.try_global::<Runtime>() {
+        Some(runtime) => (runtime.settings.clone(), runtime.timer.clone(), runtime.jumps, runtime.today),
         // A card drawn before the first sync (or in a settings preview) shows the resting timer.
         None => {
             let settings = Store::of(cx).config.focus_settings().cloned().unwrap_or_default().normalized();
             let timer = Timer::new(&settings);
-            (settings, timer, 0)
+            (settings, timer, 0, Today::default())
         }
     };
     let scene = settings.scene(ranges(cx), native::now());
@@ -179,6 +182,7 @@ pub fn snapshot(cx: &App) -> Snapshot {
         scene,
         settings,
         jumps,
+        today: today.on(widgets::today().ordinal()),
     }
 }
 
@@ -287,7 +291,12 @@ fn tick(cx: &mut App) {
         return;
     }
     let ended = cx.update_global(|runtime: &mut Runtime, _| {
+        let length = runtime.timer.total();
         let ended = runtime.timer.tick(Instant::now(), &runtime.settings);
+        if ended == Some(Phase::Focus) {
+            runtime.today = runtime.today.with(widgets::today().ordinal(), length);
+            runtime.today.store();
+        }
         runtime.jumps += u32::from(ended.is_some());
         ended.map(|phase| (phase, runtime.settings.end_sound, runtime.settings.end_notice))
     });

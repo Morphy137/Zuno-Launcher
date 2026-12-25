@@ -30,8 +30,10 @@ use crate::hub::ui::{self, handler, interactive};
 /// Where the card shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
-    /// The panel and desktop widgets (S, M, L).
+    /// The desktop widgets (S, M, L).
     Widget(WidgetSize),
+    /// The hub panel's cards, as tall as every widget's of their size.
+    Panel(WidgetSize),
     /// The card under the dock well.
     DockPreview,
 }
@@ -58,9 +60,26 @@ struct Metrics {
     stop_glyph: f32,
     /// Top of the "Next · …" line, where there is room for it.
     footer: Option<f32>,
+    /// Left edge and width of the time and the rounds under it, and of the name.
+    texts: (f32, f32),
+    names: (f32, f32),
+    /// Middle of the main button.
+    button_x: f32,
+    /// Height the sky is drawn for: a flat card shows only the upper part of a taller one.
+    sky: f32,
+    today: Tally,
 }
 
-const PANEL: Metrics = Metrics {
+/// The focus sessions finished today, in the corner of the sky.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tally {
+    None,
+    Count,
+    /// With the minutes they add up to.
+    Minutes,
+}
+
+const MEDIUM: Metrics = Metrics {
     width: 240.0,
     height: 190.0,
     radius: 10.0,
@@ -78,11 +97,16 @@ const PANEL: Metrics = Metrics {
     side_text: 9.0,
     stop_glyph: 12.0,
     footer: None,
+    texts: (0.0, 240.0),
+    names: (0.0, 240.0),
+    button_x: 120.0,
+    sky: 190.0,
+    today: Tally::None,
 };
 
 fn metrics(place: Place) -> Metrics {
     match place {
-        Place::Widget(WidgetSize::Medium) => PANEL,
+        Place::Widget(WidgetSize::Medium) => MEDIUM,
         Place::Widget(WidgetSize::Small) => Metrics {
             width: 208.0,
             height: 168.0,
@@ -97,7 +121,11 @@ fn metrics(place: Place) -> Metrics {
             button_glyph: 13.0,
             reach: 50.0,
             stop_glyph: 11.0,
-            ..PANEL
+            texts: (0.0, 208.0),
+            names: (0.0, 208.0),
+            button_x: 104.0,
+            sky: 168.0,
+            ..MEDIUM
         },
         Place::Widget(WidgetSize::Large) => Metrics {
             width: 300.0,
@@ -117,6 +145,59 @@ fn metrics(place: Place) -> Metrics {
             side_text: 13.0,
             stop_glyph: 17.0,
             footer: Some(357.0),
+            texts: (0.0, 300.0),
+            names: (0.0, 300.0),
+            button_x: 150.0,
+            sky: 390.0,
+            today: Tally::None,
+        },
+        // The time under its arc on the left, the name over the buttons on the right.
+        Place::Panel(WidgetSize::Small) => Metrics {
+            height: WidgetSize::Small.panel_height(),
+            path: Path { x: 66.0, base: 66.0, rx: 52.0, ry: 52.0, orb: 15.0 },
+            time: 26.0,
+            time_top: 27.0,
+            title_top: 11.0,
+            dots_top: 63.0,
+            button: 34.0,
+            button_top: 34.0,
+            reach: 37.0,
+            texts: (0.0, 132.0),
+            names: (130.0, 104.0),
+            button_x: 182.0,
+            sky: 128.0,
+            ..MEDIUM
+        },
+        Place::Panel(WidgetSize::Medium) => Metrics {
+            height: WidgetSize::Medium.panel_height(),
+            path: Path { x: 120.0, base: 108.0, rx: 98.0, ry: 87.0, orb: 22.0 },
+            time_top: 37.0,
+            title_top: 82.0,
+            dots_top: 101.0,
+            button_top: 133.0,
+            sky: 178.0,
+            today: Tally::Count,
+            ..MEDIUM
+        },
+        Place::Panel(WidgetSize::Large) => Metrics {
+            height: WidgetSize::Large.panel_height(),
+            path: Path { x: 120.0, base: 156.0, rx: 98.0, ry: 116.0, orb: 28.0 },
+            time: 44.0,
+            time_top: 69.0,
+            title: 12.0,
+            title_top: 128.0,
+            dot: 6.0,
+            dots_top: 151.0,
+            button: 44.0,
+            button_top: 192.0,
+            button_glyph: 18.0,
+            reach: 64.0,
+            side_text: 11.0,
+            stop_glyph: 14.0,
+            footer: Some(248.0),
+            sky: 272.0,
+            today: Tally::Minutes,
+            ..MEDIUM
         },
         // The dock's shared preview card: its width and radius.
         Place::DockPreview => Metrics {
@@ -137,6 +218,11 @@ fn metrics(place: Place) -> Metrics {
             side_text: 10.0,
             stop_glyph: 14.0,
             footer: Some(264.0),
+            texts: (0.0, 260.0),
+            names: (0.0, 260.0),
+            button_x: 130.0,
+            sky: 290.0,
+            today: Tally::None,
         },
     }
 }
@@ -270,12 +356,12 @@ pub fn card(snapshot: &Snapshot, place: Place, key: &'static str, window: &mut W
     let shown = scene::shown(id("scene"), snapshot.scene, window, cx);
     let p = shown.palette();
     let motion = Motion::of(snapshot, &id, window, cx);
-    // A line of the card, centred, `top` px down.
-    let line = |top: f32, height: f32| {
+    // A line centred in a column of the card, `top` px down.
+    let line = |(left, width): (f32, f32), top: f32, height: f32| {
         div()
             .absolute()
-            .left_0()
-            .w_full()
+            .left(s(left))
+            .w(s(width))
             .top(s(top))
             .h(s(height))
             .line_height(s(height))
@@ -313,7 +399,7 @@ pub fn card(snapshot: &Snapshot, place: Place, key: &'static str, window: &mut W
     let beside = |out: f32, way: f32| {
         div()
             .absolute()
-            .left(s(m.width / 2.0 + way * m.reach * out - side / 2.0))
+            .left(s(m.button_x + way * m.reach * out - side / 2.0))
             .top(s(middle - side / 2.0))
             .size(s(side))
             .opacity(out.clamp(0.0, 1.0))
@@ -371,7 +457,7 @@ pub fn card(snapshot: &Snapshot, place: Place, key: &'static str, window: &mut W
                 .child(glyph),
         )
         .when(i.ring, |el| el.child(focus_ring(&theme, s(m.button / 2.0), 2.0)));
-    let toggle = div().absolute().left(s((m.width - m.button) / 2.0)).top(s(m.button_top)).child(ui::measure(
+    let toggle = div().absolute().left(s(m.button_x - m.button / 2.0)).top(s(m.button_top)).child(ui::measure(
         &id("toggle"),
         toggle,
         window,
@@ -381,7 +467,7 @@ pub fn card(snapshot: &Snapshot, place: Place, key: &'static str, window: &mut W
     let footer = m.footer.map(|top| {
         let (text, rest) = motion.footer.value.clone();
         let (glyph, size) = if rest { ("focusCup", 12.0) } else { ("playFilled", 8.0) };
-        line(top, 13.0)
+        line((0.0, m.width), top, 13.0)
             .gap(s(5.0))
             .text_size(s(10.0))
             .text_color(hsla(p.sub))
@@ -390,8 +476,8 @@ pub fn card(snapshot: &Snapshot, place: Place, key: &'static str, window: &mut W
             .child(text)
     });
     let (name, rest) = motion.title.value.clone();
-    let title = line(m.title_top, 16.0)
-        .px(s(m.width * 0.14))
+    let title = line(m.names, m.title_top, 16.0)
+        .px(s(m.names.1 * if m.names.1 < m.width { 0.0 } else { 0.14 }))
         .gap(s(4.0))
         .opacity(motion.title.opacity)
         .children(rest.then(|| Glyph::new("focusCup").size(m.title + 2.0).color(hsla(p.accent))))
@@ -406,7 +492,7 @@ pub fn card(snapshot: &Snapshot, place: Place, key: &'static str, window: &mut W
         );
     // The old countdown leaves upwards, the new one comes from below.
     let slide = (1.0 - motion.time.opacity) * m.time * if motion.time.leaving { -0.2 } else { 0.2 };
-    let time = line(m.time_top + slide, (m.time * 1.33).round())
+    let time = line(m.texts, m.time_top + slide, (m.time * 1.33).round())
         .text_size(s(m.time))
         .font_weight(FontWeight::LIGHT)
         .text_color(hsla(p.text))
@@ -415,6 +501,33 @@ pub fn card(snapshot: &Snapshot, place: Place, key: &'static str, window: &mut W
         .child(motion.time.value.clone());
     let travel =
         Travel { path: m.path, progress: motion.body.value, opacity: motion.body.opacity, trail: motion.awake };
+
+    let today = snapshot.today;
+    let counted = m.today != Tally::None && today.sessions > 0;
+    let tally = animate(id("today"), f32::from(u8::from(counted)), fill, window, cx);
+    let tally = (tally > 0.0).then(|| {
+        let text = match m.today {
+            Tally::Minutes => t_with(
+                cx,
+                "widgets.focus.todayMinutes",
+                &[("count", &today.sessions), ("minutes", &today.minutes)],
+            ),
+            _ => t_with(cx, "widgets.focus.today", &[("count", &today.sessions)]),
+        };
+        div()
+            .absolute()
+            .left(s(12.0))
+            .top(s(9.0))
+            .flex()
+            .items_center()
+            .gap(s(4.0))
+            .opacity(tally)
+            .text_size(s(9.5))
+            .font_weight(theme.semibold())
+            .text_color(hsla(p.text))
+            .child(Glyph::new("checkCircleFilled").size(11.0).color(hsla(p.text)))
+            .child(text)
+    });
 
     div()
         .relative()
@@ -427,7 +540,7 @@ pub fn card(snapshot: &Snapshot, place: Place, key: &'static str, window: &mut W
         .rounded(s(if place == Place::DockPreview { m.radius } else { theme.corners(m.radius) }))
         .overflow_hidden()
         .bg(hsla(p.base))
-        .children(scene::sky(&theme, shown, m.width, m.height, m.radius, snapshot.elapsed(), snapshot.settings.animate))
+        .children(scene::sky(&theme, shown, m.width, m.sky, m.radius, snapshot.elapsed(), snapshot.settings.animate))
         .child(scene::hills(&theme, shown, m.path.base + m.path.orb * 0.75))
         .child(
             // Keeps its layout, centred, while the card changes size around it.
@@ -439,10 +552,11 @@ pub fn card(snapshot: &Snapshot, place: Place, key: &'static str, window: &mut W
                 .children(scene::traveller(&theme, shown, travel))
                 .child(time)
                 .child(title)
-                .child(line(m.dots_top, m.dot).gap(s(m.dot)).children(dots))
+                .child(line(m.texts, m.dots_top, m.dot).gap(s(m.dot)).children(dots))
                 .children(add)
                 .children(stop)
                 .child(toggle)
-                .children(footer),
+                .children(footer)
+                .children(tally),
         )
 }

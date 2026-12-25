@@ -695,6 +695,8 @@
   "widgets.focus.next.focus": "Sigue · {count} min de concentración",
   "widgets.focus.next.break": "Sigue · {count} min de descanso",
   "widgets.focus.next.longBreak": "Sigue · {count} min de descanso largo",
+  "widgets.focus.today": "{count} hoy",
+  "widgets.focus.todayMinutes": "{count} hoy · {minutes} min",
   "widgets.focus.start": "Iniciar",
   "widgets.focus.pause": "Pausar",
   "widgets.focus.resume": "Continuar",
