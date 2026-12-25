@@ -109,3 +109,54 @@ pub const FALLBACK_PREVIEW_H: f32 = 220.0;
 /// The same for the Zuno actions flyout.
 #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
 pub const FALLBACK_ACTIONS_H: f32 = 170.0;
+
+/// Holding a control down and letting it go: `normal` in all (280 ms), no overshoot.
+pub mod press {
+    /// The way down takes this share of it; the rest is the way back.
+    pub const DOWN: f32 = 0.35;
+    /// How small a pressed app icon and a pressed glyph get.
+    pub const ICON: f32 = 0.92;
+    pub const GLYPH: f32 = 0.88;
+}
+
+/// The app icons.
+pub mod icons {
+    use std::time::Duration;
+
+    /// The hovered icon grows this much and rises this far, page px.
+    pub const GROW: f32 = 0.12;
+    pub const RISE: f32 = 1.5;
+    /// The icons beside the hovered one follow it by this share.
+    pub const BESIDE: f32 = 0.3;
+    /// The old set is gone in this share of `faster`; the new one starts coming in this share of
+    /// `faster` after it began, so the two are never both legible.
+    pub const SWITCH_OUT: f32 = 0.7;
+    pub const SWITCH_IN_AFTER: f32 = 0.4;
+    /// It comes in icon by icon, this far apart, for the first few; the rest come with the last.
+    pub const STAGGER: Duration = Duration::from_millis(14);
+    pub const STAGGERED: usize = 6;
+    /// The next set comes up from below and the previous one down from above, as in the dots,
+    /// page px; the old set leaves the other way.
+    pub const ROLL_IN: f32 = 16.0;
+    pub const ROLL_OUT: f32 = 12.0;
+    /// An app added to the set grows from this size; one taken out shrinks to it.
+    pub const POP_FROM: f32 = 0.6;
+    /// The mark under a running app and under the active one, page px.
+    pub const MARK: f32 = 6.0;
+    pub const MARK_ACTIVE: f32 = 14.0;
+    /// An app that was just launched keeps its mark breathing until its window shows, this long
+    /// at most.
+    pub const OPENING_MAX: Duration = Duration::from_millis(4000);
+    pub const BREATH: Duration = Duration::from_millis(900);
+    pub const BREATH_LOW: f32 = 0.35;
+}
+
+/// The parts of the row (dividers and wells) as they come, go and change place.
+pub mod strip {
+    /// A new well waits this share of `faster` for its neighbours to make room.
+    pub const ENTER_AFTER: f32 = 0.5;
+    /// It opens from this share of its width.
+    pub const OPEN_FROM: f32 = 0.8;
+    /// The well under the pointer is lifted: its shadow, page px.
+    pub const LIFT: zuno_core::tokens::sizes::Elevation = zuno_core::tokens::sizes::Elevation { y: 4.0, blur: 14.0 };
+}

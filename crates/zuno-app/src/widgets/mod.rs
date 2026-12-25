@@ -2,6 +2,7 @@
 //! the hub's panel and in a desktop widget window (phase 6). A new widget kind is one module in
 //! `kinds/` (its [`Spec`] and body) plus its arm in [`spec`] and [`body`].
 
+mod afloat;
 mod desktop;
 pub mod kinds;
 pub mod live;

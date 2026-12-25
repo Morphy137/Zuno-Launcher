@@ -157,7 +157,7 @@ impl Dock {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        let view = self.view.actions.as_ref()?;
+        let view = self.view.actions.as_ref().or(self.parting.actions.as_ref())?;
         let z = theme.tokens().ui_scale;
         let c = &theme.tokens().colors;
         let dark = Theme::of(cx).is_dark();
@@ -178,15 +178,9 @@ impl Dock {
             );
             let id = |name: &str| SharedString::from(format!("actions-{name}:{}", key.id));
             let lit = animate(id("on"), f32::from(u8::from(on)), zuno_ui::motion::Transition::spring(cx), window, cx);
-            let held = animate(
-                id("held"),
-                f32::from(u8::from(self.active(control))),
-                zuno_ui::motion::Transition::hover(cx),
-                window,
-                cx,
-            );
+            let held = self.touch.scale(control, super::tokens::press::GLYPH, std::time::Instant::now());
             let pop = 1.0 + 0.8 * (lit * (1.0 - lit)).max(0.0);
-            let icon = layout::ACTION_ICON * grow * pop * (1.0 - 0.14 * held);
+            let icon = layout::ACTION_ICON * grow * pop * held;
             let lit = lit.clamp(0.0, 1.0);
             let ink = zuno_ui::style::mix(hsla(c.text_secondary), hsla(c.accent), lit);
             // A key that is on sits on a soft light of the accent.

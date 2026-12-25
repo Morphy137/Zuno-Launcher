@@ -148,7 +148,7 @@ pub(super) fn width(dock: &zuno_core::dock::view::DockView) -> Option<f32> {
 impl Dock {
     /// The well's content and its complete button (`x, y, w, h` from the well, unscaled).
     pub(super) fn games_well(&mut self, theme: &Theme, now: Instant, cx: &mut App) -> Option<games::dock::Well> {
-        let Some(data) = self.view.games.as_ref() else {
+        let Some(data) = self.view.games.as_ref().or(self.parting.games.as_ref()) else {
             self.games.reset_transition();
             return None;
         };

@@ -115,9 +115,7 @@ impl Desktop {
         let gone: Vec<WidgetKind> =
             self.windows.keys().filter(|k| !on_desktop.contains(k) && Some(**k) != ghost).copied().collect();
         for kind in gone {
-            if let Some(handle) = self.windows.remove(&kind) {
-                let _ = handle.update(cx, |_, window, _| window.remove_window());
-            }
+            self.close(kind, cx);
         }
         let watch = on_desktop.contains(&WidgetKind::RunningSets);
         winevents::watch_windows(Watcher::Widgets, watch);
@@ -289,6 +287,17 @@ impl Desktop {
         .detach();
     }
 
+    /// The widget fades out, then its window closes.
+    fn close(&mut self, kind: WidgetKind, cx: &mut Context<Self>) {
+        let Some(handle) = self.windows.remove(&kind) else { return };
+        let Ok(gone) = handle.update(cx, |w, _, cx| w.leave(cx)) else { return };
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(gone).await;
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        })
+        .detach();
+    }
+
     fn opened(&mut self, kind: WidgetKind, result: anyhow::Result<WindowHandle<WidgetWindow>>, cx: &mut Context<Self>) {
         self.opening.remove(&kind);
         let handle = match result {
@@ -378,10 +387,8 @@ impl Desktop {
     /// The drag ended over the hub or was abandoned: the ghost goes away.
     pub fn cancel_ghost(&mut self, cx: &mut Context<Self>) {
         let Some(ghost) = self.ghost.take() else { return };
-        if !Store::of(cx).config.widget_on_desktop(ghost.kind)
-            && let Some(handle) = self.windows.remove(&ghost.kind)
-        {
-            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        if !Store::of(cx).config.widget_on_desktop(ghost.kind) {
+            self.close(ghost.kind, cx);
         }
     }
 
