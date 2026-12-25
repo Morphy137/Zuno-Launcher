@@ -45,5 +45,8 @@ strip = true
 # without frame demand (patches/gpui-pre-windows-idle.patch, rebuilt by scripts/vendor-gpui.ps1).
 # Injected text fix: a `VK_PACKET` character with no focused text input reaches views as a
 # key-down (patches/gpui-pre-windows-unicode-input.patch).
+# Window materials: GPUI draws in the window's upper composition slot, so `zuno-shell` can compose
+# the hub's material below it (patches/gpui-pre-d3d11-topmost.patch).
 [patch.crates-io]
 gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
+gpui-pre-d3d11 = { path = "vendor/gpui-pre-d3d11" }
