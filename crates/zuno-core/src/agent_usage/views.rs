@@ -1,4 +1,4 @@
-//! The tab each surface shows, kept across restarts. Local to this PC, not part of the config.
+//! The tab the desktop card shows, kept across restarts. Local to this PC, not part of the config.
 
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +14,6 @@ pub enum View {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Views {
-    pub panel: View,
     pub desktop: View,
 }
 
@@ -51,14 +50,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_surface_keeps_its_tab() {
+    fn the_tab_is_kept() {
         let tmp = crate::fsutil::TempDir::new("usage-views");
         let file = tmp.0.join("local").join("views.json");
         assert_eq!(Views::load_from(&file), Views::default());
-        let views = Views { panel: View::Limits, desktop: View::Costs };
+        let views = Views { desktop: View::Costs };
         views.save_to(&file);
         assert_eq!(Views::load_from(&file), views);
-        std::fs::write(&file, r#"{"panel":"limits","desktop":"radar"}"#).unwrap();
+        std::fs::write(&file, r#"{"desktop":"radar"}"#).unwrap();
         assert_eq!(Views::load_from(&file), Views::default());
     }
 }
