@@ -7,6 +7,7 @@
 - **Music**: previous, play / pause and next in the dock preview, and a press or drag on the progress bar or ring jumps to that point of the track (when the player allows it). Track changes, playback starting or ending, jumps and the volume are animated, and the desktop card with nothing playing is centered.
 - **Widgets panel**: Music, Running sets, Zuno actions and Subscriptions are redrawn at three sizes that show more the bigger they are, also with nothing to show. Drag a card's bottom edge to change its size, or press Alt+Shift+Up / Down on it. Cards glide when they are added, removed, moved or resized.
 - **Desktop widgets**: changing the size of a widget is animated.
+- **Side panel**: the Open apps, Focus and Game reminders cards are drawn for each of the three sizes, with rings, charts and bars. Focus counts the sessions finished today.
 - **Focus**: the sun or the moon crosses the sky with the phase, a notification tells when it ends (can be turned off), and the session survives a restart.
 - **Game reminders**: energy and time left are rings, the rotation and completing a reminder are animated, and every game can be reached in the large board.
 - **Subscriptions**: the month is a bar with every service in its colour, and logos of close charges no longer overlap.
@@ -16,11 +17,12 @@
 - **Agent usage**: redrawn with limit gauges, charts and bars per provider, with an optional notification at 75 % and 90 % of a limit.
 - **Hub panel cards of Agents, Agent usage, GitHub and Discord**: drawn for each of the three sizes, from a graphic summary to the whole picture, with empty, loading and signed-out states of their own. Agents shows the last sessions when none is running.
 - **Running sets**: every set is a tile in its own colour with the icons of its apps; click one to bring it forward or open it. The dock's current set stands out.
-- **Open apps**: clicking a program opens its window, and the small and medium cards show more programs.
+- **Open apps**: clicking a program opens its window, and the small and medium cards show more programs. Windows' own processes and the ones that cannot be ended are no longer listed (Settings › Widgets › Open apps shows them again).
 - **Zuno actions**: keys that cannot run yet are no longer shown, and states and presses are animated.
 - **Window artwork**: position the hub decoration by dragging it in the settings preview.
 
 ### Fixes
+- **Open apps** shows its last reading, dimmed, from the first moment Zuno starts until the current one arrives, and the dock no longer changes width while its widgets load.
 - **Music**: the dock preview shows the song title (it showed the album), its volume knob follows the level, and it has no empty space at the bottom. The turntable desktop card fills its space with times, shuffle and repeat, and long titles are no longer cut at the bottom. Spinning covers use less than half the CPU.
 - **Widgets panel**: dragging a card no longer swaps it with the next one at the slightest move.
 - Widgets hidden behind other windows slow their readings down, and new data redraws only the widget it belongs to: ten covered desktop widgets use about a tenth of the CPU they did.

@@ -4,6 +4,7 @@
 
 mod card;
 pub mod monitor;
+mod panel;
 pub mod parts;
 
 use zuno_core::{open_apps::format_bytes, widgets::WidgetKind, window::desktop};
@@ -32,11 +33,10 @@ pub fn shown_changed(shown: bool, cx: &mut App) {
     }
 }
 
-/// Follows the config: a desktop card gets its first reading, a widget without a surface stops and
-/// drops what it holds.
+/// Follows the config: a widget in use gets its first reading, one without a surface stops and drops
+/// what it holds.
 pub fn sync(cx: &mut App) {
-    let on_desktop = crate::state::Store::of(cx).config.widget_on_desktop(WidgetKind::OpenApps);
-    if on_desktop || Monitor::read(cx).is_some() {
+    if crate::state::Store::of(cx).config.widget_active(WidgetKind::OpenApps) || Monitor::read(cx).is_some() {
         Monitor::get(cx).update(cx, |m, cx| m.reconcile(cx));
     }
 }
@@ -58,10 +58,11 @@ pub fn open(window: Option<isize>) {
 /// The rail tooltip: "5 apps · CPU 41% · RAM 12.8 GB".
 pub fn rail_hint(cx: &App) -> SharedString {
     let Some(snapshot) = Monitor::snapshot(cx) else { return t(cx, "widgets.openApps.measuring") };
+    let options = crate::state::Store::of(cx).config.open_apps();
     let cpu = snapshot.system.cpu.map_or_else(|| "—".into(), parts::whole_percent);
     format!(
         "{} · {} {} · {} {}",
-        plural(cx, "widgets.openApps.appCount", snapshot.apps.len() as u64, &[]),
+        plural(cx, "widgets.openApps.appCount", snapshot.open(&options).count() as u64, &[]),
         t(cx, "widgets.openApps.cpu"),
         cpu,
         t(cx, "widgets.openApps.ram"),
@@ -107,7 +108,7 @@ pub fn rail(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
             .text_size(s(9.0))
             .font_weight(zuno_shell::gpui::FontWeight::BOLD)
             .text_color(hsla(c.card_solid))
-            .child(snapshot.apps.len().to_string())
+            .child(snapshot.open(&options).count().to_string())
     });
     vec![
         // Wider than the slot: the slot centres it, so it overflows evenly.
