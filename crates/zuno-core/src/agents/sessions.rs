@@ -447,12 +447,12 @@ impl Sessions {
 
     /// Drops finished sessions older than `keep` seconds. True when something was dropped.
     pub fn prune(&mut self, now: i64, keep: i64) -> bool {
-        let before = self.list.len();
-        self.list.retain(|s| match s.finished {
-            Some(at) => now - at < keep,
-            None => true,
-        });
-        self.list.len() != before
+        !self.take_old(now, keep).is_empty()
+    }
+
+    /// Takes out the finished sessions older than `keep` seconds.
+    pub fn take_old(&mut self, now: i64, keep: i64) -> Vec<Session> {
+        self.list.extract_if(.., |s| s.finished.is_some_and(|at| now - at >= keep)).collect()
     }
 
     /// When the next finished session expires, if any.
@@ -498,6 +498,39 @@ impl Sessions {
     }
 }
 
+/// The last finished sessions, for when none is going on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Recent(Vec<Session>);
+
+impl Recent {
+    /// Sessions remembered.
+    const MAX: usize = 6;
+
+    /// Adds sessions that left the list; of one already here, what is newer stays. True when
+    /// something changed.
+    pub fn remember(&mut self, old: Vec<Session>) -> bool {
+        let before = self.0.clone();
+        for session in old {
+            self.0.retain(|s| s.key() != session.key() || s.finished > session.finished);
+            if self.0.iter().all(|s| s.key() != session.key()) {
+                self.0.push(session);
+            }
+        }
+        self.0.sort_by_key(|s| std::cmp::Reverse(s.finished));
+        self.0.truncate(Self::MAX);
+        self.0 != before
+    }
+
+    pub fn remove_agent(&mut self, agent: Agent) {
+        self.0.retain(|s| s.agent != agent);
+    }
+
+    /// Those that are not back in `live`, the last one first.
+    pub fn besides<'a>(&'a self, live: &'a Sessions) -> impl Iterator<Item = &'a Session> {
+        self.0.iter().filter(|s| live.get(s.agent, &s.id).is_none())
+    }
+}
+
 fn rank(session: &Session) -> u8 {
     match session.state {
         State::Waiting => 0,
@@ -514,6 +547,34 @@ mod tests {
 
     fn event(kind: EventKind, session: &str) -> HookEvent {
         HookEvent { kind: Some(kind), session_id: session.into(), cwd: r"C:\code\zuno".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn sessions_that_leave_the_list_are_remembered_once() {
+        let mut live = Sessions::default();
+        for (id, at) in [("a", 10), ("b", 20), ("c", 95)] {
+            live.entry(Agent::Claude, id, "/w/site", 1).finish(at);
+        }
+        let old = live.take_old(100, 60);
+        assert_eq!((old.len(), live.all().len()), (2, 1));
+        let mut recent = Recent::default();
+        assert!(recent.remember(old.clone()));
+        assert!(!recent.remember(old));
+        let ids =
+            |recent: &Recent, live: &Sessions| recent.besides(live).map(|s| s.id.clone()).collect::<Vec<_>>().join("");
+        assert_eq!(ids(&recent, &live), "ba");
+        // One that goes on again is live, not recent.
+        live.entry(Agent::Claude, "b", "/w/site", 100);
+        assert_eq!(ids(&recent, &live), "a");
+        let many = (0..20).map(|i| {
+            let mut session = Session::new(Agent::Codex, &i.to_string(), "/w/site", 1);
+            session.finish(200 + i);
+            session
+        });
+        recent.remember(many.collect());
+        assert_eq!(recent.0.len(), Recent::MAX);
+        recent.remove_agent(Agent::Codex);
+        assert!(recent.0.is_empty());
     }
 
     #[test]

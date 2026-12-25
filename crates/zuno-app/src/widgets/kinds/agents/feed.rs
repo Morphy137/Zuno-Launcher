@@ -14,7 +14,7 @@ use zuno_core::{
         Agent, claude, codex, native, opencode, pipe, process,
         protocol::{Decision, Envelope, EventKind, HookEvent, Reply},
         rules::{self, Verdict},
-        sessions::{Change, Session, Sessions, State},
+        sessions::{Change, Recent, Session, Sessions, State},
         unix_now,
     },
     widgets::{
@@ -68,6 +68,7 @@ impl Readers {
 struct Feed {
     settings: Option<AgentsSettings>,
     sessions: Sessions,
+    recent: Recent,
     visible: bool,
     server: Option<pipe::Server>,
     /// Why the pipe could not be opened (another Zuno serves it).
@@ -92,6 +93,12 @@ impl Global for Feed {}
 pub fn sessions(cx: &App) -> Option<&Sessions> {
     let feed = cx.try_global::<Feed>()?;
     feed.settings.as_ref().map(|_| &feed.sessions)
+}
+
+/// The last sessions that ended, for when there is none to show.
+pub fn recent(cx: &App) -> Vec<Session> {
+    let Some(feed) = cx.try_global::<Feed>().filter(|f| f.settings.is_some()) else { return Vec::new() };
+    feed.recent.besides(&feed.sessions).cloned().collect()
 }
 
 /// The pipe could not be opened: hooks cannot reach this Zuno.
@@ -134,6 +141,7 @@ pub fn sync(cx: &mut App) {
     for agent in [Agent::Claude, Agent::Codex, Agent::Gemini, Agent::OpenCode] {
         if !agent_on(&settings, agent) {
             feed.sessions.remove_agent(agent);
+            feed.recent.remove_agent(agent);
             feed.read_at.remove(&agent);
         }
     }
@@ -238,6 +246,8 @@ fn tick(cx: &mut App) {
     let now = unix_now();
     let live = feed.sessions.all().iter().filter(|s| s.state != State::Done);
     let next = live.map(|s| if s.request.is_some() { 1 } else { 60 - (now - s.turn).rem_euclid(60) }).min();
+    // How long ago the last ones ended.
+    let next = next.or_else(|| feed.recent.besides(&feed.sessions).next().map(|_| 60));
     let Some(seconds) = next else { return };
     let clock = cx.spawn(async move |cx| {
         cx.background_executor().timer(Duration::from_secs(seconds as u64)).await;
@@ -352,7 +362,9 @@ fn expire(cx: &mut App) {
     let feed = cx.default_global::<Feed>();
     let Some(keep) = feed.settings.as_ref().map(keep_secs) else { return };
     let now = unix_now();
-    if feed.sessions.prune(now, keep) {
+    let old = feed.sessions.take_old(now, keep);
+    if !old.is_empty() {
+        feed.recent.remember(old);
         changed(cx);
     }
     let next = cx.default_global::<Feed>().sessions.next_expiry(keep);
@@ -386,18 +398,19 @@ fn scan(cx: &mut App) {
         let work = cx.background_spawn(async move {
             let mut readers = readers.lock().unwrap_or_else(|e| e.into_inner());
             let on = READ.into_iter().filter(|agent| agent_on(&settings, *agent));
+            let mut old = Vec::new();
             let read: Vec<(Agent, Sessions)> = on
                 .filter_map(|agent| {
                     let mut found = readers.read(agent, &known, now)?;
-                    found.prune(now, keep);
+                    old.extend(found.take_old(now, keep));
                     Some((agent, found))
                 })
                 .collect();
             let mut gone = watched;
             gone.retain(|session| session.is_gone(now, process::alive));
-            (read, gone)
+            (read, old, gone)
         });
-        let (read, gone) = work.await;
+        let (read, old, gone) = work.await;
         cx.update(|cx| {
             let feed = cx.default_global::<Feed>();
             // Removed meanwhile, or removed and placed again.
@@ -415,7 +428,8 @@ fn scan(cx: &mut App) {
                 let since = feed.read_at.insert(*agent, now);
                 ended.extend(feed.sessions.merge(found, *agent, since).into_iter().map(|id| (*agent, id)));
             }
-            let different = feed.sessions != before;
+            let old = old.into_iter().filter(|s| agent_on(&settings, s.agent)).collect();
+            let different = feed.recent.remember(old) | (feed.sessions != before);
             for (agent, id) in ended {
                 finished(agent, &id, &settings, cx);
             }

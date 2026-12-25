@@ -155,7 +155,7 @@ pub fn actions(look: &Look, session: &Session, id: &str, window: &mut Window, cx
 pub fn clock(look: &Look, session: &Session, then: Then, cx: &App) -> Div {
     let row = div().flex_none().flex().items_center().gap(look.px(3.0));
     let Some(left) = ui::time_left(session) else {
-        return row.child(look.text(ui::elapsed(session, cx), 10.0, look.tertiary()));
+        return row.child(look.text(ui::when(session, cx), 10.0, look.tertiary()));
     };
     // What the last second brings: denied, or asked in the terminal.
     let glyph = if then == Then::Deny { "minusCircle" } else { "console" };
@@ -165,30 +165,40 @@ pub fn clock(look: &Look, session: &Session, then: Then, cx: &App) -> Div {
 
 /// Lines added and removed, with their share as a small bar.
 fn diff(look: &Look, id: &str, session: &Session, bar: bool, window: &mut Window, cx: &mut App) -> Option<Div> {
-    let total = session.added + session.removed;
-    if total == 0 {
-        return None;
-    }
-    let share = animate(
-        ElementId::from(SharedString::from(format!("{id}:diff"))),
-        session.added as f32 / total as f32,
-        Transition::data(cx),
-        window,
-        cx,
-    );
+    let share = added_share(id, session, window, cx)?;
     let text = ui::diff_text(look, session.added, session.removed, 10.0);
-    let bar = bar.then(|| {
-        div()
-            .flex_none()
-            .w(look.px(26.0))
-            .h(look.px(5.0))
-            .rounded_full()
-            .overflow_hidden()
-            .flex()
-            .bg(ui::color(ui::DENY))
-            .child(div().h_full().w(relative(share)).bg(ui::color(ui::DONE)))
-    });
+    let bar = bar.then(|| share_bar(look, share, 5.0).flex_none().w(look.px(26.0)));
     Some(div().flex_none().flex().items_center().gap(look.px(6.0)).child(text).children(bar))
+}
+
+/// The part of the changed lines that were added; `None` while nothing changed.
+fn added_share(id: &str, session: &Session, window: &mut Window, cx: &mut App) -> Option<f32> {
+    let total = session.added + session.removed;
+    let id = ElementId::from(SharedString::from(format!("{id}:diff")));
+    (total > 0).then(|| animate(id, session.added as f32 / total as f32, Transition::data(cx), window, cx))
+}
+
+fn share_bar(look: &Look, share: f32, height: f32) -> Div {
+    div()
+        .h(look.px(height))
+        .rounded_full()
+        .overflow_hidden()
+        .flex()
+        .bg(ui::color(ui::DENY))
+        .child(div().h_full().w(relative(share)).bg(ui::color(ui::DONE)))
+}
+
+/// The lines added and removed at the ends of a bar as wide as its place.
+pub fn diff_bar(look: &Look, id: &str, session: &Session, window: &mut Window, cx: &mut App) -> Option<Div> {
+    let share = added_share(id, session, window, cx)?;
+    let (added, removed) = ui::diff_ends(look, session.added, session.removed, 11.0);
+    let bar = share_bar(look, share, 6.0).flex_1();
+    Some(div().w_full().flex().items_center().gap(look.px(8.0)).child(added).child(bar).child(removed))
+}
+
+/// The same share as a thin line, for the edge of a row.
+pub fn diff_edge(look: &Look, id: &str, session: &Session, window: &mut Window, cx: &mut App) -> Option<Div> {
+    added_share(id, session, window, cx).map(|share| share_bar(look, share, 2.5))
 }
 
 /// The two lines of a session in little room: title and time, what it does and its changes.
@@ -229,19 +239,21 @@ pub fn compact(
 
 /// The head of a session with room: title and time, what it does, then where, with what and how
 /// much it changed.
-fn full(
+#[allow(clippy::too_many_arguments)]
+pub fn full(
     look: &Look,
     id: &str,
     session: &Session,
     settings: &AgentsSettings,
     ring: f32,
+    bar: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
     let mark = ui::ring(look, id, session, ring, window, cx);
     let status =
         session.request.is_none().then(|| ui::status_line(look, id, session, 10.0, settings.show_command, window, cx));
-    let changes = settings.show_diff.then(|| diff(look, id, session, true, window, cx)).flatten();
+    let changes = settings.show_diff.then(|| diff(look, id, session, bar, window, cx)).flatten();
     let model = model_label(&session.model);
     let tokens = settings.show_tokens.then_some(session.tokens).flatten();
     let title = look.line(session.title.clone(), 12.0, look.primary()).flex_1().font_weight(look.semibold());
@@ -302,7 +314,7 @@ fn session_card(
     let head = if fit.compact {
         compact(look, id, session, settings, fit.ring, window, cx)
     } else {
-        full(look, id, session, settings, fit.ring, window, cx)
+        full(look, id, session, settings, fit.ring, true, window, cx)
     };
     let id = ElementId::from(SharedString::from(id.to_string()));
     let card = div()
@@ -422,8 +434,8 @@ fn list(
     out
 }
 
-/// A count of the header, dimmed at zero. A new figure fades in.
-fn stat(look: &Look, state: State, value: usize, window: &mut Window, cx: &mut App) -> Div {
+/// A count of the header, dimmed at zero or (`small`) folded away. A new figure fades in.
+fn stat(look: &Look, state: State, value: usize, small: bool, window: &mut Window, cx: &mut App) -> Div {
     let (name, glyph) = match state {
         State::Working => ("working", None),
         State::Waiting => ("waiting", Some(("handshake", ui::WAITING))),
@@ -441,13 +453,25 @@ fn stat(look: &Look, state: State, value: usize, window: &mut Window, cx: &mut A
         Some((glyph, tint)) => ui::icon(look, glyph, 14.0, ui::color(tint)),
         None => ui::working_mark(look, 13.0).into_any_element(),
     };
-    div().flex().items_center().gap(look.px(4.0)).opacity(lit).child(mark).child(
-        look.text(shown.value.to_string(), 12.0, look.primary()).font_weight(FontWeight::BOLD).opacity(shown.opacity),
-    )
+    let figure = shown.value.to_string();
+    let width = 18.0 + 8.0 * figure.len() as f32;
+    let stat = div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(look.px(4.0))
+        .child(mark)
+        .child(look.text(figure, 12.0, look.primary()).font_weight(FontWeight::BOLD).opacity(shown.opacity));
+    if !small {
+        return stat.opacity(lit);
+    }
+    let open = ((lit - 0.35) / 0.65).clamp(0.0, 1.0);
+    // The header's own gap goes with it.
+    stat.w(look.px(width * open)).ml(look.px(-8.0 * (1.0 - open))).overflow_hidden().opacity(open)
 }
 
 /// The header: agents, "4 sessions", and working / waiting / done counts.
-fn header(look: &Look, small: bool, window: &mut Window, cx: &mut App) -> Div {
+pub fn header(look: &Look, small: bool, window: &mut Window, cx: &mut App) -> Div {
     let (counts, mut agents) = feed::sessions(cx).map(|s| (s.counts(), s.agents())).unwrap_or_default();
     let (working, waiting, done) = counts;
     if agents.is_empty() {
@@ -455,7 +479,7 @@ fn header(look: &Look, small: bool, window: &mut Window, cx: &mut App) -> Div {
     }
     let total = plural(cx, "widgets.agents.sessions", (working + waiting + done) as u64, &[]);
     let stats = [(State::Working, working), (State::Waiting, waiting), (State::Done, done)]
-        .map(|(state, value)| stat(look, state, value, window, cx));
+        .map(|(state, value)| stat(look, state, value, small, window, cx));
     let (mark, size) = if small { (22.0, 13.0) } else { (28.0, 15.0) };
     div()
         .flex_none()
@@ -550,7 +574,7 @@ pub fn desktop_card(
                     .items_center()
                     .justify_center()
                     .gap(look.px(10.0))
-                    .child(ui::idle_ring(&look, if small { 56.0 } else { 72.0 }))
+                    .child(ui::idle_ring(&look, Agent::Claude, if small { 56.0 } else { 72.0 }))
                     .child(look.text(t(cx, "widgets.agents.empty"), 12.0, look.tertiary())),
             )
         });
