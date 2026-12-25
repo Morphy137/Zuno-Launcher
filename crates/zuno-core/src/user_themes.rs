@@ -26,6 +26,8 @@ pub struct UserTheme {
     /// A built-in palette id (never Adaptive).
     pub base: String,
     pub material: Option<Material>,
+    /// The window's transparency, 0–100; `None` is the material as designed.
+    pub transparency: Option<u8>,
     pub color: BTreeMap<String, String>,
     pub radius: BTreeMap<String, String>,
     pub shadow: BTreeMap<String, String>,
@@ -40,6 +42,8 @@ struct ThemeFile {
     base: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     material: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    transparency: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     color: BTreeMap<String, serde_json::Value>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -123,6 +127,7 @@ impl UserTheme {
             id: id.to_string(),
             name,
             material: file.material.as_ref().and_then(material_of),
+            transparency: file.transparency.and_then(|v| v.as_u64()).map(|v| v.min(100) as u8),
             color: known(file.color, &base.color, is_color),
             radius: known(file.radius, &base.radius, is_radius),
             shadow: known(file.shadow, &base.shadow, is_shadow),
@@ -138,6 +143,7 @@ impl UserTheme {
             name: self.name.clone(),
             base: self.base.clone(),
             material: self.material.map(|m| serde_json::to_value(m).expect("material serializes")),
+            transparency: self.transparency.map(Into::into),
             color: strings(&self.color),
             radius: strings(&self.radius),
             shadow: strings(&self.shadow),
@@ -152,14 +158,15 @@ impl UserTheme {
         if let Some(material) = self.material {
             theme.material.window = material;
         }
+        theme.transparency = self.transparency;
         theme.color.extend(self.color.clone());
         theme.radius.extend(self.radius.clone());
         theme.shadow.extend(self.shadow.clone());
         theme
     }
 
-    /// A theme that reproduces `current` (a personalized theme over the built-in `base`):
-    /// only the tokens that differ from the base are kept.
+    /// A theme that reproduces `current` (a personalized theme over the built-in `base`, before its
+    /// surfaces adapt to the material: [`crate::personalize::plain`]): only the tokens that differ from the base are kept.
     pub fn capture(id: &str, name: &str, base: &str, current: &Theme) -> Self {
         let palette = Theme::resolve(base);
         let diff = |now: &BTreeMap<String, String>, was: &BTreeMap<String, String>| {
@@ -170,6 +177,7 @@ impl UserTheme {
             name: name.trim().chars().take(NAME_MAX).collect(),
             base: palette.id.clone(),
             material: (current.material.window != palette.material.window).then_some(current.material.window),
+            transparency: current.transparency,
             color: diff(&current.color, &palette.color),
             radius: diff(&current.radius, &palette.radius),
             shadow: diff(&current.shadow, &palette.shadow),
@@ -307,6 +315,17 @@ mod tests {
         );
         let unknown_base = UserTheme::parse(r#"{"zunoTheme":1,"name":"A","base":"adaptive"}"#, "user-x").unwrap();
         assert_eq!(unknown_base.base, DEFAULT_THEME_ID);
+    }
+
+    #[test]
+    fn material_and_transparency_read_leniently() {
+        let read = |fields: &str| {
+            UserTheme::parse(&format!(r#"{{"zunoTheme":1,"name":"A","base":"frost",{fields}}}"#), "user-a").unwrap()
+        };
+        let glass = read(r#""material":"liquidGlass","transparency":250"#);
+        assert_eq!((glass.material, glass.transparency), (Some(Material::LiquidGlass), Some(100)));
+        let newer = read(r#""material":"plasma","transparency":"lots""#);
+        assert_eq!((newer.material, newer.transparency), (None, None));
     }
 
     #[test]

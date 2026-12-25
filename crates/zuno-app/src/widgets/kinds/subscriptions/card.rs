@@ -457,7 +457,7 @@ pub fn desktop_card(data: &Data, size: WidgetSize, on_menu: OnMenu, window: &mut
     let look = Look { theme: &theme, scale };
     let c = &theme.tokens().colors;
     let Some(next) = data.next() else {
-        return panel::empty("subs-card", 14.0, 20.0, scale, true, on_menu, window, cx);
+        return panel::empty("subs-card", 14.0, 20.0, scale, on_menu, window, cx);
     };
     let upcoming_total = counting("subs-upcoming-total", data.upcoming, |v| total(data, v), window, cx);
     let content = div()
@@ -487,7 +487,7 @@ pub fn desktop_card(data: &Data, size: WidgetSize, on_menu: OnMenu, window: &mut
         )
         .child(upcoming(&look, data, window, cx))
         .child(footer(&look, data, window, cx));
-    panel::frame("subs-card", content, 14.0, 20.0, scale, true, on_menu, window, cx)
+    panel::frame("subs-card", content, 14.0, 20.0, scale, on_menu, window, cx)
 }
 
 #[cfg(test)]

@@ -41,42 +41,34 @@ pub fn scroll_id(view: View) -> &'static str {
     }
 }
 
-/// Where the widget is drawn; each place remembers its own tab.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Surface {
-    Panel,
-    Desktop,
-}
-
-/// The tabs last chosen, read once from the local state of this PC.
+/// The tab last chosen, read once from the local state of this PC.
 struct Chosen(Views);
 impl Global for Chosen {}
 
-fn current(surface: Surface, cx: &mut App) -> View {
+fn current(cx: &mut App) -> View {
     if !cx.has_global::<Chosen>() {
         cx.set_global(Chosen(Views::load()));
     }
-    let views = &cx.global::<Chosen>().0;
-    if surface == Surface::Panel { views.panel } else { views.desktop }
+    cx.global::<Chosen>().0.desktop
 }
 
-fn choose(surface: Surface, view: View, cx: &mut App) {
+fn choose(view: View, cx: &mut App) {
     let views = cx.update_global::<Chosen, _>(|chosen, _| {
-        *(if surface == Surface::Panel { &mut chosen.0.panel } else { &mut chosen.0.desktop }) = view;
+        chosen.0.desktop = view;
         chosen.0
     });
     cx.background_spawn(async move { views.save() }).detach();
     crate::widgets::live::changed(zuno_core::widgets::WidgetKind::AgentUsage, cx);
 }
 
-pub fn tabs(look: &Look, surface: Surface, window: &mut Window, cx: &mut App) -> (View, Div) {
+/// The tabs of the desktop card (the panel's shows its views at once).
+pub fn tabs(look: &Look, window: &mut Window, cx: &mut App) -> (View, Div) {
     const TABS: [(View, &str); 3] =
         [(View::Usage, "usage.views.usage"), (View::Limits, "usage.views.limits"), (View::Costs, "usage.views.costs")];
-    let current = current(surface, cx);
+    let current = current(cx);
     let labels = TABS.map(|(_, key)| t(cx, key));
     let at = TABS.iter().position(|(view, _)| *view == current).unwrap_or(0);
-    let id = if surface == Surface::Panel { "usage-tab-panel" } else { "usage-tab-desktop" };
-    let tabs = ui::segments(look, id, &labels, at, move |i, cx| choose(surface, TABS[i].0, cx), window, cx);
+    let tabs = ui::segments(look, "usage-tab-desktop", &labels, at, move |i, cx| choose(TABS[i].0, cx), window, cx);
     (current, tabs.w_full())
 }
 

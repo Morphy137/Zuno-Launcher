@@ -5,7 +5,9 @@
 
 mod art;
 mod desktop;
+mod panel;
 pub mod parts;
+mod volume;
 
 use std::time::Duration;
 use zuno_core::tokens::sizes::RAIL_TILE;
@@ -17,7 +19,7 @@ use zuno_core::{
     dock::media::{self, MediaCommand, MediaInfo},
     tokens::{DurationToken, EasingToken, Rgba},
     widgets::{
-        MediaSettings, Widget, WidgetKind,
+        MediaSettings, Widget, WidgetKind, WidgetSize,
         media::{ArtworkLook, Player, Timeline, classify, clock},
     },
     window::{
@@ -35,7 +37,7 @@ use zuno_ui::{
     components::Glyph,
     i18n::t,
     motion::{Transition, animate, child_id},
-    theme::{TextSize, hsla},
+    theme::hsla,
 };
 
 pub use self::art::{Artwork, Blob, Cover, glow_pixels, stamp as image_stamp};
@@ -43,7 +45,7 @@ use self::parts::Kit;
 use super::super::{Host, Spec};
 use crate::{
     app::{Input, Inputs},
-    hub::ui::{self, handler, interactive},
+    hub::ui::{handler, interactive},
     state::Store,
 };
 
@@ -220,10 +222,17 @@ impl Now {
         let step = art::spin_step(self.spins(theme), cx);
         if spins {
             parts::tick(id, SPIN_FRAME, hwnd, window, cx);
-        } else if self.info.playing && self.timeline().is_some() && (self.settings.progress || self.settings.times) {
-            parts::tick(id, SECOND, hwnd, window, cx);
+        } else {
+            self.follow(id, hwnd, window, cx);
         }
         if self.settings.spin { step } else { 0 }
+    }
+
+    /// Redraws the surface once a second while the track plays and its position shows.
+    pub fn follow(&self, id: &'static str, hwnd: isize, window: &mut Window, cx: &mut App) {
+        if self.info.playing && self.timeline().is_some() && (self.settings.progress || self.settings.times) {
+            parts::tick(id, SECOND, hwnd, window, cx);
+        }
     }
 }
 
@@ -247,26 +256,11 @@ pub fn card_radius(host: Host, info: Option<&MediaInfo>, cx: &App) -> f32 {
     }
 }
 
-fn idle(theme: &Theme, cx: &App) -> AnyElement {
-    let c = &theme.tokens().colors;
-    div()
-        .flex()
-        .items_center()
-        .gap(theme.px(10.0))
-        .p(theme.px(12.0))
-        .child(idle_ring(28.0, 2.0, 14.0, theme))
-        .child(
-            ui::ellipsis(t(cx, "widgets.media.idle"))
-                .text_size(theme.text_size(TextSize::Small))
-                .text_color(hsla(c.text_secondary)),
-        )
-        .into_any_element()
-}
-
-/// The inside of the card in the panel or on the desktop.
+/// The inside of the card in the panel or on the desktop; `size` is the panel card's.
 pub fn body(
     media: Option<&MediaInfo>,
     host: Host,
+    size: WidgetSize,
     width: f32,
     art: &mut Artwork,
     window: &mut Window,
@@ -294,28 +288,20 @@ pub fn body(
         Some(info) => {
             let now = Now::of(&info, &theme, cx).glide_accent("music-accent", window, cx);
             let content = match host {
-                Host::Panel(hwnd) => panel(&now, hwnd, art, theme, window, cx),
+                Host::Panel(hwnd) => panel::card(&now, size, hwnd, art, window, cx).into_any_element(),
                 Host::Desktop(hwnd) => desktop::card(&now, hwnd, width, art, theme, window, cx),
             };
             (content, on * 2.0 - 1.0)
         }
         None => {
             let content = match host {
-                Host::Panel(_) => idle(&theme, cx),
+                Host::Panel(_) => panel::idle(size, &theme, window, cx).into_any_element(),
                 Host::Desktop(_) => desktop::idle(width, theme, cx),
             };
             (content, 1.0 - on * 2.0)
         }
     };
-    let fill = matches!(host, Host::Desktop(_));
-    vec![
-        div()
-            .w_full()
-            .when(fill, |el| el.h_full())
-            .when(opacity < 1.0, |el| el.opacity(opacity.max(0.0)))
-            .child(content)
-            .into_any_element(),
-    ]
+    vec![div().size_full().when(opacity < 1.0, |el| el.opacity(opacity.max(0.0))).child(content).into_any_element()]
 }
 
 /// Opens the player on a click, when the setting allows it.
@@ -335,56 +321,8 @@ fn opens_player(
     el.flex_none().dimming().child(child).into_any_element()
 }
 
-fn panel(now: &Now, hwnd: isize, art: &mut Artwork, theme: Theme, window: &mut Window, cx: &mut App) -> AnyElement {
-    let step = now.animate("music-panel", hwnd, true, window, cx);
-    let kit = Kit::new(theme, 1.0);
-    let c = &kit.theme.tokens().colors;
-    let cover = parts::cover(&kit, now, art, ("panel-record", "panel-art"), 42.0, 6.0, true, step, window);
-    let cover = opens_player("music-open", now, cover, window, cx);
-    let row = div()
-        .flex()
-        .items_center()
-        .gap(kit.px(10.0))
-        .child(cover)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(kit.px(1.0))
-                .opacity(parts::track_arrival("music-title", now, window, cx))
-                .child(ui::ellipsis(now.info.title.clone()).text_size(kit.px(12.0)).font_weight(kit.theme.semibold()))
-                .child(ui::ellipsis(now.artist(cx)).text_size(kit.px(11.0)).text_color(hsla(c.text_secondary))),
-        )
-        .child(parts::play_button(&kit, now, "music-play", (30.0, 13.0), window, cx));
-    let time =
-        |text: SharedString| div().flex_none().text_size(kit.px(9.0)).text_color(hsla(c.text_tertiary)).child(text);
-    let played = parts::played("music-played", now, window, cx);
-    let times = played.times.clone();
-    let progress = played.share.map(|_| {
-        div()
-            .flex()
-            .items_center()
-            .gap(kit.px(8.0))
-            .children(times.clone().map(|(elapsed, _)| time(elapsed)))
-            .child(parts::seek_bar(&kit, "music-seek", now, 3.0, &played, window, cx).flex_1())
-            .children(times.map(|(_, total)| time(total)))
-    });
-    div()
-        .flex()
-        .flex_col()
-        .gap(kit.px(8.0))
-        .p(kit.px(10.0))
-        .rounded(kit.px(8.0))
-        .bg(parts::tint(now.accent, 0.10, 1.0))
-        .child(row)
-        .children(progress)
-        .into_any_element()
-}
-
-/// An empty track ring with the music glyph inside: what Music shows with nothing playing (the rail
-/// icon and the panel card's mark), like the designed ring without its progress or cover.
+/// An empty track ring with the music glyph inside: the rail icon with nothing playing, like the
+/// designed ring without its progress or cover.
 fn idle_ring(side: f32, thickness: f32, glyph: f32, theme: &Theme) -> zuno_shell::gpui::Div {
     let color = hsla(theme.tokens().colors.glyph);
     div()

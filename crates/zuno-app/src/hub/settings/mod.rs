@@ -8,6 +8,7 @@ mod focus;
 #[cfg(feature = "game-reminders")]
 mod game_reminders;
 #[cfg_attr(not(feature = "media"), path = "media_off.rs")]
+mod materials;
 mod media;
 #[cfg_attr(not(feature = "open-apps"), path = "open_apps_off.rs")]
 mod open_apps;
@@ -20,7 +21,7 @@ mod zuno_actions;
 
 use gpui_base::input::InputEvent;
 use zuno_core::{
-    config::Config,
+    config::{Appearance, Config},
     personalize, platform,
     theme::{self, Material, ThemeChoice},
     tokens::{ResolvedTheme, Rgba},
@@ -177,6 +178,7 @@ pub struct SettingsUi {
     hex: Entity<InputState>,
     /// The transparency slider while it is dragged (saved on release).
     transparency_draft: Option<u8>,
+    previews: materials::Previews,
     pub(super) decoration_draft: Option<zuno_core::config::Decoration>,
     decoration_notice: Option<Notice>,
     recording: Option<Recording>,
@@ -230,6 +232,7 @@ impl SettingsUi {
             startup_failed: false,
             hex,
             transparency_draft: None,
+            previews: Default::default(),
             decoration_draft: None,
             decoration_notice: None,
             recording: None,
@@ -242,6 +245,11 @@ impl SettingsUi {
         }
     }
 
+    /// The material tiles under other options than the saved ones.
+    pub fn try_materials(&mut self, prefs: &Appearance, cx: &App) {
+        self.previews.update(prefs, Store::of(cx));
+    }
+
     /// Rebuilds [`Data`]; only worth it while the view or the flyout shows.
     pub fn refresh(&mut self, cx: &App) {
         if !self.open && !self.quick.open {
@@ -250,6 +258,9 @@ impl SettingsUi {
         let store = Store::of(cx);
         let users = &store.user_themes;
         let prefs = &store.config.appearance;
+        if self.open && self.page == Page::Personalization {
+            self.previews.update(prefs, store);
+        }
         let dark = platform::uses_dark_mode(true);
         let resolved = ThemeChoice::parse(&prefs.theme, users).resolve(dark, users);
         self.data = Data {
@@ -344,6 +355,10 @@ impl Hub {
     /// Closes the view and the flyout (also when the hub hides).
     pub(super) fn reset_settings_view(&mut self, cx: &mut Context<Self>) {
         self.stop_recording(cx);
+        // The window already shows a transparency being dragged: closing in the middle keeps it.
+        if let Some(value) = self.settings.transparency_draft.take() {
+            edit(cx, |c| c.appearance.transparency = Some(value));
+        }
         let ui = &mut self.settings;
         ui.open = false;
         ui.sections_open = false;
@@ -354,7 +369,7 @@ impl Hub {
         ui.theme_dialog = None;
         ui.theme_dialog_open = false;
         ui.theme_menu = None;
-        ui.transparency_draft = None;
+        ui.previews.clear(cx);
         ui.decoration_draft = None;
         ui.quick.close();
         #[cfg(feature = "game-reminders")]
@@ -374,6 +389,7 @@ impl Hub {
         ui.hotkey_failure = [None, None];
         #[cfg(feature = "game-reminders")]
         ui.games.reset();
+        self.settings.refresh(cx);
         self.focus_settings(window, cx);
     }
 

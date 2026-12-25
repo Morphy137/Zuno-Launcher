@@ -2,7 +2,7 @@
 //! clock next to the caches (local to the PC, never in the config or an export).
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -39,6 +39,45 @@ pub struct Session {
     done: u32,
     /// Unix ms.
     saved_at: u64,
+}
+
+/// The focus sessions finished today.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Today {
+    /// `Date::ordinal`.
+    day: i64,
+    pub sessions: u32,
+    pub minutes: u32,
+}
+
+impl Today {
+    fn file() -> Option<PathBuf> {
+        crate::catalog::CatalogCache::default_dir().map(|dir| dir.join("focus-today.json"))
+    }
+
+    pub fn load() -> Self {
+        let read = || serde_json::from_slice(&std::fs::read(Self::file()?).ok()?).ok();
+        read().unwrap_or_default()
+    }
+
+    /// Itself on `day`, empty on another one.
+    pub fn on(self, day: i64) -> Self {
+        if self.day == day { self } else { Self { day, ..Self::default() } }
+    }
+
+    /// One more session of `length`, finished on `day`.
+    pub fn with(self, day: i64, length: Duration) -> Self {
+        let today = self.on(day);
+        let minutes = (length.as_secs() / 60) as u32;
+        Self { sessions: today.sessions + 1, minutes: today.minutes.saturating_add(minutes), ..today }
+    }
+
+    pub fn store(&self) {
+        if let (Some(file), Ok(json)) = (Self::file(), serde_json::to_vec(self)) {
+            write(&file, &json);
+        }
+    }
 }
 
 /// Milliseconds of the wall clock.
@@ -117,10 +156,14 @@ pub fn store(session: Option<&Session>) {
         let _ = std::fs::remove_file(file);
         return;
     };
+    write(&file, &json);
+}
+
+fn write(file: &Path, json: &[u8]) {
     if let Some(dir) = file.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let _ = crate::fsutil::write_atomic(&file, &json);
+    let _ = crate::fsutil::write_atomic(file, json);
 }
 
 #[cfg(test)]
@@ -184,6 +227,14 @@ mod tests {
         let manual = FocusSettings { auto_breaks: false, ..Default::default() };
         let waits = running(&manual, now).restore(&manual, now, WALL + 27 * MIN);
         assert_eq!((waits.phase(), waits.in_session()), (Phase::ShortBreak, false));
+    }
+
+    #[test]
+    fn today_counts_only_its_own_sessions() {
+        let today = Today::default().with(100, Duration::from_secs(25 * 60)).with(100, Duration::from_secs(30 * 60));
+        assert_eq!((today.sessions, today.minutes), (2, 55));
+        assert_eq!(today.on(101), Today { day: 101, ..Today::default() });
+        assert_eq!(today.with(101, Duration::from_secs(25 * 60)).sessions, 1);
     }
 
     #[test]

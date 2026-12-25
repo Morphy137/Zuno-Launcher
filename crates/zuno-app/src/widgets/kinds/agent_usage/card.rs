@@ -30,7 +30,7 @@ use super::{
     feed, format, gauges,
     panel::desktop_small_card,
     ui::{self, Column, Look, OnMenu},
-    views::{self, Surface},
+    views,
 };
 use crate::widgets::live;
 
@@ -64,7 +64,7 @@ pub fn desktop_card(
     }
     let range = choice.read(cx).0;
     let data = feed::data(cx);
-    let (view, tabs) = views::tabs(&look, Surface::Desktop, window, cx);
+    let (view, tabs) = views::tabs(&look, window, cx);
 
     let theme = &look.theme;
     let c = &theme.tokens().colors;
@@ -259,7 +259,7 @@ fn header(
 }
 
 /// How much of the prompts came from the cache, as a ring, and the sessions.
-fn key_figures(look: &Look, report: &Report, window: &mut Window, cx: &mut App) -> Div {
+pub(super) fn key_figures(look: &Look, report: &Report, window: &mut Window, cx: &mut App) -> Div {
     let label = |value: String, key: &str| {
         div()
             .flex()

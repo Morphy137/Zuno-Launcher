@@ -382,7 +382,17 @@ pub fn sky(
             .into_any_element(),
         band(middle, sky_height - middle).bg(vertical(p.sky[1], p.sky[2])).into_any_element(),
     ];
+    // A flat card has room for less of it, between its texts.
+    let flat = height < 150.0;
     let floating = shown.layers(|scene| match scene {
+        Scene::Day if flat => {
+            vec![cloud(theme, 8.0 + drift, 7.0, 34.0, 0.9), cloud(theme, 202.0 - drift * 0.7, 46.0, 32.0, 0.85)]
+        }
+        Scene::Afternoon if flat => vec![
+            streak(theme, 14.0 + drift, 12.0, 36.0, 4.0, 0.4),
+            streak(theme, 204.0 - drift * 0.7, 48.0, 30.0, 3.0, 0.4),
+            streak(theme, 212.0 - drift * 0.7, 55.0, 22.0, 3.0, 0.25),
+        ],
         Scene::Day => vec![
             cloud(theme, 10.0 * k + drift, 40.0 * k, 68.4 * k, 0.95),
             cloud(theme, 226.0 * k - drift * 0.7, 70.0 * k, 50.4 * k, 0.85),

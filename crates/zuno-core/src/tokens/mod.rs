@@ -24,6 +24,7 @@ pub use shadow::{Shadow, Shadows};
 
 use crate::{
     config::{Appearance, Density, IconStyle, TileSize},
+    material::{self, Recipe},
     personalize::{self, DockGeometry},
     theme::{DEFAULT_THEME_ID, Material, Materials, SurfaceTreatment, Theme},
 };
@@ -383,6 +384,21 @@ pub struct Gradients {
     pub mark: Gradient,
 }
 
+impl Gradients {
+    fn new(colors: &Colors) -> Self {
+        let gradient = |top: Rgba, bottom: Rgba| Gradient::vertical(top, bottom);
+        Self {
+            window_backdrop: gradient(colors.backdrop_top, colors.backdrop),
+            window_solid: gradient(colors.surface_top, colors.surface_solid),
+            popup: gradient(colors.surface_top, colors.popup),
+            preview: gradient(colors.surface_top, colors.popup),
+            card: gradient(colors.card_top, colors.card_bottom),
+            accent: gradient(colors.accent_top, colors.accent_bottom),
+            mark: gradient(colors.mark_start, colors.mark_end),
+        }
+    }
+}
+
 /// The dock's D2 look (glass slab, recessed wells) as values; shapes in logical px.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DockLook {
@@ -464,6 +480,8 @@ pub struct ResolvedTheme {
     pub treatment: SurfaceTreatment,
     pub scheme: Scheme,
     pub materials: Materials,
+    /// What the window material is composed of; `None` for a solid window.
+    pub recipe: Option<Recipe>,
     pub icon_mode: IconMode,
     /// Windows 11 rounds the window's corners (the window radius is not 0).
     pub rounded_window: bool,
@@ -488,21 +506,18 @@ impl ResolvedTheme {
         let src = Source::new(theme);
         let colors = Colors::read(&src);
         let radii = Radii::read(&src);
-        let gradient = |top: Rgba, bottom: Rgba| Gradient::vertical(top, bottom);
-        let gradients = Gradients {
-            window_backdrop: gradient(colors.backdrop_top, colors.backdrop),
-            window_solid: gradient(colors.surface_top, colors.surface_solid),
-            popup: gradient(colors.surface_top, colors.popup),
-            preview: gradient(colors.surface_top, colors.popup),
-            card: gradient(colors.card_top, colors.card_bottom),
-            accent: gradient(colors.accent_top, colors.accent_bottom),
-            mark: gradient(colors.mark_start, colors.mark_end),
-        };
+        let gradients = Gradients::new(&colors);
         Self {
             id: theme.id.clone(),
             treatment: theme.treatment,
             scheme: if theme.is_dark() { Scheme::Dark } else { Scheme::Light },
             materials: theme.material.clone(),
+            recipe: Recipe::new(
+                theme.material.window,
+                theme.transparency.unwrap_or(material::DEFAULT_TRANSPARENCY),
+                &colors,
+                theme.is_dark(),
+            ),
             icon_mode: if theme.icon_mode == "color" { IconMode::Color } else { IconMode::Mono },
             rounded_window: personalize::rounded_window(theme),
             fonts: Fonts::read(&src),
@@ -528,6 +543,13 @@ impl ResolvedTheme {
     /// A palette with the default options (theme previews).
     pub fn of_palette(base: &Theme) -> Self {
         Self::resolve(base, &Appearance::default(), true)
+    }
+
+    /// This theme with its colors still on the way from `from`, at `t` (0..=1): what a change of
+    /// theme or material shows while it glides.
+    pub fn blended(&self, from: &Self, t: f32) -> Self {
+        let colors = self.colors.blended(&from.colors, t);
+        Self { gradients: Gradients::new(&colors), colors, ..self.clone() }
     }
 
     /// The window or dock material (the dock never uses a DWM backdrop).

@@ -24,7 +24,7 @@ A fast, premium-feeling app hub and widget layer for Windows.
 | `crates/zuno-app` | The app (`zuno.exe`): dock, hub with settings, desktop widgets. |
 | `resources/` | `locales/{en,es}.json`, `themes/*.json`, glyph SVGs and `windows/` (app icon, version info). |
 | `installer/` | Per-user NSIS installer (`zuno.nsi`, en/es strings) and `build.ps1`. |
-| `vendor/` | Patched GPUI Windows backend (`scripts/vendor-gpui.ps1`). |
+| `vendor/` | Patched GPUI Windows backend and renderer (`scripts/vendor-gpui.ps1`). |
 | `spikes/` | M0 throwaway spikes with their `FINDINGS.md` (not part of the workspace). |
 | `docs/`, `design/` | Decisions, MVP scope, migration notes and OpenPencil design files. |
 

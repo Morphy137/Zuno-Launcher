@@ -252,7 +252,7 @@ pub struct Live<'a> {
 /// The inside of a widget card.
 pub fn body(view: &WidgetView, size: WidgetSize, live: Live, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     match view {
-        WidgetView::Media => kinds::media::body(live.media, live.host, live.width, live.art, window, cx),
+        WidgetView::Media => kinds::media::body(live.media, live.host, size, live.width, live.art, window, cx),
         WidgetView::RunningSets { sets } => kinds::running_sets::body(sets, size, live, window, cx),
         // Draw their own card ([`own_card`]).
         WidgetView::AgentUsage { .. }

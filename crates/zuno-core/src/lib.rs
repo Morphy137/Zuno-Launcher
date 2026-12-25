@@ -8,6 +8,7 @@ pub mod agents;
 #[cfg(windows)]
 pub mod autostart;
 pub mod catalog;
+mod color;
 pub mod config;
 #[cfg(debug_assertions)]
 mod dev_resources;
@@ -28,6 +29,8 @@ pub mod i18n;
 pub mod icons;
 #[cfg(windows)]
 pub mod launch;
+pub mod material;
+pub mod material_preview;
 pub mod net;
 pub mod open_apps;
 pub mod personalize;

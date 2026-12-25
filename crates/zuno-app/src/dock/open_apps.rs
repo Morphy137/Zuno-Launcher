@@ -48,7 +48,7 @@ const PAD_RIGHT: f32 = sizes::WELL_PAD_X;
 const GAP: f32 = sizes::WELL_GAP;
 const STACK_W: f32 = sizes::well_stack::WIDTH;
 /// The CPU and RAM columns: label and value (`100%`, `1023 MB` in tabular digits).
-const CPU_W: f32 = 48.0;
+const CPU_W: f32 = 54.0;
 const RAM_W: f32 = 64.0;
 const WELL_W: f32 = PAD_LEFT + STACK_W + GAP + CPU_W + GAP + RAM_W + PAD_RIGHT;
 
@@ -190,6 +190,23 @@ impl Dock {
                     .into_any_element(),
             );
         }
+        // Outlines of the icons until there is something to show.
+        let unknown = snapshot.is_none();
+        let ghost = animate("well-apps:ghosts", f32::from(u8::from(unknown)), Transition::enter(cx), window, cx);
+        let ghosts = (ghost > 0.0).then(|| {
+            let full = sizes::well_stack::layout(sizes::well_stack::MAX);
+            let at = |i: usize| s(full.start_x + i as f32 * full.step);
+            div().absolute().inset_0().opacity(ghost).children((0..sizes::well_stack::MAX).rev().map(|i| {
+                div()
+                    .absolute()
+                    .left(at(i))
+                    .top(s((side - full.icon) / 2.0))
+                    .size(s(full.icon))
+                    .rounded(s(6.0))
+                    .bg(hsla(c.track))
+            }))
+        });
+        let fresh = parts::freshness("well-apps", window, cx);
         let column = |label: SharedString, value: SharedString, fraction: f32, color, width: f32| {
             div()
                 .flex_none()
@@ -244,7 +261,8 @@ impl Dock {
                 .flex()
                 .items_center()
                 .gap(s(GAP))
-                .child(div().flex_none().relative().w(s(STACK_W)).h(s(side)).children(icons))
+                .opacity(fresh)
+                .child(div().flex_none().relative().w(s(STACK_W)).h(s(side)).children(ghosts).children(icons))
                 .child(cpu)
                 .child(ram),
         )
@@ -269,7 +287,8 @@ impl Dock {
         let snapshot = Monitor::snapshot(cx);
         // Rows register arrow-key targets for the hub; the dock takes no keys.
         let nav = cx.default_global::<NavTargets>().0.len();
-        let content = snapshot.map(|snapshot| preview(&snapshot, &options, theme, window, cx));
+        let content = preview(&snapshot.unwrap_or_default(), &options, theme, window, cx);
+        let fresh = parts::freshness("dock-apps", window, cx);
         cx.default_global::<NavTargets>().0.truncate(nav);
 
         let at = flyout::slot(anchor_x, WIDTH * z, body_h, self.screen_width(window), z);
@@ -289,13 +308,7 @@ impl Dock {
                     this.notch.set_timer(TIMER_PREVIEW, GRACE_MS);
                 }
             }))
-            .child(match content {
-                Some(content) => content,
-                None => {
-                    parts::text(theme, t(cx, "widgets.openApps.measuring"), 10.0, c.text_tertiary, FontWeight::NORMAL)
-                        .into_any_element()
-                }
-            });
+            .child(div().opacity(fresh).child(content));
         let bounds = Bounds::new(at, size(u(WIDTH), u(height)));
         Some(Card::new(element.into_any_element(), bounds, theme))
     }
@@ -315,7 +328,10 @@ fn preview(snapshot: &Snapshot, options: &Options, theme: &Theme, window: &mut W
         let bytes = parts::moving_bytes("dock-apps:system:ram".into(), system.memory_used, window, cx);
         let used = format_bytes(bytes);
         let total = format!("{:.0} GB", system.memory_total as f64 / f64::from(1 << 30));
-        let value = format!("{} / {total}", used.trim_end_matches(" GB")).into();
+        let value = match system.memory_total {
+            0 => "—".into(),
+            _ => format!("{} / {total}", used.trim_end_matches(" GB")).into(),
+        };
         let fraction = percent(bytes, system.memory_total) / 100.0;
         head = head.child(
             parts::stat(theme, t(cx, "widgets.openApps.ram"), value, fraction, c.chart_memory, 11.0).flex_grow(1.5),
@@ -362,7 +378,7 @@ mod tests {
         for count in [0, 1, 2, 3, 5] {
             let layout = sizes::well_stack::layout(count);
             let width = PAD_LEFT + STACK_W + GAP + CPU_W + GAP + RAM_W + PAD_RIGHT;
-            assert_eq!(WELL_W, 183.0, "count={count}");
+            assert_eq!(WELL_W, 189.0, "count={count}");
             assert_eq!(width, WELL_W, "count={count}");
             let shown = count.min(sizes::well_stack::MAX);
             if shown > 0 {

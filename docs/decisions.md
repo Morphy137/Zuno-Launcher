@@ -37,6 +37,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   Win11 `DWMWA_SYSTEMBACKDROP_TYPE` (including `DWMSBT_TRANSIENTWINDOW` for Acrylic). GPUI's
   `WS_EX_NOREDIRECTIONBITMAP` composites the backdrop with the hub's 1 px bottom frame margin (`cyTopHeight = 0`),
   so DWM never paints native caption buttons behind the custom titlebar.
+- **Topmost patch** (`patches/gpui-pre-d3d11-topmost.patch`, one argument): GPUI's renderer takes the upper of the two
+  composition slots a window has instead of the lower one, which leaves the lower one for the hub's materials. Without
+  the patch composing fails and the system backdrops are used, so no default look depends on it. The crate is vendored
+  in `vendor/gpui-pre-d3d11` by the same script.
 - **Strangler migration** (`docs/migration-gpui.md`): `crates/zuno-shell` owns GPUI and all Win32 glue behind a
   Zuno API (window kinds, regions, hotkeys, tray, single instance) so GPUI churn stays in one crate;
   `zuno-core` stays UI-agnostic. The Tauri app kept shipping until phase 8 removed it.
@@ -392,7 +396,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     artwork, the player's colour or one of five fixed colours.
   - **Surfaces:** dock well (artwork and the chosen buttons; title or artwork only as options) over an accent
     glow; a hover preview with progress and volume instead of button tooltips; the cover as the rail icon; a
-    compact panel card with play / pause only; desktop cards (round, square, turntable) at S / M / L. Music
+    panel card (Small: cover, play / pause and progress; Medium adds previous, next and volume; Large is the round
+    cover, the artwork or the turntable over every control); desktop cards (round, square, turntable) at S / M / L. Music
     cards have no ⋯ button: right-click or the menu key opens the menu. The preview names the song, then artist and
     album, and always has previous, play / pause and next, since the well may show only the artwork; its height
     comes from the artwork look and the progress / times settings, never from the track. The three desktop looks
@@ -407,8 +412,11 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     changes it in 5 % steps (can be turned off). A click on the artwork or title opens the player (can be
     turned off).
   - **Cost:** progress ticks once a second and round artwork spins at 20 fps, only while playing and visible
-    (not under other windows, not with motion off); the dock well and rail never spin.
-  - With no session the panel card says "Nothing playing" next to an empty track ring with the music glyph, and the
+    (not under other windows, not with motion off). Only desktop cards spin: the dock well and rail never do, nor the
+    panel card (2026-12-25), since each frame there redraws the whole hub. The panel's volume is read when the player
+    changes, on hover and at most every 15 s, off the UI thread.
+  - A debug build started with `ZUNO_MEDIA_SAMPLE=<json file>` follows that scripted player instead of Windows'.
+  - With no session the panel card says "Nothing playing" next to an empty record with the music glyph, and the
     desktop card shows the ring over the text, centered; the rail shows that same ring as a bare 48 px live icon (no card, no shadow), as the designed ring
     without progress or cover; the dock well hides unless "Hide when nothing plays" is off.
   - **Left out, no public Windows API:** like, lyrics, release year and output device switching.
@@ -418,7 +426,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   its apps, open ones lit and closed ones calm. No app counts: what does not fit is a "more" glyph. The dock's current
   set has a stronger tint, a ring and a solid emblem. Clicking an app brings it forward or opens it, clicking the set
   opens it in the hub, and "Open all" lives only in the right-click menu. Kept current by window WinEvents only while
-  a surface shows it. Desktop heights: S 132, M 200, L 264.
+  a surface shows it. Desktop heights: S 132, M 200, L 264. In the panel, Small puts up to three sets side by side (more
+  are two columns), Medium and Large stack them, and Large ends with the sets that rest. With none in use the card is
+  the user's sets as calm tiles that open them.
 - Subscriptions: manual, local entries; the 1.0 model and surfaces are described under "Subscriptions 1.0" below.
 - The expanded panel gives every widget one of three card sizes, saved in `widgetSurfaces[kind].size` (owner request
   2026-12-25; it replaced the one-line `compact` view, which became Small). Heights are the same for every widget
@@ -426,7 +436,13 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   mix of cards lines up. The size decides how much a card tells, never its height: Small is one graphic summary as in
   the "App · panel expanded" frames of the Widgets design page, Medium adds the main detail and Large the whole
   picture. Cards carry no title row. Folding the whole panel leaves the sizes intact.
-  A visible hint explains right-click options and drag-to-move. Return to panel in the desktop menu
+  - **Resize:** the menu offers the other two sizes; dragging a card's bottom edge (a short bar shows on it while the
+    pointer is over the card) gives a little and then snaps to the next size, saved on release; Alt+Shift+Down / Up does
+    the same for the card that has the focus.
+  - **Motion:** cards that are added, removed, moved or resized glide and their neighbours follow. Slots come from the
+    known heights, not from the last frame's bounds, so nothing jumps. A dragged card takes a neighbour's place when its
+    edge passes the neighbour's centre, so cards of different heights never swap back and forth.
+  Return to panel in the desktop menu
   removes the desktop placement and enables the panel in one edit, preserving Dock visibility.
 - **Desktop widgets** (phase 6, GPUI build; owner picked v13 **A — Card**): the theme's widget card on an
   opaque base (dark themes' see-through card tints never show the wallpaper) and a soft `0 4 12` desktop
@@ -552,11 +568,15 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     `%LOCALAPPDATA%/Zuno/usage`. Claude Code or Gemini CLI imports replace that provider’s entire native
     log source while enabled, preventing duplicates. Antigravity covers instrumented SDK turns only.
     The bridge and all three import switches are optional. Zuno leaves provider configurations untouched.
-  - **Sizes:** desktop Small is the panel card, Medium the designed 500 px card, Large the same at 120 %.
-    **Usage**, **Limits** and **Costs** are local views per window, initially Usage. Usage and Costs
-    cover seven days on the panel and Small card. Medium and Large use the default range from Settings
+  - **Sizes:** desktop Small is a 224 px card, Medium the designed 500 px card, Large the same at 120 %.
+    **Usage**, **Limits** and **Costs** are local views of the desktop card, initially Usage. Usage and Costs
+    cover seven days on the Small card. Medium and Large use the default range from Settings
     until the user selects a different range in that window. Limits shows current observations only.
     Settings opens the guides folder beside the executable, with a source-tree fallback for debug builds.
+  - **Panel card** (2026-12-25): no tabs, always seven days. Small: today's cost and tokens, a bar per day and a ring
+    with the limit closest to its end (without limits, the share read from the cache). Medium: today and the week, a
+    gauge per agent that reports limits (pressing Codex's asks for them) and the bars. Large: also the four models that
+    cost the most and the split of tokens.
   - **Alerts** (off by default, never cap): daily cost over an amount; an hour costing over 3× the usual active
     hour of the last 14 days (and over $2); a limit window reaching 75 % and 90 %; a weekly summary. Each is sent once, as a Windows toast (shared
     helper, see Delivery above).
@@ -608,6 +628,12 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - **Apps** are the programs with a window, named and drawn like the catalog, plus the processes they started.
     Everything else is **background**: the heaviest 1–3 show below, minus the never list (System Idle Process,
     Antimalware Service and Zuno by default).
+  - **System processes are hidden** (owner, 2026-12-25): no surface lists Windows' own processes nor what End task
+    may not end, while the CPU and RAM totals still count them. It is a rule, not a list of names
+    (`zuno_core::open_apps::system`), and a program with a window of its own is always kept. **Show system processes**
+    (off) brings them back; the never list works either way.
+  - **Panel cards** (2026-12-25): S two rings and the three heaviest icons, M meters and four rows, L the CPU chart,
+    the RAM by app and six rows. A short list stretches its rows a little and stands in the middle.
   - **Icons:** running apps and background processes resolve icons via a lazy STA worker cached in
     `%LOCALAPPDATA%\Zuno\process-icons` (250-file cap): catalog → packaged AUMID → embedded exe icon (guarded by
     `ExtractIconExW(-1) > 0`) → bounded 50 ms window `HICON` fallback → glyph. Resolved paths persist in a
@@ -625,6 +651,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     re-reveals before dropping the thread to zero background threads and 0 % idle CPU (deactivating all surfaces
     shuts down immediately and clears cached state). Measured (debug build): 0 ms of CPU in 45 s hidden, 0.4 %
     of one core while sampling.
+  - **At start** (2026-12-25): the feeds start before the windows are made, and the last reading, kept in
+    `open-apps-snapshot.json` (local app data, written when it settles, every 10 minutes and on stop), fills the
+    first frame. It is dimmed and End task waits until the first live reading, so it never passes for a current one;
+    without it the lists show their outlines. The dock wells take their final width from the first frame.
   - **Surfaces:** dock well and hover preview (up to 8 apps), rail icon (48 px CPU ring, heaviest app, app
     count), panel card and desktop S/M (compact list), desktop L (500 px: totals, table, sort switch). Its card
     has no ⋯ button: right click opens the menu, which also leads to **Settings › Widgets › Open apps**.
@@ -646,6 +676,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - **Progress** (2026-12-24): the sun or the moon crosses a dotted arc over the sky with the phase.
   - **Restarts** (2026-12-24): the session is kept in `focus-session.json` (local app data, wall clock). A phase that
     ended while Zuno was closed advances silently, one phase at most; finished rounds expire after 8 hours.
+  - **Panel cards** (2026-12-25): the scene fills the three heights, S with the time under its arc beside the buttons.
+    M and L count the focus sessions finished today (L with their minutes), kept in `focus-today.json` (local app data).
   - **While focusing:** "Lower music volume" turns media apps (those with a system media session) down to 30 %
     through Core Audio and restores them. "Hide Discord previews" is exposed as `zuno_core::focus::quiet()` for
     the widgets that show them.
@@ -670,6 +702,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     a 500 px Large board (spotlight, one energy tile per game, scrollable agenda by Today / This week / Later;
     the desktop spotlight banner uses a bare centered check glyph with no white circular plate, and the all-done
     banner shares the exact 112 px spotlight height).
+  - Panel cards (2026-12-25): S is the reminder whose turn it is with the rings of the next two, M adds three rows, L
+    a spotlight and five rows, completed ones last. With few rows the current reminder stands under a large ring, and
+    with no games the rings wait for the first one, which a click adds.
   - Right-clicking anywhere on the card (or dock preview) opens the widget menu; on a specific reminder's hero,
     row, energy tile or agenda row, **Edit reminder** sits as the top entry before a separator.
   - Dock well: the value (`223/240`, a countdown, Done) starts at the name's x like every well that
@@ -704,7 +739,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     single, top-only and has no lock. A config that has them keeps them.
   - **Default keys:** Auto-hide, Next set, Theme and Search (also in the dock well), then Shape, Show over fullscreen,
     Hide dock and Settings. The grid leaves no holes.
-  - Surfaces: panel card (right-click: widget menu; no menu button), rail 2 × 2, desktop card S/M/L, dock well
+  - Surfaces: panel card (right-click: widget menu; no menu button; the keys fill it, so fewer keys are bigger ones,
+    and it has no title: Small drops the labels from seven keys on, Large draws the dock the keys control, with its
+    shape, over them unless "Show dock status" is off), rail 2 × 2, desktop card S/M/L, dock well
     (the first 2/3/4/6 keys marked for it) with a hover preview of every key, and Settings › Widgets › Zuno
     actions. Right-clicking anywhere on the card, dock well or preview opens the widget menu, with **Edit key** as
     the top entry before a separator when right-clicking a specific key; in the settings grid right-click still
@@ -734,8 +771,11 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     Windows Graphics Capture, not older capture methods. "Blur text until hover" covers bubbles of the desktop
     card until the pointer is on them (GPUI has no text blur, so a bar stands in); the dock preview already opens
     on hover.
-  - **Surfaces:** dock well and hover preview, rail icon, panel card, desktop S (the panel card) / M (the designed
+  - **Surfaces:** dock well and hover preview, rail icon, panel card, desktop S (a row of people) / M (the designed
     340 px card) / L (120 %), and Settings › Widgets › Discord. No ⋯ button and no voice controls.
+  - **Panel card** (2026-12-25): Small shows who wrote, or what the only one said. Medium and Large put Discord's band
+    over the conversations that fit whole, two and three, with as many lines as there is room for; the other people
+    wait in the band. There is no presence or voice to show: notifications are the only source.
 
 - **Agents widget** (2026-12-12): live coding-agent sessions and their permission requests (feature `agents`;
   nothing starts until the widget is placed).
@@ -773,8 +813,11 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - Sessions keep the current action (paths shown relative to the project), diff size and files, group by
     project, finished ones stay N minutes; a click focuses the agent's terminal window (by its process
     ancestry) or opens the project folder. Sound on request; toast when a session finishes.
-  - Surfaces: dock well (most urgent / latest session; Allow and Deny inline) with a hover preview, panel card
-    (up to 4 rings), rail ring with a count, desktop card S/M/L and the settings page.
+  - **Panel card** (2026-12-25): Small is one session in three lines or a ring per session; Medium puts the most urgent
+    one over the others (or over the figures of the only one); Large lists up to four with their diff bar. A request
+    comes first at every size, with Allow and Deny. When nothing runs, the last six sessions that left the list stand
+    in with how long ago they ended (kept in memory only); without any, a button opens the settings.
+  - Surfaces: dock well (most urgent / latest session; Allow and Deny inline) with a hover preview, panel card, rail ring with a count, desktop card S/M/L and the settings page.
 
 - **Subscriptions 1.0** (rebuilt to design row 07; config kind `subscriptions` unchanged):
   - Entry: name, plan, price, currency, weekly / monthly / yearly every N ("Custom" is N ≠ 1), next charge,
@@ -783,10 +826,12 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     (day clamped to short months); saving without touching the next charge keeps the anchor.
   - Surfaces: all subscription logos are circular across every surface (`rounded_full`), without a cycle ring
     around the logo on the dock well, panel card or desktop Small card (the 48 px cycle progress ring stays only on
-    the compact rail, and an empty rail wraps the calendar glyph in an idle track ring). Dock well and month calendar
+    the compact rail, and an empty rail wraps the calendar glyph in an idle track ring). The panel card is the next
+    charge over the month's bar (Small), plus the next 30 days as a line with
+    logos and the month's cost (Medium), or those days as five weeks from this one (Large). Dock well and month calendar
     (Monday first; a charge day shows only the circular logo with a circular hover veil, amber ring inside the
     highlight window, past charges at 40 %; hovering a charge day lists its charges, other days do nothing), rail
-    ring with a days badge, panel card, desktop card (Small = panel card, Medium 460 px, Large 552 px; runway of
+    ring with a days badge, panel card, desktop card (Small = next charge and list, Medium 460 px, Large 552 px; runway of
     the next 30 days and the upcoming list) and the settings page (options, list with pause and catalog stacked in the
     left column beside the editor on the right).
   - Totals: there is no exchange-rate source (nothing is fetched), so totals only add entries in the chosen
@@ -821,10 +866,14 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - Differences from the design: no "Open links in" option (the default browser is the only choice), no
     "Add" for repositories outside the account, the run is labelled with its repository instead of a PR number.
   - Debug builds only: `ZUNO_GITHUB_FIXTURE=1` shows recorded answers, for screenshots without an account.
-    It and `ZUNO_DISCORD_SAMPLE` also accept the path of a script file, to see data arrive.
+    It and `ZUNO_DISCORD_SAMPLE` also accept the path of a script file, to see data arrive. The Discord script may
+    start with `only` (without the fixed messages) or `denied`.
 - **Service status was removed** (owner, 2026-12-24): not needed. Its config entries are dropped on load (schema v12).
-- Surfaces: dock well with a hover preview (dock timer 31), rail ring, panel card, desktop S (the panel
-  card) / M / L and a settings page; its strings live in `resources/locales/net.{en,es}.json`.
+- **Panel card** (2026-12-25): Small is the ring of checks, the latest run and the counters; Medium its pipeline (or the
+  counters and a pull request), what broke and who waits; Large also the pull requests and the contribution squares,
+  which grow with the room left. It follows the widget's "show" settings.
+- Surfaces: dock well with a hover preview (dock timer 31), rail ring, panel card, desktop S (the panel's
+  Medium) / M / L and a settings page; its strings live in `resources/locales/net.{en,es}.json`.
 
 ## Interface size
 - Settings › Personalization › Interface size: 50, 75, 100 (default), 125, 150 % (`appearance.uiScale`, config
@@ -873,7 +922,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   silhouettes under 60 % fill automatically get an opaque rounded `cardSolid` backing plate, and Agent usage keeps
   circular icons with a `2 px` opaque well cutout ring when stacked). Only the dock bar grows, with the number of wells. Well widths
   (unscaled px): Subscriptions 195, Running sets 135, Focus 126, Agent usage 119 (cost) / 240 (activity or quotas),
-  Open apps 183, Discord 114 (room for three people, centering 1–2), Game reminders 115, Agents 135 (diff off) / 185 (diff on; the
+  Open apps 189, Discord 114 (room for three people, centering 1–2), Game reminders 115, Agents 135 (diff off) / 185 (diff on; the
   request pill flexes with Allow and Deny inside the same width), GitHub by what it shows (Reviews 152, CI 86
   passing / 112 failing with re-run button, Both 239), Music by its settings (text column 98 and
   the chosen buttons, e.g. 206 with 3 buttons; nothing playing spans the same width), Zuno actions by key count (118
@@ -932,16 +981,26 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     shadow are derived from it; the fill and glyph are darkened (light themes) or lightened (dark themes)
     until they reach 3:1 against the surface (glyph 4.5:1 on dark), and the text on the accent is white or
     dark ink, whichever contrasts more.
-  - **Material**: window background theme default / Mica / Mica Alt / Acrylic / Solid (the dock stays solid),
-    plus a transparency slider (0–100, 50 = the theme). The window paints `backdropTop` → `backdrop` straight
-    over the material; 0 makes them opaque and 100 lowers them to the least alpha at which the theme's text
-    still reaches 4.5:1 over white or black showing through (computed per theme). Panels and cards on top are
-    either fills (light themes, alpha ≥ 0.5: opaque at 0, half their alpha at 100) or tints of the backdrop
-    (dark themes, a few % of white or black), which keep their alpha: raising them turned Graphite cards
-    near-white under light text (owner feedback round 4). Built-in themes keep `backdropTop` translucent (`E0`),
-    and interactive controls use adaptive `control` / `controlHover` fills scaled by `personalize::apply` so they
-    follow the active material and transparency. The slider is disabled for a solid window, which has
-    no material behind it.
+  - **Material**: window background theme default / Mica / Mica Alt / Acrylic / Liquid Glass / Aurora / Solid (the
+    dock and the desktop widgets stay solid), chosen from tiles painted from the same recipe as the window
+    (`zuno-core/src/material_preview.rs`), plus a transparency slider (0–100, 50 = the theme) that is seen on the
+    window while it is dragged.
+    - Each material is a **recipe** (`zuno-core/src/material.rs`): what it looks at (wallpaper or the windows behind),
+      blur, saturation, theme tint, colour clouds, sheen, pointer light, rim, lens band and grain. Windows' own
+      backdrops gave no control over any of it, and under a theme's tint they all looked the same (owner feedback).
+    - `personalize::plain` applies accent, corners and motion; `material::dress` then sets the tint and the fills of
+      panels, cards and controls for the material and the transparency. The tint never goes below the alpha at which
+      the theme's text reaches 4.5:1 with white, black or a vivid colour behind, tested for every theme.
+    - **Liquid Glass** is a barely blurred lens band along the edge around a softly blurred, saturated centre, with
+      little tint, a sheen at the top, a bright rim and a light that follows the pointer (or the window's place on the
+      screen while it moves). Backdrop brushes cannot be bent, so there is no true refraction.
+    - `zuno-shell/src/backdrop` composes it with the public `Windows.UI.Composition` API in the window's lower
+      composition slot. Nothing animates while idle. Windows blurs everything behind again on every frame it draws
+      there, so the pointer's light moves in 32 ms steps (28 % → 6–10 % of an integrated GPU while the pointer moves
+      over Liquid Glass; under 1 % and no CPU while idle).
+    - The window shows the theme's solid look while it is inactive (as Windows does), with transparency effects off,
+      with energy saver on and on Windows 10; Settings says why when Windows is the reason. If composing fails on
+      Windows 11 the hub falls back to the closest system backdrop.
   - **Shape** offers Sharp, Default and Rounded corners. Default retains each theme's window and control radius tokens. Sharp uses 0 and 2 px, while Rounded uses 12 and 8 px. A 0 px window radius also turns off Windows 11 corner rounding. The main window uses Windows' own corners. The window radius token shapes popups and cards.
     `appearance.dockShape` (`tightNotch` E1 default `10/10`, `floatingIsland` E5 `gap 6 / r16`, `flushTab` E6
     `0/16`) is selectable in Settings › Personalization › Shape and updates the GPUI outline, hit-test region,
@@ -956,7 +1015,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     every page (it replaced `prefers-reduced-motion`, so "Full" can override Windows).
   - **Custom themes** (`%APPDATA%\Zuno\themes`, one JSON file per theme, the file name is the id `user-…`):
     "Save as theme" keeps the current colors, material, transparency and corners as a theme (base palette +
-    the tokens that differ), selects it and puts those options back to their defaults so nothing changes on
+    the tokens that differ, before the material dresses them, and an optional `transparency`), selects it and puts those options back to their defaults so nothing changes on
     screen. User themes show as cards after the built-ins with Duplicate, Export and Delete (deleting the theme
     in use falls back to its base). Import validates the file: unknown or invalid tokens are ignored, missing
     ones come from the base theme, and fonts, motion and `url()` values are never read. Exported settings keep

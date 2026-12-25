@@ -36,7 +36,14 @@ fn option_sets() -> Vec<Appearance> {
     for accent in ACCENT_PRESETS.iter().copied().chain(["#FFF200", "#101010", "#FFFFFF"]) {
         sets.push(Appearance { accent: Some(accent.into()), ..base() });
     }
-    for material in [MaterialPref::Mica, MaterialPref::MicaAlt, MaterialPref::Acrylic, MaterialPref::Solid] {
+    for material in [
+        MaterialPref::Mica,
+        MaterialPref::MicaAlt,
+        MaterialPref::Acrylic,
+        MaterialPref::LiquidGlass,
+        MaterialPref::Aurora,
+        MaterialPref::Solid,
+    ] {
         for transparency in [None, Some(0), Some(50), Some(100)] {
             sets.push(Appearance { material, transparency, ..base() });
         }
@@ -92,14 +99,10 @@ fn css_variables_match_for_user_themes_and_the_palette_helper() {
     let user = UserTheme::capture("user-ember", "Ember", "graphite", &current);
     let theme =
         ThemeChoice::parse("user-ember", std::slice::from_ref(&user)).resolve(false, std::slice::from_ref(&user));
-    assert_eq!(ResolvedTheme::of_palette(&theme).css_variables(), legacy_css_variables(&theme));
+    let dressed = |palette: &Theme| legacy_css_variables(&apply(palette, &Appearance::default(), true));
+    assert_eq!(ResolvedTheme::of_palette(&theme).css_variables(), dressed(&theme));
     for palette in palettes() {
-        assert_eq!(
-            ResolvedTheme::of_palette(&palette).css_variables(),
-            legacy_css_variables(&palette),
-            "{}",
-            palette.id
-        );
+        assert_eq!(ResolvedTheme::of_palette(&palette).css_variables(), dressed(&palette), "{}", palette.id);
     }
 }
 

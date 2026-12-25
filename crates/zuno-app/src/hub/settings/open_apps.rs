@@ -306,6 +306,21 @@ fn background_pane(
             Toggle::new("open-apps-background", options.background, label)
                 .on_change(|v, _, cx| set(cx, |o| o.background = v)),
         );
+    let label = t(cx, "settings.openApps.system");
+    let system = div()
+        .flex()
+        .items_center()
+        .gap(s(10.0))
+        .child(div().flex_1().min_w_0().child(div().text_size(s(12.0)).child(label.clone())).child(line(
+            theme,
+            t(cx, "settings.openApps.system.desc"),
+            10.0,
+            true,
+        )))
+        .child(
+            Toggle::new("open-apps-system", options.show_system, label)
+                .on_change(|v, _, cx| set(cx, |o| o.show_system = v)),
+        );
     let counts = [1u32, 2, 3].map(|n| (n, SharedString::from(n.to_string())));
     let mut pane = pane(theme, 360.0)
         .child(title(theme, t(cx, "settings.openApps.background")))
@@ -320,6 +335,8 @@ fn background_pane(
             window,
             cx,
         ))
+        .child(separator(theme))
+        .child(system)
         .child(separator(theme))
         .child(
             div()

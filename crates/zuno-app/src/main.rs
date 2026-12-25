@@ -72,11 +72,7 @@ fn main() {
 
     gpui_platform::application().with_assets(Assets::with_default_catalog()).run(move |cx: &mut App| {
         zuno_ui::init(themes.window, language, cx);
-        let percent = store.config.appearance.widget_scale;
-        Theme::set_widget_scale(
-            if zuno_core::config::UI_SCALES.contains(&percent) { percent as f32 / 100.0 } else { 1.0 },
-            cx,
-        );
+        Theme::set_widget(themes.widget, cx);
         cx.set_global(dock::DockTheme(Theme::new(themes.dock, &cx.text_system().all_font_names())));
         cx.set_global(store);
         let (service, events) = match ShellService::start(Some(&guard), Some(app::tray_options(cx))) {

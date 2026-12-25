@@ -18,7 +18,7 @@ pub mod zuno_actions;
 
 pub use agent_usage::AgentUsageSettings;
 pub use agents::AgentsSettings;
-pub use desktop::{DesktopWidget, PANEL_GAP, PANEL_UNIT, WidgetSize};
+pub use desktop::{DesktopWidget, PANEL_GAP, PANEL_UNIT, PANEL_WIDTH, WidgetSize};
 pub use discord::DiscordSettings;
 pub use github::GithubSettings;
 pub use media::MediaSettings;

@@ -30,19 +30,18 @@ pub const SPEC: Spec = Spec { key: "focus", label: "widgets.kind.focus", glyph: 
 
 /// The whole card, in the panel or on the desktop: right click and the menu key open the widget menu.
 pub fn own_card(place: CardPlace, on_menu: MenuAction, window: &mut Window, cx: &mut App) -> AnyElement {
-    let (size, key) = match place {
-        CardPlace::Panel(size) => (size, "panel"),
-        CardPlace::Desktop(size) => (size, "desktop"),
+    let (at, key) = match place {
+        CardPlace::Panel(size) => (Place::Panel(size), "panel"),
+        CardPlace::Desktop(size) => (Place::Widget(size), "desktop"),
     };
     let snapshot = snapshot(cx);
-    // The desktop window sizes the card, also on its way to another size.
-    let desktop = matches!(place, CardPlace::Desktop(_));
-    let body = card(&snapshot, Place::Widget(size), key, window, cx).when(desktop, |el| el.h_full());
+    // The panel and the desktop window size the card, also on its way to another size.
+    let body = card(&snapshot, at, key, window, cx).h_full();
     let theme = Theme::for_window(window, cx).clone();
     let id: ElementId = SharedString::from(format!("{key}:focus")).into();
     let focus = focus_handle(&id, window, cx);
     let ring = focus_visible(&focus, window);
-    let radius = theme.px(theme.corners(card::radius(Place::Widget(size))));
+    let radius = theme.px(theme.corners(card::radius(at)));
     let keys = on_menu.clone();
     let el = div()
         .id(id)
@@ -50,7 +49,7 @@ pub fn own_card(place: CardPlace, on_menu: MenuAction, window: &mut Window, cx: 
         .track_focus(&focus)
         .key_context(CONTEXT)
         .w_full()
-        .when(desktop, |el| el.h_full())
+        .h_full()
         .role(Role::Group)
         .aria_label(t(cx, SPEC.label))
         .on_mouse_down(MouseButton::Right, move |e, window, cx| {
@@ -67,7 +66,7 @@ pub fn own_card(place: CardPlace, on_menu: MenuAction, window: &mut Window, cx: 
             let c = &theme.tokens().colors;
             let mut shadows = vec![theme.ring(c.card_stroke)];
             shadows.extend(theme.shadows(&theme.tokens().shadows.card_raised));
-            el.rounded(theme.px(theme.corners(card::radius(Place::Widget(size))))).shadow(shadows).into_any_element()
+            el.rounded(theme.px(theme.corners(card::radius(at)))).shadow(shadows).into_any_element()
         }
     }
 }

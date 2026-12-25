@@ -88,18 +88,15 @@ impl Grid {
     }
 }
 
-/// The slot of a vertical list whose entries have `heights` (in order) and `gap` between them,
-/// under a dragged entry whose centre is `y` from the list's top: the first entry whose centre
-/// lies below it.
-pub fn list_slot(heights: &[f32], gap: f32, y: f32) -> usize {
-    let mut top = 0.0;
-    for (i, h) in heights.iter().enumerate() {
-        if y < top + h / 2.0 {
-            return i;
-        }
-        top += h + gap;
-    }
-    heights.len().saturating_sub(1)
+/// The slot that entry `index` of a vertical list takes while its top is dragged to `top`. The
+/// entries have `heights` (in order) and `gap` between them; one gives way when the edge that
+/// approaches it passes its centre, so entries of different heights never swap back and forth.
+pub fn list_slot(heights: &[f32], gap: f32, index: usize, top: f32) -> usize {
+    let Some(height) = heights.get(index) else { return index };
+    let centre = |i: usize| heights[..i].iter().map(|h| h + gap).sum::<f32>() + heights[i] / 2.0;
+    let after = (index + 1..heights.len()).take_while(|i| top + height > centre(*i)).last();
+    let before = (0..index).rev().take_while(|i| top < centre(*i)).last();
+    after.or(before).unwrap_or(index)
 }
 
 /// Slides entries from where they were to where they are now when their slot changes, like
@@ -165,6 +162,11 @@ impl Flip {
         Some((x * (1.0 - t), y * (1.0 - t)))
     }
 
+    /// Lets go of the dragged `key`, which is `offset` away from its slot: it slides into it.
+    pub fn release(&mut self, key: String, offset: (f32, f32)) {
+        self.moving.insert(key, (offset, Instant::now()));
+    }
+
     pub fn reset(&mut self) {
         *self = Self::default();
     }
@@ -215,12 +217,16 @@ mod tests {
     }
 
     #[test]
-    fn list_slot_uses_entry_centres() {
+    fn an_entry_gives_way_when_the_dragged_edge_passes_its_centre() {
         let heights = [100.0, 60.0, 80.0];
-        assert_eq!(list_slot(&heights, 10.0, 10.0), 0);
-        assert_eq!(list_slot(&heights, 10.0, 60.0), 1);
-        assert_eq!(list_slot(&heights, 10.0, 150.0), 2);
-        assert_eq!(list_slot(&heights, 10.0, 999.0), 2);
+        assert_eq!(list_slot(&heights, 10.0, 0, 30.0), 0, "its bottom is still over the first half of the next");
+        assert_eq!(list_slot(&heights, 10.0, 0, 45.0), 1);
+        assert_eq!(list_slot(&heights, 10.0, 0, 999.0), 2);
+        assert_eq!(list_slot(&heights, 10.0, 2, 160.0), 2);
+        assert_eq!(list_slot(&heights, 10.0, 2, 130.0), 1);
+        assert_eq!(list_slot(&heights, 10.0, 2, -50.0), 0);
+        // Once swapped, the same place keeps the new order.
+        assert_eq!(list_slot(&[60.0, 100.0, 80.0], 10.0, 1, 45.0), 1);
     }
 
     #[test]

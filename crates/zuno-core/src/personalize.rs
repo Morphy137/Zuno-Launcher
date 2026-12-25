@@ -3,8 +3,11 @@
 //! flyout, dock, notch) keeps reading only `--zuno-*` tokens and the native parts read the same
 //! theme. The defaults leave a theme untouched.
 
+pub use crate::color::{contrast, parse_rgb};
 use crate::{
+    color::{hex, hex_alpha, parse_rgba, readable, shift},
     config::{Appearance, Corners, DockShape, MaterialPref, MotionPref},
+    material,
     theme::{Material, Theme},
 };
 
@@ -12,116 +15,15 @@ use crate::{
 pub const ACCENT_PRESETS: [&str; 8] =
     ["#2F6BEB", "#0E9F9A", "#2E9E5B", "#D98A0B", "#E5583E", "#D9367A", "#7B5CF0", "#5B6B82"];
 
-/// The window's own background, painted straight over the DWM material.
-const BACKDROP: [&str; 2] = ["backdrop", "backdropTop"];
-
-/// Panels and cards drawn on the backdrop. Light themes fill them with real colors; dark themes
-/// tint the backdrop with a few percent of white or black, which only reads right over it.
-const LAYERS: [&str; 5] = ["panel", "card", "cardTop", "cardBottom", "cardSubtle"];
-
-/// Interactive control surfaces (dropdowns, secondary buttons, keycaps, segmented controls).
-/// Adapted alongside `LAYERS` so option controls harmonize with translucent and solid windows.
+/// Interactive control surfaces (dropdowns, secondary buttons, keycaps, segmented controls), opaque
+/// on a window made solid by choice.
 const CONTROLS: [&str; 2] = ["control", "controlHover"];
 
-/// Below this alpha a layer is a tint of the backdrop rather than a fill of its own.
+/// Below this alpha a control is a tint of what it sits on rather than a fill of its own.
 const TINT_ALPHA: f64 = 0.5;
 
 /// Dark text used on light accents (the Graphite theme's `textOnAccent`).
 const DARK_ON_ACCENT: [u8; 3] = [0x0B, 0x14, 0x26];
-
-/// `#RRGGBB` (case-insensitive); anything else is not a usable accent.
-pub fn parse_rgb(value: &str) -> Option<[u8; 3]> {
-    let hex = value.strip_prefix('#').filter(|h| h.len() == 6)?;
-    let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
-    Some([byte(0)?, byte(2)?, byte(4)?])
-}
-
-/// Any `#RRGGBB` or `#RRGGBBAA` token as RGB plus alpha (0..=1).
-fn parse_rgba(value: &str) -> Option<([u8; 3], f64)> {
-    let [r, g, b, a] = crate::geometry::parse_hex_color(value)?;
-    Some(([r, g, b], f64::from(a) / 255.0))
-}
-
-fn hex([r, g, b]: [u8; 3]) -> String {
-    format!("#{r:02X}{g:02X}{b:02X}")
-}
-
-fn hex_alpha(rgb: [u8; 3], alpha: f64) -> String {
-    let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
-    if a == 255 { hex(rgb) } else { format!("{}{a:02X}", hex(rgb)) }
-}
-
-/// WCAG relative luminance.
-fn luminance(rgb: [u8; 3]) -> f64 {
-    let lin = |c: u8| {
-        let c = f64::from(c) / 255.0;
-        if c <= 0.039_28 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
-    };
-    0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2])
-}
-
-/// WCAG contrast ratio (1..=21).
-pub fn contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
-    let (la, lb) = (luminance(a), luminance(b));
-    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
-}
-
-fn to_hsl([r, g, b]: [u8; 3]) -> (f64, f64, f64) {
-    let (r, g, b) = (f64::from(r) / 255.0, f64::from(g) / 255.0, f64::from(b) / 255.0);
-    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
-    let l = (max + min) / 2.0;
-    if (max - min).abs() < f64::EPSILON {
-        return (0.0, 0.0, l);
-    }
-    let d = max - min;
-    let s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
-    let h = if max == r {
-        (g - b) / d + if g < b { 6.0 } else { 0.0 }
-    } else if max == g {
-        (b - r) / d + 2.0
-    } else {
-        (r - g) / d + 4.0
-    };
-    (h / 6.0, s, l)
-}
-
-fn from_hsl(h: f64, s: f64, l: f64) -> [u8; 3] {
-    let channel = |t: f64| {
-        let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
-        let p = 2.0 * l - q;
-        let t = t.rem_euclid(1.0);
-        let v = if t < 1.0 / 6.0 {
-            p + (q - p) * 6.0 * t
-        } else if t < 0.5 {
-            q
-        } else if t < 2.0 / 3.0 {
-            p + (q - p) * (2.0 / 3.0 - t) * 6.0
-        } else {
-            p
-        };
-        (v.clamp(0.0, 1.0) * 255.0).round() as u8
-    };
-    [channel(h + 1.0 / 3.0), channel(h), channel(h - 1.0 / 3.0)]
-}
-
-/// `rgb` with its HSL lightness moved by `delta` (−1..=1).
-fn shift(rgb: [u8; 3], delta: f64) -> [u8; 3] {
-    let (h, s, l) = to_hsl(rgb);
-    from_hsl(h, s, (l + delta).clamp(0.0, 1.0))
-}
-
-/// Darkens (on a light surface) or lightens (on a dark one) `rgb` until it reaches `min`
-/// contrast against `background`.
-fn readable(rgb: [u8; 3], background: [u8; 3], min: f64, dark: bool) -> [u8; 3] {
-    let mut out = rgb;
-    for _ in 0..40 {
-        if contrast(out, background) >= min {
-            break;
-        }
-        out = shift(out, if dark { 0.02 } else { -0.02 });
-    }
-    out
-}
 
 /// Every accent token derived from one color, readable on the theme's surface: the accent fill
 /// and glyph reach 3:1 against the surface, the text on the accent is whichever of white or
@@ -148,48 +50,6 @@ pub fn accent_tokens(accent: [u8; 3], dark: bool, surface: [u8; 3]) -> Vec<(&'st
         ("markEnd", hex(mark_end)),
         ("textOnAccent", hex(on_accent)),
     ]
-}
-
-/// `rgb` at `alpha` over an opaque `under`.
-fn blend(rgb: [u8; 3], alpha: f64, under: [u8; 3]) -> [u8; 3] {
-    std::array::from_fn(|i| (f64::from(rgb[i]) * alpha + f64::from(under[i]) * (1.0 - alpha)).round() as u8)
-}
-
-/// The least alpha of a `backdrop` color that keeps `text` at 4.5:1 over it whatever shows
-/// through, from white to black (before the material's own tint helps).
-fn readable_floor(backdrop: [u8; 3], text: [u8; 3]) -> f64 {
-    let readable = |a: f64| [[0; 3], [255; 3]].iter().all(|&under| contrast(text, blend(backdrop, a, under)) >= 4.5);
-    let (mut lo, mut hi) = (0.0, 1.0);
-    for _ in 0..16 {
-        let mid = (lo + hi) / 2.0;
-        if readable(mid) { hi = mid } else { lo = mid }
-    }
-    hi
-}
-
-/// The backdrop's alpha for the transparency option: 50 keeps the theme's, 0 makes it opaque
-/// and 100 goes down to `floor`, the most see-through the theme's text stays readable on.
-fn backdrop_alpha(alpha: f64, transparency: u8, floor: f64) -> f64 {
-    let t = f64::from(transparency.min(100));
-    if t <= 50.0 {
-        alpha + (1.0 - alpha) * (50.0 - t) / 50.0
-    } else {
-        alpha + (floor.min(alpha) - alpha) * (t - 50.0) / 50.0
-    }
-}
-
-/// A layer's alpha for the transparency option. Tints keep theirs: over an opaque backdrop they
-/// already give the theme's own card color, and raising them would paint the card white (or
-/// black) under light text. Fills turn opaque toward 0 and keep half their alpha at 100.
-fn layer_alpha(alpha: f64, transparency: u8) -> f64 {
-    let t = f64::from(transparency.min(100));
-    if alpha < TINT_ALPHA {
-        alpha
-    } else if t <= 50.0 {
-        alpha + (1.0 - alpha) * (50.0 - t) / 50.0
-    } else {
-        alpha * (1.0 - 0.5 * (t - 50.0) / 50.0)
-    }
 }
 
 /// `(window, control)` radii of a corner style, logical px.
@@ -232,9 +92,18 @@ pub fn animations_on(motion: MotionPref, windows_animations: bool) -> bool {
     }
 }
 
-/// `theme` with the personalization options applied. `windows_animations` is the Windows
-/// "Animation effects" setting.
+/// `theme` with the personalization options applied, its surfaces adapted to the window material.
+/// `windows_animations` is the Windows "Animation effects" setting.
 pub fn apply(theme: &Theme, prefs: &Appearance, windows_animations: bool) -> Theme {
+    let mut out = plain(theme, prefs, windows_animations);
+    let transparency = out.transparency.unwrap_or(material::DEFAULT_TRANSPARENCY);
+    material::dress(&mut out, transparency);
+    out
+}
+
+/// Like [`apply`] with the surfaces as the theme designed them: for the dock and the desktop
+/// widgets, which are solid, and for saving the look as a theme.
+pub fn plain(theme: &Theme, prefs: &Appearance, windows_animations: bool) -> Theme {
     let mut out = theme.clone();
     let dark = theme.is_dark();
     if let Some(accent) = prefs.accent.as_deref().and_then(parse_rgb) {
@@ -251,38 +120,18 @@ pub fn apply(theme: &Theme, prefs: &Appearance, windows_animations: bool) -> The
         MaterialPref::Mica => Material::Mica,
         MaterialPref::MicaAlt => Material::MicaAlt,
         MaterialPref::Acrylic => Material::Acrylic,
+        MaterialPref::LiquidGlass => Material::LiquidGlass,
+        MaterialPref::Aurora => Material::Aurora,
         MaterialPref::Solid => Material::Solid,
     };
-    if out.material.window == Material::Solid {
-        // When Solid is explicitly selected, make semi-translucent control fills fully opaque
-        // (leaving themes whose built-in default is Solid untouched for `Appearance::default()`).
-        if prefs.material == MaterialPref::Solid {
-            for key in CONTROLS {
-                if let Some((rgb, alpha)) = out.color.get(key).and_then(|c| parse_rgba(c))
-                    && alpha >= TINT_ALPHA
-                {
-                    out.color.insert(key.into(), hex_alpha(rgb, 1.0));
-                }
+    out.transparency = prefs.transparency.or(theme.transparency);
+    if prefs.material == MaterialPref::Solid {
+        for key in CONTROLS {
+            if let Some((rgb, alpha)) = out.color.get(key).and_then(|c| parse_rgba(c))
+                && alpha >= TINT_ALPHA
+            {
+                out.color.insert(key.into(), hex_alpha(rgb, 1.0));
             }
-        }
-    } else if let Some(transparency) = prefs.transparency {
-        let text = out.color.get("textPrimary").and_then(|c| parse_rgba(c)).map_or([0x80; 3], |(rgb, _)| rgb);
-        for key in BACKDROP {
-            if let Some((rgb, alpha)) = out.color.get(key).and_then(|c| parse_rgba(c)) {
-                let floor = readable_floor(rgb, text);
-                out.color.insert(key.into(), hex_alpha(rgb, backdrop_alpha(alpha, transparency, floor)));
-            }
-        }
-        for key in LAYERS.into_iter().chain(CONTROLS) {
-            if let Some((rgb, alpha)) = out.color.get(key).and_then(|c| parse_rgba(c)) {
-                out.color.insert(key.into(), hex_alpha(rgb, layer_alpha(alpha, transparency)));
-            }
-        }
-        if transparency > 50
-            && let Some((rgb, alpha)) = out.color.get("fieldFocus").and_then(|c| parse_rgba(c))
-        {
-            let softened = alpha * (1.0 - 0.25 * f64::from(transparency.min(100) - 50) / 50.0);
-            out.color.insert("fieldFocus".into(), hex_alpha(rgb, softened));
         }
     }
     if prefs.corners != Corners::Default {
@@ -323,9 +172,28 @@ mod tests {
     }
 
     #[test]
-    fn defaults_leave_every_theme_untouched() {
+    fn defaults_leave_solid_and_plain_themes_untouched() {
+        for id in ["frost", "graphite", "midnight", "forest"] {
+            let base = theme(id);
+            assert_eq!(plain(&base, &Appearance::default(), true), base, "{id}");
+            if base.material.window == Material::Solid {
+                assert_eq!(apply(&base, &Appearance::default(), true), base, "{id}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_made_solid_has_opaque_controls_and_ignores_transparency() {
         for id in ["frost", "graphite", "midnight"] {
-            assert_eq!(apply(&theme(id), &Appearance::default(), true), theme(id), "{id}");
+            let solid = Appearance { material: MaterialPref::Solid, ..Appearance::default() };
+            let t = apply(&theme(id), &solid, true);
+            for key in CONTROLS {
+                let (fill, alpha) = parse_rgba(&t.color[key]).unwrap();
+                assert_eq!(alpha, 1.0, "{id} {key}");
+                assert!(contrast(rgb(&t, "textPrimary"), fill) >= 7.0, "{id} {key}");
+            }
+            let clear = apply(&theme(id), &Appearance { transparency: Some(100), ..solid }, true);
+            assert_eq!(clear.color, t.color, "{id}");
         }
     }
 
@@ -355,70 +223,6 @@ mod tests {
         assert_eq!(t.material.window, Material::Acrylic);
         assert_eq!(t.material.dock, Material::Solid);
         assert_eq!((t.radius["window"].as_str(), t.radius["control"].as_str()), ("0px", "2px"));
-        assert_eq!(
-            apply(&theme("frost"), &Appearance { transparency: Some(50), ..Appearance::default() }, true),
-            theme("frost")
-        );
-    }
-
-    fn alpha(theme: &Theme, key: &str) -> f64 {
-        parse_rgba(&theme.color[key]).unwrap().1
-    }
-
-    /// The color a stack of layers shows over an opaque `under`.
-    fn over(under: [u8; 3], layers: &[([u8; 3], f64)]) -> [u8; 3] {
-        layers.iter().fold(under, |acc, (rgb, a)| {
-            std::array::from_fn(|i| (f64::from(rgb[i]) * a + f64::from(acc[i]) * (1.0 - a)).round() as u8)
-        })
-    }
-
-    #[test]
-    fn transparency_runs_from_opaque_theme_cards_to_a_visible_material() {
-        for id in ["frost", "graphite", "midnight"] {
-            for material in [MaterialPref::Mica, MaterialPref::MicaAlt, MaterialPref::Acrylic] {
-                let at = |transparency| {
-                    apply(
-                        &theme(id),
-                        &Appearance { material, transparency: Some(transparency), ..Default::default() },
-                        true,
-                    )
-                };
-                let (opaque, clear) = (at(0), at(100));
-                for key in BACKDROP {
-                    assert_eq!(alpha(&opaque, key), 1.0, "{id} {material:?} {key} at 0");
-                    assert!(alpha(&clear, key) < 0.75, "{id} {material:?} {key} at 100 lets the material show");
-                }
-                // At 0 % the card is the theme's own card color over the opaque backdrop, with
-                // readable text whatever the material shows.
-                let backdrop = rgb(&opaque, "backdrop");
-                let card = over(backdrop, &[parse_rgba(&opaque.color["card"]).unwrap()]);
-                let text = rgb(&opaque, "textPrimary");
-                assert!(contrast(text, card) >= 7.0, "{id} {material:?} text on the opaque card");
-                assert!(contrast(rgb(&opaque, "textSecondary"), card) >= 4.5, "{id} {material:?} secondary");
-                for key in LAYERS {
-                    let (rgb0, a0) = parse_rgba(&theme(id).color[key]).unwrap();
-                    let (rgb1, a1) = parse_rgba(&opaque.color[key]).unwrap();
-                    assert_eq!(rgb0, rgb1, "{id} {key} keeps its color");
-                    assert!(a1 >= a0, "{id} {key} never gets more see-through at 0");
-                }
-                // At 100 % the text stays readable whatever shows through the material.
-                for behind in [[0, 0, 0], [255, 255, 255], [255, 220, 0], [30, 136, 229]] {
-                    for key in BACKDROP {
-                        let backdrop = over(behind, &[parse_rgba(&clear.color[key]).unwrap()]);
-                        let text = rgb(&clear, "textPrimary");
-                        assert!(contrast(text, backdrop) >= 4.4, "{id} {material:?} text on {key} over {behind:?}");
-                    }
-                }
-                for step in [0, 25, 50, 75, 100] {
-                    let t = at(step);
-                    assert!(LAYERS.iter().chain(BACKDROP.iter()).all(|k| alpha(&t, k) > 0.0), "{id} {step}");
-                }
-            }
-            // A solid window ignores the option: nothing is behind it.
-            let solid = Appearance { material: MaterialPref::Solid, transparency: Some(100), ..Default::default() };
-            let base = Appearance { material: MaterialPref::Solid, ..Default::default() };
-            assert_eq!(apply(&theme(id), &solid, true), apply(&theme(id), &base, true), "{id} solid");
-        }
     }
 
     #[test]
@@ -495,48 +299,6 @@ mod tests {
         let reduced = t(MotionPref::Reduced, true);
         assert_eq!(reduced.motion["durationNormal"], "168ms");
         assert_eq!(reduced.motion["easingSpring"], reduced.motion["easingEnter"]);
-    }
-
-    #[test]
-    fn control_surfaces_adapt_to_material_and_transparency_with_readable_contrast() {
-        for id in ["frost", "graphite", "midnight"] {
-            let base = theme(id);
-            let text = rgb(&base, "textPrimary");
-
-            // Solid material raises controls to crisp opaque fills with high contrast.
-            let solid = apply(&base, &Appearance { material: MaterialPref::Solid, ..Default::default() }, true);
-            let surface = rgb(&solid, "surfaceSolid");
-            for key in CONTROLS {
-                let (c_rgb, c_a) = parse_rgba(&solid.color[key]).unwrap();
-                assert_eq!(c_a, 1.0, "{id} {key} is opaque on Solid");
-                let shown = over(surface, &[(c_rgb, c_a)]);
-                assert!(contrast(text, shown) >= 7.0, "{id} {key} readable on Solid");
-            }
-
-            // Translucent materials scale controls cleanly from 0 -> 50 -> 100 and stay readable.
-            for material in [MaterialPref::Mica, MaterialPref::Acrylic] {
-                let at = |transparency| {
-                    apply(&base, &Appearance { material, transparency: Some(transparency), ..Default::default() }, true)
-                };
-                let (t0, t50, t100) = (at(0), at(50), at(100));
-                assert_eq!(alpha(&t0, "control"), 1.0, "{id} {material:?} control at 0");
-                assert!(alpha(&t50, "control") < 1.0 && alpha(&t50, "control") > 0.5, "{id} {material:?} at 50");
-                assert!(alpha(&t100, "control") < alpha(&t50, "control"), "{id} {material:?} softens at 100");
-                assert!(alpha(&t100, "fieldFocus") < alpha(&t50, "fieldFocus"), "{id} fieldFocus softens at 100");
-                for behind in [[0, 0, 0], [255, 255, 255]] {
-                    let bg_layer = parse_rgba(&t100.color["backdrop"]).unwrap();
-                    let card_layer = parse_rgba(&t100.color["card"]).unwrap();
-                    for key in CONTROLS.into_iter().chain(["fieldFocus"]) {
-                        let ctl_layer = parse_rgba(&t100.color[key]).unwrap();
-                        let shown = over(behind, &[bg_layer, card_layer, ctl_layer]);
-                        assert!(
-                            contrast(text, shown) >= 4.5,
-                            "{id} {material:?} {key} readable at 100 over {behind:?}"
-                        );
-                    }
-                }
-            }
-        }
     }
 
     #[test]

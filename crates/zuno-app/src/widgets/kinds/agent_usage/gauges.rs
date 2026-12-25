@@ -4,22 +4,25 @@ use zuno_core::agent_usage::{
     Agent,
     alerts::{HIGH, WARN},
     limits::Limit,
-    report::Snapshot,
+    report::{Report, Snapshot},
     store::unix_now,
 };
 use zuno_shell::gpui::{
-    App, Div, FontWeight, Hsla, InteractiveElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
+    AnyElement, App, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use zuno_ui::{
+    actions::{Activate, CONTEXT},
     components::Tooltip,
     i18n::{t, t_with},
     motion::{Transition, animate_from},
-    style::Numeric as _,
+    style::{Feedback as _, Numeric as _, focus_handle, focus_ring, focus_visible},
     theme::hsla,
 };
 
 use super::{
+    card::key_figures,
+    feed::{self, QuotaStatus},
     format::{duration, percent},
     ui::{self, Look},
 };
@@ -50,7 +53,7 @@ pub fn tint(look: &Look, used: f64) -> Hsla {
     }
 }
 
-fn window_label(limit: &Limit) -> String {
+pub fn window_label(limit: &Limit) -> String {
     duration(i64::from(limit.window_minutes) * 60)
 }
 
@@ -224,6 +227,131 @@ pub fn columns(look: &Look, place: &str, data: Option<&Snapshot>, size: f32, win
         );
     }
     out.when(data.is_none(), |el| el.opacity(0.6))
+}
+
+/// In one row: a ring per agent around its mark, with a line for each of its windows. Pressing
+/// Codex's asks its app for the limits now. Without agents that report any, the sessions and the
+/// cache stand in.
+pub fn strip(look: &Look, data: &Snapshot, report: &Report, window: &mut Window, cx: &mut App) -> Div {
+    const SIZE: f32 = 50.0;
+    let now = unix_now();
+    let row = div().flex_none().w_full().h(look.px(SIZE)).flex().items_center().gap(look.px(6.0));
+    let agents: Vec<_> = quota_agents(cx)
+        .into_iter()
+        .map(|agent| (agent, windows(&data.limits, agent, now)))
+        .filter(|(agent, active)| *agent == Agent::Codex || !active.is_empty())
+        .collect();
+    if agents.iter().all(|(_, active)| active.is_empty()) {
+        return row.justify_center().child(key_figures(look, report, window, cx));
+    }
+    let alone = agents.len() == 1;
+    row.children(
+        agents
+            .into_iter()
+            .map(|(agent, active)| agent_gauge(look, agent, &active, SIZE, alone, now, window, cx))
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// An agent of [`strip`]; `alone` it has room for when each window starts again.
+#[allow(clippy::too_many_arguments)]
+fn agent_gauge(
+    look: &Look,
+    agent: Agent,
+    active: &[Limit],
+    size: f32,
+    alone: bool,
+    now: i64,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    const STROKE: f32 = 5.0;
+    let status = feed::quota_status(cx);
+    let asks = agent == Agent::Codex;
+    let mut marks = div().relative().flex_none().size(look.px(size));
+    // The longest window is the outer ring.
+    for (i, limit) in active.iter().rev().enumerate() {
+        let inset = 7.0 * i as f32;
+        let ring = ring(look, "usage-strip", limit, size - 2.0 * inset, STROKE, window, cx);
+        marks = marks.child(ring.absolute().left(look.px(inset)).top(look.px(inset)));
+    }
+    if active.is_empty() {
+        let track = subscriptions::ring(&look.theme, size, STROKE, 0.0, look.accent(), look.ink(0.1));
+        marks = marks.child(track);
+    }
+    let mark = div().child(ui::agent_icon(look, agent, 18.0, Shape::Circle));
+    let mut lines = div().flex_1().min_w_0().flex().flex_col().gap(look.px(2.0));
+    let mut tip = Vec::new();
+    for limit in active {
+        let left = duration(limit.resets_at - now);
+        let used = percent(limit.used_percent);
+        let tint = tint(look, limit.used_percent);
+        tip.push(format!(
+            "{} · {used} · {}",
+            window_label(limit),
+            t_with(cx, "usage.limits.resets", &[("time", &left)])
+        ));
+        lines = lines.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(look.px(4.0))
+                .child(look.text(window_label(limit), 10.0, look.tertiary()).w(look.px(15.0)))
+                .child(look.text(used, 12.0, tint).numeric().font_weight(FontWeight::BOLD))
+                .when(alone, |el| {
+                    el.child(div().flex_1())
+                        .child(ui::icon(look, "calendar", 11.0, look.tertiary()))
+                        .child(look.text(left, 10.0, look.secondary()).numeric())
+                }),
+        );
+    }
+    let ask = match status {
+        QuotaStatus::Loading => "usage.views.loading",
+        QuotaStatus::Updated => "usage.views.updated",
+        QuotaStatus::Unavailable => "usage.views.unavailable",
+        QuotaStatus::Idle => "usage.views.refresh",
+    };
+    if active.is_empty() {
+        lines = lines.child(look.text(t(cx, ask), 10.0, look.secondary()).whitespace_normal().line_clamp(2));
+    }
+    if asks {
+        tip.push(t(cx, ask).to_string());
+    }
+    let id = SharedString::from(format!("usage-strip-{}", ui::agent_name(agent)));
+    let el = div()
+        .id(id)
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(look.px(7.0))
+        .child(marks.child(centered(mark)))
+        .child(lines)
+        .tooltip(Tooltip::text(format!("{}\n{}", ui::agent_name(agent), tip.join("\n"))));
+    if !asks {
+        return el.into_any_element();
+    }
+    let name = t(cx, "usage.views.refresh");
+    let id = ElementId::from(SharedString::from("usage-strip-refresh"));
+    let focus = focus_handle(&id, window, cx);
+    let radius = look.px(look.theme.corners(8.0));
+    let focused = focus_visible(&focus, window);
+    let act = move |cx: &mut App| {
+        if status == QuotaStatus::Idle {
+            feed::refresh_codex(cx);
+        }
+    };
+    el.relative()
+        .track_focus(&focus)
+        .key_context(CONTEXT)
+        .role(Role::Button)
+        .aria_label(name)
+        .rounded(radius)
+        .pressable(&look.theme)
+        .on_click(move |_, _, cx| act(cx))
+        .on_action(move |_: &Activate, _, cx| act(cx))
+        .when(focused, |el| el.child(focus_ring(&look.theme, radius, 1.0)))
+        .into_any_element()
 }
 
 #[cfg(test)]

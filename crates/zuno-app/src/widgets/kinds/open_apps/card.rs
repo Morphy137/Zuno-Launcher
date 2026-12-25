@@ -1,5 +1,5 @@
-//! The widget's cards: the compact one (panel, desktop Small and Medium) and the large desktop
-//! table.
+//! The widget's desktop cards: the compact one (Small and Medium) and the large table. The hub
+//! panel's are in [`panel`].
 
 use std::rc::Rc;
 
@@ -9,19 +9,18 @@ use zuno_core::{
     widgets::{WidgetKind, WidgetSize},
 };
 use zuno_shell::gpui::{
-    AnyElement, App, BorrowAppContext as _, FontWeight, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Window, div, prelude::FluentBuilder as _, relative,
+    AnyElement, App, BorrowAppContext as _, Div, FontWeight, IntoElement, ParentElement as _, SharedString,
+    Styled as _, Window, div, prelude::FluentBuilder as _, relative,
 };
 use zuno_ui::{
     Theme,
     components::{Glyph, ScrollArea},
     i18n::{plural, t, t_with},
-    motion,
     style::{Feedback as _, Numeric as _, focus_ring},
     theme::hsla,
 };
 
-use super::{monitor::Monitor, parts};
+use super::{monitor::Monitor, panel, parts};
 use crate::{
     app::{Input, Inputs},
     hub::ui::{self, handler, interactive},
@@ -37,63 +36,44 @@ const COL_GPU: f32 = 32.0;
 const COL_VALUE: f32 = 44.0;
 const LARGE_ROWS: usize = 6;
 
-struct Data {
-    theme: Theme,
-    options: Options,
-    snapshot: Rc<Snapshot>,
+pub(super) struct Data {
+    pub theme: Theme,
+    pub options: Options,
+    pub snapshot: Rc<Snapshot>,
     /// Tells the panel's and the desktop's element ids apart.
-    surface: &'static str,
-    clicked: Rc<dyn Fn(&mut App) -> bool>,
+    pub surface: &'static str,
+    pub clicked: Rc<dyn Fn(&mut App) -> bool>,
 }
 
 impl Data {
-    fn list(&self) -> parts::List<'_> {
+    pub fn list(&self) -> parts::List<'_> {
         parts::List { snapshot: &self.snapshot, options: &self.options, clicked: self.clicked.clone() }
     }
 }
 
 pub fn body(size: WidgetSize, host: Host, actions: &Actions, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let desktop = matches!(host, Host::Desktop(_));
-    let theme = Theme::for_window(window, cx).clone();
-    let options = Store::of(cx).config.open_apps();
-    let snapshot = Monitor::snapshot(cx);
-    let shown = motion::swap("open-apps:ready", snapshot.is_some(), snapshot, window, cx);
-    let content = match shown.value {
-        Some(snapshot) => {
-            // The way in may start on an older reading: draw the current one.
-            let snapshot = Monitor::snapshot(cx).unwrap_or(snapshot);
-            let surface = match (desktop, size) {
-                (false, _) => parts::PANEL,
-                (true, WidgetSize::Large) => "apps-l",
-                (true, WidgetSize::Medium) => "apps-m",
-                (true, WidgetSize::Small) => "apps-s",
-            };
-            let data = Data { theme: theme.clone(), options, snapshot, surface, clicked: actions.clicked.clone() };
-            match size {
-                WidgetSize::Large if desktop => large(&data, window, cx),
-                _ => compact(&data, size, desktop, window, cx),
-            }
-        }
-        None => {
-            let label = t(cx, "widgets.openApps.measuring");
-            let text = parts::text(&theme, label, 12.0, theme.tokens().colors.text_secondary, FontWeight::NORMAL);
-            div()
-                .when(desktop, |el| el.w_full().flex_1().min_h_0().flex().items_center().justify_center())
-                .child(text)
-                .into_any_element()
-        }
+    let surface = match (desktop, size) {
+        (false, _) => parts::PANEL,
+        (true, WidgetSize::Large) => "apps-l",
+        (true, WidgetSize::Medium) => "apps-m",
+        (true, WidgetSize::Small) => "apps-s",
     };
-    vec![
-        div()
-            .w_full()
-            .min_w_0()
-            .when(desktop, |el| el.flex_1().min_h_0())
-            .flex()
-            .flex_col()
-            .opacity(shown.opacity)
-            .child(content)
-            .into_any_element(),
-    ]
+    let data = Data {
+        theme: Theme::for_window(window, cx).clone(),
+        options: Store::of(cx).config.open_apps(),
+        // Nothing yet: the same card with outlines in the place of what is not known.
+        snapshot: Monitor::snapshot(cx).unwrap_or_default(),
+        surface,
+        clicked: actions.clicked.clone(),
+    };
+    let content = match size {
+        _ if !desktop => panel::body(&data, size, window, cx),
+        WidgetSize::Large => large(&data, window, cx),
+        _ => compact(&data, size, window, cx),
+    };
+    let fresh = parts::freshness(surface, window, cx);
+    vec![div().w_full().min_w_0().flex_1().min_h_0().flex().flex_col().opacity(fresh).child(content).into_any_element()]
 }
 
 fn separator(theme: &Theme) -> AnyElement {
@@ -102,10 +82,9 @@ fn separator(theme: &Theme) -> AnyElement {
 
 // ---- Compact ----------------------------------------------------------------------------------
 
-fn compact(data: &Data, size: WidgetSize, desktop: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+fn compact(data: &Data, size: WidgetSize, window: &mut Window, cx: &mut App) -> AnyElement {
     let Data { theme, options, snapshot, surface, .. } = data;
-    let c = &theme.tokens().colors;
-    let small = desktop && size == WidgetSize::Small;
+    let small = size == WidgetSize::Small;
     let gap = 6.0;
     let rows = if small {
         // One figure has room: what the list is ordered by, or the CPU.
@@ -121,84 +100,54 @@ fn compact(data: &Data, size: WidgetSize, desktop: bool, window: &mut Window, cx
     let (head, head_h) = if small { (gauges(data, window, cx), GAUGE) } else { (meters(data, window, cx), METER) };
     let heads = (!small).then(|| parts::column_heads(&rows, theme, cx));
 
-    let monitor = Monitor::get(cx);
-    let selection = monitor.read(cx).selection(snapshot, options);
-    let (usages, room) = if desktop {
-        // As many as fit under what is above them.
-        let pad = if small { 10.0 } else { 12.0 };
-        let mut left = size.size_for(WidgetKind::OpenApps).1 - 2.0 * pad;
-        if measures {
-            left -= head_h + gap;
-        }
-        if heads.is_some() {
-            left -= 14.0 + gap;
-        }
-        let room = (left / rows.height).floor().max(1.0) as usize;
-        (monitor.read(cx).top_usage(snapshot, options, room), room)
-    } else {
-        let usages: Vec<&Usage> = selection.apps.iter().copied().take(PANEL_ROWS).collect();
-        let room = usages.len();
-        (usages, room)
-    };
+    // As many as fit under what is above them.
+    let pad = if small { 10.0 } else { 12.0 };
+    let mut left = size.size_for(WidgetKind::OpenApps).1 - 2.0 * pad;
+    if measures {
+        left -= head_h + gap;
+    }
+    if heads.is_some() {
+        left -= 14.0 + gap;
+    }
+    let room = (left / rows.height).floor().max(1.0) as usize;
+    let usages = Monitor::get(cx).read(cx).top_usage(snapshot, options, room);
     let list = data.list();
     let list = parts::list(&rows, &list, &usages, room, theme, window, cx, |usage, window, cx| {
         parts::figures(&rows, &list, usage, theme, window, cx)
     });
 
-    let mut footer = Vec::new();
-    if !desktop {
-        let hidden = snapshot.apps.len().saturating_sub(usages.len());
-        if hidden > 0 {
-            footer.push(plural(cx, "widgets.openApps.moreApps", hidden as u64, &[]).to_string());
-        }
-        if !selection.background.is_empty() {
-            let count = selection.background.len();
-            footer.push(t_with(cx, "widgets.openApps.backgroundCount", &[("count", &count)]).to_string());
-        }
-    }
-    let footer = (!footer.is_empty()).then(|| {
-        div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(theme.px(6.0))
-            .child(Glyph::new("layers").size(11.0).color(hsla(c.text_tertiary)))
-            .child(parts::name(theme, footer.join(" · "), 11.0, c.text_secondary))
-    });
-
     div()
         .w_full()
-        .when(desktop, |el| el.flex_1().min_h_0())
+        .flex_1()
+        .min_h_0()
         .flex()
         .flex_col()
         .gap(theme.px(gap))
         .when(measures, |el| el.child(head))
         .children(heads)
         .child(list)
-        .children(footer)
         .into_any_element()
 }
 
-/// Rows of the panel's card.
-const PANEL_ROWS: usize = 5;
 /// Heights of the two headers.
 const GAUGE: f32 = 38.0;
 const METER: f32 = 52.0;
 
 /// The machine's CPU and memory in use: their share of the whole and their figure, easing.
-struct Machine {
-    cpu: (f32, SharedString),
-    memory: (f32, SharedString),
+pub(super) struct Machine {
+    pub cpu: (f32, SharedString),
+    pub memory: (f32, SharedString),
 }
 
 impl Machine {
-    fn of(data: &Data, window: &mut Window, cx: &mut App) -> Self {
+    pub fn of(data: &Data, window: &mut Window, cx: &mut App) -> Self {
         let Data { options, snapshot, surface, .. } = data;
         let system = &snapshot.system;
         let cpu = parts::moving(format!("{surface}:system:cpu"), system.cpu.unwrap_or(0.0), window, cx);
         let used = parts::moving_bytes(format!("{surface}:system:ram"), system.memory_used, window, cx);
         let share = percent(used, system.memory_total);
         let memory = match options.memory_as {
+            _ if system.memory_total == 0 => "—".into(),
             MemoryAs::Gigabytes => format_bytes(used).into(),
             MemoryAs::Percent => parts::whole_percent(share),
         };
@@ -408,7 +357,8 @@ fn large_header(data: &Data, window: &mut Window, cx: &mut App) -> AnyElement {
     let Data { theme, options, snapshot, surface, .. } = data;
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
-    let mut summary = vec![plural(cx, "widgets.openApps.appCount", snapshot.apps.len() as u64, &[]).to_string()];
+    let mut summary =
+        vec![plural(cx, "widgets.openApps.appCount", snapshot.open(options).count() as u64, &[]).to_string()];
     let (sorted, sorts): (&str, &[(Sort, &str)]) = (
         match options.sort {
             Sort::Usage => "widgets.openApps.sortedBy.usage",
@@ -517,25 +467,8 @@ fn system_tiles(data: &Data, selection: &Selection, window: &mut Window, cx: &mu
         tiles.push(tile(t(cx, "widgets.openApps.cpu"), machine.cpu.1, chart, note));
     }
     if options.memory {
-        // The heaviest apps as segments of the memory in use, the rest of it in grey.
-        let colors = [c.accent, c.icon_folder, c.chart_memory, c.chart_gpu, c.success];
-        let total = system.memory_total.max(1) as f32;
-        let mut taken = 0.0;
-        let mut segments: Vec<AnyElement> = Vec::new();
-        for (usage, color) in selection.apps.iter().zip(colors) {
-            let share = (usage.memory as f32 / total).min(1.0 - taken);
-            let share = parts::eased(format!("{surface}:segment:{}", segments.len()), share, 0.04, window, cx);
-            taken += share;
-            segments.push(div().h_full().w(relative(share)).bg(hsla(color)).mr(s(1.0)).into_any_element());
-        }
-        let rest = (system.memory_used as f32 / total - taken).max(0.0);
-        segments.push(div().h_full().w(relative(rest)).bg(hsla(c.text_tertiary)).into_any_element());
-        let chart = div()
-            .h(s(22.0))
-            .flex()
-            .items_center()
-            .child(div().w_full().h(s(8.0)).flex().overflow_hidden().bg(hsla(c.track)).children(segments))
-            .into_any_element();
+        let bar = memory_segments(data, &selection.apps, 8.0, window, cx);
+        let chart = div().h(s(22.0)).flex().items_center().child(bar).into_any_element();
         let note = t_with(
             cx,
             "widgets.openApps.ofMemory",
@@ -556,6 +489,26 @@ fn system_tiles(data: &Data, selection: &Selection, window: &mut Window, cx: &mu
         tiles.push(tile(t(cx, "widgets.openApps.gpu"), value, chart, note));
     }
     div().flex_none().flex().gap(s(8.0)).children(tiles).into_any_element()
+}
+
+/// The memory in use as a bar: the heaviest apps as segments of it, the rest in grey.
+pub(super) fn memory_segments(data: &Data, usages: &[&Usage], tall: f32, window: &mut Window, cx: &mut App) -> Div {
+    let Data { theme, snapshot, surface, .. } = data;
+    let c = &theme.tokens().colors;
+    let s = |v: f32| theme.px(v);
+    let colors = [c.accent, c.icon_folder, c.chart_memory, c.chart_gpu, c.success];
+    let total = snapshot.system.memory_total.max(1) as f32;
+    let mut taken = 0.0;
+    let mut segments: Vec<AnyElement> = Vec::new();
+    for (usage, color) in usages.iter().zip(colors) {
+        let share = (usage.memory as f32 / total).min(1.0 - taken);
+        let share = parts::eased(format!("{surface}:segment:{}", segments.len()), share, 0.04, window, cx);
+        taken += share;
+        segments.push(div().h_full().w(relative(share)).bg(hsla(color)).mr(s(1.0)).into_any_element());
+    }
+    let rest = (snapshot.system.memory_used as f32 / total - taken).max(0.0);
+    segments.push(div().h_full().w(relative(rest)).bg(hsla(c.text_tertiary)).into_any_element());
+    div().w_full().h(s(tall)).flex().overflow_hidden().bg(hsla(c.track)).children(segments)
 }
 
 /// A row's figures in the large table: the CPU with its chart, memory with its bar, and the GPU.

@@ -10,11 +10,11 @@ use std::path::{Path, PathBuf};
 
 use zuno_core::{
     catalog::{CatalogApp, CatalogCache},
-    config::{self, Config, ConfigStore, Item, LoadStatus, Pinned},
+    config::{self, Appearance, Config, ConfigStore, Item, LoadStatus, Pinned},
     i18n::{self, Language},
     personalize, platform,
     recent::RecentList,
-    theme::ThemeChoice,
+    theme::{Material, ThemeChoice},
     tokens::ResolvedTheme,
     user_themes::{ThemeStore, UserTheme},
 };
@@ -42,6 +42,8 @@ impl Global for Store {}
 pub struct Themes {
     pub window: ResolvedTheme,
     pub dock: ResolvedTheme,
+    /// The desktop widgets': the window's mode, without its material.
+    pub widget: ResolvedTheme,
 }
 
 /// What a reload changed, so each surface only redoes what it must.
@@ -97,17 +99,29 @@ impl Store {
         let windows_animations = platform::animations_enabled();
         let choice = ThemeChoice::parse(&prefs.theme, &self.user_themes);
         let animations = personalize::animations_on(prefs.motion, windows_animations);
-        let resolve = |dark: bool| {
-            let palette = personalize::apply(&choice.resolve(dark, &self.user_themes), prefs, windows_animations);
-            ResolvedTheme::new(&palette, prefs, animations)
+        // Dock and desktop widgets are solid whatever the window is made of.
+        let solid = |dark: bool, percent: u32| {
+            let mut palette = personalize::plain(&choice.resolve(dark, &self.user_themes), prefs, windows_animations);
+            palette.material.window = Material::Solid;
+            palette.transparency = None;
+            let mut resolved = ResolvedTheme::new(&palette, prefs, animations);
+            let offered = zuno_core::config::UI_SCALES.contains(&percent);
+            resolved.ui_scale = if offered { percent as f32 / 100.0 } else { 1.0 };
+            resolved
         };
-        let mut dock = resolve(platform::uses_dark_mode(false));
-        dock.ui_scale = if zuno_core::config::UI_SCALES.contains(&prefs.dock_scale) {
-            prefs.dock_scale as f32 / 100.0
-        } else {
-            1.0
-        };
-        Themes { window: resolve(platform::uses_dark_mode(true)), dock }
+        Themes {
+            window: self.window_theme(prefs),
+            dock: solid(platform::uses_dark_mode(false), prefs.dock_scale),
+            widget: solid(platform::uses_dark_mode(true), prefs.widget_scale),
+        }
+    }
+
+    /// The hub's theme with other personalization options than the saved ones (a slider being
+    /// dragged, a material on offer).
+    pub fn window_theme(&self, prefs: &Appearance) -> ResolvedTheme {
+        let dark = platform::uses_dark_mode(true);
+        let palette = ThemeChoice::parse(&prefs.theme, &self.user_themes).resolve(dark, &self.user_themes);
+        ResolvedTheme::resolve(&palette, prefs, platform::animations_enabled())
     }
 
     pub fn theme_store(&self) -> &ThemeStore {

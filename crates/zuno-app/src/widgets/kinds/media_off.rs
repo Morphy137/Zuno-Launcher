@@ -33,6 +33,7 @@ pub fn body(
     _: Option<&MediaInfo>,
     _: Host,
     _: WidgetSize,
+    _: f32,
     _: &mut Artwork,
     _: &mut Window,
     _: &mut App,
