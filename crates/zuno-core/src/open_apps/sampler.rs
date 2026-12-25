@@ -3,6 +3,7 @@
 
 use std::{
     collections::{HashMap, VecDeque},
+    path::PathBuf,
     sync::{
         Arc,
         mpsc::{self, RecvTimeoutError},
@@ -23,7 +24,7 @@ use super::{
     gpu::Gpu,
     group,
     icons::{IconCache, IconRequest, SharedIconCache},
-    is_protected, score, sys, system,
+    is_protected, saved, score, sys, system,
 };
 use crate::{
     catalog::{CatalogApp, lookup::Lookup},
@@ -415,6 +416,7 @@ impl Sampler {
         let background = self.finish(background, memory_total, history_len, has_rates);
         Snapshot {
             reading: self.readings,
+            restored: false,
             system: System {
                 cpu,
                 memory_used,
@@ -748,10 +750,47 @@ fn pace(woken: &mpsc::Receiver<Wake>, (warm_up, interval): (Duration, Duration),
     }
 }
 
+/// How often a reading is kept on disk: it only fills the moment before the first one of the next
+/// start. The first is kept once its icons had time to arrive.
+const KEEP_EVERY: Duration = Duration::from_secs(10 * 60);
+const SETTLED: Duration = Duration::from_secs(8);
+
+/// Writes a reading to disk now and then, for the next start.
+struct Keeper {
+    file: Option<PathBuf>,
+    options: Options,
+    due: Instant,
+    settled: Instant,
+}
+
+impl Keeper {
+    fn new(options: &Options) -> Self {
+        let file = saved::file();
+        // Showing and hiding the dock starts and ends threads: they share one pace.
+        let age = file.as_ref().and_then(|f| f.metadata().ok()?.modified().ok()?.elapsed().ok());
+        let wait = age.map_or(Duration::ZERO, |age| KEEP_EVERY.saturating_sub(age));
+        let now = Instant::now();
+        Self { file, options: options.clone(), due: now + wait, settled: now + SETTLED }
+    }
+
+    /// `last`: the thread is ending, no better reading will come.
+    fn keep(&mut self, snapshot: &Snapshot, last: bool) {
+        let now = Instant::now();
+        if now < self.due || (now < self.settled && !last) || snapshot.system.cpu.is_none() || snapshot.restored {
+            return;
+        }
+        self.due = now + KEEP_EVERY;
+        if let Some(file) = &self.file {
+            saved::save(file, snapshot, &self.options);
+        }
+    }
+}
+
 /// Samples every `options.interval`, sending each result to `emit` until it returns false or the
-/// handle is dropped. `last` is the reading of an earlier thread: its charts go on from there.
-/// Without one the baseline sample (apps, icons and memory, with `system.cpu == None`) is emitted
-/// at once, before GPU initialization and `WARM_UP`.
+/// handle is dropped. `last` is what the surfaces show already, the reading of an earlier thread
+/// (its charts go on from there) or of an earlier run. Without one the baseline sample (apps, icons
+/// and memory, with `system.cpu == None`) is emitted at once, before GPU initialization and
+/// `WARM_UP`.
 pub fn spawn(
     apps: Vec<CatalogApp>,
     options: &Options,
@@ -763,6 +802,7 @@ pub fn spawn(
     let icon_wake = wake.clone();
     let (gpu, history_len, name_system) = (options.gpu, options.history_len(), options.show_system);
     let interval = Duration::from_secs(u64::from(options.interval_seconds()));
+    let mut keeper = Keeper::new(options);
     let thread = std::thread::Builder::new().name("zuno-open-apps".into()).spawn(move || {
         let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         {
@@ -795,14 +835,19 @@ pub fn spawn(
                 }
                 Step::Sample => {
                     let snapshot = sampler.sample(history_len);
+                    keeper.keep(&snapshot, false);
                     last_snapshot = Some(snapshot.clone());
                     emit(snapshot)
                 }
                 Step::IconsReady => {
-                    let Some(snapshot) = last_snapshot.as_mut() else { return true };
+                    // One of an earlier run is about to be replaced.
+                    let Some(snapshot) = last_snapshot.as_mut().filter(|s| !s.restored) else { return true };
                     !sampler.patch_icons(snapshot) || emit(snapshot.clone())
                 }
             });
+            if let Some(snapshot) = &last_snapshot {
+                keeper.keep(snapshot, true);
+            }
         }
         if com.is_ok() {
             unsafe { CoUninitialize() };

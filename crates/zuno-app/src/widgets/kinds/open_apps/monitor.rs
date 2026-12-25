@@ -5,11 +5,11 @@ use std::{
     collections::HashSet,
     hash::{DefaultHasher, Hash as _, Hasher as _},
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use zuno_core::{
-    open_apps::{Options, Selection, Snapshot, Usage, end, icons::SharedIconCache, sampler, select},
+    open_apps::{Options, Selection, Snapshot, Usage, end, icons::SharedIconCache, sampler, saved, select},
     widgets::WidgetKind,
 };
 use zuno_shell::gpui::{App, AppContext as _, Context, Entity, Global, Task};
@@ -21,6 +21,8 @@ const FAILURE: Duration = Duration::from_secs(4);
 /// Keeps a warm sampler alive briefly after the last surface hides, avoiding a cold start on
 /// quick dock re-reveals while still dropping to zero background threads and 0% idle CPU.
 const TEARDOWN_GRACE: Duration = Duration::from_secs(3);
+/// A reading older than this is not shown as current when a surface comes back.
+const CURRENT: Duration = Duration::from_secs(15);
 
 struct Running {
     handle: sampler::Handle,
@@ -40,6 +42,9 @@ pub struct Monitor {
     running: Option<Running>,
     teardown: Option<Task<()>>,
     snapshot: Option<Rc<Snapshot>>,
+    /// The reading on show was taken a while ago and the next one is on its way.
+    refreshing: bool,
+    taken: Option<Instant>,
     icon_cache: SharedIconCache,
     /// The row asking "end it?".
     confirm: Option<String>,
@@ -74,6 +79,12 @@ impl Monitor {
 
     pub fn snapshot(cx: &App) -> Option<Rc<Snapshot>> {
         Self::read(cx).and_then(|m| m.snapshot.clone())
+    }
+
+    /// Whether what [`Monitor::snapshot`] gives is from before: shown dimmed, and nothing in it can
+    /// be ended or opened.
+    pub fn refreshing(cx: &App) -> bool {
+        Self::read(cx).is_some_and(|m| m.refreshing)
     }
 
     pub fn confirming(&self, key: &str) -> bool {
@@ -137,6 +148,9 @@ impl Monitor {
     pub fn show(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.shown = shown;
         let warm = self.running.is_some();
+        if shown && !warm && self.taken.is_some_and(|at| at.elapsed() > CURRENT) {
+            self.refreshing = true;
+        }
         self.reconcile(cx);
         // A sampler still warm from the last time answers at once; a fresh one takes its baseline.
         if shown
@@ -156,11 +170,12 @@ impl Monitor {
 
     /// Whether a reading with rates was taken: before it a card can only say "Measuring…".
     fn measured(&self) -> bool {
-        self.snapshot.as_ref().is_some_and(|s| s.system.cpu.is_some())
+        self.snapshot.as_ref().is_some_and(|s| s.system.cpu.is_some() && !s.restored)
     }
 
     /// Starts, restarts (settings or installed apps changed) or stops the sampling thread. It runs
-    /// while the widget is shown. A desktop card covered since Zuno started gets one reading.
+    /// while the widget is shown. The first reading is taken as soon as Zuno starts, shown or not:
+    /// the surface that comes out next has it. Until then they show the last one of the run before.
     pub fn reconcile(&mut self, cx: &mut Context<Self>) {
         let store = Store::of(cx);
         if !store.config.widget_active(WidgetKind::OpenApps) {
@@ -168,13 +183,13 @@ impl Monitor {
             self.stop_sampler();
             self.icon_cache.clear();
             self.icon_cache = SharedIconCache::new();
+            (self.refreshing, self.taken) = (false, None);
             if self.snapshot.take().is_some() {
                 live::changed(WidgetKind::OpenApps, cx);
             }
             return;
         }
-        let first = !self.measured() && store.config.widget_on_desktop(WidgetKind::OpenApps);
-        if !self.shown && !first {
+        if !self.shown && self.measured() {
             if self.running.is_some() && self.teardown.is_none() {
                 self.teardown = Some(cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(TEARDOWN_GRACE).await;
@@ -200,6 +215,10 @@ impl Monitor {
             return;
         }
         let apps = store.apps.to_vec();
+        if self.snapshot.is_none() {
+            self.snapshot = saved::file().and_then(|file| saved::load(&file)).map(Rc::new);
+            self.refreshing = self.snapshot.is_some();
+        }
         let (send, receive) = async_channel::unbounded();
         let last = self.snapshot.as_deref().cloned();
         let handle = sampler::spawn(apps, &options, self.icon_cache.clone(), last, move |snapshot| {
@@ -209,6 +228,8 @@ impl Monitor {
             while let Ok(snapshot) = receive.recv().await {
                 let updated = this.update(cx, |monitor, cx| {
                     monitor.snapshot = Some(Rc::new(snapshot));
+                    monitor.taken = Some(Instant::now());
+                    monitor.refreshing = false;
                     live::changed(WidgetKind::OpenApps, cx);
                     // The one reading nobody was looking at is taken.
                     if !monitor.shown && monitor.teardown.is_none() && monitor.measured() {
@@ -225,6 +246,9 @@ impl Monitor {
 
     /// The End task button: asks first, unless the settings say not to.
     pub fn request_end(&mut self, key: &str, cx: &mut Context<Self>) {
+        if self.refreshing {
+            return;
+        }
         if Store::of(cx).config.open_apps().ask_before_ending {
             self.confirm = Some(key.to_string());
             live::changed(WidgetKind::OpenApps, cx);

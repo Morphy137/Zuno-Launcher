@@ -169,7 +169,8 @@ pub fn run(
             forward(cx, dev_rx, tx.clone(), |()| Input::DevResourcesChanged);
         }
     }
-    media::sync_source(cx);
+    // Before the windows: what the widgets read arrives while those are being made.
+    sync_feeds(cx);
     let dock_task = dock::open(cx);
     let hub_task = hub::open(cx);
     cx.spawn(async move |cx: &mut AsyncApp| {
@@ -187,7 +188,7 @@ pub fn run(
         }
         modules.desktop = Some(cx.update(Desktop::start));
         cx.update(|cx| {
-            sync_widget_services(cx);
+            sync_alerts(cx);
             catalog::start(cx);
             if Store::of(cx).first_run {
                 // Saved once, so the hub opens by itself only on the very first start.
@@ -393,22 +394,32 @@ fn apply(modules: &Modules, service: &Option<ShellService>, changes: Changes, cx
 /// Syncs every widget background service with the current config. Services stop completely when
 /// their widget has no active surface (`!config.widget_active(kind)`).
 fn sync_widget_services(cx: &mut App) {
+    sync_feeds(cx);
+    sync_alerts(cx);
+}
+
+/// What the widgets show.
+fn sync_feeds(cx: &mut App) {
     media::sync_source(cx);
     #[cfg(feature = "focus")]
     crate::widgets::kinds::focus::sync(cx);
-    #[cfg(feature = "game-reminders")]
-    crate::widgets::kinds::game_reminders::alerts::sync(cx);
-    crate::widgets::kinds::subscriptions::alerts::sync(cx);
-    #[cfg(feature = "agent-usage")]
-    crate::widgets::kinds::agent_usage::feed::sync(cx);
+    #[cfg(feature = "open-apps")]
+    crate::widgets::kinds::open_apps::sync(cx);
     #[cfg(feature = "agents")]
     crate::widgets::kinds::agents::feed::sync(cx);
+    #[cfg(feature = "agent-usage")]
+    crate::widgets::kinds::agent_usage::feed::sync(cx);
     #[cfg(feature = "discord")]
     crate::widgets::kinds::discord::feed::sync(cx);
     #[cfg(feature = "github")]
     crate::widgets::kinds::github::feed::sync(cx);
-    #[cfg(feature = "open-apps")]
-    crate::widgets::kinds::open_apps::sync(cx);
+}
+
+/// The notifications of the widgets that remind.
+fn sync_alerts(cx: &mut App) {
+    #[cfg(feature = "game-reminders")]
+    crate::widgets::kinds::game_reminders::alerts::sync(cx);
+    crate::widgets::kinds::subscriptions::alerts::sync(cx);
 }
 
 /// Re-resolves both themes (theme, personalization, Windows light/dark mode and animation

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::widgets::Widget;
 
 pub mod group;
+pub mod saved;
 mod system;
 
 #[cfg(windows)]
@@ -191,7 +192,7 @@ impl crate::config::Config {
 }
 
 /// One process, safe against PID reuse.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ProcessRef {
     pub pid: u32,
     /// Creation time (FILETIME ticks).
@@ -199,7 +200,7 @@ pub struct ProcessRef {
 }
 
 /// What an app (or a background program) uses, summed over its processes.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Usage {
     /// Stable between samples: catalog id or image path.
     pub key: String,
@@ -232,7 +233,7 @@ pub struct Usage {
 }
 
 /// The whole machine.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct System {
     /// `None` on the initial prime sample before a CPU delta exists.
     pub cpu: Option<f32>,
@@ -254,10 +255,13 @@ impl System {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     /// Counts the readings with rates, so a chart knows when to move on.
     pub reading: u64,
+    /// From an earlier run of Zuno ([`saved`]): something to look at while the first reading is
+    /// taken, never shown as current.
+    pub restored: bool,
     pub system: System,
     /// Programs with a window, unordered.
     pub apps: Vec<Usage>,
