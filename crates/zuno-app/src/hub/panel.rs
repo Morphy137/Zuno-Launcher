@@ -33,7 +33,7 @@ use crate::widgets::{
 };
 
 use super::{
-    Hub, MenuSpec, edit,
+    Hub, MenuSpec, PANEL_WIDTH, RAIL_WIDTH, edit,
     home::on_hub,
     part::Part,
     shelf::{Placed, Resize},
@@ -144,6 +144,29 @@ pub fn render(hub: &mut Hub, collapsed: bool, window: &mut Window, cx: &mut Cont
         .child(toggle);
 
     let list = if collapsed { rail(hub, window, cx) } else { cards(hub, window, cx) };
+    // The rail and the cards take each other's place: the one that comes fades in from its side.
+    let form = window.use_keyed_state("widgets-form", cx, |_, _| (collapsed, None::<Instant>));
+    if form.read(cx).0 != collapsed {
+        form.update(cx, |form, _| *form = (collapsed, Some(Instant::now())));
+    }
+    let enter = Transition::enter(cx);
+    let come = form.read(cx).1.map_or(1.0, |since| enter.progress(since.elapsed()));
+    if come < 1.0 {
+        motion::frame(window, cx);
+    }
+    let side = if collapsed { 14.0 } else { -14.0 };
+    // At its final width from the start: the moving edge of the window uncovers it.
+    let width = if collapsed { RAIL_WIDTH } else { PANEL_WIDTH - 18.0 - (23.0 - CARD_GUTTER) };
+    let list = div()
+        .relative()
+        .w(s(width))
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .left(s(side * (1.0 - come)))
+        .opacity(come)
+        .child(list);
     let picker = (!collapsed).then(|| picker(hub, window, cx)).flatten();
     div()
         .id("widgets-panel")

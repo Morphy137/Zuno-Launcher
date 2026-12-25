@@ -372,7 +372,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   of segmented controls, the drop slot and the keyboard ring are one `marker` that glides from item to item.
 - **Places**: a set popup carries its content out of its tile and back into it, a Settings page comes from its side of
   the list, a drill-in from the right and the way back from the left. Search results glide only along their row; one
-  that changes row fades in there (tiles flying across the grid were rejected before).
+  that changes row fades in there (tiles flying across the grid were rejected before). The rail
+  and the cards are laid out at their final width while the panel folds, and the moving edge uncovers them.
 - **Answers**: controls light on hover, give a pixel or a few percent while pressed, and an app that opens sends a ring
   out of its icon. A dragged tile leans towards its slot once it is near and slides into it when let go.
 - **Cost**: the left side and every panel card are views of their own (`hub/part.rs`), so a frame redraws only what
