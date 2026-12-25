@@ -135,10 +135,10 @@ impl Desktop {
     fn push_views(&mut self, cx: &mut Context<Self>) {
         let today = widgets::today();
         let views: Vec<(WidgetKind, Option<model::WidgetView>)> = {
-            let store = Store::of(cx);
+            let (store, rates) = (Store::of(cx), super::exchange::rates(cx));
             self.windows
                 .keys()
-                .map(|&kind| (kind, model::widget_view(&store.config, kind, &store.apps, &self.running, today)))
+                .map(|&kind| (kind, model::widget_view(&store.config, kind, &store.apps, &self.running, today, rates)))
                 .collect()
         };
         for (kind, view) in views {

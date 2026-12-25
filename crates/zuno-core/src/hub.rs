@@ -9,6 +9,7 @@ use crate::{
     catalog::{CatalogApp, lookup::Lookup},
     config::{Config, Item, Pinned, Set, Target},
     placement::layout::Display,
+    rates::Rates,
     recent::RecentList,
     widgets::{
         AgentUsageSettings, Date, DiscordSettings, GithubSettings, Widget, WidgetKind, games::GameReminders, subs,
@@ -486,12 +487,18 @@ impl WidgetView {
 /// Widget views of the panel, in order (desktop widgets are not in it), subscriptions sorted by
 /// the nearest renewal. `running` is computed by the host (window detection), only while the
 /// Running sets widget shows.
-pub fn widget_views(config: &Config, apps: &[CatalogApp], running: &[RunningSetView], today: Date) -> Vec<WidgetView> {
+pub fn widget_views(
+    config: &Config,
+    apps: &[CatalogApp],
+    running: &[RunningSetView],
+    today: Date,
+    rates: Option<&Rates>,
+) -> Vec<WidgetView> {
     config
         .widgets
         .iter()
         .filter(|w| config.widget_in_panel(w.kind()))
-        .map(|widget| view_of(config, widget, apps, running, today))
+        .map(|widget| view_of(config, widget, apps, running, today, rates))
         .collect()
 }
 
@@ -502,8 +509,9 @@ pub fn widget_view(
     apps: &[CatalogApp],
     running: &[RunningSetView],
     today: Date,
+    rates: Option<&Rates>,
 ) -> Option<WidgetView> {
-    config.widgets.iter().find(|w| w.kind() == kind).map(|w| view_of(config, w, apps, running, today))
+    config.widgets.iter().find(|w| w.kind() == kind).map(|w| view_of(config, w, apps, running, today, rates))
 }
 
 fn view_of(
@@ -512,6 +520,7 @@ fn view_of(
     apps: &[CatalogApp],
     running: &[RunningSetView],
     today: Date,
+    rates: Option<&Rates>,
 ) -> WidgetView {
     match widget {
         Widget::Media(_) => WidgetView::Media,
@@ -519,7 +528,7 @@ fn view_of(
         Widget::OpenApps { .. } => WidgetView::OpenApps,
         Widget::Focus(_) => WidgetView::Focus,
         Widget::Subscriptions { entries, options } => {
-            WidgetView::Subscriptions { data: Box::new(subs::Data::build(entries, options, apps, today)) }
+            WidgetView::Subscriptions { data: Box::new(subs::Data::build(entries, options, apps, today, rates)) }
         }
         Widget::AgentUsage(settings) => WidgetView::AgentUsage { settings: settings.clone() },
         Widget::Github(settings) => WidgetView::Github { settings: settings.clone() },
@@ -619,14 +628,14 @@ mod tests {
             locked: false,
         });
         let today = Date::new(2026, 12, 9).unwrap();
-        let kinds: Vec<WidgetKind> = widget_views(&cfg, &[], &[], today).iter().map(WidgetView::kind).collect();
+        let kinds: Vec<WidgetKind> = widget_views(&cfg, &[], &[], today, None).iter().map(WidgetView::kind).collect();
         assert_eq!(kinds, [WidgetKind::Media, WidgetKind::Subscriptions]);
         assert!(!shows_running_sets(&cfg));
-        assert!(widget_view(&cfg, WidgetKind::RunningSets, &[], &[], today).is_some());
+        assert!(widget_view(&cfg, WidgetKind::RunningSets, &[], &[], today, None).is_some());
         // Turning panel back on shows the widget in both panel and desktop.
         assert!(cfg.set_widget_panel(WidgetKind::RunningSets, true));
         assert!(shows_running_sets(&cfg));
-        let kinds: Vec<WidgetKind> = widget_views(&cfg, &[], &[], today).iter().map(WidgetView::kind).collect();
+        let kinds: Vec<WidgetKind> = widget_views(&cfg, &[], &[], today, None).iter().map(WidgetView::kind).collect();
         assert_eq!(kinds, [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions]);
     }
 

@@ -9,6 +9,7 @@ use crate::{
     config::{Config, Item, Pinned, Set, Target, TooltipStyle},
     dock::media::MediaInfo,
     hub::RunningSetView,
+    rates::Rates,
     widgets::{Date, WidgetKind, games::GameReminders, subs, zuno_actions},
     window::{
         identity::{AppIdentity, app_for_source},
@@ -158,11 +159,24 @@ pub struct Inputs<'a> {
     /// From [`running_set`].
     pub running: Option<(Set, Vec<Option<isize>>)>,
     pub today: Date,
+    /// Convert the subscriptions in other currencies than the one of their totals.
+    pub rates: Option<&'a Rates>,
 }
 
 pub fn build(input: Inputs<'_>) -> DockView {
-    let Inputs { config, apps, pinned_name, tracker, foreground, media, animations, active_open, running, today } =
-        input;
+    let Inputs {
+        config,
+        apps,
+        pinned_name,
+        tracker,
+        foreground,
+        media,
+        animations,
+        active_open,
+        running,
+        today,
+        rates,
+    } = input;
     let lookup = Lookup::new(apps);
     let raw = sections(config, pinned_name);
     let ids: Vec<String> = raw.iter().map(|s| s.0.clone()).collect();
@@ -210,7 +224,7 @@ pub fn build(input: Inputs<'_>) -> DockView {
         sections,
         active,
         media,
-        subscriptions: subscriptions(config, apps, today),
+        subscriptions: subscriptions(config, apps, today, rates),
         running_set,
         focus: None,
         games: config.widget_in_dock(WidgetKind::GameReminders).then(|| config.game_reminders().cloned()).flatten(),
@@ -238,12 +252,12 @@ pub fn kind_of(item: &Item) -> &'static str {
 }
 
 /// The subscriptions' data, when the widget is enabled in the dock.
-fn subscriptions(config: &Config, apps: &[CatalogApp], today: Date) -> Option<Box<subs::Data>> {
+fn subscriptions(config: &Config, apps: &[CatalogApp], today: Date, rates: Option<&Rates>) -> Option<Box<subs::Data>> {
     if !config.widget_in_dock(WidgetKind::Subscriptions) {
         return None;
     }
     let (entries, options) = config.subscriptions()?;
-    Some(Box::new(subs::Data::build(entries, options, apps, today)))
+    Some(Box::new(subs::Data::build(entries, options, apps, today, rates)))
 }
 
 #[cfg(test)]
@@ -279,6 +293,7 @@ mod tests {
             active_open: 0,
             running: None,
             today: Date::new(2026, 12, 8).unwrap(),
+            rates: None,
         }
     }
 

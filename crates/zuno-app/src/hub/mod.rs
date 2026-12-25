@@ -751,7 +751,13 @@ impl Hub {
         } else {
             Vec::new()
         };
-        self.widgets = model::widget_views(&store.config, &store.apps, &self.running, widgets::today());
+        self.widgets = model::widget_views(
+            &store.config,
+            &store.apps,
+            &self.running,
+            widgets::today(),
+            crate::widgets::exchange::rates(cx),
+        );
         self.widgets.retain(|w| crate::widgets::available(w.kind()));
         self.results = model::search(&self.model, &self.query);
         if self.collapsed_choice == Some(store.config.hub.widgets.collapsed) {

@@ -1,23 +1,16 @@
 //! The currency the amounts are shown in. Everything is summed in US dollars, the currency of the
 //! price table, and converted only when it is printed, with the day's exchange rate.
 
-use std::{
-    sync::RwLock,
-    time::{Duration, Instant},
+use std::sync::RwLock;
+
+use zuno_core::widgets::{AgentUsageSettings, WidgetKind};
+use zuno_shell::gpui::{App, Global};
+
+use crate::{
+    hub,
+    state::Store,
+    widgets::{exchange, live},
 };
-
-use zuno_core::{
-    agent_usage::store::unix_now,
-    money,
-    rates::Rates,
-    widgets::{AgentUsageSettings, WidgetKind},
-};
-use zuno_shell::gpui::{App, AppContext as _, Global};
-
-use crate::{hub, state::Store, widgets::live};
-
-/// Between two tries when the rates could not be had.
-const RETRY: Duration = Duration::from_secs(1800);
 
 /// What amounts are printed in now.
 #[derive(Clone, Debug, PartialEq)]
@@ -40,19 +33,11 @@ pub fn shown() -> Shown {
     SHOWN.read().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(Shown::dollars)
 }
 
+/// Chosen in the settings, waiting for its rate.
 #[derive(Default)]
-struct Exchange {
-    rates: Option<Rates>,
-    /// The file of the last run was looked for.
-    loaded: bool,
-    asking: bool,
-    tried: Option<Instant>,
-    failed: bool,
-    /// Chosen in the settings, waiting for its rate.
-    wanted: Option<String>,
-}
+struct Wanted(Option<String>);
 
-impl Global for Exchange {}
+impl Global for Wanted {}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
@@ -62,25 +47,34 @@ pub enum Status {
     Rate { shown: Shown, date: String },
 }
 
+fn wanted(cx: &App) -> Option<String> {
+    cx.try_global::<Wanted>().and_then(|w| w.0.clone())
+}
+
 pub fn status(cx: &App) -> Status {
-    let Some(exchange) = cx.try_global::<Exchange>() else { return Status::Dollars };
     let shown = shown();
-    match &exchange.rates {
-        _ if exchange.asking && (exchange.wanted.is_some() || exchange.rates.is_none()) => Status::Loading,
-        _ if exchange.failed && (exchange.wanted.is_some() || exchange.rates.is_none()) => Status::Failed,
+    let rates = exchange::rates(cx);
+    let waiting = wanted(cx).is_some() || (rates.is_none() && uses_rates(cx));
+    match rates {
+        _ if waiting && exchange::asking(cx) => Status::Loading,
+        _ if waiting && exchange::failed(cx) => Status::Failed,
         Some(rates) if shown.code != "USD" => Status::Rate { shown, date: rates.date.clone() },
         _ => Status::Dollars,
     }
 }
 
+/// Another widget may be the one asking for them.
+fn uses_rates(cx: &App) -> bool {
+    Store::of(cx).config.agent_usage().is_some_and(|settings| settings.currency != "USD")
+}
+
 /// The currency to show as chosen: the one waiting for its rate, or the one in the settings.
 pub fn chosen(settings: &AgentUsageSettings, cx: &App) -> String {
-    let wanted = cx.try_global::<Exchange>().filter(|e| e.asking).and_then(|e| e.wanted.clone());
-    wanted.unwrap_or_else(|| settings.currency.clone())
+    wanted(cx).filter(|_| exchange::asking(cx)).unwrap_or_else(|| settings.currency.clone())
 }
 
 fn rate(code: &str, cx: &App) -> Option<f64> {
-    if code == "USD" { Some(1.0) } else { cx.try_global::<Exchange>()?.rates.as_ref()?.of(code) }
+    if code == "USD" { Some(1.0) } else { exchange::rates(cx)?.of(code) }
 }
 
 /// `amount` of `code` in dollars; `None` while its rate is unknown.
@@ -91,8 +85,8 @@ pub fn in_dollars(amount: f64, code: &str, cx: &App) -> Option<f64> {
 /// Follows the settings; nothing is read or asked while amounts are in dollars.
 pub fn sync(code: &str, cx: &mut App) {
     if code != "USD" {
-        load(cx);
-        keep_fresh(code, cx);
+        exchange::load(cx);
+        exchange::keep_fresh(cx);
     }
     // Without a rate the dollars stay: a wrong figure would be worse.
     let next = rate(code, cx).map_or_else(Shown::dollars, |rate| Shown { code: code.to_string(), rate });
@@ -102,67 +96,35 @@ pub fn sync(code: &str, cx: &mut App) {
     }
 }
 
-fn load(cx: &mut App) {
-    let exchange = cx.default_global::<Exchange>();
-    if !std::mem::replace(&mut exchange.loaded, true) && exchange.rates.is_none() {
-        exchange.rates = Rates::file().and_then(|file| Rates::load(&file));
-    }
-}
-
 /// Asks for the day's rates when the ones at hand are old.
 pub fn keep_fresh(code: &str, cx: &mut App) {
-    let exchange = cx.default_global::<Exchange>();
-    let old = exchange.rates.as_ref().is_none_or(|r| r.is_stale(unix_now()));
-    if code != "USD" && old && exchange.tried.is_none_or(|at| at.elapsed() >= RETRY) {
-        ask(cx);
+    if code != "USD" {
+        exchange::keep_fresh(cx);
     }
 }
 
-fn ask(cx: &mut App) {
-    let exchange = cx.default_global::<Exchange>();
-    if std::mem::replace(&mut exchange.asking, true) {
-        return;
-    }
-    exchange.tried = Some(Instant::now());
-    exchange.failed = false;
-    live::changed(WidgetKind::AgentUsage, cx);
-    cx.spawn(async move |cx| {
-        let read = cx.background_spawn(async {
-            let rates = Rates::fetch(unix_now())?;
-            if let Some(file) = Rates::file() {
-                rates.save(&file);
-            }
-            Some(rates)
-        });
-        let rates = read.await;
-        cx.update(|cx| {
-            let exchange = cx.default_global::<Exchange>();
-            exchange.asking = false;
-            exchange.failed = rates.is_none();
-            if rates.is_some() {
-                exchange.rates = rates;
-            }
-            match exchange.wanted.clone() {
-                Some(code) if rate(&code, cx).is_some() => choose(code, cx),
-                _ => {
-                    if let Some(settings) = Store::of(cx).config.agent_usage().cloned() {
-                        sync(&settings.currency, cx);
-                    }
+/// The rates are being asked for, or the answer (or none) is in.
+pub fn rates_changed(answered: bool, cx: &mut App) {
+    if answered {
+        match wanted(cx) {
+            Some(code) if rate(&code, cx).is_some() => choose(code, cx),
+            _ => {
+                if let Some(settings) = Store::of(cx).config.agent_usage().cloned() {
+                    sync(&settings.currency, cx);
                 }
             }
-            live::changed(WidgetKind::AgentUsage, cx);
-        });
-    })
-    .detach();
+        }
+    }
+    live::changed(WidgetKind::AgentUsage, cx);
 }
 
 /// Shows amounts in `code`, once its rate is known. The daily limit follows, rounded.
 pub fn choose(code: String, cx: &mut App) {
-    load(cx);
-    cx.default_global::<Exchange>().wanted = None;
+    exchange::load(cx);
+    cx.set_global(Wanted(None));
     let Some(new) = rate(&code, cx) else {
-        cx.default_global::<Exchange>().wanted = Some(code);
-        ask(cx);
+        cx.set_global(Wanted(Some(code)));
+        exchange::ask(cx);
         return;
     };
     let Some(settings) = Store::of(cx).config.agent_usage().cloned() else { return };
@@ -193,8 +155,7 @@ fn rounded(value: f64) -> f64 {
 
 /// "1 USD = CL$1,014" as a line under the choice.
 pub fn rate_text(shown: &Shown) -> String {
-    let places = if shown.rate < 100.0 { 2 } else { money::decimals(&shown.code) };
-    format!("1 USD = {}", money::with_places(shown.rate, &shown.code, places))
+    exchange::pair("USD", &shown.code, shown.rate)
 }
 
 #[cfg(test)]
@@ -208,13 +169,5 @@ mod tests {
         assert_eq!(rounded(9.8657), 9.9);
         assert_eq!(rounded(198.45), 200.0);
         assert_eq!(rounded(0.0), 0.0);
-    }
-
-    #[test]
-    fn the_rate_reads_as_an_amount() {
-        let text = |code: &str, rate| rate_text(&Shown { code: code.into(), rate });
-        assert_eq!(text("CLP", 1013.6), "1 USD = CL$1,014");
-        assert_eq!(text("MXN", 19.845), "1 USD = MX$19.85");
-        assert_eq!(text("EUR", 0.934), "1 USD = \u{20ac}0.93");
     }
 }

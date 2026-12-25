@@ -143,7 +143,7 @@ fn rate_line(look: &Look, window: &mut Window, cx: &mut App) -> Div {
     let status = currency::status(cx);
     let text = match &status {
         Status::Dollars => None,
-        Status::Loading => Some(t(cx, "widgets.agentUsage.settings.currency.loading")),
+        Status::Loading => Some(t(cx, "exchange.loading")),
         Status::Failed => Some(t(cx, "widgets.agentUsage.settings.currency.failed")),
         Status::Rate { shown, date } => Some(format!("{} · {date}", currency::rate_text(shown)).into()),
     };

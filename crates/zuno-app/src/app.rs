@@ -401,6 +401,7 @@ fn sync_widget_services(cx: &mut App) {
 /// What the widgets show.
 fn sync_feeds(cx: &mut App) {
     media::sync_source(cx);
+    crate::widgets::kinds::subscriptions::rates::sync(cx);
     #[cfg(feature = "focus")]
     crate::widgets::kinds::focus::sync(cx);
     #[cfg(feature = "open-apps")]
