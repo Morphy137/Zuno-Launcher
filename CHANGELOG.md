@@ -20,6 +20,7 @@
 - **Open apps**: clicking a program opens its window, and the small and medium cards show more programs. Windows' own processes and the ones that cannot be ended are no longer listed (Settings › Widgets › Open apps shows them again).
 - **Zuno actions**: keys that cannot run yet are no longer shown, and states and presses are animated.
 - **Window materials**: Mica, Mica Alt and Acrylic now look clearly different from each other, and there are two new ones: Liquid Glass, clear and bright with lit edges that follow the pointer, and Aurora, clouds of the theme's colors. Settings shows each one as a preview, the transparency slider is seen on the window while it moves, and a hint tells when Windows has transparency turned off.
+- **Animations**: the hub answers every hover, press and drag, and highlights glide from item to item in menus, lists, settings and choices. Sets grow out of their tile with their content, results and tiles come, go and change place smoothly, dragged tiles are drawn to their slot, and an app that opens sends a ring out of its icon.
 - **Window artwork**: position the hub decoration by dragging it in the settings preview.
 
 ### Fixes
@@ -27,7 +28,8 @@
 - **Music**: the dock preview shows the song title (it showed the album), its volume knob follows the level, and it has no empty space at the bottom. The turntable desktop card fills its space with times, shuffle and repeat, and long titles are no longer cut at the bottom. Spinning covers use less than half the CPU.
 - **Widgets panel**: dragging a card no longer swaps it with the next one at the slightest move.
 - Widgets hidden behind other windows slow their readings down, and new data redraws only the widget it belongs to: ten covered desktop widgets use about a tenth of the CPU they did.
-- **Agents**: a permission request showed only the first line of a command.
+- **Agents**: a permission request showed only the first line of a command, and its small card cut "Deny" in Spanish.
+- The hub with every widget in its panel uses about a fifth of the CPU it did while nothing happens.
 - **Agent usage**: figures match what Claude Code reports, with current model prices.
 - **Open apps** no longer stays on "Measuring…" while another window covers it.
 - Window artwork stays clear of the title bar, search footer and widgets panel.
