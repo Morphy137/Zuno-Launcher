@@ -25,7 +25,7 @@ use zuno_ui::{
     actions::{CONTEXT, ShowContextMenu},
     components::Tooltip,
     i18n::{t, t_with},
-    motion::{Transition, animate_from, swap},
+    motion::{Transition, swap},
     style::{Numeric as _, focus_handle, focus_ring, focus_visible},
     theme::hsla,
 };
@@ -192,7 +192,7 @@ fn closest(look: &Look, data: &Snapshot, window: &mut Window, cx: &mut App) -> i
         None => {
             let hit = data.report(Range::Week).cache_hit;
             let color = ui::mix_colors()[0];
-            let part = animate_from("usage-panel-cache", 0.0, hit, Transition::data(cx), window, cx);
+            let part = gauge::jump_from("usage-panel-cache", 0.0, hit, 0.02, Transition::data(cx), window, cx);
             let ring = gauge::ring(&look.theme, SIZE, 5.0, part, color, look.ink(0.1));
             let value = format::percent(f64::from(hit) * 100.0);
             let tip = format!("{}: {value}", t(cx, "widgets.agentUsage.kpi.cacheHit"));

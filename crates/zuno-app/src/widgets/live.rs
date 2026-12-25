@@ -47,6 +47,12 @@ pub fn observe<V: 'static>(kind: WidgetKind, showing: impl Fn(&V) -> bool + 'sta
     observe_if(kind, move |view, _| showing(view), cx);
 }
 
+/// Runs `changed` when `kind`'s data changes.
+pub fn follow<V: 'static>(kind: WidgetKind, changed: impl Fn(&mut V, &mut Context<V>) + 'static, cx: &mut Context<V>) {
+    let pulse = pulse(kind, cx);
+    cx.observe(&pulse, move |view, _, cx| changed(view, cx)).detach();
+}
+
 /// [`observe`] for a condition that needs the app.
 pub fn observe_if<V: 'static>(kind: WidgetKind, showing: impl Fn(&V, &App) -> bool + 'static, cx: &mut Context<V>) {
     let pulse = pulse(kind, cx);

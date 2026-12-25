@@ -13,8 +13,8 @@ use zuno_core::{
 };
 use zuno_shell::gpui::{
     AnyElement, App, Context, CursorStyle, ElementId, FocusHandle, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, Point, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    deferred, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Pixels, Point, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement,
+    Styled as _, Window, deferred, div, prelude::FluentBuilder as _, px,
 };
 use zuno_ui::{
     Theme,
@@ -35,6 +35,7 @@ use crate::widgets::{
 use super::{
     Hub, MenuSpec, edit,
     home::on_hub,
+    part::Part,
     shelf::{Placed, Resize},
     sort::{Drag, list_slot},
     ui::{self, handler, interactive},
@@ -223,7 +224,7 @@ fn slots(
     let spring = Transition::token(cx, DurationToken::Normal, EasingToken::Spring);
     let (offsets, sliding) = hub.widget_flip.offsets(&keys, hold.as_deref(), spring);
     if moving || sliding {
-        window.request_animation_frame();
+        zuno_ui::motion::frame(window, cx);
     }
     for slot in &mut slots {
         slot.offset = offsets.get(&kind_key(slot.placed.view.kind())).map_or(px(0.0), |o| o.y);
@@ -295,6 +296,7 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
     if slots.is_empty() {
         return div().flex_1().into_any_element();
     }
+    hub.cards.retain(|kind, _| slots.iter().any(|slot| slot.placed.view.kind() == *kind));
     let lifted = lifted_top(hub, window, cx);
     let mut list: Vec<AnyElement> = Vec::new();
     let mut top_layer: Option<AnyElement> = None;
@@ -302,7 +304,7 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
         let Slot { placed: Placed { view: widget, grow, leaving }, index, height, gap, offset } = slot;
         let kind = widget.kind();
         let full = if grow > 0.0 { height / grow } else { 0.0 };
-        let card = panel_card(hub, &widget, full, window, cx);
+        let card = card_part(hub, widget.clone(), full, cx);
         let slot_bounds = ui::bounds(&slot_id(kind), window, cx);
         // One that comes or goes shows as much of itself as it has room for.
         let card = div().w_full().h(s(height)).opacity(grow).when(grow < 1.0, |el| el.overflow_hidden()).child(card);
@@ -469,6 +471,13 @@ fn actions(cx: &Context<Hub>) -> widgets::Actions {
     }
 }
 
+/// The card of `widget`, `height` logical px tall, drawing on its own.
+fn card_part(hub: &mut Hub, widget: WidgetView, height: f32, cx: &mut Context<Hub>) -> AnyElement {
+    let part = hub.cards.entry(widget.kind()).or_insert_with(|| Part::new(cx)).clone();
+    let size = StyleRefinement::default().w_full().h(Theme::of(cx).px(height));
+    Part::element(&part, size, move |hub, window, cx| panel_card(hub, &widget, height, window, cx), cx)
+}
+
 /// A widget's card, `height` logical px tall. With another size its old content gives way to the new
 /// one over a plain card, so the panel never shows through.
 fn panel_card(
@@ -614,6 +623,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
     let theme = Theme::of(cx).clone();
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
+    hub.cards.clear();
     let slots = slots(hub, RAIL_GAP, |_, _, _, _| RAIL_TILE, window, cx);
     let lifted = lifted_top(hub, window, cx);
     let mut list: Vec<AnyElement> = Vec::new();

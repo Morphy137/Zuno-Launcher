@@ -15,13 +15,17 @@ pub(crate) mod launch;
 mod material;
 mod native;
 mod panel;
+mod part;
 mod set_overlay;
 mod settings;
 mod shelf;
 mod sort;
 pub(crate) mod ui;
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use gpui_base::input::InputEvent;
 use zuno_core::{
@@ -46,8 +50,8 @@ use zuno_shell::{
     gpui::{
         self, App, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle, Focusable as _,
         InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
-        ParentElement as _, Pixels, Point, Render, SharedString, Styled as _, Task, Window, WindowHandle, actions, div,
-        point, prelude::FluentBuilder as _, px, size,
+        ParentElement as _, Pixels, Point, Render, SharedString, StyleRefinement, Styled as _, Task, Window,
+        WindowHandle, actions, div, point, prelude::FluentBuilder as _, px, size,
     },
 };
 use zuno_ui::{
@@ -186,6 +190,8 @@ struct Motion {
     restore_maximized: bool,
     /// Left column width held while the window changes width (logical px).
     held_left: Option<f32>,
+    /// The last input.
+    touched: Option<Instant>,
 }
 
 pub struct Hub {
@@ -212,6 +218,10 @@ pub struct Hub {
     notice: Option<SharedString>,
     notice_task: Option<Task<()>>,
     pin_drag: Option<Drag>,
+    /// The cards of the panel.
+    cards: HashMap<WidgetKind, Entity<part::Part>>,
+    /// The side with the search, the home and All apps.
+    left: Entity<part::Part>,
     widget_drag: Option<Drag>,
     /// The bottom edge of a card being dragged to another size.
     widget_resize: Option<shelf::Resize>,
@@ -321,6 +331,8 @@ impl Hub {
             notice: None,
             notice_task: None,
             pin_drag: None,
+            cards: HashMap::new(),
+            left: part::Part::new(cx),
             widget_drag: None,
             widget_resize: None,
             widget_out: false,
@@ -342,8 +354,13 @@ impl Hub {
         hub.apply_material(window, cx);
         hub.restore_placement(window, cx);
         for kind in WidgetKind::ALL {
-            live::observe(kind, |hub: &Hub| hub.surface.is_visible(), cx);
+            live::follow(kind, move |hub: &mut Hub, cx| hub.data_changed(kind, cx), cx);
         }
+        // What changes in the hub may show in any part of it.
+        cx.observe_self(|hub, cx| {
+            hub.parts().for_each(|part| part.update(cx, |_, cx| cx.notify()));
+        })
+        .detach();
         hub
     }
 
@@ -351,6 +368,27 @@ impl Hub {
 
     fn is_shown(&self) -> bool {
         self.surface.is_visible()
+    }
+
+    /// What draws on its own.
+    fn parts(&self) -> impl Iterator<Item = &Entity<part::Part>> {
+        std::iter::once(&self.left).chain(self.cards.values())
+    }
+
+    /// Whether widget data shows outside the panel's cards: in the rail or in Settings.
+    fn draws_data(&self, cx: &App) -> bool {
+        self.settings.open || self.widgets_collapsed(cx)
+    }
+
+    /// New data of a widget: only what shows it draws again.
+    fn data_changed(&self, kind: WidgetKind, cx: &mut Context<Self>) {
+        if !self.is_shown() {
+            return;
+        }
+        match self.cards.get(&kind) {
+            Some(card) if !self.draws_data(cx) => card.update(cx, |_, cx| cx.notify()),
+            _ => cx.notify(),
+        }
     }
 
     /// The hotkey and the dock's Open button, like a taskbar button: show a hidden hub, minimize
@@ -758,9 +796,7 @@ impl Hub {
     /// The Focus timer moved: redraw while visible.
     #[cfg(feature = "focus")]
     pub fn focus_changed(&mut self, cx: &mut Context<Self>) {
-        if self.surface.is_visible() {
-            cx.notify();
-        }
+        self.data_changed(WidgetKind::Focus, cx);
     }
 
     pub fn set_media(&mut self, info: Option<MediaInfo>, _window: &mut Window, cx: &mut Context<Self>) {
@@ -768,9 +804,7 @@ impl Hub {
             return;
         }
         self.media = info;
-        if self.surface.is_visible() {
-            cx.notify();
-        }
+        self.data_changed(WidgetKind::Media, cx);
     }
 
     /// Window changes while shown: the Running sets widget follows (coalesced).
@@ -1446,7 +1480,8 @@ impl Hub {
             }
             return;
         }
-        let targets = cx.default_global::<NavTargets>().0.clone();
+        let mut targets = cx.default_global::<NavTargets>().0.clone();
+        targets.extend(self.parts().flat_map(|part| part.read(cx).nav.clone()));
         let search = self.search.read(cx).focus_handle(cx);
         let in_search = search.contains_focused(window, cx);
         // Horizontal arrows edit the query. Up moves spatially and Down jumps to the first result.
@@ -1574,6 +1609,7 @@ impl Hub {
     // ---- Pointer ----------------------------------------------------------------------------------
 
     fn on_mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        part::touch(self);
         if event.pressed_button != Some(MouseButton::Left) {
             return;
         }
@@ -1788,7 +1824,8 @@ impl Render for Hub {
         });
 
         let home_layer = (!covered).then(|| {
-            let left = home::render(self, window, cx);
+            let left =
+                part::Part::element(&self.left.clone(), StyleRefinement::default().size_full(), home::render, cx);
             let panel_width = if collapsed { RAIL_WIDTH } else { PANEL_WIDTH };
             let panel = panel::render(self, collapsed, window, cx);
             let held_left = self.motion.held_left;
@@ -1878,6 +1915,8 @@ impl Render for Hub {
             .on_action(cx.listener(|hub, _: &MoveWidgetDown, window, cx| hub.move_widget_by_key(1, window, cx)))
             .on_action(cx.listener(|hub, _: &ShrinkWidget, window, cx| hub.resize_widget_by_key(-1, window, cx)))
             .on_action(cx.listener(|hub, _: &GrowWidget, window, cx| hub.resize_widget_by_key(1, window, cx)))
+            .capture_key_down(cx.listener(|hub, _, _, _| part::touch(hub)))
+            .capture_any_mouse_down(cx.listener(|hub, _, _, _| part::touch(hub)))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))

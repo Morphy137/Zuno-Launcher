@@ -270,7 +270,7 @@ fn pinned_grid(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Any
     let spring = Transition::token(cx, DurationToken::Normal, EasingToken::Spring);
     let (offsets, running) = hub.pin_flip.offsets(&slots, dragging.as_ref().map(|d| d.key.as_str()), spring);
     if running {
-        window.request_animation_frame();
+        zuno_ui::motion::frame(window, cx);
     }
     let mut cells: Vec<AnyElement> = Vec::new();
     let mut lifted: Option<AnyElement> = None;
@@ -572,7 +572,7 @@ fn recent_drawer(hub: &mut Hub, open: bool, window: &mut Window, cx: &mut Contex
     let content = measured(div().pt(s(COLUMN_GAP)).child(body), &body_bounds);
     let height = full.min(f32::from(s(RECENT_MAX)));
     if full <= 0.0 {
-        window.request_animation_frame();
+        zuno_ui::motion::frame(window, cx);
     }
     div()
         .flex_none()

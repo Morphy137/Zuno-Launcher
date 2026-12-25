@@ -87,7 +87,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
     let slot_bounds = bounds_state(&("hub-set-slot", hub.set.opening).into(), window, cx);
     let (Some(full), Some(slot)) = (*content_bounds.read(cx), *slot_bounds.read(cx)) else {
         // Measure the resting layout before painting any surface, border or shadow.
-        window.request_animation_frame();
+        zuno_ui::motion::frame(window, cx);
         let probe = measured(measured(content, &content_bounds), &slot_bounds).opacity(0.0);
         return Some(deferred(scrim.child(probe)).with_priority(1).into_any_element());
     };

@@ -7,7 +7,7 @@
 use std::time::{Duration, Instant};
 
 use zuno_core::tokens::{CubicBezier, DurationToken, EasingToken, Motion};
-use zuno_shell::gpui::{App, ElementId, Window};
+use zuno_shell::gpui::{App, ElementId, EntityId, Global, Window};
 
 use crate::theme::Theme;
 
@@ -128,7 +128,7 @@ pub fn animate_from(
         (tween.value_at(now), tween.is_running(now))
     });
     if running {
-        window.request_animation_frame();
+        frame(window, cx);
     }
     value
 }
@@ -209,7 +209,7 @@ pub fn swap<K: PartialEq + 'static, T: Clone + 'static>(
         }
     });
     if running {
-        window.request_animation_frame();
+        frame(window, cx);
     }
     drawn
 }
@@ -303,9 +303,42 @@ pub fn rows<K: PartialEq + 'static, T: Clone + 'static>(
         state.get_or_insert_with(|| Rows(Vec::new())).step(items, moves, out, into, now)
     });
     if running {
-        window.request_animation_frame();
+        frame(window, cx);
     }
     rows
+}
+
+/// Nobody is following what draws now: its transitions run at about [`CALM_FRAME`].
+struct Calm(bool);
+
+impl Global for Calm {}
+
+/// The least time between two frames of a calm transition: 60 to 80 a second whatever the screen
+/// can do, and every frame of a 60 Hz one.
+const CALM_FRAME: Duration = Duration::from_millis(12);
+
+/// Whether what draws from now on may skip frames of a fast screen, as nobody is touching it.
+pub fn set_calm(calm: bool, cx: &mut App) {
+    cx.set_global(Calm(calm));
+}
+
+/// Draws the current view again, for a transition that is still running.
+pub fn frame(window: &Window, cx: &App) {
+    if cx.try_global::<Calm>().is_some_and(|calm| calm.0) {
+        wait_frame(window, window.current_view(), Instant::now());
+    } else {
+        window.request_animation_frame();
+    }
+}
+
+fn wait_frame(window: &Window, view: EntityId, drawn: Instant) {
+    window.on_next_frame(move |window, cx| {
+        if drawn.elapsed() >= CALM_FRAME {
+            cx.notify(view);
+        } else {
+            wait_frame(window, view, drawn);
+        }
+    });
 }
 
 /// Child id `name` under `id`, for the several pieces of state one component keeps.

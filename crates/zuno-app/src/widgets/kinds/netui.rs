@@ -211,7 +211,7 @@ impl RenderOnce for Turning {
             (angle, !matches!(turn, Turn::Rest))
         });
         if moving {
-            window.request_animation_frame();
+            zuno_ui::motion::frame(window, cx);
         }
         svg()
             .flex_none()

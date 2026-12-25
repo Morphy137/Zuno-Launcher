@@ -280,7 +280,7 @@ pub fn press_bounce(clock: &Entity<Option<Instant>>, window: &mut Window, cx: &m
     let Some(start) = *clock.read(cx) else { return 1.0 };
     let scale = press_scale(start.elapsed(), normal, theme);
     if start.elapsed() < normal {
-        window.request_animation_frame();
+        crate::motion::frame(window, cx);
     }
     scale
 }

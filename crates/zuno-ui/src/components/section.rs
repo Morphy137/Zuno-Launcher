@@ -152,7 +152,7 @@ impl RenderOnce for Section {
                 (false, Some(h)) => clip.h(h * fold.max(0.0)),
                 // Not measured yet: lay it out once at full height, invisibly, then fold from there.
                 (false, None) => {
-                    window.request_animation_frame();
+                    crate::motion::frame(window, cx);
                     clip.h(gpui::px(0.))
                 }
             }

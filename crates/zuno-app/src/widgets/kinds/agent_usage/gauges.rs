@@ -15,7 +15,7 @@ use zuno_ui::{
     actions::{Activate, CONTEXT},
     components::Tooltip,
     i18n::{t, t_with},
-    motion::{Transition, animate_from},
+    motion::Transition,
     style::{Feedback as _, Numeric as _, focus_handle, focus_ring, focus_visible},
     theme::hsla,
 };
@@ -26,7 +26,11 @@ use super::{
     format::{duration, percent},
     ui::{self, Look},
 };
-use crate::{picture::Shape, state::Store, widgets::kinds::subscriptions};
+use crate::{
+    picture::Shape,
+    state::Store,
+    widgets::kinds::{gauge::jump_from, subscriptions},
+};
 
 /// The agents that report limits and are on.
 pub fn quota_agents(cx: &App) -> Vec<Agent> {
@@ -66,7 +70,7 @@ fn gone(limit: &Limit, now: i64) -> f32 {
 /// `limit` as a ring of `size`, filling from empty when it appears.
 pub fn ring(look: &Look, place: &str, limit: &Limit, size: f32, stroke: f32, window: &mut Window, cx: &mut App) -> Div {
     let id = SharedString::from(format!("{place}-{}-{}", ui::agent_name(limit.agent), limit.window_minutes));
-    let used = animate_from(id, 0.0, limit.used_percent as f32 / 100.0, Transition::data(cx), window, cx);
+    let used = jump_from(id, 0.0, limit.used_percent as f32 / 100.0, 0.02, Transition::data(cx), window, cx);
     div().flex_none().relative().size(look.px(size)).child(subscriptions::ring(
         &look.theme,
         size * look.scale(),
