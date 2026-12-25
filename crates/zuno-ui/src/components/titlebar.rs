@@ -3,12 +3,15 @@
 //! layouts, double-click maximize), drawn with theme glyphs, subtle hover, and a
 //! red close button with a white glyph.
 
-use std::rc::Rc;
+use std::{
+    rc::Rc,
+    sync::{Arc, LazyLock},
+};
 
 use zuno_shell::gpui::{
-    self, AccessibleAction, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div,
-    prelude::FluentBuilder as _, svg,
+    self, AccessibleAction, App, ElementId, Image, ImageFormat, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    WindowControlArea, div, img, prelude::FluentBuilder as _, svg,
 };
 
 use super::Handler;
@@ -21,6 +24,12 @@ use crate::{
 };
 
 pub const TITLE_BAR_HEIGHT: f32 = 34.0;
+
+/// The Zuno mark at title bar size, in its own colours in every theme.
+static MARK: LazyLock<Arc<Image>> = LazyLock::new(|| {
+    let svg = include_bytes!("../../../../resources/brand/zuno-small.svg");
+    Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec()))
+});
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Caption {
@@ -176,19 +185,7 @@ impl RenderOnce for TitleBar {
                     .gap(s(8.0))
                     .pl(s(14.0))
                     .window_control_area(WindowControlArea::Drag)
-                    .child(
-                        div()
-                            .size(s(16.0))
-                            .rounded(s(4.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(theme.gradient(&theme.tokens().gradients.mark))
-                            .text_size(s(10.0))
-                            .font_weight(theme.semibold())
-                            .text_color(hsla(c.mark_glyph))
-                            .child("Z"),
-                    )
+                    .child(img(MARK.clone()).flex_none().size(s(16.0)))
                     .child(
                         div()
                             .text_size(theme.text_size(TextSize::Caption))

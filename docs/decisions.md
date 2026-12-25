@@ -144,8 +144,11 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   however long or fast (inertia included), so a touchpad never runs through every set; over the Music well
   the wheel keeps changing the volume (one step per notch or per 40 px of pan). There are no right-hand actions: the Open Zuno and Launch set buttons were removed
   (owner feedback round 3), so the row ends with the apps or the media card and both ends keep the same inset.
-- Brand mark: `resources/windows/zuno.ico` uses the Frost rounded-square `Z` mark (replacing the placeholder
-  blue circle); the dock left cluster still uses the `apps` glyph.
+- Brand mark (owner, 2026-12-25; replaces the blue Frost `Z`): a rounded white `Z` ending in the yellow dot of an
+  open app, on an orange, pink and violet tile. It keeps its own colours in every theme, so it is told apart at a
+  glance. Sources in `resources/brand`: `zuno.svg`, and `zuno-small.svg` drawn on the pixel grid for 24 px and less;
+  `scripts/build-icon.py` builds `resources/windows/zuno.ico` from them (executable, tray, installer, shortcuts).
+  The title bar draws `zuno-small.svg`. The dock left cluster still uses the `apps` glyph.
 - Dock material is a **solid theme surface** (v9: one vertical gradient from surface solid at the screen
   edge to surface top over the full dock height, shoulders included), not Mica: DWM backdrops ignore `SetWindowRgn` and
   would fill the whole window rectangle (S2). Mica is used only on rectangular windows.
