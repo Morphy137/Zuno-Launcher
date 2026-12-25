@@ -320,7 +320,7 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
     );
     items.push(gap(4.0, cx));
     let width = f32::from(window.viewport_size().width) / Theme::of(cx).tokens().ui_scale - NAV_WIDTH - 32.0;
-    items.push(materials::grid(hub, ((width / 190.0) as usize).clamp(2, 4), window, cx));
+    items.push(materials::grid(hub, width, window, cx));
     items.push(gap(4.0, cx));
     items.extend(materials::hint(cx));
     items.push(transparency(hub, appearance.transparency, cx));

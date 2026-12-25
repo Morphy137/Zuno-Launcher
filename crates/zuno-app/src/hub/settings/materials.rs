@@ -137,9 +137,10 @@ fn picture(recipe: Option<&Recipe>, solid: [Rgba; 2], size: (usize, usize), scal
     Some(Arc::new(RenderImage::new([Frame::new(image)])))
 }
 
-/// The tiles, `columns` per row.
-pub fn grid(hub: &mut Hub, columns: usize, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
+/// The tiles in a page `width` logical px wide: all in one row where they fit.
+pub fn grid(hub: &mut Hub, width: f32, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
     paint(hub, window, cx);
+    let columns = [OFFERS.len(), 4, 3].into_iter().find(|&n| width / n as f32 >= 165.0).unwrap_or(2);
     let theme = Theme::of(cx).clone();
     let selected = Store::of(cx).config.appearance.material;
     let fade =
@@ -244,10 +245,8 @@ fn tile(
     let s = |v: f32| theme.px(v);
     let radius = theme.radius_control();
     let layer = |image: Arc<RenderImage>, opacity: f32| {
-        div()
-            .absolute()
-            .inset_0()
-            .child(img(image).size_full().object_fit(ObjectFit::Fill).rounded(radius).opacity(opacity))
+        let filled = img(image).size_full().object_fit(ObjectFit::Fill).rounded(radius).opacity(opacity);
+        div().absolute().top_0().left_0().size_full().child(filled)
     };
     let preview = div()
         .relative()

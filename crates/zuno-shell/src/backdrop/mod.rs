@@ -99,7 +99,8 @@ pub(crate) fn show(hwnd: HWND, look: &Look, glide: Glide) -> bool {
     LAYERS.with(|layers| {
         let mut layers = layers.borrow_mut();
         let key = hwnd.0 as isize;
-        if !layers.contains_key(&key) {
+        let fresh = !layers.contains_key(&key);
+        if fresh {
             let Some(layer) = Layer::new(hwnd, look).inspect_err(|e| eprintln!("window material: {e}")).ok() else {
                 return false;
             };
@@ -110,7 +111,8 @@ pub(crate) fn show(hwnd: HWND, look: &Look, glide: Glide) -> bool {
         }
         let Some(layer) = layers.get_mut(&key) else { return false };
         layer.look = look.clone();
-        let shown = layer.apply(glide).inspect_err(|e| eprintln!("window material: {e}")).is_ok();
+        let shown = if fresh { layer.uncover(glide) } else { layer.apply(glide) };
+        let shown = shown.inspect_err(|e| eprintln!("window material: {e}")).is_ok();
         if !shown {
             layers.remove(&key);
         }
@@ -287,13 +289,33 @@ impl Layer {
         self.active && self.look.recipe.is_some()
     }
 
+    /// A new layer starts as the solid window that was showing, with the material ready under it.
+    fn uncover(&mut self, glide: Glide) -> Result<()> {
+        for (stop, &solid) in self.solid.stops.iter().zip(&self.look.solid) {
+            stop.SetColor(color(solid))?;
+        }
+        self.solid.visual.SetOpacity(1.0)?;
+        self.dress(Glide::INSTANT)?;
+        self.cover(glide)
+    }
+
     /// Glides every visual to the current look.
     fn apply(&mut self, glide: Glide) -> Result<()> {
-        self.resize()?;
+        self.dress(glide)?;
+        self.cover(glide)
+    }
+
+    /// Shows or hides the solid look over the material.
+    fn cover(&self, glide: Glide) -> Result<()> {
         let m = Motion::new(&self.compositor, glide)?;
         m.colors(&self.solid.stops, &self.look.solid)?;
+        m.scalar(&self.solid.visual, "Opacity", f32::from(u8::from(!self.lively())))
+    }
+
+    fn dress(&mut self, glide: Glide) -> Result<()> {
+        self.resize()?;
+        let m = Motion::new(&self.compositor, glide)?;
         let lively = self.lively();
-        m.scalar(&self.solid.visual, "Opacity", f32::from(u8::from(!lively)))?;
         let scale = self.scale();
         if let Some(r) = self.look.recipe.clone() {
             let from_wallpaper = r.source == Source::Wallpaper && self.wallpaper_effect.is_some();

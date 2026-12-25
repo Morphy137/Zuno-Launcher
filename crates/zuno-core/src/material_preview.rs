@@ -65,7 +65,7 @@ fn through(recipe: &Recipe, seen: Pixel, (u, v): (f32, f32), edge: f32, grain: f
     let sheen = (((u - 0.5) / 0.75).powi(2) + ((v + 0.08) / 0.42).powi(2)).sqrt();
     color = over(color, recipe.sheen, (1.0 - sheen).max(0.0));
     color = over(color, recipe.rim, edge * (0.35 + 0.6 * (1.0 - (u + v) / 2.0)));
-    color.map(|c| c + (grain - 0.5) * recipe.grain * 1.6)
+    color.map(|c| c + (grain - 0.5) * recipe.grain * 0.8)
 }
 
 struct Picture {
