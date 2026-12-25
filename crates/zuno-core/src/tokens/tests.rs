@@ -102,12 +102,7 @@ fn css_variables_match_for_user_themes_and_the_palette_helper() {
     let dressed = |palette: &Theme| legacy_css_variables(&apply(palette, &Appearance::default(), true));
     assert_eq!(ResolvedTheme::of_palette(&theme).css_variables(), dressed(&theme));
     for palette in palettes() {
-        assert_eq!(
-            ResolvedTheme::of_palette(&palette).css_variables(),
-            dressed(&palette),
-            "{}",
-            palette.id
-        );
+        assert_eq!(ResolvedTheme::of_palette(&palette).css_variables(), dressed(&palette), "{}", palette.id);
     }
 }
 

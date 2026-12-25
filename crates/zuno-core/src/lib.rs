@@ -30,6 +30,7 @@ pub mod icons;
 #[cfg(windows)]
 pub mod launch;
 pub mod material;
+pub mod material_preview;
 pub mod net;
 pub mod open_apps;
 pub mod personalize;
