@@ -78,6 +78,8 @@ pub struct Look {
 const SUBCLASS_ID: usize = 0x5A56;
 /// Radius of the light that follows the pointer, and of its glint on the rim, logical px.
 const LIGHT_RADIUS: f32 = 190.0;
+/// Strokes that make the bevel.
+const BEVEL: usize = 5;
 /// Windows 11 rounds windows by 8 logical px.
 const CORNER: f32 = 8.0;
 /// Place and size of Aurora's clouds, in window sizes: centre x, centre y, width, height.
@@ -154,6 +156,11 @@ struct Rim {
     shapes: [CompositionSpriteShape; 2],
     edge: CompositionLinearGradientBrush,
     edge_stops: Vec<CompositionColorGradientStop>,
+    /// The lens band lit like a bevel: bright towards the light, and again on the far corner.
+    /// Strokes of growing width from the edge inwards, so that together they fade into the glass.
+    bevel: Vec<(CompositionSpriteShape, CompositionRoundedRectangleGeometry)>,
+    bevel_brush: CompositionLinearGradientBrush,
+    bevel_stops: Vec<CompositionColorGradientStop>,
     glint: CompositionRadialGradientBrush,
     glint_stops: Vec<CompositionColorGradientStop>,
 }
@@ -314,6 +321,7 @@ impl Layer {
             m.visible(&self.light.visual, lively && r.light.a > 0)?;
             let (edge, rim) = (|share: f32| r.rim.with_opacity(share), &self.rim);
             m.colors(&rim.edge_stops, &[edge(0.95), edge(0.28), edge(0.16), edge(0.55)])?;
+            m.colors(&rim.bevel_stops, &[edge(0.11), edge(0.03), edge(0.015), edge(0.07)])?;
             m.colors(&rim.glint_stops, &[edge(1.0), clear(r.rim)])?;
             m.visible(&rim.visual, lively && r.rim.a > 0)?;
         } else {
@@ -363,6 +371,14 @@ impl Layer {
         self.rim.geometry.SetOffset(v2(line / 2.0, line / 2.0))?;
         self.rim.geometry.SetSize(v2(width - line, height - line))?;
         self.rim.geometry.SetCornerRadius(v2((corner - line / 2.0).max(0.0), (corner - line / 2.0).max(0.0)))?;
+        for (step, (shape, geometry)) in self.rim.bevel.iter().enumerate() {
+            let band = lens * 1.5 * (step + 1) as f32 / BEVEL as f32;
+            let turn = (corner - band / 2.0).max(0.0);
+            geometry.SetOffset(v2(band / 2.0, band / 2.0))?;
+            geometry.SetSize(v2(width - band, height - band))?;
+            geometry.SetCornerRadius(v2(turn, turn))?;
+            shape.SetStrokeThickness(band)?;
+        }
         for (shape, thickness) in self.rim.shapes.iter().zip([line, line * 1.5]) {
             shape.SetStrokeThickness(thickness)?;
         }
@@ -386,8 +402,11 @@ impl Layer {
         let screen = info.rcMonitor;
         let x = light_from((window.left as f32, window.right as f32), (screen.left as f32 + screen.right as f32) / 2.0);
         self.sheen_brush.SetEllipseCenter(v2(x, -0.08))?;
-        self.rim.edge.SetStartPoint(v2(x, 0.0))?;
-        self.rim.edge.SetEndPoint(v2(1.0 - x, 1.0))
+        for brush in [&self.rim.edge, &self.rim.bevel_brush] {
+            brush.SetStartPoint(v2(x, 0.0))?;
+            brush.SetEndPoint(v2(1.0 - x, 1.0))?;
+        }
+        Ok(())
     }
 
     /// Follows the pointer (client px), or lets the light go out.
@@ -569,14 +588,22 @@ impl Rim {
         let glint = c.CreateRadialGradientBrush()?;
         glint.SetMappingMode(CompositionMappingMode::Absolute)?;
         let glint_stops = stops(c, &glint.cast()?, &[0.0, 1.0])?;
-        let shape = |brush: &CompositionGradientBrush| -> Result<CompositionSpriteShape> {
-            let shape = c.CreateSpriteShapeWithGeometry(&geometry)?;
+        let bevel_brush = c.CreateLinearGradientBrush()?;
+        let bevel_stops = stops(c, &bevel_brush.cast()?, &[0.0, 0.3, 0.7, 1.0])?;
+        let shape = |along: &CompositionRoundedRectangleGeometry, brush: &CompositionGradientBrush| {
+            let shape = c.CreateSpriteShapeWithGeometry(along)?;
             shape.SetStrokeBrush(brush)?;
             visual.Shapes()?.Append(&shape)?;
-            Ok(shape)
+            Ok::<_, windows::core::Error>(shape)
         };
-        let shapes = [shape(&edge.cast()?)?, shape(&glint.cast()?)?];
-        Ok(Self { visual, geometry, shapes, edge, edge_stops, glint, glint_stops })
+        let bevel = (0..BEVEL)
+            .map(|_| {
+                let along = c.CreateRoundedRectangleGeometry()?;
+                Ok((shape(&along, &bevel_brush.cast()?)?, along))
+            })
+            .collect::<Result<_>>()?;
+        let shapes = [shape(&geometry, &edge.cast()?)?, shape(&geometry, &glint.cast()?)?];
+        Ok(Self { visual, geometry, shapes, edge, edge_stops, bevel, bevel_brush, bevel_stops, glint, glint_stops })
     }
 }
 

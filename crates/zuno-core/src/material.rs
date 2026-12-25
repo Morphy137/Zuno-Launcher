@@ -118,7 +118,7 @@ fn spec(material: Material) -> Option<Spec> {
             lens: 7.0,
             sheen: [0.05, 0.55],
             light: [0.06, 0.50],
-            rim: [0.60, 0.95],
+            rim: [0.85, 1.0],
             ..MICA
         },
         Material::Aurora => Spec {
@@ -234,13 +234,14 @@ pub fn dress(theme: &mut Theme, transparency: u8) {
     let control = card + (1.0 - card) * 0.3;
     // Glass cards catch the light at the top and thin out downwards.
     let (upper, lower) = if glass { ((card * 1.2).min(1.0), card * 0.8) } else { (card, card) };
+    let sheet = |key: &str| if glass && !dark { WHITE } else { solid(key) };
     let mut tokens = vec![
         ("backdropTop", hex_alpha(top, alpha)),
         ("backdrop", hex_alpha(bottom, alpha)),
         ("panel", hex_alpha(solid("panel"), panel)),
         ("card", hex_alpha(solid("card"), card)),
-        ("cardTop", hex_alpha(solid("cardTop"), upper)),
-        ("cardBottom", hex_alpha(solid("cardBottom"), lower)),
+        ("cardTop", hex_alpha(sheet("cardTop"), upper)),
+        ("cardBottom", hex_alpha(sheet("cardBottom"), lower)),
         ("cardSubtle", hex_alpha(solid("cardSubtle"), card * 0.7)),
         ("control", hex_alpha(solid("control"), control)),
         ("controlHover", hex_alpha(solid("controlHover"), control + (1.0 - control) * 0.5)),
@@ -263,11 +264,12 @@ pub fn dress(theme: &mut Theme, transparency: u8) {
     }
 }
 
-/// Bright upper and lower edges and a soft shadow for everything that sits on glass.
+/// Bright upper and lower edges and a soft shadow for everything that sits on glass. The shadow is
+/// also seen through the card, so it stays faint where the card should be light.
 fn glass_edges(theme: &mut Theme, text: [u8; 3], dark: bool) {
     let shade = |alpha: f64| hex_alpha(if dark { [0; 3] } else { text }, alpha);
     let white = |alpha: f64| hex_alpha(WHITE, alpha);
-    let (upper, lower, near, far) = if dark { (0.34, 0.10, 0.22, 0.16) } else { (1.0, 0.6, 0.10, 0.07) };
+    let (upper, lower, near, far) = if dark { (0.34, 0.10, 0.22, 0.16) } else { (1.0, 0.7, 0.05, 0.04) };
     let edges = format!("inset 0 1px 0 {}, inset 0 -1px 0 {}", white(upper), white(lower));
     for key in ["card", "cardRaised", "settingCard", "folder"] {
         theme.shadow.insert(key.into(), format!("0 1px 2px {}, 0 4px 12px {}, {edges}", shade(near), shade(far)));
