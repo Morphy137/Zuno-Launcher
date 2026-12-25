@@ -146,9 +146,10 @@ impl Slots {
         for item in items {
             let found = (!switched)
                 .then(|| {
-                    self.slots.iter().enumerate().position(|(i, s)| {
-                        s.index.is_some() && s.item.id == item.id && !known.contains(&Some(i))
-                    })
+                    self.slots
+                        .iter()
+                        .enumerate()
+                        .position(|(i, s)| s.index.is_some() && s.item.id == item.id && !known.contains(&Some(i)))
                 })
                 .flatten();
             known.push(found);
@@ -222,7 +223,10 @@ impl Slots {
             if slot.item.running || slot.opening.is_some_and(|at| now.duration_since(at) >= tok::OPENING_MAX) {
                 slot.opening = None;
             }
-            slot.waiting.go(on(slot.opening.is_some()), enter, now);
+            // The bar stays lit until the new window is active too, so it never shrinks in between.
+            let hold = if slot.item.running { m.duration_normal() } else { Duration::ZERO };
+            let over = if slot.opening.is_some() { enter } else { Curve::new(hold, m.duration_fast(), m.enter) };
+            slot.waiting.go(on(slot.opening.is_some()), over, now);
             slot.running.go(on(slot.item.running || slot.item.active), enter, now);
             slot.active.go(on(slot.item.active), enter, now);
         }

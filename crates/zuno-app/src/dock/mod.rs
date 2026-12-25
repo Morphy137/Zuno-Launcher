@@ -44,9 +44,7 @@ mod wheel;
 #[cfg_attr(not(feature = "zuno-actions"), path = "zuno_actions_off.rs")]
 mod zuno_actions;
 
-use std::{
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use zuno_core::{
     catalog::lookup::Lookup,
@@ -315,9 +313,12 @@ pub struct Dock {
     last_preview_mode: PreviewMode,
     /// Context menu opened by right-clicking a dock widget well.
     well_menu: Option<menu::WellMenu>,
+    drawn_menu: menu::Drawn,
     /// Active or armed drag-to-reorder of a dock widget well.
     well_drag: Option<drag::WellDrag>,
     card: Option<card::Card>,
+    /// The card that just closed, while it fades out.
+    closing_card: Option<card::Card>,
     #[cfg_attr(not(feature = "open-apps"), allow(dead_code))]
     apps_preview: open_apps::Preview,
     /// The Focus preview card, since it opened.
@@ -429,8 +430,10 @@ impl Dock {
             pending_preview: None,
             last_preview_mode: Store::of(cx).config.dock.preview_mode,
             well_menu: None,
+            drawn_menu: Default::default(),
             well_drag: None,
             card: None,
+            closing_card: None,
             apps_preview: Default::default(),
             focus_preview: None,
             window_hovered: false,

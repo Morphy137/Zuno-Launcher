@@ -198,6 +198,41 @@ impl Value {
     }
 }
 
+/// A menu or card under the dock: 0 gone → 1 here. It comes down out of the slab and goes back
+/// up, faster; turning round half way never jumps.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Presence(Value);
+
+impl Presence {
+    /// Travel while it comes and goes, page px.
+    const RISE: f32 = 8.0;
+
+    pub fn show(&mut self, over: Duration, m: &Motion, now: Instant) {
+        if self.0.target() != 1.0 {
+            self.0.go(1.0, Curve::new(Duration::ZERO, over, m.enter), now);
+        }
+    }
+
+    pub fn hide(&mut self, m: &Motion, now: Instant) {
+        if self.0.target() != 0.0 {
+            self.0.go(0.0, Curve::new(Duration::ZERO, m.duration_faster(), m.exit), now);
+        }
+    }
+
+    pub fn at(&self, now: Instant) -> f32 {
+        self.0.at(now).clamp(0.0, 1.0)
+    }
+
+    /// How far above its place it is, page px.
+    pub fn rise(&self, now: Instant) -> f32 {
+        (1.0 - self.at(now)) * Self::RISE
+    }
+
+    pub fn running(&self, now: Instant) -> bool {
+        self.0.running(now)
+    }
+}
+
 /// The surface outline between two shapes.
 #[derive(Clone, Copy, Debug)]
 pub struct Morph {

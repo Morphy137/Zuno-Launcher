@@ -15,7 +15,7 @@ use super::{
 };
 
 /// The others make room for a dragged well on a spring (without its bounce in reduced motion).
-const MAKE_ROOM: Spring = Spring::new(0.08, 0.5);
+const MAKE_ROOM: Spring = Spring::new(0.03, 0.5);
 
 struct Part {
     kind: PartKind,
