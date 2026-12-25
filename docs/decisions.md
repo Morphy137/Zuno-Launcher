@@ -552,11 +552,15 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     `%LOCALAPPDATA%/Zuno/usage`. Claude Code or Gemini CLI imports replace that provider’s entire native
     log source while enabled, preventing duplicates. Antigravity covers instrumented SDK turns only.
     The bridge and all three import switches are optional. Zuno leaves provider configurations untouched.
-  - **Sizes:** desktop Small is the panel card, Medium the designed 500 px card, Large the same at 120 %.
-    **Usage**, **Limits** and **Costs** are local views per window, initially Usage. Usage and Costs
-    cover seven days on the panel and Small card. Medium and Large use the default range from Settings
+  - **Sizes:** desktop Small is a 224 px card, Medium the designed 500 px card, Large the same at 120 %.
+    **Usage**, **Limits** and **Costs** are local views of the desktop card, initially Usage. Usage and Costs
+    cover seven days on the Small card. Medium and Large use the default range from Settings
     until the user selects a different range in that window. Limits shows current observations only.
     Settings opens the guides folder beside the executable, with a source-tree fallback for debug builds.
+  - **Panel card** (2026-12-25): no tabs, always seven days. Small: today's cost and tokens, a bar per day and a ring
+    with the limit closest to its end (without limits, the share read from the cache). Medium: today and the week, a
+    gauge per agent that reports limits (pressing Codex's asks for them) and the bars. Large: also the four models that
+    cost the most and the split of tokens.
   - **Alerts** (off by default, never cap): daily cost over an amount; an hour costing over 3× the usual active
     hour of the last 14 days (and over $2); a limit window reaching 75 % and 90 %; a weekly summary. Each is sent once, as a Windows toast (shared
     helper, see Delivery above).
@@ -734,8 +738,11 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     Windows Graphics Capture, not older capture methods. "Blur text until hover" covers bubbles of the desktop
     card until the pointer is on them (GPUI has no text blur, so a bar stands in); the dock preview already opens
     on hover.
-  - **Surfaces:** dock well and hover preview, rail icon, panel card, desktop S (the panel card) / M (the designed
+  - **Surfaces:** dock well and hover preview, rail icon, panel card, desktop S (a row of people) / M (the designed
     340 px card) / L (120 %), and Settings › Widgets › Discord. No ⋯ button and no voice controls.
+  - **Panel card** (2026-12-25): Small shows who wrote, or what the only one said. Medium and Large put Discord's band
+    over the conversations that fit whole, two and three, with as many lines as there is room for; the other people
+    wait in the band. There is no presence or voice to show: notifications are the only source.
 
 - **Agents widget** (2026-12-12): live coding-agent sessions and their permission requests (feature `agents`;
   nothing starts until the widget is placed).
@@ -773,8 +780,11 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - Sessions keep the current action (paths shown relative to the project), diff size and files, group by
     project, finished ones stay N minutes; a click focuses the agent's terminal window (by its process
     ancestry) or opens the project folder. Sound on request; toast when a session finishes.
-  - Surfaces: dock well (most urgent / latest session; Allow and Deny inline) with a hover preview, panel card
-    (up to 4 rings), rail ring with a count, desktop card S/M/L and the settings page.
+  - **Panel card** (2026-12-25): Small is one session in three lines or a ring per session; Medium puts the most urgent
+    one over the others (or over the figures of the only one); Large lists up to four with their diff bar. A request
+    comes first at every size, with Allow and Deny. When nothing runs, the last six sessions that left the list stand
+    in with how long ago they ended (kept in memory only); without any, a button opens the settings.
+  - Surfaces: dock well (most urgent / latest session; Allow and Deny inline) with a hover preview, panel card, rail ring with a count, desktop card S/M/L and the settings page.
 
 - **Subscriptions 1.0** (rebuilt to design row 07; config kind `subscriptions` unchanged):
   - Entry: name, plan, price, currency, weekly / monthly / yearly every N ("Custom" is N ≠ 1), next charge,
@@ -821,10 +831,14 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - Differences from the design: no "Open links in" option (the default browser is the only choice), no
     "Add" for repositories outside the account, the run is labelled with its repository instead of a PR number.
   - Debug builds only: `ZUNO_GITHUB_FIXTURE=1` shows recorded answers, for screenshots without an account.
-    It and `ZUNO_DISCORD_SAMPLE` also accept the path of a script file, to see data arrive.
+    It and `ZUNO_DISCORD_SAMPLE` also accept the path of a script file, to see data arrive. The Discord script may
+    start with `only` (without the fixed messages) or `denied`.
 - **Service status was removed** (owner, 2026-12-24): not needed. Its config entries are dropped on load (schema v12).
-- Surfaces: dock well with a hover preview (dock timer 31), rail ring, panel card, desktop S (the panel
-  card) / M / L and a settings page; its strings live in `resources/locales/net.{en,es}.json`.
+- **Panel card** (2026-12-25): Small is the ring of checks, the latest run and the counters; Medium its pipeline (or the
+  counters and a pull request), what broke and who waits; Large also the pull requests and the contribution squares,
+  which grow with the room left. It follows the widget's "show" settings.
+- Surfaces: dock well with a hover preview (dock timer 31), rail ring, panel card, desktop S (the panel's
+  Medium) / M / L and a settings page; its strings live in `resources/locales/net.{en,es}.json`.
 
 ## Interface size
 - Settings › Personalization › Interface size: 50, 75, 100 (default), 125, 150 % (`appearance.uiScale`, config
