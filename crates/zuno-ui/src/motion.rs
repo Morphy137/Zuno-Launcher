@@ -319,9 +319,9 @@ struct Calm(bool);
 
 impl Global for Calm {}
 
-/// The least time between two frames of a calm transition: 60 to 80 a second whatever the screen
-/// can do, and every frame of a 60 Hz one.
-const CALM_FRAME: Duration = Duration::from_millis(12);
+/// The least time between two frames of a calm transition: 30 to 45 a second whatever the screen
+/// can do, enough for the short fades of readings and rotations.
+const CALM_FRAME: Duration = Duration::from_millis(22);
 
 /// Whether what draws from now on may skip frames of a fast screen, as nobody is touching it.
 pub fn set_calm(calm: bool, cx: &mut App) {
