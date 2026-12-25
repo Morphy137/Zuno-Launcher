@@ -20,8 +20,8 @@ use zuno_ui::{
 
 use super::{
     super::gauge::{self, Run},
-    amber, counting, date_text, logo, month_bar, month_long, month_short, open_editor, panel, price, renewal, rising,
-    total,
+    amber, counting, date_text, has_long_amounts, logo, month_bar, month_long, month_short, open_editor, panel, price,
+    renewal, rising, total,
 };
 use crate::{
     hub::ui::{self, handler, interactive},
@@ -33,13 +33,21 @@ const LARGE: f32 = 1.2;
 /// Left edge of the Due and Price columns inside the card's 420 px of content.
 const DUE_X: f32 = 282.0;
 const PRICE_X: f32 = 364.0;
+/// How far left both move for amounts such as `CL$12,990`.
+const LONG_AMOUNTS: f32 = 24.0;
 
 struct Look<'a> {
     theme: &'a Theme,
     scale: f32,
+    /// Width of the Price column.
+    price: f32,
 }
 
 impl Look<'_> {
+    fn price_width(data: &Data) -> f32 {
+        420.0 - PRICE_X + if has_long_amounts(data) { LONG_AMOUNTS } else { 0.0 }
+    }
+
     fn s(&self, v: f32) -> zuno_shell::gpui::Pixels {
         self.theme.px(v * self.scale)
     }
@@ -57,7 +65,7 @@ fn columns(look: &Look, first: AnyElement, due: AnyElement, price: AnyElement) -
         .items_center()
         .child(div().flex_1().min_w_0().child(first))
         .child(div().flex_none().w(look.s(PRICE_X - DUE_X)).child(due))
-        .child(div().flex_none().w(look.s(420.0 - PRICE_X)).child(price))
+        .child(div().flex_none().w(look.s(look.price)).child(price))
 }
 
 const BOLD: FontWeight = FontWeight::BOLD;
@@ -84,7 +92,7 @@ fn header(look: &Look, data: &Data, window: &mut Window, cx: &mut App) -> Div {
         .child(look.text(sub, 10.0, hsla(c.text_tertiary)));
     let right = div()
         .flex_none()
-        .w(look.s(420.0 - DUE_X))
+        .w(look.s(PRICE_X - DUE_X + look.price))
         .flex()
         .flex_col()
         .child(
@@ -155,7 +163,7 @@ fn next_charge(look: &Look, data: &Data, row: &Row, window: &mut Window, cx: &mu
         .child(gauge::on_baseline(theme, 4.0 * look.scale, runs, window).numeric());
     let amount = div()
         .flex_none()
-        .w(look.s(420.0 - PRICE_X))
+        .w(look.s(look.price))
         .text_size(look.s(14.0))
         .font_weight(BOLD)
         .child(SharedString::from(price(row)));
@@ -454,7 +462,7 @@ pub fn desktop_card(data: &Data, size: WidgetSize, on_menu: OnMenu, window: &mut
     }
     let scale = if size == WidgetSize::Large { LARGE } else { 1.0 };
     let theme = Theme::for_window(window, cx).clone();
-    let look = Look { theme: &theme, scale };
+    let look = Look { theme: &theme, scale, price: Look::price_width(data) };
     let c = &theme.tokens().colors;
     let Some(next) = data.next() else {
         return panel::empty("subs-card", 14.0, 20.0, scale, on_menu, window, cx);

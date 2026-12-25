@@ -23,7 +23,8 @@ use zuno_ui::{
 
 use super::{
     super::gauge::{self, Run},
-    amber, counting, date_text, logo, month_bar, month_long, month_short, price, renewal, rising, total,
+    amber, counting, date_text, has_long_amounts, logo, month_bar, month_long, month_short, price, renewal, rising,
+    total,
 };
 
 const PAD_LEFT: f32 = sizes::WELL_PAD_COMPACT;
@@ -35,8 +36,18 @@ const RIGHT_GAP: f32 = sizes::WELL_GAP_TIGHT;
 /// The name and "in 3 days · $15.49" column, and the month total column.
 const TEXT: f32 = 88.0;
 const TOTALS: f32 = 48.0;
-/// The well's one width: both columns, whatever they say (they truncate).
-pub const WIDTH: f32 = TEXT_X + TEXT + RIGHT_GAP + 1.0 + RIGHT_GAP + TOTALS + PAD_RIGHT;
+/// The same two for amounts such as `CL$12,990`.
+const LONG: (f32, f32) = (112.0, 72.0);
+
+fn text_columns(data: &Data) -> (f32, f32) {
+    if has_long_amounts(data) { LONG } else { (TEXT, TOTALS) }
+}
+
+/// The well's width: both columns, whatever the days say (they truncate).
+pub fn width(data: &Data) -> f32 {
+    let (text, totals) = text_columns(data);
+    TEXT_X + text + RIGHT_GAP + 1.0 + RIGHT_GAP + totals + PAD_RIGHT
+}
 /// Preview width and inside padding of the preview card (set by the dock).
 pub const PREVIEW_W: f32 = sizes::preview::REGULAR;
 pub const PREVIEW_PAD: f32 = sizes::preview::PAD;
@@ -63,7 +74,7 @@ pub struct Well {
 pub fn well(theme: &Theme, data: &Data, window: &mut Window, cx: &mut App) -> Well {
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
-    let (text, right) = (TEXT, TOTALS);
+    let (text, right) = text_columns(data);
     let Some(next) = data.next() else {
         let name = t(cx, "widgets.subscriptions.none");
         let content = div()
@@ -77,7 +88,7 @@ pub fn well(theme: &Theme, data: &Data, window: &mut Window, cx: &mut App) -> We
             .child(Glyph::new("calendar").size(18.0).color(hsla(c.glyph)))
             .child(
                 div()
-                    .w(s(WIDTH - PAD_LEFT - 18.0 - sizes::WELL_GAP - PAD_RIGHT))
+                    .w(s(width(data) - PAD_LEFT - 18.0 - sizes::WELL_GAP - PAD_RIGHT))
                     .text_size(s(11.0))
                     .font_weight(theme.semibold())
                     .truncate()
@@ -377,11 +388,19 @@ pub fn preview_height(data: &Data) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use zuno_core::widgets::subs::{Options, Subscription};
+
     use super::*;
 
     #[test]
-    fn compact_well_width() {
+    fn the_well_is_compact_and_widens_only_for_long_amounts() {
+        let today = Date::parse("2026-12-25").unwrap();
+        let with = |price: f64, currency: &str| {
+            let entry = Subscription { price, currency: currency.into(), ..Subscription::blank(today) };
+            Data::build(&[entry], &Options { currency: currency.into(), ..Options::default() }, &[], today)
+        };
         assert_eq!(TEXT_X, 38.0);
-        assert_eq!(WIDTH, 195.0);
+        assert_eq!(width(&with(15.49, "USD")), 195.0);
+        assert_eq!(width(&with(12_990.0, "CLP")), 243.0);
     }
 }

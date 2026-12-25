@@ -31,12 +31,14 @@ pub mod icons;
 pub mod launch;
 pub mod material;
 pub mod material_preview;
+pub mod money;
 pub mod net;
 pub mod open_apps;
 pub mod personalize;
 pub mod placement;
 #[cfg(windows)]
 pub mod platform;
+pub mod rates;
 pub mod recent;
 pub mod theme;
 pub mod tokens;

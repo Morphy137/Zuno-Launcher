@@ -176,6 +176,8 @@ pub fn providers(look: &Look, report: &Report, costs: bool, tight: bool, window:
     shown.sort_by(|a, b| value(&b.totals).total_cmp(&value(&a.totals)));
     let max = shown.first().map_or(0.0, |p| value(&p.totals));
     let columns = tight && shown.len() > PROVIDER_LINES;
+    // One width for every row, so the bars compare.
+    let long = shown.iter().any(|p| format::cost_short(&p.totals).chars().count() > 7);
     let mut rows = div().w_full().flex_none().flex().gap_y(look.px(PROVIDER_GAP));
     rows = if columns { rows.flex_wrap().justify_between() } else { rows.flex_col() };
     for p in shown {
@@ -185,7 +187,8 @@ pub fn providers(look: &Look, report: &Report, costs: bool, tight: bool, window:
         let bar = |height, window: &mut Window, cx: &mut App| {
             ui::meter(look, format!("usage-provider-{name}-{costs}"), part, height, color, window, cx)
         };
-        let text = if costs { format::cost(&p.totals) } else { tokens(p.totals.tokens) };
+        let text = if costs { format::cost_short(&p.totals) } else { tokens(p.totals.tokens) };
+        let figure = if costs && long { 62.0 } else { 48.0 };
         let text = look.text(text, 12.0, look.primary()).numeric().font_weight(look.semibold());
         let trend = change(&p.totals, &p.previous, costs).map(|d| ui::trend(look, d, None));
         let row = div()
@@ -202,7 +205,7 @@ pub fn providers(look: &Look, report: &Report, costs: bool, tight: bool, window:
             row.w(relative(0.47)).child(stack.child(bar(3.0, window, cx).w_full()))
         } else {
             row.child(bar(8.0, window, cx).flex_1())
-                .child(div().flex_none().w(look.px(48.0)).flex().justify_end().child(text))
+                .child(div().flex_none().w(look.px(figure)).flex().justify_end().child(text))
                 .child(div().flex_none().w(look.px(42.0)).children(trend))
         });
     }

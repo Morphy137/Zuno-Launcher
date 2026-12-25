@@ -27,7 +27,7 @@ use zuno_ui::{
 };
 
 use super::{
-    feed, format, gauges,
+    currency, feed, format, gauges,
     panel::desktop_small_card,
     ui::{self, Column, Look, OnMenu},
     views,
@@ -341,12 +341,15 @@ fn plot(
     columns: Vec<Column>,
     height: f32,
     average: Option<f64>,
+    // What the axis counts for each unit of the columns.
+    rate: f64,
     axis: fn(f64, f64) -> String,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
     let max = columns.iter().map(Column::total).fold(average.unwrap_or(0.0), f64::max);
-    let step = format::grid_step(max);
+    let round = format::grid_step(max * rate);
+    let step = round / rate;
     let top = step * (max / step).ceil().max(1.0);
     let lines = (top / step).round() as usize;
     // The plot starts half a label down so the highest amount is not cut.
@@ -356,7 +359,12 @@ fn plot(
         let value = step * i as f64;
         let y = inset + height * (1.0 - (value / top) as f32);
         plot = plot
-            .child(look.text(axis(value, step), 9.0, look.tertiary()).absolute().left_0().top(look.px(y - 6.0)))
+            .child(
+                look.text(axis(round * i as f64, round), 9.0, look.tertiary())
+                    .absolute()
+                    .left_0()
+                    .top(look.px(y - 6.0)),
+            )
             .child(div().absolute().left(look.px(AXIS)).right_0().top(look.px(y)).h(px(1.0)).bg(look.ink(0.06)));
     }
     let width = match columns.len() {
@@ -407,7 +415,7 @@ fn tokens_chart(look: &Look, data: &Snapshot, report: &Report, range: Range, win
         cx,
     );
     let axis = |value: f64, _: f64| if value > 0.0 { format::axis(value) } else { "0".into() };
-    plot(look, &range_id("usage-tokens-plot", range), columns, TALL_PLOT, None, axis, window, cx)
+    plot(look, &range_id("usage-tokens-plot", range), columns, TALL_PLOT, None, 1.0, axis, window, cx)
 }
 
 /// Cost over the range, stacked by model family, with the average line.
@@ -430,14 +438,24 @@ fn daily(look: &Look, data: &Snapshot, report: &Report, range: Range, window: &m
         .gap(look.px(4.0))
         .child(div().w(look.px(10.0)).h(look.px(2.0)).rounded_full().bg(look.accent()))
         .child(look.text(text, 10.0, look.accent()).numeric().font_weight(look.semibold()));
-    let axis = |value: f64, step: f64| if step.fract() > 0.0 { format!("${value:.2}") } else { format!("${value:.0}") };
+    let rate = currency::shown().rate;
     let key = if hourly { "widgets.agentUsage.hourly" } else { "widgets.agentUsage.daily" };
     div()
         .flex()
         .flex_col()
         .gap(look.px(4.0))
         .child(div().flex().items_center().justify_between().child(title(look, key, cx)).child(legend))
-        .child(plot(look, &range_id("usage-cost-plot", range), columns, PLOT_HEIGHT, Some(average), axis, window, cx))
+        .child(plot(
+            look,
+            &range_id("usage-cost-plot", range),
+            columns,
+            PLOT_HEIGHT,
+            Some(average),
+            rate,
+            format::money_axis,
+            window,
+            cx,
+        ))
 }
 
 fn token_mix(look: &Look, report: &Report, window: &mut Window, cx: &mut App) -> Div {
