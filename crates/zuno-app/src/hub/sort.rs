@@ -165,6 +165,11 @@ impl Flip {
         Some((x * (1.0 - t), y * (1.0 - t)))
     }
 
+    /// Lets go of the dragged `key`, which is `offset` away from its slot: it slides into it.
+    pub fn release(&mut self, key: String, offset: (f32, f32)) {
+        self.moving.insert(key, (offset, Instant::now()));
+    }
+
     pub fn reset(&mut self) {
         *self = Self::default();
     }

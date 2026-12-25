@@ -16,6 +16,7 @@ mod native;
 mod panel;
 mod set_overlay;
 mod settings;
+mod shelf;
 mod sort;
 pub(crate) mod ui;
 
@@ -84,7 +85,7 @@ const RAIL_WIDTH: f32 = 80.0;
 /// widget detaches onto the desktop, so vertical reordering near the edge does not eject it.
 const DETACH_MARGIN: f32 = 28.0;
 
-actions!(zuno_hub, [Escape, NavUp, NavDown, NavLeft, NavRight, MoveWidgetUp, MoveWidgetDown]);
+actions!(zuno_hub, [Escape, NavUp, NavDown, NavLeft, NavRight, MoveWidgetUp, MoveWidgetDown, ShrinkWidget, GrowWidget]);
 
 fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -97,6 +98,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("right", NavRight, Some(CONTEXT)),
         KeyBinding::new("alt-up", MoveWidgetUp, Some(CONTEXT)),
         KeyBinding::new("alt-down", MoveWidgetDown, Some(CONTEXT)),
+        KeyBinding::new("alt-shift-up", ShrinkWidget, Some(CONTEXT)),
+        KeyBinding::new("alt-shift-down", GrowWidget, Some(CONTEXT)),
     ]);
 }
 
@@ -210,10 +213,13 @@ pub struct Hub {
     notice_task: Option<Task<()>>,
     pin_drag: Option<Drag>,
     widget_drag: Option<Drag>,
+    /// The bottom edge of a card being dragged to another size.
+    widget_resize: Option<shelf::Resize>,
     /// The dragged widget is outside the hub: its ghost follows the pointer on the desktop.
     widget_out: bool,
     pin_flip: Flip,
     widget_flip: Flip,
+    widget_shelf: shelf::Shelf,
     /// A drag just ended: the click it ends with must not open the tile.
     swallow_click: bool,
     motion: Motion,
@@ -314,9 +320,11 @@ impl Hub {
             notice_task: None,
             pin_drag: None,
             widget_drag: None,
+            widget_resize: None,
             widget_out: false,
             pin_flip: Flip::default(),
             widget_flip: Flip::default(),
+            widget_shelf: shelf::Shelf::default(),
             swallow_click: false,
             motion: Motion { restore_maximized, ..Motion::default() },
             settings,
@@ -514,6 +522,7 @@ impl Hub {
         self.reset_settings_view(cx);
         self.pin_drag = None;
         self.widget_drag = None;
+        self.widget_resize = None;
         if std::mem::take(&mut self.widget_out)
             && let Some(desktop) = Desktop::get(cx)
         {
@@ -521,6 +530,7 @@ impl Hub {
         }
         self.pin_flip.reset();
         self.widget_flip.reset();
+        self.widget_shelf.reset();
     }
 
     /// Closes the set popup without animation or focus: another page
@@ -1511,13 +1521,33 @@ impl Hub {
         }
     }
 
+    /// The place of the widget with the keyboard focus on it or inside it.
+    fn focused_widget(&self, window: &Window, cx: &App) -> Option<usize> {
+        self.widgets.iter().position(|w| {
+            ui::anchor_focus(&panel::widget_focus_id(w.kind()), window, cx)
+                .is_some_and(|f| f.contains_focused(window, cx))
+        })
+    }
+
+    /// Alt+Shift+Up / Alt+Shift+Down take the focused card to the next size (the keyboard
+    /// alternative to dragging its edge).
+    fn resize_widget_by_key(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.widgets_collapsed(cx) {
+            return;
+        }
+        let Some(kind) = self.focused_widget(window, cx).map(|i| self.widgets[i].kind()) else { return };
+        let Some(size) = shelf::neighbour(Store::of(cx).config.widget_surfaces(kind).size, by) else { return };
+        // The control that has the focus may not be there at the new size.
+        if let Some(focus) = ui::anchor_focus(&panel::widget_focus_id(kind), window, cx) {
+            window.focus(&focus, cx);
+        }
+        edit(cx, |c| c.set_widget_panel_size(kind, size));
+    }
+
     /// Alt+Up / Alt+Down move the focused widget (the keyboard alternative to dragging).
     fn move_widget_by_key(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
         let kinds: Vec<WidgetKind> = self.widgets.iter().map(|w| w.kind()).collect();
-        let focused = kinds.iter().position(|kind| {
-            ui::anchor_focus(&panel::widget_focus_id(*kind), window, cx).is_some_and(|f| f.contains_focused(window, cx))
-        });
-        let Some(index) = focused else { return };
+        let Some(index) = self.focused_widget(window, cx) else { return };
         let to = index as isize + delta;
         if to < 0 || to as usize >= kinds.len() {
             return;
@@ -1567,6 +1597,11 @@ impl Hub {
         }
         if self.pin_drag.is_some() {
             home::drag_pinned(self, event.position, cx);
+        }
+        if let Some(resize) = &mut self.widget_resize {
+            resize.moved(event.position.y, Theme::of(cx).px(1.0));
+            cx.notify();
+            return;
         }
         if self.widget_drag.is_some() && !self.drag_widget_out(event.position, window, cx) {
             panel::drag_widget(self, event.position, cx);
@@ -1625,6 +1660,12 @@ impl Hub {
             }
             cx.notify();
         }
+        if let Some(resize) = self.widget_resize.take() {
+            self.swallow_click = true;
+            edit(cx, |c| c.set_widget_panel_size(resize.kind, resize.size));
+            cx.notify();
+        }
+        panel::release_card(self, cx);
         if let Some(drag) = self.widget_drag.take()
             && drag.active
         {
@@ -1858,6 +1899,8 @@ impl Render for Hub {
             .on_action(cx.listener(|hub, _: &NavRight, window, cx| hub.navigate((1.0, 0.0), window, cx)))
             .on_action(cx.listener(|hub, _: &MoveWidgetUp, window, cx| hub.move_widget_by_key(-1, window, cx)))
             .on_action(cx.listener(|hub, _: &MoveWidgetDown, window, cx| hub.move_widget_by_key(1, window, cx)))
+            .on_action(cx.listener(|hub, _: &ShrinkWidget, window, cx| hub.resize_widget_by_key(-1, window, cx)))
+            .on_action(cx.listener(|hub, _: &GrowWidget, window, cx| hub.resize_widget_by_key(1, window, cx)))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -1865,8 +1908,9 @@ impl Render for Hub {
             .child(zuno_ui::surface::window_decoration_with_opacity(&theme, ornament_opacity))
             .children(decoration)
             .child(stage)
-            // A widget dragged out of the window is still followed (see `drag_widget_out`).
-            .when(self.widget_drag.is_some(), |el| {
+            // A widget dragged out of the window is still followed (see `drag_widget_out`), like the
+            // edge of a card.
+            .when(self.widget_drag.is_some() || self.widget_resize.is_some(), |el| {
                 el.child(ui::window_pointer(cx.entity().downgrade(), Self::pointer_outside, None))
             })
             .children(overlay)
