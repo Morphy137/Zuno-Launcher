@@ -7,8 +7,9 @@ use std::{
 };
 
 use zuno_shell::gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, Entity, FocusHandle, Global, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, Pixels, Position, Style, Window, WindowId, point, px, relative, size,
+    self, AnyElement, App, AvailableSpace, Bounds, Element, ElementId, Entity, FocusHandle, Global, GlobalElementId,
+    InspectorElementId, IntoElement, LayoutId, Pixels, Position, RenderOnce, Style, Window, WindowId, point, px,
+    relative, size,
 };
 
 use crate::motion::{self, Transition, Tween};
@@ -97,6 +98,26 @@ pub fn marker(
         follow: Follow::Item { track, item, glide: true },
         transition: Transition::enter(cx),
         child: child.into_any_element(),
+    }
+}
+
+/// A [`marker`] for code that builds elements without a window at hand.
+#[derive(IntoElement)]
+pub struct Lit {
+    id: ElementId,
+    item: u64,
+    child: AnyElement,
+}
+
+impl Lit {
+    pub fn new(id: impl Into<ElementId>, item: usize, child: impl IntoElement) -> Self {
+        Self { id: id.into(), item: item as u64, child: child.into_any_element() }
+    }
+}
+
+impl RenderOnce for Lit {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        marker(self.id, self.item, self.child, window, cx)
     }
 }
 

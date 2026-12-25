@@ -452,8 +452,6 @@ fn accent_segments(settings: &MediaSettings, window: &mut Window, cx: &mut Conte
             .map(|el| {
                 if selected {
                     el.font_weight(theme.semibold())
-                        .bg(hsla(c.control))
-                        .shadow(vec![theme.shadow(&Shadow::new(0.0, 1.0, 3.0, c.shadow))])
                 } else {
                     el.text_color(hsla(c.text_secondary)).bg(hsla(c.subtle_hover).opacity(i.hover))
                 }
@@ -462,13 +460,19 @@ fn accent_segments(settings: &MediaSettings, window: &mut Window, cx: &mut Conte
             .when(i.ring, |el| el.child(focus_ring(&theme, s(5.0), 1.0)));
         segments.push(ui::measure(&id, el, window, cx).flex_1().min_w_0().flex());
     }
+    let chosen = ACCENTS.iter().position(|(source, _)| *source == settings.accent);
+    let shadow = theme.shadow(&Shadow::new(0.0, 1.0, 3.0, c.shadow));
+    let surface = div().rounded(s(5.0)).bg(hsla(c.control)).shadow(vec![shadow]);
+    let light = ui::segment_light("music-accent", chosen, ACCENTS.len(), s(2.0), s(0.0), surface, window, cx);
     div()
         .id("music-accents")
         .role(Role::RadioGroup)
+        .relative()
         .flex()
         .p(s(2.0))
         .rounded(s(6.0))
         .bg(hsla(c.track))
+        .children(light)
         .children(segments)
         .into_any_element()
 }

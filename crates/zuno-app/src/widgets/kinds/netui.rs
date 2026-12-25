@@ -19,6 +19,7 @@ use zuno_ui::{
     InputState, Theme,
     actions::{Activate, CONTEXT, ShowContextMenu},
     components::{Dropdown, SearchInput, Toggle},
+    marker::Lit,
     motion::{Transition, animate, child_id, rows, swap},
     style::{Feedback as _, Numeric as _, focus_handle, focus_ring, focus_visible},
     theme::hsla,
@@ -510,31 +511,53 @@ pub fn segmented<T: Copy + PartialEq + 'static, S: Fn(T, &mut App) + Clone + 'st
     current: T,
     apply: S,
 ) -> Div {
-    let shadow = Shadow::new(0.0, 1.0, 2.0, look.theme.tokens().colors.shadow);
-    div().flex().flex_none().p(look.px(2.0)).gap(look.px(2.0)).rounded(look.px(6.0)).bg(look.ink(0.04)).children(
-        options.iter().enumerate().map(|(i, (value, text))| {
-            let (value, selected) = (*value, *value == current);
-            let mut text = look.text(text.clone(), 11.0, if selected { look.primary() } else { look.tertiary() });
-            if selected {
-                text = text.font_weight(look.semibold());
-            }
-            let apply = apply.clone();
-            div()
-                .id((id, i))
-                .h(look.px(24.0))
-                .px(look.px(10.0))
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(look.px(4.0))
-                .when(selected, |el| {
-                    el.bg(hsla(look.theme.tokens().colors.card_solid)).shadow(vec![look.theme.shadow(&shadow)])
-                })
-                .child(text)
-                .on_click(move |_, _, cx| apply(value, cx))
-        }),
-    )
+    let labels = options.iter().map(|(_, text)| text.clone()).collect();
+    let chosen = options.iter().position(|(value, _)| *value == current);
+    let raised = hsla(look.theme.tokens().colors.card_solid);
+    segments(look, id, labels, chosen, raised, true).children(options.iter().enumerate().map(|(i, (value, text))| {
+        let (value, apply) = (*value, apply.clone());
+        segment(look, text.clone(), chosen == Some(i), true)
+            .id((id, i))
+            .cursor_pointer()
+            .on_click(move |_, _, cx| apply(value, cx))
+    }))
+}
+
+/// The track of a segmented control and the `raised` card under its choice, which glides to
+/// another one behind the labels. Its children are the [`segment`]s.
+pub fn segments(
+    look: &Look,
+    id: &'static str,
+    labels: Vec<SharedString>,
+    chosen: Option<usize>,
+    raised: Hsla,
+    stretch: bool,
+) -> Div {
+    let shadow = look.theme.shadow(&Shadow::new(0.0, 1.0, 2.0, look.theme.tokens().colors.shadow));
+    let card = div().size_full().rounded(look.px(4.0)).bg(raised).shadow(vec![shadow]);
+    let mut card = chosen.map(|i| Lit::new(SharedString::from(format!("{id}-raised")), i, card));
+    let row = |el: Div| el.flex().p(look.px(2.0)).gap(look.px(2.0));
+    // The same row with unseen labels, so its places are as wide as the real ones.
+    let places = labels.into_iter().enumerate().map(|(i, label)| {
+        let on = chosen == Some(i);
+        let lit = if on { card.take() } else { None };
+        segment(look, label, on, stretch).text_color(Hsla::transparent_black()).relative().children(lit)
+    });
+    let places = row(div().absolute().inset_0()).children(places.collect::<Vec<_>>());
+    row(div().relative().flex_none()).rounded(look.px(6.0)).bg(look.ink(0.04)).child(places)
+}
+
+/// One label of a segmented control.
+pub fn segment(look: &Look, label: SharedString, on: bool, stretch: bool) -> Div {
+    let text = look.text(label, 11.0, if on { look.primary() } else { look.tertiary() });
+    div()
+        .h(look.px(24.0))
+        .px(look.px(10.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(stretch, |el| el.flex_1())
+        .child(if on { text.font_weight(look.semibold()) } else { text })
 }
 
 /// A text field's state: it commits on Enter and when it loses focus.

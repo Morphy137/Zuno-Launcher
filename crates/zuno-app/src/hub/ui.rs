@@ -233,6 +233,26 @@ pub fn rows_light(
     Some(div().absolute().left_0().right_0().top(top).h(height).child(marker).into_any_element())
 }
 
+/// The raised segment under the choice of a segmented control, which glides to another one. First
+/// child of the control's `relative` row: `count` equal segments `gap` apart, `pad` from its edges.
+#[allow(clippy::too_many_arguments)]
+pub fn segment_light(
+    id: impl Into<ElementId>,
+    chosen: Option<usize>,
+    count: usize,
+    pad: Pixels,
+    gap: Pixels,
+    surface: Div,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Div> {
+    let chosen = chosen?;
+    let mut light = Some(marker(id, chosen as u64, surface.size_full(), window, cx));
+    let segments =
+        (0..count).map(|i| div().relative().flex_1().children(if i == chosen { light.take() } else { None }));
+    Some(div().absolute().inset(pad).flex().gap(gap).children(segments))
+}
+
 /// A text label that ellipsizes on one line.
 pub fn ellipsis(text: impl Into<SharedString>) -> Div {
     div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(text.into())

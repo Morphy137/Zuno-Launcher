@@ -18,6 +18,7 @@ use zuno_shell::gpui::{
 use zuno_ui::{
     components::{Button, Dropdown, Toggle},
     i18n::{plural, t, t_with},
+    marker::Lit,
 };
 
 use super::{
@@ -420,27 +421,33 @@ fn segmented(look: &Look, category: Category, current: Rule, cx: &App) -> Div {
         (Rule::Ask, "widgets.agents.rule.ask", look.primary()),
         (Rule::Deny, "widgets.agents.rule.deny", ui::color(ui::DENY)),
     ];
-    div().flex().flex_none().w(look.px(200.0)).p(look.px(2.0)).rounded(look.px(6.0)).bg(look.ink(0.04)).children(
-        options.into_iter().enumerate().map(|(i, (rule, key, tint))| {
-            let selected = rule == current;
-            let mut text = look.text(t(cx, key), 12.0, if selected { tint } else { look.secondary() });
-            if selected {
-                text = text.font_weight(look.semibold());
-            }
-            div()
-                .id((SharedString::from(format!("agents-rule-{}", category.key())), i))
-                .flex_1()
-                .h(look.px(22.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(look.px(4.0))
-                .cursor_pointer()
-                .when(selected, |el| el.bg(look.card()).shadow(vec![look.theme.shadow(&shadow)]))
-                .child(text)
-                .on_click(move |_, _, cx| set(cx, |s| s.rules.set(category, rule)))
-        }),
-    )
+    let group = SharedString::from(format!("agents-rule-{}", category.key()));
+    let chosen = options.iter().position(|(rule, ..)| *rule == current).unwrap_or(0);
+    let card = div().size_full().rounded(look.px(4.0)).bg(look.card()).shadow(vec![look.theme.shadow(&shadow)]);
+    let mut card = Some(Lit::new(group.clone(), chosen, card));
+    // The card glides from one to another behind the labels.
+    let places = (0..options.len())
+        .map(|i| div().relative().flex_1().children(if i == chosen { card.take() } else { None }))
+        .collect::<Vec<_>>();
+    let places = div().absolute().inset(look.px(2.0)).flex().children(places);
+    let track = div().relative().flex().flex_none().w(look.px(200.0)).p(look.px(2.0)).rounded(look.px(6.0));
+    track.bg(look.ink(0.04)).child(places).children(options.into_iter().enumerate().map(|(i, (rule, key, tint))| {
+        let selected = rule == current;
+        let mut text = look.text(t(cx, key), 12.0, if selected { tint } else { look.secondary() });
+        if selected {
+            text = text.font_weight(look.semibold());
+        }
+        div()
+            .id((group.clone(), i))
+            .flex_1()
+            .h(look.px(22.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .child(text)
+            .on_click(move |_, _, cx| set(cx, |s| s.rules.set(category, rule)))
+    }))
 }
 
 fn permissions(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {

@@ -282,7 +282,7 @@ impl Card<'_> {
                     self.settings.then,
                     cx,
                 )))
-                .children(card::answers(look, session, &id, window, cx)),
+                .children(card::answers(look, session, &id, true, window, cx)),
         )
     }
 
@@ -306,7 +306,7 @@ impl Card<'_> {
             .gap(look.px(8.0))
             .child(head)
             .child(block.flex_1().min_h_0().justify_center().id("command").tooltip(Tooltip::text(text)))
-            .children(card::answers(look, session, &id, window, cx))
+            .children(card::answers(look, session, &id, false, window, cx))
     }
 
     /// Under the main session: the others, or the figures of the only one.

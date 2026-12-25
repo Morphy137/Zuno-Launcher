@@ -472,12 +472,16 @@ fn results(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Div {
         let come = animate_from("hub-no-results", 0.0, 1.0, Transition::enter(cx), window, cx);
         return div().opacity(come).child(empty(t_with(cx, "search.empty", &[("query", &query)]), true, cx));
     }
-    // Another query: the ones that stay glide to their new place and the new ones come in.
+    // Another query: the ones that stay glide along their row and the new ones come in. One that
+    // changes row comes in there rather than fly across the grid.
     let (w, h, gap) = cell(cx);
     let bounds = bounds_state(&"hub-results".into(), window, cx);
     let grid = Grid::new(bounds.read(cx).map_or(530.0, |b| f32::from(b.size.width)), w, h, gap);
-    let slots: Vec<(String, (f32, f32))> =
-        hub.results.iter().enumerate().map(|(i, r)| (r.key().to_string(), grid.slot(i))).collect();
+    let place = |index: usize, result: &SearchResult| {
+        let at = grid.slot(index);
+        (format!("{}@{}", result.key(), at.1), at)
+    };
+    let slots: Vec<(String, (f32, f32))> = hub.results.iter().enumerate().map(|(i, r)| place(i, r)).collect();
     let enter = Transition::enter(cx);
     let (offsets, sliding) = hub.result_flip.offsets(&slots, None, enter);
     let entries = slots.into_iter().map(|(key, at)| (key, (), at)).collect();
@@ -489,9 +493,10 @@ fn results(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Div {
         .results
         .clone()
         .into_iter()
-        .map(|result| {
+        .enumerate()
+        .map(|(index, result)| {
             let id: ElementId = SharedString::from(format!("res:{}", result.key())).into();
-            let key = result.key().to_string();
+            let (key, _) = place(index, &result);
             let offset = offsets.get(&key).copied().unwrap_or_default();
             let come = come.get(&key).copied().unwrap_or(1.0);
             let tile = match result {

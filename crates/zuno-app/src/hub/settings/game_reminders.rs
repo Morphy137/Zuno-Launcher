@@ -24,7 +24,7 @@ use zuno_ui::{
     InputState, Theme,
     components::{Button, ContextMenu, Dropdown, Glyph, MenuEntry, SearchInput, Toggle},
     i18n::{plural, t, t_with},
-    style::{bounds_state, focus_ring, measured},
+    style::{bounds_state, focus_ring, measured, mix},
     theme::hsla,
 };
 
@@ -726,8 +726,11 @@ fn link(
         .gap(s(6.0))
         .px(s(9.0))
         .rounded(theme.radius_control())
-        .bg(if filled { hsla(c.subtle).opacity(1.0) } else { hsla(c.subtle_hover).opacity(i.hover) })
-        .when(filled, |el| el.bg(hsla(if i.hover > 0.0 { c.subtle_hover } else { c.subtle })))
+        .bg(if filled {
+            mix(hsla(c.subtle), hsla(c.subtle_hover), i.hover)
+        } else {
+            hsla(c.subtle_hover).opacity(i.hover)
+        })
         .text_size(s(11.0))
         .font_weight(theme.semibold())
         .text_color(color)
@@ -1380,6 +1383,20 @@ fn segmented<T: Copy + PartialEq + 'static>(
     let theme = Theme::of(cx).clone();
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
+    let options: Vec<_> = options.into_iter().collect();
+    let chosen = options.iter().position(|(value, _)| *value == current);
+    let surface = div().rounded(theme.radius_control()).bg(hsla(c.control)).shadow(vec![theme.ring(c.stroke)]);
+    let group = options.first().map(|(_, key)| *key).unwrap_or_default();
+    let light = ui::segment_light(
+        SharedString::from(format!("games-seg-light:{group}")),
+        chosen,
+        options.len(),
+        s(3.0),
+        s(2.0),
+        surface,
+        window,
+        cx,
+    );
     let segments: Vec<AnyElement> = options
         .into_iter()
         .map(|(value, key)| {
@@ -1407,7 +1424,7 @@ fn segmented<T: Copy + PartialEq + 'static>(
                 .text_size(s(11.0))
                 .map(|el| {
                     if on {
-                        el.bg(hsla(c.control)).shadow(vec![theme.ring(c.stroke)]).font_weight(theme.semibold())
+                        el.font_weight(theme.semibold())
                     } else {
                         el.text_color(hsla(c.text_secondary)).bg(hsla(c.subtle_hover).opacity(i.hover))
                     }
@@ -1418,11 +1435,13 @@ fn segmented<T: Copy + PartialEq + 'static>(
         })
         .collect();
     div()
+        .relative()
         .flex()
         .p(s(3.0))
         .gap(s(2.0))
         .rounded(theme.radius_control())
         .bg(hsla(c.subtle))
+        .children(light)
         .children(segments)
         .into_any_element()
 }

@@ -1873,6 +1873,7 @@ impl Render for Hub {
             .into_any_element()
         });
         let overlay = set_overlay::render(self, window, cx);
+        let deletion = set_overlay::deletion(self, window, cx);
         let quick = settings::render_quick(self, window, cx);
         let settings_overlays = settings::overlays(self, window, cx);
 
@@ -1940,7 +1941,7 @@ impl Render for Hub {
                 el.child(ui::window_pointer(cx.entity().downgrade(), Self::pointer_outside, None))
             })
             .children(overlay)
-            .children(set_overlay::deletion(self, cx))
+            .children(deletion)
             .children(settings_overlays)
             .children(quick)
             .children(menu)

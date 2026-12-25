@@ -22,7 +22,8 @@ use zuno_ui::{
     actions::ShowContextMenu,
     components::{AppIcon, Button, Dialog, Glyph, ItemKind, Tile, TileStatus, Toggle},
     i18n::{t, t_with},
-    motion::{Transition, animate, animate_from, child_id, lerp},
+    marker::cascade,
+    motion::{Transition, animate, animate_from, lerp, swap},
     style::{bounds_state, focus_ring, measured, mix},
     theme::{TextSize, hsla},
 };
@@ -91,7 +92,15 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
         let probe = measured(measured(content, &content_bounds), &slot_bounds).opacity(0.0);
         return Some(deferred(scrim.child(probe)).with_priority(1).into_any_element());
     };
-    let full_size = full.size;
+    // Another mode is taller or shorter: the popup grows or folds to it.
+    let height = animate(
+        ("hub-set-height", hub.set.opening),
+        f32::from(full.size.height),
+        Transition::token(cx, DurationToken::Fast, EasingToken::Enter),
+        window,
+        cx,
+    );
+    let full_size = size(full.size.width, px(height));
     // The clip box: from the tile's rect (window px) to the popup's.
     let clip: Bounds<Pixels> = match hub.set.tile {
         Some(tile) => {
@@ -119,6 +128,8 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
         .rounded(px(radius))
         .bg(theme.gradient(&theme.tokens().gradients.popup))
         .shadow(shadows)
+        // It comes out of the tile and turns back into it.
+        .opacity((t * 4.0).clamp(0.0, 1.0))
         .role(Role::Dialog)
         .aria_label(SharedString::from(set.name.clone()))
         .when(open, |el| {
@@ -265,9 +276,16 @@ fn popup(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hub
         );
 
     let body = match hub.set.mode {
-        SetMode::Items => items(set, progress.as_ref(), window, cx),
+        SetMode::Items => items(hub.set.opening, set, progress.as_ref(), window, cx),
         SetMode::Picker => picker(hub, set, window, cx),
         SetMode::Layout => layout(hub, set, window, cx),
+    };
+    // The picker and the layout come in from the right.
+    let body = if hub.set.mode == SetMode::Items {
+        body
+    } else {
+        let come = animate_from("hub-set-mode", 0.0, 1.0, Transition::enter(cx), window, cx);
+        div().w_full().relative().left(s(18.0 * (1.0 - come))).opacity(come).child(body).into_any_element()
     };
     div()
         .w(s(POPUP_WIDTH))
@@ -342,6 +360,7 @@ fn status(progress: Option<&ItemProgress>, cx: &mut Context<Hub>) -> Option<Tile
 /// The items grid with its add tile. There is no action row: Launch set is the Zuno actions key
 /// "Run a set", and Edit layout is in the folder's right-click menu.
 fn items(
+    opening: usize,
     set: &SetView,
     progress: Option<&std::collections::HashMap<String, ItemProgress>>,
     window: &mut Window,
@@ -350,16 +369,23 @@ fn items(
     let theme = Theme::of(cx).clone();
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
+    // They follow the popup out of its tile, one after the other.
+    let come = cascade(("set-items", opening), Transition::enter(cx), window, cx);
+    let enter = |index: usize, tile: AnyElement| {
+        let t = come.at(index);
+        div().flex_none().relative().top(s(8.0 * (1.0 - t))).opacity(t).child(tile).into_any_element()
+    };
     let mut tiles: Vec<AnyElement> = set
         .items
         .iter()
-        .map(|item| {
+        .enumerate()
+        .map(|(index, item)| {
             let id: ElementId = SharedString::from(format!("set-item:{}", item.id)).into();
             ui::nav(&id, cx);
             let (item_id, name) = (item.id.clone(), item.name.clone());
             let (menu_set, menu_item) = (set.id.clone(), item.clone());
             let view = cx.entity().downgrade();
-            Tile::item(id, item.name.clone(), kind(item.kind), item.icon.clone().map(SharedString::from))
+            let tile = Tile::item(id, item.name.clone(), kind(item.kind), item.icon.clone().map(SharedString::from))
                 .metrics(ITEM_TILE)
                 .missing(item.missing)
                 .status(status(progress.and_then(|p| p.get(&item.id)), cx))
@@ -367,8 +393,8 @@ fn items(
                 .on_context(move |at, _, cx| {
                     let spec = MenuSpec::SetItem { set_id: menu_set.clone(), item: menu_item.clone() };
                     let _ = view.update(cx, |hub, cx| hub.open_menu(at, spec, cx));
-                })
-                .into_any_element()
+                });
+            enter(index, tile.into_any_element())
         })
         .collect();
     // The add tile: a bare 36 px plus like an app icon.
@@ -387,8 +413,7 @@ fn items(
         window,
         cx,
     );
-    let grow =
-        animate(child_id(&add_id, "grow"), if i.hover > 0.5 { 1.08 } else { 1.0 }, Transition::enter(cx), window, cx);
+    let grow = 1.0 + 0.08 * i.hover;
     let add = el
         .flex_none()
         .w(s(ITEM_TILE.width))
@@ -400,7 +425,7 @@ fn items(
         .bg(mix(hsla(c.card).opacity(0.0), hsla(c.card), i.hover))
         .child(Glyph::new("plus").size(36.0 * grow).color(mix(hsla(c.text_secondary), hsla(c.text_primary), i.hover)))
         .when(i.ring, |el| el.bg(hsla(c.card_solid)).shadow(vec![theme.ring(c.text_primary)]));
-    tiles.push(ui::measure(&add_id, add, window, cx).into_any_element());
+    tiles.push(enter(set.items.len(), ui::measure(&add_id, add, window, cx).into_any_element()));
     let grid = div()
         .id("set-grid")
         .w(s(4.0 * ITEM_TILE.width + 3.0 * ITEM_TILE.gap))
@@ -624,7 +649,7 @@ fn layout(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hu
         .into_any_element()
 }
 
-pub fn deletion(hub: &Hub, cx: &mut Context<Hub>) -> Option<AnyElement> {
+pub fn deletion(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<AnyElement> {
     if let Some(id) = &hub.set.deleting {
         let set = hub.model.sets.iter().find(|s| &s.id == id)?;
         let cancel = |hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>| {
@@ -653,21 +678,21 @@ pub fn deletion(hub: &Hub, cx: &mut Context<Hub>) -> Option<AnyElement> {
                 .into_any_element(),
         );
     }
-    let deleted = hub.set.deleted.as_ref()?;
-    if hub.set.open.is_some()
+    let covered = hub.set.open.is_some()
         || hub.settings.open
         || hub.menu.as_ref().is_some_and(|m| m.open)
-        || hub.settings.quick.open
-    {
-        return None;
-    }
+        || hub.settings.quick.open;
+    let name = hub.set.deleted.as_ref().filter(|_| !covered).map(|deleted| deleted.set.name.clone());
+    let bar = swap("set-deleted", name.is_some(), name, window, cx);
+    let name = bar.value?;
     let theme = Theme::of(cx);
     let s = |v| theme.px(v);
     let c = &theme.tokens().colors;
     Some(
         div()
             .absolute()
-            .bottom(s(footer_overlay_bottom(1.0)))
+            .bottom(s(footer_overlay_bottom(1.0) - 8.0 * (1.0 - bar.opacity)))
+            .opacity(bar.opacity)
             .left(s(16.))
             .w(s(394.))
             .p(s(8.))
@@ -678,7 +703,7 @@ pub fn deletion(hub: &Hub, cx: &mut Context<Hub>) -> Option<AnyElement> {
             .bg(theme.gradient(&theme.tokens().gradients.popup))
             .shadow(vec![theme.ring(c.stroke_strong)])
             .occlude()
-            .child(div().flex_1().min_w_0().truncate().child(t_with(cx, "set.deleted", &[("name", &deleted.set.name)])))
+            .child(div().flex_1().min_w_0().truncate().child(t_with(cx, "set.deleted", &[("name", &name)])))
             .child(Button::secondary("set-undo", t(cx, "set.undo")).on_click(on_hub(cx, |hub, _, cx| {
                 if let Some(deleted) = hub.set.deleted.take() {
                     edit(cx, |c| c.restore_set(deleted));

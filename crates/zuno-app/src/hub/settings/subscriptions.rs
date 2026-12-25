@@ -689,6 +689,9 @@ fn segments(draft: &Subscription, theme: &Theme, window: &mut Window, cx: &mut C
         ("subs-cycle-yearly", "subs.repeat.yearly", !custom && draft.repeat == Repeat::Yearly),
         ("subs-cycle-custom", "subs.repeat.custom", custom),
     ];
+    let chosen = choices.iter().position(|(_, _, on)| *on);
+    let surface = div().rounded(s(4.0)).bg(hsla(c.control)).shadow(theme.shadows(&theme.tokens().shadows.control));
+    let light = ui::segment_light("subs-cycle", chosen, choices.len(), s(2.0), s(2.0), surface, window, cx);
     let mut items = Vec::new();
     for (index, (id, key, on)) in choices.into_iter().enumerate() {
         let label = t(cx, key);
@@ -730,9 +733,7 @@ fn segments(draft: &Subscription, theme: &Theme, window: &mut Window, cx: &mut C
             .text_size(s(11.0))
             .map(|el| {
                 if on {
-                    el.bg(hsla(c.control))
-                        .shadow(theme.shadows(&theme.tokens().shadows.control))
-                        .font_weight(theme.semibold())
+                    el.font_weight(theme.semibold())
                 } else {
                     el.bg(hsla(c.subtle_hover).opacity(i.hover)).text_color(hsla(c.text_tertiary))
                 }
@@ -741,7 +742,16 @@ fn segments(draft: &Subscription, theme: &Theme, window: &mut Window, cx: &mut C
             .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 0.0)));
         items.push(div().flex_1().flex().child(ui::measure(&element, el, window, cx)).into_any_element());
     }
-    div().flex().gap(s(2.0)).p(s(2.0)).rounded(s(6.0)).bg(hsla(c.subtle)).children(items).into_any_element()
+    div()
+        .relative()
+        .flex()
+        .gap(s(2.0))
+        .p(s(2.0))
+        .rounded(s(6.0))
+        .bg(hsla(c.subtle))
+        .children(light)
+        .children(items)
+        .into_any_element()
 }
 
 /// The editor's "Delete": danger text without a surface.
