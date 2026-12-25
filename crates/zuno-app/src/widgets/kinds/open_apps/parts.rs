@@ -555,8 +555,11 @@ fn load(usage: &Usage, sort: Sort) -> f32 {
     }
 }
 
+/// Rows grow up to this much when fewer programs than fit are listed, so a short list fills its box.
+const STRETCH: f32 = 1.35;
+
 /// The programs as rows that come, go and change place, in a box for `room` of them. `draw` gives
-/// a row's content, from its icon to its figures.
+/// a row's content, from its icon to its figures. Before the first reading, their outlines.
 #[allow(clippy::too_many_arguments)]
 pub fn list(
     rows: &Rows,
@@ -570,9 +573,17 @@ pub fn list(
 ) -> AnyElement {
     let s = |v: f32| theme.px(v);
     let sort = list.options.sort;
+    let id = |part: &str| SharedString::from(format!("{}:{part}", rows.surface));
+    let height = animate(id("height"), room as f32 * rows.height, Transition::data(cx), window, cx);
+    let filled = (room * usize::from(!usages.is_empty())) as f32 / usages.len().max(1) as f32;
+    let tall = rows.height * filled.clamp(1.0, STRETCH);
+    let rows = &Rows { height: animate(id("row"), tall, Transition::data(cx), window, cx), ..*rows };
+    let unknown = list.snapshot.apps.is_empty() && list.snapshot.background.is_empty();
+    let ghost = animate(id("ghosts"), f32::from(u8::from(unknown)), Transition::enter(cx), window, cx);
+
     let peak = usages.iter().map(|u| load(u, sort)).fold(0.0_f32, f32::max).max(1.0);
     let items = usages.iter().map(|u| (u.key.clone(), (*u).clone())).collect();
-    let placed = motion::rows(SharedString::from(format!("{}:rows", rows.surface)), items, window, cx);
+    let placed = motion::rows(id("rows"), items, window, cx);
     let mut out = Vec::new();
     for row in placed {
         let share = if row.leaving { 0.0 } else { load(&row.item, sort) / peak };
@@ -588,15 +599,50 @@ pub fn list(
                 .child(content),
         );
     }
-    let height = SharedString::from(format!("{}:height", rows.surface));
-    let height = animate(height, room as f32 * rows.height, Transition::data(cx), window, cx);
-    holding(format!("{}:list", rows.surface).into(), cx)
+    holding(id("list"), cx)
         .flex_none()
         .relative()
         .w_full()
         .h(s(height))
+        .when(ghost > 0.0, |el| {
+            el.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .opacity(ghost)
+                    .flex()
+                    .flex_col()
+                    .children((0..room).map(|i| ghost_row(rows, i, theme))),
+            )
+        })
         .children(out)
         .into_any_element()
+}
+
+/// The outline of a row nobody knows yet, each name of another length.
+fn ghost_row(rows: &Rows, index: usize, theme: &Theme) -> Div {
+    let color = hsla(theme.tokens().colors.track);
+    let s = |v: f32| theme.px(v);
+    let line = |width: f32| div().flex_none().w(s(width)).h(s(5.0)).rounded_full().bg(color);
+    let name = [0.62, 0.44, 0.54, 0.36][index % 4];
+    div()
+        .flex_none()
+        .h(s(rows.height))
+        .flex()
+        .items_center()
+        .gap(s(ROW_GAP))
+        .pl(s(ROW_PAD))
+        .pr(s(ROW_PAD + END + END_GAP))
+        .child(div().flex_none().size(s(rows.icon)).rounded(s((rows.icon / 4.0).round())).bg(color))
+        .child(div().flex_1().child(div().w(relative(name)).h(s(5.0)).rounded_full().bg(color)))
+        .children([rows.cpu, rows.memory].into_iter().filter(|w| *w > 0.0).map(|w| line(w * 0.7)))
+}
+
+/// Opacity of what a surface shows: dimmed while it is a reading from before and the first current
+/// one is on its way.
+pub fn freshness(surface: &str, window: &mut Window, cx: &mut App) -> f32 {
+    let target = if Monitor::refreshing(cx) { 0.5 } else { 1.0 };
+    animate(SharedString::from(format!("{surface}:fresh")), target, Transition::data(cx), window, cx)
 }
 
 /// One program: its icon, name and figures, and its share of the heaviest one's load. A click brings its window forward; End task has its own place after the row.

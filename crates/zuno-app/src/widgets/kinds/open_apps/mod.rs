@@ -4,6 +4,7 @@
 
 mod card;
 pub mod monitor;
+mod panel;
 pub mod parts;
 
 use zuno_core::{open_apps::format_bytes, widgets::WidgetKind, window::desktop};
@@ -32,11 +33,10 @@ pub fn shown_changed(shown: bool, cx: &mut App) {
     }
 }
 
-/// Follows the config: a desktop card gets its first reading, a widget without a surface stops and
-/// drops what it holds.
+/// Follows the config: a widget in use gets its first reading, one without a surface stops and drops
+/// what it holds.
 pub fn sync(cx: &mut App) {
-    let on_desktop = crate::state::Store::of(cx).config.widget_on_desktop(WidgetKind::OpenApps);
-    if on_desktop || Monitor::read(cx).is_some() {
+    if crate::state::Store::of(cx).config.widget_active(WidgetKind::OpenApps) || Monitor::read(cx).is_some() {
         Monitor::get(cx).update(cx, |m, cx| m.reconcile(cx));
     }
 }
