@@ -7,8 +7,8 @@ mod commands;
 mod focus;
 #[cfg(feature = "game-reminders")]
 mod game_reminders;
-#[cfg_attr(not(feature = "media"), path = "media_off.rs")]
 mod materials;
+#[cfg_attr(not(feature = "media"), path = "media_off.rs")]
 mod media;
 #[cfg_attr(not(feature = "open-apps"), path = "open_apps_off.rs")]
 mod open_apps;

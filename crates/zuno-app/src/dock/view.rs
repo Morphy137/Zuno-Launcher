@@ -198,6 +198,7 @@ impl Dock {
         self.view.media.clone().or_else(|| self.parting.media.clone())
     }
 
+    #[cfg_attr(not(any(feature = "media", feature = "focus", feature = "zuno-actions")), allow(dead_code))]
     pub(super) fn hot(&self, control: Control) -> bool {
         self.pointer_on == Some(control) || self.hovered == Some(control)
     }

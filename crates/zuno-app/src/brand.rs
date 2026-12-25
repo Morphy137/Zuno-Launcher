@@ -21,7 +21,7 @@ use crate::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 // Each variant is drawn by some of the widgets' features.
-#[cfg_attr(not(all(feature = "agents", feature = "discord")), allow(dead_code))]
+#[cfg_attr(not(all(feature = "agents", feature = "agent-usage", feature = "discord")), allow(dead_code))]
 pub enum Brand {
     /// Claude desktop (Claude Code has no app of its own).
     Claude,

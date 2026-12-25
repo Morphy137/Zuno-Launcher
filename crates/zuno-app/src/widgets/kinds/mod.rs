@@ -11,7 +11,9 @@ pub mod gauge;
 pub mod github;
 #[cfg_attr(not(feature = "media"), path = "media_off.rs")]
 pub mod media;
-#[cfg(feature = "github")]
+// Agent usage borrows only its segmented choice.
+#[cfg(any(feature = "github", feature = "agent-usage"))]
+#[cfg_attr(not(feature = "github"), allow(dead_code))]
 pub mod netui;
 #[cfg_attr(not(feature = "open-apps"), path = "open_apps_off.rs")]
 pub mod open_apps;
