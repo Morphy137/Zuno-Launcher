@@ -32,13 +32,18 @@ const ROSE: &str = include_str!("../../../resources/themes/rose.json");
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Material {
-    /// DWM Mica backdrop: rectangular windows only (DWM ignores window regions).
+    /// A calm tint of the desktop wallpaper.
     Mica,
-    /// DWM Mica Alt (tabbed) backdrop: a stronger desktop tint than Mica.
+    /// The wallpaper in stronger, more saturated colors.
     MicaAlt,
-    /// DWM Acrylic (transient window) backdrop: a blurred view of what is behind the window.
+    /// What is behind the window, blurred, with a fine grain.
     Acrylic,
-    /// Opaque theme surface drawn by the page.
+    /// What is behind the window through clear glass: little blur and tint, bright edges and a light
+    /// that follows the pointer.
+    LiquidGlass,
+    /// Clouds of the accent and its neighbouring hues.
+    Aurora,
+    /// Opaque surface; also used for the dock, whose region leaves it nothing to show through.
     Solid,
 }
 
@@ -73,6 +78,9 @@ pub struct Theme {
     /// `light` or `dark`; drives CSS `color-scheme` and the DWM dark mode.
     pub scheme: String,
     pub material: Materials,
+    /// The window's transparency (0–100) a user theme was saved with; the option goes first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transparency: Option<u8>,
     /// `color` or `mono` app icons.
     pub icon_mode: String,
     pub font: BTreeMap<String, String>,
