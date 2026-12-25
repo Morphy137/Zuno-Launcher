@@ -2,7 +2,7 @@
 //! transparency, shape, layout, icons and motion.
 
 use zuno_core::{
-    config::{Corners, Density, DockShape, IconStyle, MaterialPref, MotionPref, TileSize, UI_SCALES},
+    config::{Corners, Density, DockShape, IconStyle, MotionPref, TileSize, UI_SCALES},
     dialog, personalize,
     tokens::Rgba,
 };
@@ -23,21 +23,14 @@ use zuno_ui::{
 };
 
 use super::{
-    Hub, Notice, ThemeDialog, ThemeMenu, ThemeOption, action, config_dropdown, config_toggle, edit, gap, group_title,
-    summary,
+    Hub, NAV_WIDTH, Notice, ThemeDialog, ThemeMenu, ThemeOption, action, config_dropdown, config_toggle, edit, gap,
+    group_title, materials, summary,
 };
 use crate::{
     hub::{home::on_hub, ui},
     state::Store,
 };
 
-const MATERIALS: [(MaterialPref, &str); 5] = [
-    (MaterialPref::Theme, "settings.material.theme"),
-    (MaterialPref::Mica, "settings.material.mica"),
-    (MaterialPref::MicaAlt, "settings.material.micaAlt"),
-    (MaterialPref::Acrylic, "settings.material.acrylic"),
-    (MaterialPref::Solid, "settings.material.solid"),
-];
 const CORNERS: [(Corners, &str); 3] = [
     (Corners::Sharp, "settings.corners.sharp"),
     (Corners::Default, "settings.corners.default"),
@@ -323,17 +316,13 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
 
     items.push(group_title("settings.personalization.material", cx));
     items.push(
-        card("settings-material", "layers", "settings.material", "settings.material.desc", cx)
-            .control(config_dropdown(
-                "settings-material-list",
-                "settings.material",
-                &MATERIALS,
-                appearance.material,
-                |c, v| c.appearance.material = v,
-                cx,
-            ))
-            .into_any_element(),
+        card("settings-material", "layers", "settings.material", "settings.material.desc", cx).into_any_element(),
     );
+    items.push(gap(4.0, cx));
+    let width = f32::from(window.viewport_size().width) / Theme::of(cx).tokens().ui_scale - NAV_WIDTH - 32.0;
+    items.push(materials::grid(hub, ((width / 190.0) as usize).clamp(2, 4), window, cx));
+    items.push(gap(4.0, cx));
+    items.extend(materials::hint(cx));
     items.push(transparency(hub, appearance.transparency, cx));
 
     items.push(group_title("settings.personalization.shape", cx));
@@ -897,10 +886,10 @@ fn transparency(hub: &Hub, saved: Option<u8>, cx: &mut Context<Hub>) -> AnyEleme
     let committed = view.clone();
     let slider = Slider::new("settings-transparency-slider", value, t(cx, "settings.transparency"))
         .disabled(solid)
-        .on_input(move |value, _, cx| {
+        .on_input(move |value, window, cx| {
             let _ = view.update(cx, |hub, cx| {
                 hub.settings.transparency_draft = Some(value);
-                cx.notify();
+                hub.try_transparency(value, window, cx);
             });
         })
         .on_commit(move |value, _, cx| {

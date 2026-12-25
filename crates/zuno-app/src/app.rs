@@ -419,11 +419,8 @@ fn apply_themes(modules: &Modules, cx: &mut App) -> (bool, bool) {
     if hub_changed {
         Theme::set(themes.window, cx);
     }
-    let percent = Store::of(cx).config.appearance.widget_scale;
-    let widget_scale = if zuno_core::config::UI_SCALES.contains(&percent) { percent as f32 / 100.0 } else { 1.0 };
-    let widget_changed = hub_changed || (Theme::widget(cx).tokens().ui_scale - widget_scale).abs() > f32::EPSILON;
-    if widget_changed {
-        Theme::set_widget_scale(widget_scale, cx);
+    if Theme::widget(cx).tokens() != &themes.widget {
+        Theme::set_widget(themes.widget, cx);
         cx.refresh_windows();
     }
     let dock_changed = DockTheme::of(cx).tokens() != &themes.dock;

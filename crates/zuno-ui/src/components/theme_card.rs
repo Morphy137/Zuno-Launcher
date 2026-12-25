@@ -154,9 +154,18 @@ fn mini(theme: &Theme, preview: &Theme, half: Option<bool>) -> Div {
         .min_w_0()
         .flex()
         .overflow_hidden()
-        .bg(theme.gradient(backdrop))
         .when(left, |el| el.rounded_tl(s(radii.window * 0.5)))
         .when(right, |el| el.rounded_tr(s(radii.window * 0.5)))
+        // Under the translucent tint, or the accent behind the miniature would show through.
+        .bg(hsla(p.surface_solid))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .bg(theme.gradient(backdrop))
+                .when(left, |el| el.rounded_tl(s(radii.window * 0.5)))
+                .when(right, |el| el.rounded_tr(s(radii.window * 0.5))),
+        )
         .shadow(vec![theme.ring(p.window_stroke)])
         .child(window_decoration(preview))
         .child(main)
