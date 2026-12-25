@@ -176,11 +176,13 @@ fn readable_floor(tint: [u8; 3], text: [u8; 3], glows: &[Glow]) -> f64 {
 /// both ends of the tint.
 fn wash(accent: [u8; 3], tints: [[u8; 3]; 2], text: [u8; 3], dark: bool, transparency: u8) -> [Glow; 3] {
     let alpha = along(transparency, 0.34, (0.52, 0.64));
+    // Dimmer once clear, so that they leave room for what is behind.
+    let ratio = along(transparency, 5.6, (5.6, 7.2));
     let (h, s, _) = to_hsl(accent);
     [0.0, 0.14, -0.17].map(|turn| {
         let mut color = from_hsl((h + turn).rem_euclid(1.0), s.max(0.55), if dark { 0.5 } else { 0.68 });
         for _ in 0..40 {
-            if tints.iter().all(|&tint| contrast(text, blend(color, alpha, tint)) >= 5.6) {
+            if tints.iter().all(|&tint| contrast(text, blend(color, alpha, tint)) >= ratio) {
                 break;
             }
             color = shift(color, if dark { -0.015 } else { 0.015 });
