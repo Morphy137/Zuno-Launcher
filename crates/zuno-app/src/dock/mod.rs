@@ -28,7 +28,7 @@ mod layout;
 #[cfg_attr(not(feature = "media"), path = "media_off.rs")]
 mod media;
 mod menu;
-mod motion;
+pub(crate) mod motion;
 #[cfg_attr(not(feature = "open-apps"), path = "open_apps_off.rs")]
 mod open_apps;
 mod running;
