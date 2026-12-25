@@ -167,7 +167,7 @@
   "settings.material": "Fondo de la ventana",
   "settings.material.desc": "De qué están hechos la ventana principal y sus ajustes",
   "settings.material.label": "{name}. {about}",
-  "settings.material.theme": "Predeterminado del tema",
+  "settings.material.theme": "El del tema",
   "settings.material.theme.desc": "El material con el que se creó",
   "settings.material.mica": "Mica",
   "settings.material.mica.desc": "Un toque de tu fondo de pantalla",

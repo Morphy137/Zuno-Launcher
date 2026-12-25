@@ -950,7 +950,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
       little tint, a sheen at the top, a bright rim and a light that follows the pointer (or the window's place on the
       screen while it moves). Backdrop brushes cannot be bent, so there is no true refraction.
     - `zuno-shell/src/backdrop` composes it with the public `Windows.UI.Composition` API in the window's lower
-      composition slot. Nothing animates while idle, and the light only moves with the pointer.
+      composition slot. Nothing animates while idle. Windows blurs everything behind again on every frame it draws
+      there, so the pointer's light moves in 32 ms steps (28 % → 6–10 % of an integrated GPU while the pointer moves
+      over Liquid Glass; under 1 % and no CPU while idle).
     - The window shows the theme's solid look while it is inactive (as Windows does), with transparency effects off,
       with energy saver on and on Windows 10; Settings says why when Windows is the reason. If composing fails on
       Windows 11 the hub falls back to the closest system backdrop.

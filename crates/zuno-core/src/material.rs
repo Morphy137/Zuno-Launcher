@@ -201,8 +201,8 @@ fn ink(rgb: [u8; 3], depth: f64, dark: bool) -> [u8; 3] {
 
 /// `quiet` text moved towards `text` until it reaches `min` over the worst backdrop.
 fn lift(quiet: [u8; 3], text: [u8; 3], min: f64, (tint, alpha): Glow, glows: &[Glow]) -> [u8; 3] {
-    let steps = (0..=8).map(|i| blend(text, f64::from(i) / 10.0, quiet));
-    steps.clone().find(|&c| worst(c, tint, alpha, glows) >= min).or_else(|| steps.last()).unwrap_or(quiet)
+    let mut steps = (0..=8).map(|i| blend(text, f64::from(i) / 10.0, quiet));
+    steps.clone().find(|&c| worst(c, tint, alpha, glows) >= min).or_else(|| steps.next_back()).unwrap_or(quiet)
 }
 
 /// Adapts `theme`'s backdrop, panels, cards, controls and quiet text to its window material. A

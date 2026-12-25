@@ -355,6 +355,10 @@ impl Hub {
     /// Closes the view and the flyout (also when the hub hides).
     pub(super) fn reset_settings_view(&mut self, cx: &mut Context<Self>) {
         self.stop_recording(cx);
+        // The window already shows a transparency being dragged: closing in the middle keeps it.
+        if let Some(value) = self.settings.transparency_draft.take() {
+            edit(cx, |c| c.appearance.transparency = Some(value));
+        }
         let ui = &mut self.settings;
         ui.open = false;
         ui.sections_open = false;
@@ -365,7 +369,6 @@ impl Hub {
         ui.theme_dialog = None;
         ui.theme_dialog_open = false;
         ui.theme_menu = None;
-        ui.transparency_draft = None;
         ui.previews.clear(cx);
         ui.decoration_draft = None;
         ui.quick.close();

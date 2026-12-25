@@ -132,7 +132,7 @@ fn paint(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) {
 fn picture(recipe: Option<&Recipe>, solid: [Rgba; 2], size: (usize, usize), scale: f32) -> Option<Arc<RenderImage>> {
     let mut bytes = material_preview::paint(recipe, solid, size, scale);
     // GPUI reads frames as BGRA.
-    bytes.chunks_exact_mut(4).for_each(|px| px.swap(0, 2));
+    bytes.as_chunks_mut::<4>().0.iter_mut().for_each(|px| px.swap(0, 2));
     let image = RgbaImage::from_raw(size.0 as u32, size.1 as u32, bytes)?;
     Some(Arc::new(RenderImage::new([Frame::new(image)])))
 }
