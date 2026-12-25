@@ -314,23 +314,20 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
         }
         let is_lifted = lifted.as_ref().is_some_and(|(k, _)| *k == kind_key(kind));
         if is_lifted {
-            // The slot stays in the list as the accent drop indicator.
+            // The slot stays in the list as the accent drop indicator, which glides to the next one.
+            let drop = div()
+                .size_full()
+                .rounded(s(theme.card_radius()))
+                .bg(hsla(c.accent_glow))
+                .shadow(vec![theme.ring(c.accent)])
+                .opacity(0.7);
+            let drop = zuno_ui::marker::marker("widget-drop", index as u64, drop, window, cx);
             list.push(
-                measured(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .h(s(height))
-                        .rounded(s(theme.card_radius()))
-                        .bg(hsla(c.accent_glow))
-                        .shadow(vec![theme.ring(c.accent)])
-                        .opacity(0.7),
-                    &slot_bounds,
-                )
-                .w_full()
-                .min_w_0()
-                .mb(s(gap))
-                .into_any_element(),
+                measured(div().relative().w_full().min_w_0().h(s(height)).child(drop), &slot_bounds)
+                    .w_full()
+                    .min_w_0()
+                    .mb(s(gap))
+                    .into_any_element(),
             );
             let top = lifted.as_ref().map(|(_, y)| *y).unwrap_or_default();
             let elevation = zuno_core::tokens::sizes::Elevation::LIFTED;
