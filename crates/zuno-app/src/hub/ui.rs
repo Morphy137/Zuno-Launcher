@@ -7,7 +7,7 @@ use std::{collections::HashMap, rc::Rc};
 use gpui_base::input::{Input, InputAccessibility, InputEditorStyle};
 
 use zuno_shell::gpui::{
-    App, Bounds, Context, DispatchPhase, Div, ElementId, Entity, FocusHandle, Focusable as _, Global,
+    AnyElement, App, Bounds, Context, DispatchPhase, Div, ElementId, Entity, FocusHandle, Focusable as _, Global,
     InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Role,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, canvas, div,
     prelude::FluentBuilder as _,
@@ -16,6 +16,7 @@ use zuno_ui::{
     InputState,
     actions::{Activate, CONTEXT},
     components::{Glyph, Handler},
+    marker::marker,
     motion::{Transition, animate, child_id},
     style::{
         anchor_bounds as style_anchor_bounds, anchor_focus as style_anchor_focus, bounds_state,
@@ -88,6 +89,8 @@ pub fn clear_anchors(window: &Window, cx: &mut App) {
 pub struct Interact {
     /// Hover progress, eased.
     pub hover: f32,
+    /// The pointer is over it now.
+    pub hovered: bool,
     pub pressed: bool,
     /// The keyboard focus ring shows.
     pub ring: bool,
@@ -124,7 +127,7 @@ pub fn interactive(
             .on_click(move |_, window, cx| handler(window, cx))
             .on_action(move |_: &Activate, window, cx| key(window, cx));
     }
-    (el, Interact { hover, pressed: enabled && p.pressed, ring })
+    (el, Interact { hover, hovered: enabled && p.hovered, pressed: enabled && p.pressed, ring })
 }
 
 /// Wraps `el` so the arrow keys know where it is.
@@ -148,12 +151,13 @@ pub fn square(
 ) -> Div {
     let id: ElementId = id.into();
     let (el, i) = interactive(id.clone(), label, Some(handler), window, cx);
+    let press = animate(child_id(&id, "press"), f32::from(u8::from(i.pressed)), Transition::hover(cx), window, cx);
     let theme = Theme::for_window(window, cx);
     let c = &theme.tokens().colors;
     let radius = theme.radius_control();
     let rest = if on { hsla(c.card) } else { hsla(c.subtle_hover).opacity(0.0) };
     let hovered = if on { hsla(c.card) } else { hsla(c.subtle_hover) };
-    let pressed = if i.pressed { 0.93 } else { 1.0 };
+    let pressed = 1.0 - 0.12 * press;
     let el = el
         .flex_none()
         .size(theme.px(size))
@@ -172,19 +176,17 @@ pub fn square(
     measure(&id, el, window, cx).flex_none()
 }
 
-/// `.row`: a 36 px list row (All apps, Recent, search lists).
+/// `.row`: a 36 px list row (All apps, Recent). [`rows_light`] lights it.
 pub fn row(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     height: f32,
-    active: bool,
     handler: Handler,
     window: &mut Window,
     cx: &mut App,
 ) -> (Stateful<Div>, Interact, Pixels) {
     let id: ElementId = id.into();
     let (el, i) = interactive(id.clone(), label, Some(handler), window, cx);
-    let highlight = if active { 1.0 } else { i.hover };
     let theme = Theme::for_window(window, cx);
     let c = &theme.tokens().colors;
     let radius = theme.radius_control();
@@ -198,9 +200,37 @@ pub fn row(
         .rounded(radius)
         .text_size(theme.text_size(TextSize::Body))
         .text_color(hsla(c.text_primary))
-        .bg(hsla(c.subtle_hover).opacity(highlight))
+        .bg(hsla(c.subtle_pressed).opacity(if i.pressed { 1.0 } else { 0.0 }))
         .when(i.ring, |el| el.child(focus_ring(theme, radius, 1.0)));
     (el, i, radius)
+}
+
+/// The light under the row of a list the pointer is on: it follows from row to row and goes out
+/// where it was. First child of the list, whose rows are `height` tall with `gap` between them.
+pub fn rows_light(
+    id: &'static str,
+    lit: Option<usize>,
+    height: Pixels,
+    gap: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let id: ElementId = id.into();
+    let last = window.use_keyed_state(child_id(&id, "last"), cx, |_, _| None::<usize>);
+    let fresh = last.read(cx).is_none();
+    let shown = animate(child_id(&id, "shown"), f32::from(u8::from(lit.is_some())), Transition::hover(cx), window, cx);
+    if let Some(row) = lit {
+        last.update(cx, |last, _| *last = Some(row));
+    } else if shown <= 0.0 {
+        last.update(cx, |last, _| *last = None);
+    }
+    let row = (*last.read(cx))?;
+    let theme = Theme::for_window(window, cx);
+    let wash =
+        div().size_full().rounded(theme.radius_control()).bg(hsla(theme.tokens().colors.subtle_hover).opacity(shown));
+    let marker = marker(child_id(&id, "marker"), row as u64, wash, window, cx).appear(fresh);
+    let top = (height + gap) * row as f32;
+    Some(div().absolute().left_0().right_0().top(top).h(height).child(marker).into_any_element())
 }
 
 /// A text label that ellipsizes on one line.

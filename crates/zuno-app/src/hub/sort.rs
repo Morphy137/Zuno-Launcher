@@ -172,6 +172,93 @@ impl Flip {
     }
 }
 
+/// An entry of a grid, where it is and since when it comes in.
+struct Known<T> {
+    key: String,
+    entry: T,
+    at: (f32, f32),
+    since: Option<Instant>,
+}
+
+/// One that is out of the grid and still fades out where it was.
+pub struct Gone<T> {
+    pub entry: T,
+    pub at: (f32, f32),
+    pub opacity: f32,
+}
+
+/// The entries of a grid that come and go: a new one fades in on its slot, one that left fades out
+/// where it was while the others close its place.
+pub struct Comers<T> {
+    known: Option<Vec<Known<T>>>,
+    gone: Vec<(T, (f32, f32), Instant)>,
+}
+
+impl<T> Default for Comers<T> {
+    fn default() -> Self {
+        Self { known: None, gone: Vec::new() }
+    }
+}
+
+/// New entries that come in at once start one after the other, up to this many.
+const CASCADE: usize = 6;
+
+impl<T: Clone> Comers<T> {
+    /// Follows the entries to show. Returns how far each one has come in, the ones on their way out
+    /// and whether any of them still moves. The first list is at rest, unless it `enters`.
+    pub fn step(
+        &mut self,
+        entries: Vec<(String, T, (f32, f32))>,
+        enters: bool,
+        enter: Transition,
+        exit: Transition,
+        now: Instant,
+    ) -> (HashMap<String, f32>, Vec<Gone<T>>, bool) {
+        let first = self.known.is_none();
+        let mut old = self.known.take().unwrap_or_default();
+        let mut new = 0;
+        let known: Vec<Known<T>> = entries
+            .into_iter()
+            .map(|(key, entry, at)| {
+                let since = match old.iter().position(|k| k.key == key) {
+                    Some(i) => old.swap_remove(i).since,
+                    None if first && !enters => None,
+                    None => {
+                        let wait = enter.duration / 8 * new.min(CASCADE) as u32;
+                        new += 1;
+                        Some(now + wait)
+                    }
+                };
+                Known { key, entry, at, since }
+            })
+            .collect();
+        self.gone.extend(old.into_iter().map(|k| (k.entry, k.at, now)));
+        self.gone.retain(|(_, _, since)| now.saturating_duration_since(*since) < exit.duration);
+        let gone: Vec<Gone<T>> = self
+            .gone
+            .iter()
+            .map(|(entry, at, since)| {
+                let opacity = 1.0 - exit.progress(now.saturating_duration_since(*since));
+                Gone { entry: entry.clone(), at: *at, opacity }
+            })
+            .collect();
+        let mut running = !gone.is_empty();
+        let come = known
+            .iter()
+            .map(|k| {
+                let t = k.since.map_or(1.0, |since| match now.checked_duration_since(since) {
+                    Some(elapsed) => enter.progress(elapsed),
+                    None => 0.0,
+                });
+                running |= t < 1.0;
+                (k.key.clone(), t)
+            })
+            .collect();
+        self.known = Some(known);
+        (come, gone, running)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -182,6 +269,26 @@ mod tests {
 
     fn keys(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn entries_fade_in_on_their_slot_and_out_where_they_were() {
+        const LINEAR: Transition = Transition { duration: Duration::from_millis(80), easing: CubicBezier::LINEAR };
+        let entries = |list: &[&str]| -> Vec<(String, (), (f32, f32))> {
+            list.iter().enumerate().map(|(i, k)| (k.to_string(), (), (i as f32, 0.0))).collect()
+        };
+        let start = Instant::now();
+        let mut comers = Comers::default();
+        let (come, gone, running) = comers.step(entries(&["a", "b"]), false, LINEAR, LINEAR, start);
+        assert!(come["a"] == 1.0 && gone.is_empty() && !running, "the first list is at rest");
+        let (come, gone, running) = comers.step(entries(&["b", "c"]), false, LINEAR, LINEAR, start);
+        assert!(come["b"] == 1.0 && come["c"] == 0.0 && gone[0].at == (0.0, 0.0) && running);
+        let half = start + Duration::from_millis(40);
+        let (come, gone, _) = comers.step(entries(&["b", "c"]), false, LINEAR, LINEAR, half);
+        assert!((come["c"] - 0.5).abs() < 0.01 && (gone[0].opacity - 0.5).abs() < 0.01);
+        let end = start + Duration::from_millis(90);
+        let (come, gone, running) = comers.step(entries(&["b", "c"]), false, LINEAR, LINEAR, end);
+        assert!(come["c"] == 1.0 && gone.is_empty() && !running);
     }
 
     #[test]

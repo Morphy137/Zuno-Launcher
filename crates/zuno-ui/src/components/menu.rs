@@ -15,8 +15,9 @@ use zuno_shell::gpui::{
 use super::{Glyph, Handler};
 use crate::{
     actions::{Activate, Cancel, FocusNext, FocusPrev, OVERLAY, SelectFirst, SelectLast, SelectNext, SelectPrev},
-    motion::{Transition, animate, child_id},
-    style::{focus_handle, just_opened, mix, presence},
+    marker::{cascade, marker},
+    motion::{Transition, child_id},
+    style::{focus_handle, just_opened, presence},
     theme::{TextSize, Theme, hsla},
 };
 
@@ -138,15 +139,13 @@ impl RenderOnce for ContextMenu {
         };
         let current = *highlight.read(cx);
         let len = self.entries.len();
-        let item_t: Vec<f32> = (0..len)
-            .map(|i| {
-                let on = f32::from(u8::from(current == Some(i)));
-                let item = ElementId::NamedChild(std::sync::Arc::new(id.clone()), format!("item-{i}").into());
-                animate(child_id(&item, "bg"), on, Transition::hover(cx), window, cx)
-            })
-            .collect();
-
-        let theme = Theme::for_window(window, cx);
+        let entrance = self.open.then(|| cascade(child_id(&id, "items"), Transition::hover(cx), window, cx));
+        let theme = Theme::for_window(window, cx).clone();
+        // The light behind the current entry; it glides to the next one.
+        let mut lit = current.map(|i| {
+            let wash = div().size_full().rounded(theme.radius_control()).bg(hsla(theme.tokens().colors.subtle_hover));
+            marker(child_id(&id, "lit"), i as u64, wash, window, cx)
+        });
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
         let on_close = self.on_close.clone();
@@ -175,7 +174,8 @@ impl RenderOnce for ContextMenu {
             if entry.separated {
                 items.push(div().my(s(4.0)).h(px(1.)).bg(hsla(c.stroke)).into_any_element());
             }
-            let bg = item_t[i];
+            let come = entrance.map_or(1.0, |entrance| entrance.at(i));
+            let lit = if current == Some(i) { lit.take() } else { None };
             let (close, action, hover_state) = (on_close.clone(), entry.action.clone(), highlight.clone());
             items.push(
                 div()
@@ -189,13 +189,14 @@ impl RenderOnce for ContextMenu {
                     // CSS `line-height: normal` for Segoe UI at the caption size.
                     .line_height(s(16.0))
                     .rounded(theme.radius_control())
-                    .bg(mix(hsla(c.subtle_hover).opacity(0.0), hsla(c.subtle_hover), bg))
+                    .top(s(-6.0 * (1.0 - come)))
+                    .opacity(come)
+                    .children(lit)
                     .text_color(hsla(if entry.danger { c.danger } else { c.text_primary }))
-                    .whitespace_nowrap()
-                    .overflow_hidden()
-                    .text_ellipsis()
                     .map(|row| {
-                        let Some(leading) = entry.leading else { return row.child(entry.label) };
+                        let Some(leading) = entry.leading else {
+                            return row.child(div().relative().truncate().child(entry.label));
+                        };
                         let row = row.flex().items_center().gap(s(10.0));
                         let icon = div().flex_none().size(s(14.0)).flex().items_center().justify_center();
                         let row = match leading {

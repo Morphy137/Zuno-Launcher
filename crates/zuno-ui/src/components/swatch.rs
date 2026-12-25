@@ -99,19 +99,22 @@ impl RenderOnce for Swatch {
         let ring = focus_visible(&focus, window);
         let grow = animate(child_id(&id, "grow"), f32::from(u8::from(p.hovered)), Transition::enter(cx), window, cx);
 
+        let press = animate(child_id(&id, "press"), f32::from(u8::from(p.pressed)), Transition::hover(cx), window, cx);
+        let on = animate(child_id(&id, "on"), f32::from(u8::from(self.checked)), Transition::enter(cx), window, cx);
+
         let theme = Theme::for_window(window, cx);
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
-        let size = 24.0 * (1.0 + 0.1 * grow);
+        let size = 24.0 * (1.0 + 0.1 * grow) * (1.0 - 0.1 * press);
         let radius = s(size / 2.0);
         let face = |svg: String| {
             img(Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()))).size(s(size)).rounded(radius)
         };
-        let mut shadows = if self.checked {
-            // A card-coloured gap and a text-coloured ring around the dot.
+        let mut shadows = if on > 0.01 {
+            // A card-coloured gap and a text-coloured ring around the dot, which open out of it.
             vec![
-                theme.shadow(&Shadow { spread: 4.0, ..Shadow::new(0.0, 0.0, 0.0, c.text_primary) }),
-                theme.shadow(&Shadow { spread: 2.0, ..Shadow::new(0.0, 0.0, 0.0, c.card_solid) }),
+                theme.shadow(&Shadow { spread: 4.0 * on, ..Shadow::new(0.0, 0.0, 0.0, c.text_primary) }),
+                theme.shadow(&Shadow { spread: 2.0 * on, ..Shadow::new(0.0, 0.0, 0.0, c.card_solid) }),
             ]
         } else {
             vec![theme.ring(c.stroke_strong)]

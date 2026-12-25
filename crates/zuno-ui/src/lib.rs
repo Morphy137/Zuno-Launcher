@@ -4,6 +4,7 @@
 //! - [`theme`]: `zuno_core`'s resolved theme as a GPUI global (colors, gradients, shadows, radii,
 //!   fonts, interface size), switchable live.
 //! - [`motion`]: the theme's durations and easings; values animate only while they change.
+//! - [`marker`]: what marks one item of a group glides between them; lists enter in a cascade.
 //! - [`assets`]: glyph SVGs and cached catalog icons; [`i18n`]: UI strings, switchable live.
 //! - [`components`]: buttons, tiles, sections, fields, menus, overlays… each sets its
 //!   accessibility role, label and focus behaviour here, once.
@@ -17,10 +18,12 @@ pub mod actions;
 pub mod assets;
 pub mod components;
 pub mod i18n;
+pub mod marker;
 pub mod motion;
 pub mod style;
 pub mod surface;
 pub mod theme;
+mod veil;
 
 pub use gpui_base::input::InputState;
 pub use zuno_shell::gpui;

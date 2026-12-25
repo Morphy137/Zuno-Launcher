@@ -65,7 +65,7 @@ use zuno_ui::{
 
 use self::{
     launch::SetRuntime,
-    sort::{Drag, Flip},
+    sort::{Comers, Drag, Flip},
     ui::NavTargets,
 };
 use crate::{
@@ -228,6 +228,10 @@ pub struct Hub {
     /// The dragged widget is outside the hub: its ghost follows the pointer on the desktop.
     widget_out: bool,
     pin_flip: Flip,
+    pin_comers: Comers<model::PinnedView>,
+    /// The same for the search results.
+    result_flip: Flip,
+    result_comers: Comers<()>,
     widget_flip: Flip,
     widget_shelf: shelf::Shelf,
     /// A drag just ended: the click it ends with must not open the tile.
@@ -337,6 +341,9 @@ impl Hub {
             widget_resize: None,
             widget_out: false,
             pin_flip: Flip::default(),
+            pin_comers: Comers::default(),
+            result_flip: Flip::default(),
+            result_comers: Comers::default(),
             widget_flip: Flip::default(),
             widget_shelf: shelf::Shelf::default(),
             swallow_click: false,
@@ -572,6 +579,7 @@ impl Hub {
             desktop.update(cx, |d, cx| d.cancel_ghost(cx));
         }
         self.pin_flip.reset();
+        self.pin_comers = Comers::default();
         self.widget_flip.reset();
         self.widget_shelf.reset();
     }
@@ -1668,6 +1676,7 @@ impl Hub {
     }
 
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        home::release_pinned(self, cx);
         if let Some(drag) = self.pin_drag.take()
             && drag.active
         {

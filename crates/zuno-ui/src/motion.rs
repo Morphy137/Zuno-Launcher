@@ -94,6 +94,12 @@ impl Tween {
         self.from != self.to && now.saturating_duration_since(self.start) < self.transition.duration
     }
 
+    /// The place it goes to moved to `target`, and everything with it: nothing starts over.
+    pub fn shift(&mut self, target: f32) {
+        self.from += target - self.to;
+        self.to = target;
+    }
+
     /// Heads for `target` from wherever it is now, so an interrupted move never jumps.
     pub fn retarget(&mut self, target: f32, transition: Transition, now: Instant) {
         if target == self.to && (!transition.duration.is_zero() || self.transition.duration.is_zero()) {
