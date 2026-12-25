@@ -27,6 +27,7 @@ pub use crate::widgets::MenuAction as OnMenu;
 use crate::{
     brand::{self, Brand},
     picture::Shape,
+    state::Store,
 };
 
 pub const WAITING: u32 = 0xD97706;
@@ -36,6 +37,7 @@ pub const DENY: u32 = 0xDC2626;
 /// Allow and Deny under or as text: dark or light enough to read.
 const ALLOW_FILL: u32 = 0x15803D;
 const DENY_ON_DARK: u32 = 0xF87171;
+const ADDED_ON_DARK: u32 = 0x4ADE80;
 pub const TERMINAL: u32 = 0x1B1F27;
 pub const MONO: &str = "Cascadia Mono";
 
@@ -212,7 +214,7 @@ fn badge(look: &Look, fill: Hsla, glyph: &str, at: f32, scale: f32) -> Div {
 }
 
 /// Subtle empty track ring around the centred agent mark when no session is active.
-pub fn idle_ring(look: &Look, size: f32) -> Div {
+pub fn idle_ring(look: &Look, agent: Agent, size: f32) -> Div {
     let side = look.px(size);
     let width = look.px(size * 0.07);
     let inner = size * 0.625;
@@ -224,7 +226,7 @@ pub fn idle_ring(look: &Look, size: f32) -> Div {
         .items_center()
         .justify_center()
         .child(arc(side, width, -90.0, 1.0, look.ink(0.08)))
-        .child(agent_mark(look, Agent::Claude, inner))
+        .child(agent_mark(look, agent, inner))
 }
 
 /// The part of the ring a working session draws.
@@ -423,14 +425,25 @@ pub fn diff_text(look: &Look, added: u32, removed: u32, size: f32) -> Div {
     if added == 0 && removed == 0 {
         return div();
     }
-    div()
-        .flex_none()
-        .flex()
-        .font_family(MONO)
-        .text_size(look.px(size))
-        .line_height(look.px((size * 1.3).round()))
-        .child(div().text_color(color(ALLOW)).child(format!("+{}\u{a0}", lines(added))))
-        .child(div().text_color(color(DENY)).child(format!("−{}", lines(removed))))
+    let (added, removed) = diff_ends(look, added, removed, size);
+    div().flex_none().flex().gap(look.px(size * 0.6)).child(added).child(removed)
+}
+
+/// `+214` in green and `−58` in red.
+pub fn diff_ends(look: &Look, added: u32, removed: u32, size: f32) -> (Div, Div) {
+    let (plus, minus) = if look.theme.is_dark() { (ADDED_ON_DARK, DENY_ON_DARK) } else { (ALLOW, DENY) };
+    let part = |text: String, tint: u32| look.text(text, size, color(tint)).flex_none().font_family(MONO);
+    (part(format!("+{}", lines(added)), plus), part(format!("−{}", lines(removed)), minus))
+}
+
+/// `950`, `48K`, `1.2M`: a count of tokens in four characters at most.
+pub fn tokens(count: u64) -> String {
+    match count {
+        0..1_000 => count.to_string(),
+        1_000..999_500 => format!("{:.0}K", count as f64 / 1e3),
+        999_500..9_950_000 => format!("{:.1}M", count as f64 / 1e6),
+        _ => format!("{:.0}M", count as f64 / 1e6),
+    }
 }
 
 pub fn doing_glyph(doing: Doing) -> &'static str {
@@ -509,8 +522,22 @@ pub fn status_line(
 }
 
 /// "2 min": how long the turn has been going, or took.
-pub fn elapsed(session: &Session, cx: &App) -> SharedString {
-    let minutes = (session.elapsed(unix_now()) / 60) as u64;
+fn elapsed(session: &Session, cx: &App) -> SharedString {
+    span(session.elapsed(unix_now()), cx)
+}
+
+/// How long the turn has been going, or took; of a session that ended a while ago, since when.
+pub fn when(session: &Session, cx: &App) -> SharedString {
+    let keep = Store::of(cx).config.agents().map_or(0, |s| i64::from(s.keep_minutes) * 60);
+    let ended = session.finished.map(|at| unix_now() - at).filter(|ago| *ago >= keep.max(60));
+    match ended {
+        Some(ago) => t_with(cx, "widgets.agents.ago", &[("time", &span(ago, cx))]),
+        None => elapsed(session, cx),
+    }
+}
+
+fn span(seconds: i64, cx: &App) -> SharedString {
+    let minutes = (seconds / 60) as u64;
     match minutes {
         0 => t(cx, "widgets.agents.underMinute"),
         1..60 => t_with(cx, "widgets.agents.minutes", &[("count", &minutes)]),
@@ -572,6 +599,8 @@ pub enum Tone {
     Deny,
     /// A bare glyph.
     Quiet,
+    /// A neutral pill as wide as its words.
+    Plain,
 }
 
 /// Height of the request buttons.
@@ -619,7 +648,7 @@ pub fn button(
         });
     let text = |tint: Hsla| look.line(label.clone(), 12.0, tint).font_weight(look.semibold());
     let filled =
-        |el: zuno_shell::gpui::Stateful<Div>, fill: Hsla| el.flex_1().min_w_0().px(look.px(6.0)).bg(fill).dimming();
+        |el: zuno_shell::gpui::Stateful<Div>, fill: Hsla| el.flex_1().min_w_0().px(look.px(2.0)).bg(fill).dimming();
     match tone {
         Tone::Allow => {
             filled(base, color(ALLOW_FILL)).child(icon(look, glyph, 13.0, color(0xFFFFFF))).child(text(color(0xFFFFFF)))
@@ -634,6 +663,13 @@ pub fn button(
             .pressable(&look.theme)
             .child(icon(look, glyph, 15.0, look.secondary()))
             .tooltip(Tooltip::text(label.clone())),
+        Tone::Plain => base
+            .flex_none()
+            .h(look.px(26.0))
+            .px(look.px(12.0))
+            .bg(look.ink(0.07))
+            .dimming()
+            .child(look.text(label.clone(), 11.0, look.primary()).font_weight(look.semibold())),
     }
     .when(ring, |el| el.child(focus_ring(&look.theme, radius, 0.0)))
     .into_any_element()
@@ -646,6 +682,11 @@ mod tests {
     #[test]
     fn line_counts_take_four_characters_at_most() {
         assert_eq!([7, 999, 1_000, 9_960, 48_200].map(lines), ["7", "999", "1.0k", "9.9k", "48k"]);
+    }
+
+    #[test]
+    fn token_counts_take_four_characters_at_most() {
+        assert_eq!([950, 48_200, 999_600, 1_240_000, 71_900_000].map(tokens), ["950", "48K", "1.0M", "1.2M", "72M"]);
     }
 
     #[test]

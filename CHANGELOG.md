@@ -14,6 +14,7 @@
 - **GitHub**: counters open their lists, old data says why and can be retried, nothing is fetched needlessly while hidden, and the small and large cards no longer cut their content.
 - **Agents**: Claude Code sessions are followed without hooks, OpenCode is supported, and a closed terminal ends its session. Permission requests show the whole command and a countdown, and can be answered by keyboard in the panel.
 - **Agent usage**: redrawn with limit gauges, charts and bars per provider, with an optional notification at 75 % and 90 % of a limit.
+- **Hub panel cards of Agents, Agent usage, GitHub and Discord**: drawn for each of the three sizes, from a graphic summary to the whole picture, with empty, loading and signed-out states of their own. Agents shows the last sessions when none is running.
 - **Running sets**: every set is a tile in its own colour with the icons of its apps; click one to bring it forward or open it. The dock's current set stands out.
 - **Open apps**: clicking a program opens its window, and the small and medium cards show more programs.
 - **Zuno actions**: keys that cannot run yet are no longer shown, and states and presses are animated.
