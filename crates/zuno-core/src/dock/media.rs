@@ -5,6 +5,9 @@
 //! read once per media properties change of the followed session and kept in memory; the info
 //! only carries its generation number. Nothing polls.
 
+#[cfg(debug_assertions)]
+mod sample;
+
 use std::{
     sync::{Mutex, mpsc},
     thread::JoinHandle,
@@ -173,6 +176,10 @@ fn watch(
     epoch: u64,
     listener: &dyn Fn(Option<MediaInfo>),
 ) {
+    #[cfg(debug_assertions)]
+    if let Some(script) = std::env::var_os("ZUNO_MEDIA_SAMPLE") {
+        return sample::watch(&script, &receiver, listener);
+    }
     let mut backoff = RETRY_MIN;
     loop {
         match Watcher::run(settings.clone(), events.clone(), &receiver, epoch, listener) {
