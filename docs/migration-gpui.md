@@ -274,7 +274,7 @@ UI (git history before phase 8). GPUI is only used through `crates/zuno-shell`
   panel, All apps and its context menu, the `…` menu, Recent, the widgets panel: add, remove, collapse), the
   subscription dialog, Place on desktop / move / size / Return to panel, Settings in Frost, Graphite and Spanish,
   the maximized hub, the dock with drip labels, and the tray tooltip "Zuno Launcher".
-- **Fixed in the same round** (user-facing list in `CHANGELOG.md` › Unreleased): singular counts and Spanish
+- **Fixed in the same round** (user-facing list in `CHANGELOG.md` › 0.5.0): singular counts and Spanish
   settings copy, the brand-mark app icon, widget card hover and size scaling, desktop widget menu z-order and
   hover, dock circular section dots and drip-label clamping, overlay close, caption clicks, arrow navigation,
   hover alpha and dialog/settings layout, and scrollbar thumb dragging, track clicks and wheel fixes.
