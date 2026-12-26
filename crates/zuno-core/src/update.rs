@@ -298,6 +298,17 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Run by hand after publishing: every installed Zuno will be offered this release.
+    #[test]
+    #[ignore = "asks GitHub and downloads the installer"]
+    fn the_published_release_can_be_installed() {
+        let release = latest().unwrap();
+        let dir = std::env::temp_dir().join(format!("zuno-release-test-{}", std::process::id()));
+        let file = release.download(&dir).unwrap();
+        println!("{} {} bytes", file.display(), release.size);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn an_attempt_worked_when_that_version_runs() {
         let attempt = |version: String| Attempt { version, reopen: false };
