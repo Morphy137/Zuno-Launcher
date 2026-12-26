@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.6.0] - 2026-12-26
 
 ### Features
 - **Agent usage**: fifteen more agents can be followed, among them GitHub Copilot, Qwen Code, Kimi Code, Grok, DeepSeek and Cline. Choose them in the settings catalog, where the ones found on the PC come first. Includes prices for DeepSeek, Kimi, Grok, GLM and Qwen models.
