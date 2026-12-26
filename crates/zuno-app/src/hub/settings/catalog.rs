@@ -37,6 +37,8 @@ pub struct Offer {
     pub name: &'static str,
     pub label: &'static str,
     pub group: usize,
+    /// Already in use; a click takes it out.
+    pub on: bool,
 }
 
 /// How one page uses the catalog.
@@ -104,6 +106,14 @@ pub fn grid(
         let delay = if index < setup.first { 0.0 } else { ((index - setup.first) as f32 * 0.02).min(0.6) };
         let arrived = animate_from(child_id(&id, "in"), 0.0, 1.0, Transition::data(cx), window, cx);
         let arrived = ((arrived - delay) / (1.0 - delay)).clamp(0.0, 1.0);
+        let on = animate_from(
+            child_id(&id, "on"),
+            f32::from(u8::from(offer.on)),
+            f32::from(u8::from(offer.on)),
+            Transition::enter(cx),
+            window,
+            cx,
+        );
         let choice = offer.id;
         let (el, i) = interactive(
             id.clone(),
@@ -114,6 +124,8 @@ pub fn grid(
         );
         let el = tile(el, setup.tile_width, i.hover, &theme)
             .opacity(arrived)
+            .when(offer.on, |el| el.aria_toggled(Toggled::True))
+            .when(on > 0.0, |el| el.child(badge(on, &theme)))
             .child(mark(&offer, &theme, cx))
             .child(
                 ui::ellipsis(offer.label)
@@ -189,6 +201,27 @@ pub fn grid(
             cx,
         ))
         .children(fold)
+}
+
+/// A tick in the corner of a tile in use, growing with `on`, over an accent outline.
+fn badge(on: f32, theme: &Theme) -> Div {
+    let c = &theme.tokens().colors;
+    let s = |v: f32| theme.px(v);
+    let accent = hsla(c.accent);
+    let side = 16.0 * on;
+    let tick = div()
+        .absolute()
+        .top(s(13.0 - side / 2.0))
+        .right(s(13.0 - side / 2.0))
+        .size(s(side))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(s(side / 2.0))
+        .bg(accent)
+        .child(Glyph::new("check").size(10.0 * on).color(hsla(c.text_on_accent)));
+    let outline = div().absolute().inset_0().rounded(s(8.0)).border(px(1.5)).border_color(accent).opacity(on);
+    div().absolute().inset_0().child(outline).child(tick)
 }
 
 /// The surface every tile of the grid shares.

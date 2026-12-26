@@ -1081,6 +1081,7 @@ fn catalog_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Contex
             name: p.name,
             label: p.short,
             group: groups.iter().position(|g| *g == p.category).unwrap_or_default(),
+            on: false,
         })
         .collect();
     let setup = Setup {

@@ -17,6 +17,8 @@ mod pages;
 mod personalization;
 mod quick;
 mod subscriptions;
+#[cfg(feature = "agent-usage")]
+mod usage_agents;
 #[cfg_attr(not(feature = "zuno-actions"), path = "zuno_actions_off.rs")]
 mod zuno_actions;
 
@@ -190,6 +192,8 @@ pub struct SettingsUi {
     pub quick: quick::QuickUi,
     #[cfg(feature = "game-reminders")]
     games: game_reminders::GamesUi,
+    #[cfg(feature = "agent-usage")]
+    usage_agents: usage_agents::UsageAgents,
     data: Data,
     focus: FocusHandle,
 }
@@ -244,6 +248,8 @@ impl SettingsUi {
             quick: quick::QuickUi::new(cx.focus_handle()),
             #[cfg(feature = "game-reminders")]
             games: game_reminders::GamesUi::new(window, cx),
+            #[cfg(feature = "agent-usage")]
+            usage_agents: usage_agents::UsageAgents::new(window, cx),
             data: Data::default(),
             focus: cx.focus_handle(),
         }
@@ -890,7 +896,7 @@ fn widgets_page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Ve
             };
             let header =
                 widget_header(WidgetKind::AgentUsage, "widgets.agentUsage.settings.subtitle", Some(options), cx);
-            return vec![header, columns];
+            return vec![header, usage_agents::panel(hub, window, cx), columns];
         }
         #[cfg(feature = "agents")]
         Some(WidgetKind::Agents) => {

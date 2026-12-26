@@ -54,7 +54,8 @@ fn is_variant(rest: &str) -> bool {
 
 /// The entry with the longest id that prefixes `model` (dated names carry a suffix).
 fn find(model: &str) -> Option<&'static Model> {
-    let model = super::model_name(model);
+    let model = model.to_ascii_lowercase();
+    let model = super::model_name(&model);
     TABLE.models.iter().filter(|m| model.strip_prefix(&m.id).is_some_and(is_variant)).max_by_key(|m| m.id.len())
 }
 
@@ -129,6 +130,11 @@ mod tests {
         assert_eq!(price("gpt-5-codex"), Some(1.25));
         assert_eq!(price("gpt-5.4-mini"), Some(0.75));
         assert_eq!(price("mystery-model"), None);
+        assert_eq!(price("deepseek-v4-pro"), Some(1.32));
+        assert_eq!(price("GLM-5.3"), Some(1.4));
+        assert_eq!(price("glm-5.3-flash"), Some(0.15));
+        assert_eq!(price("glm-5.9"), None);
+        assert!(price("grok-4.5-build").is_some() && price("kimi-k3").is_some());
         // A version the table does not have yet.
         assert_eq!(price("claude-opus-5-9"), None);
         assert_eq!(price("gpt-55"), None);

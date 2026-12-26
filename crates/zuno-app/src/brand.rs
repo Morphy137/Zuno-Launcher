@@ -31,6 +31,13 @@ pub enum Brand {
     Antigravity,
     OpenCode,
     Discord,
+    Copilot,
+    Qwen,
+    Kimi,
+    Cline,
+    DeepSeek,
+    ZCode,
+    Pi,
 }
 
 impl Brand {
@@ -52,6 +59,13 @@ impl Brand {
                 ("opencode-dark", include_bytes!("../../../resources/icons/brands/opencode-dark.svg"))
             }
             (Self::Discord, _) => ("discord", include_bytes!("../../../resources/icons/brands/discord.svg")),
+            (Self::Copilot, _) => ("copilot", include_bytes!("../../../resources/icons/brands/copilot.svg")),
+            (Self::Qwen, _) => ("qwen", include_bytes!("../../../resources/icons/brands/qwen.svg")),
+            (Self::Kimi, _) => ("kimi", include_bytes!("../../../resources/icons/brands/kimi.svg")),
+            (Self::Cline, _) => ("cline", include_bytes!("../../../resources/icons/brands/cline.svg")),
+            (Self::DeepSeek, _) => ("deepseek", include_bytes!("../../../resources/icons/brands/deepseek.svg")),
+            (Self::Pi, _) => ("pi", include_bytes!("../../../resources/icons/brands/pi.svg")),
+            (Self::ZCode, _) => ("zai", include_bytes!("../../../resources/icons/brands/zai.svg")),
         }
     }
 
@@ -76,6 +90,13 @@ impl Brand {
             }
             Self::OpenCode => &[|a| a.name.eq_ignore_ascii_case("OpenCode")],
             Self::Discord => &[|a| a.id.ends_with("\\discord.exe"), |a| a.name.eq_ignore_ascii_case("Discord")],
+            Self::Copilot => &[|a| a.name.eq_ignore_ascii_case("GitHub Copilot")],
+            Self::Qwen => &[|a| a.name.eq_ignore_ascii_case("Qwen")],
+            Self::Kimi => &[|a| a.name.eq_ignore_ascii_case("Kimi")],
+            Self::Cline => &[|a| a.name.eq_ignore_ascii_case("Cline")],
+            Self::DeepSeek => &[|a| a.name.eq_ignore_ascii_case("DeepSeek")],
+            Self::Pi => &[],
+            Self::ZCode => &[|a| a.name.eq_ignore_ascii_case("ZCode")],
         }
     }
 
@@ -162,7 +183,21 @@ mod tests {
 
     #[test]
     fn bundled_icons_parse_in_both_schemes() {
-        let all = [Brand::Claude, Brand::OpenAi, Brand::Gemini, Brand::Antigravity, Brand::OpenCode, Brand::Discord];
+        let all = [
+            Brand::Claude,
+            Brand::OpenAi,
+            Brand::Gemini,
+            Brand::Antigravity,
+            Brand::OpenCode,
+            Brand::Discord,
+            Brand::Copilot,
+            Brand::Qwen,
+            Brand::Kimi,
+            Brand::Cline,
+            Brand::DeepSeek,
+            Brand::ZCode,
+            Brand::Pi,
+        ];
         for brand in all {
             for dark in [false, true] {
                 let (name, bytes) = brand.bundled(dark);

@@ -894,7 +894,7 @@ fn catalog_panel(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyEl
     let catalog = &hub.settings.games.catalog;
     let offers = presets::search(&catalog.query(cx))
         .into_iter()
-        .map(|p| Offer { id: p.id, name: p.name, label: p.name, group: 0 })
+        .map(|p| Offer { id: p.id, name: p.name, label: p.name, group: 0, on: false })
         .collect();
     let setup = Setup {
         key: "games-catalog",

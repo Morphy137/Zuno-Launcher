@@ -6,9 +6,13 @@
 
 pub mod alerts;
 pub mod cache;
+#[cfg(windows)]
+mod databases;
 pub mod limits;
 #[cfg(windows)]
 mod opencode;
+#[cfg(windows)]
+pub mod others;
 #[cfg(windows)]
 pub mod parse;
 pub mod pricing;
@@ -30,11 +34,102 @@ pub enum Agent {
     OpenCode,
     GeminiCli,
     Antigravity,
+    Copilot,
+    Qwen,
+    Kimi,
+    Grok,
+    DeepSeek,
+    Cline,
+    Kilo,
+    Amp,
+    Droid,
+    Goose,
+    Pi,
+    OpenClaw,
+    Hermes,
+    ZCode,
+    Codebuff,
 }
 
 impl Agent {
-    pub const ALL: [Agent; 5] =
-        [Agent::ClaudeCode, Agent::Codex, Agent::OpenCode, Agent::GeminiCli, Agent::Antigravity];
+    pub const ALL: [Agent; 20] = [
+        Agent::ClaudeCode,
+        Agent::Codex,
+        Agent::OpenCode,
+        Agent::GeminiCli,
+        Agent::Antigravity,
+        Agent::Copilot,
+        Agent::Qwen,
+        Agent::Kimi,
+        Agent::Grok,
+        Agent::DeepSeek,
+        Agent::Cline,
+        Agent::Kilo,
+        Agent::Amp,
+        Agent::Droid,
+        Agent::Goose,
+        Agent::Pi,
+        Agent::OpenClaw,
+        Agent::Hermes,
+        Agent::ZCode,
+        Agent::Codebuff,
+    ];
+
+    /// The ones read only once the user adds them from the catalog.
+    pub fn catalog() -> &'static [Agent] {
+        &Self::ALL[5..]
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Agent::ClaudeCode => "Claude Code",
+            Agent::Codex => "Codex",
+            Agent::OpenCode => "OpenCode",
+            Agent::GeminiCli => "Gemini CLI",
+            Agent::Antigravity => "Antigravity",
+            Agent::Copilot => "GitHub Copilot",
+            Agent::Qwen => "Qwen Code",
+            Agent::Kimi => "Kimi Code",
+            Agent::Grok => "Grok",
+            Agent::DeepSeek => "DeepSeek",
+            Agent::Cline => "Cline",
+            Agent::Kilo => "Kilo Code",
+            Agent::Amp => "Amp",
+            Agent::Droid => "Droid",
+            Agent::Goose => "Goose",
+            Agent::Pi => "Pi",
+            Agent::OpenClaw => "OpenClaw",
+            Agent::Hermes => "Hermes",
+            Agent::ZCode => "ZCode",
+            Agent::Codebuff => "Codebuff",
+        }
+    }
+
+    /// How the settings store an agent added from the catalog.
+    pub fn id(self) -> &'static str {
+        match self {
+            Agent::ClaudeCode => "claudeCode",
+            Agent::Codex => "codex",
+            Agent::OpenCode => "openCode",
+            Agent::GeminiCli => "geminiCli",
+            Agent::Antigravity => "antigravity",
+            Agent::Copilot => "copilot",
+            Agent::Qwen => "qwen",
+            Agent::Kimi => "kimi",
+            Agent::Grok => "grok",
+            Agent::DeepSeek => "deepSeek",
+            Agent::Cline => "cline",
+            Agent::Kilo => "kilo",
+            Agent::Amp => "amp",
+            Agent::Droid => "droid",
+            Agent::Goose => "goose",
+            Agent::Pi => "pi",
+            Agent::OpenClaw => "openClaw",
+            Agent::Hermes => "hermes",
+            Agent::ZCode => "zCode",
+            Agent::Codebuff => "codebuff",
+        }
+    }
 
     /// Whether the settings read this agent's logs.
     pub fn is_on(self, settings: &AgentUsageSettings) -> bool {
@@ -44,6 +139,7 @@ impl Agent {
             Agent::OpenCode => settings.opencode,
             Agent::GeminiCli => settings.gemini,
             Agent::Antigravity => settings.antigravity,
+            added => settings.more.iter().any(|id| id == added.id()),
         }
     }
 }
@@ -170,6 +266,14 @@ pub struct Record {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ids_are_the_serialized_names() {
+        for (index, agent) in Agent::ALL.into_iter().enumerate() {
+            assert_eq!(agent as usize, index);
+            assert_eq!(serde_json::to_value(agent).unwrap(), agent.id());
+        }
+    }
 
     #[test]
     fn token_sums_saturate() {
