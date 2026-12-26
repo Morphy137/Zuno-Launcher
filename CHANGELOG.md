@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.5.0] - 2026-12-26
 
 ### Features
 - **Automatic updates**: Zuno looks for a new version on GitHub when it opens, installs it and comes back in a few seconds. Settings › About shows where it stands, checks on demand and turns it off.
