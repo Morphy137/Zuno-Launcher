@@ -723,8 +723,8 @@ mod tests {
     #[test]
     fn a_new_set_leaves_the_dock_as_it_was() {
         // "Every set" from an older config: the ones it has stay, the new one waits to be added.
-        let mut cfg = Config::default();
-        cfg.sets = ["a", "b"].map(|id| Set { id: id.into(), ..Set::default() }).into();
+        let mut cfg =
+            Config { sets: ["a", "b"].map(|id| Set { id: id.into(), ..Set::default() }).into(), ..Config::default() };
         assert!(cfg.dock.sections.is_none() && cfg.set_in_dock("a"));
         let id = cfg.create_set("Work");
         assert!(cfg.set_in_dock("a") && cfg.set_in_dock("b") && !cfg.set_in_dock(&id));
