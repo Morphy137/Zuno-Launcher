@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 
-/// Largest body read; a bigger answer is an error instead of memory.
+/// Largest body read unless the request allows more; a bigger answer is an error instead of memory.
 pub const MAX_BODY: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -42,11 +42,19 @@ pub struct Request {
     pub body: Option<Vec<u8>>,
     /// Applies to each phase (resolve, connect, send, receive).
     pub timeout: Duration,
+    pub max_body: usize,
 }
 
 impl Request {
     pub fn get(url: impl Into<String>) -> Self {
-        Self { method: Method::Get, url: url.into(), headers: Vec::new(), body: None, timeout: Duration::from_secs(15) }
+        Self {
+            method: Method::Get,
+            url: url.into(),
+            headers: Vec::new(),
+            body: None,
+            timeout: Duration::from_secs(15),
+            max_body: MAX_BODY,
+        }
     }
 
     pub fn post(url: impl Into<String>, body: Vec<u8>) -> Self {
@@ -65,6 +73,11 @@ impl Request {
 
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
+        self
+    }
+
+    pub fn max_body(mut self, bytes: usize) -> Self {
+        self.max_body = bytes;
         self
     }
 
@@ -133,7 +146,7 @@ pub enum Error {
     /// Not an `http://` or `https://` URL.
     InvalidUrl,
     Timeout,
-    /// The body is larger than [`MAX_BODY`].
+    /// The body is larger than [`Request::max_body`].
     TooLarge,
     /// WinHTTP failed with this error code (name resolution, TLS, refused connection...).
     Network(u32),
@@ -265,7 +278,7 @@ mod native {
         core::{HSTRING, PCWSTR, w},
     };
 
-    use super::{Error, MAX_BODY, Request, Response, parse_headers, parse_url};
+    use super::{Error, Request, Response, parse_headers, parse_url};
 
     const ERROR_WINHTTP_TIMEOUT: u32 = 12002;
     /// `WINHTTP_DECOMPRESSION_FLAG_ALL`: gzip and deflate, handled by WinHTTP.
@@ -404,7 +417,7 @@ mod native {
                     break;
                 }
                 data.extend_from_slice(&chunk[..read as usize]);
-                if data.len() > MAX_BODY {
+                if data.len() > request.max_body {
                     return Err(Error::TooLarge);
                 }
                 // A server that trickles bytes would defeat the per-phase timeout.

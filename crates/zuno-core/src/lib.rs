@@ -42,6 +42,7 @@ pub mod rates;
 pub mod recent;
 pub mod theme;
 pub mod tokens;
+pub mod update;
 pub mod user_themes;
 pub mod widgets;
 pub mod window;

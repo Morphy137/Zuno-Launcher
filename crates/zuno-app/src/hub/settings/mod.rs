@@ -955,7 +955,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         Page::Widgets => widgets_page(hub, window, cx),
         Page::Apps => pages::apps(hub, cx),
         Page::Backup => pages::backup(hub, cx),
-        Page::About => pages::about(cx),
+        Page::About => pages::about(window, cx),
     };
     // A page comes from where it is in the list, a drill-in from the right and the way back from the
     // left; its groups follow one after the other. Its scroll starts at the top.

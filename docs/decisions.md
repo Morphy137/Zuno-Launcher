@@ -975,6 +975,22 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - A `zuno.exe` that stays locked ends the setup with code 3 and the window offers to try again.
   - `installer/build.ps1 -SkipBuild -Product ZunoTest` builds one with other keys and folders, to test it next to the
     installed Zuno (run it with `ZUNO_ISOLATED` set).
+- **Automatic updates** (owner request, 2026-12-25): Zuno updates itself from this repository's GitHub releases,
+  which is why the repository is public. Three seconds after it starts it asks for the latest release (retried after
+  30 s, 2 min and 15 min without network), and again when the window opens after 12 h. A newer one is downloaded to
+  `%LOCALAPPDATA%\Zuno\updates` and its installer runs with `/S /UPDATE /R`: Zuno is gone for about five seconds and
+  comes back, window included, with a notification. On by default; Settings › About turns it off and checks by hand.
+  - It installs at once in the first minute; later it waits until the window is closed. A Focus session always comes
+    first. The window's bottom bar shows a button while one waits.
+  - Only an installed Zuno does it (its folder is the one in `HKCU\Software\Zuno\Zuno`), never a build run from
+    `target`. A version whose installer failed is noted (`attempt.json`) and only tried again on request.
+  - The installer must come from this repository over HTTPS and match the size and SHA-256 GitHub publishes. It is not
+    signed, so whoever controls the GitHub account controls the updates.
+  - **What a release needs:** tag `vX.Y.Z` with the version in `Cargo.toml`, the asset `Zuno_X.Y.Z_x64-setup.exe`, and
+    not being a draft or pre-release (those are never offered). 0.4.0 and older have no updater: update them once by hand.
+    Check a new one with `cargo test -p zuno-core the_published_release -- --ignored`.
+  - `crates/zuno-core/src/update.rs`, `crates/zuno-app/src/update.rs`. Dev only: with `ZUNO_ISOLATED` set,
+    `ZUNO_UPDATE_FEED=http://127.0.0.1:<port>/…` answers instead of GitHub.
 
 ## Visual iteration rules
 - Proposals are shown in **light mode, English, Fluent/Mica** until the structure is fixed;

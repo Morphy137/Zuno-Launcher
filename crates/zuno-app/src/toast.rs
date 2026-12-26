@@ -49,11 +49,23 @@ pub fn show_silent(title: &str, body: &str) -> windows::core::Result<()> {
     send(&document(title, body, true))
 }
 
+/// [`show_silent`] in place of the last one with this `tag`.
+pub fn replace(tag: &str, title: &str, body: &str) -> windows::core::Result<()> {
+    deliver(&document(title, body, true), Some(tag))
+}
+
 fn send(document: &str) -> windows::core::Result<()> {
+    deliver(document, None)
+}
+
+fn deliver(document: &str, tag: Option<&str>) -> windows::core::Result<()> {
     register();
     let xml = XmlDocument::new()?;
     xml.LoadXml(&HSTRING::from(document))?;
     let toast = ToastNotification::CreateToastNotification(&xml)?;
+    if let Some(tag) = tag {
+        toast.SetTag(&HSTRING::from(tag))?;
+    }
     ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))?.Show(&toast)
 }
 

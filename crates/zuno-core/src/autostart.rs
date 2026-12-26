@@ -82,7 +82,7 @@ fn disabled_in_task_manager() -> bool {
     result == ERROR_SUCCESS && size > 0 && data[0] & 1 == 1
 }
 
-fn read_string(key: PCWSTR, value: PCWSTR) -> Option<String> {
+pub(crate) fn read_string(key: PCWSTR, value: PCWSTR) -> Option<String> {
     let mut size = 0u32;
     let probe = unsafe { RegGetValueW(HKEY_CURRENT_USER, key, value, RRF_RT_REG_SZ, None, None, Some(&mut size)) };
     if probe != ERROR_SUCCESS || size == 0 {

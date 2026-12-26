@@ -22,6 +22,7 @@ pub struct SettingCard {
     glyph: SharedString,
     title: SharedString,
     description: Option<SharedString>,
+    description_opacity: f32,
     error: bool,
     attached: bool,
     control: Option<AnyElement>,
@@ -35,6 +36,7 @@ impl SettingCard {
             glyph: glyph.into(),
             title: title.into(),
             description: None,
+            description_opacity: 1.0,
             error: false,
             attached: false,
             control: None,
@@ -44,6 +46,12 @@ impl SettingCard {
 
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
+        self
+    }
+
+    /// For a description that is being replaced (`motion::swap`).
+    pub fn description_opacity(mut self, opacity: f32) -> Self {
+        self.description_opacity = opacity;
         self
     }
 
@@ -116,6 +124,7 @@ impl RenderOnce for SettingCard {
                         .text_size(theme.text_size(TextSize::Small))
                         .line_height(s(15.0))
                         .text_color(hsla(if self.error { c.danger } else { c.text_secondary }))
+                        .opacity(self.description_opacity)
                         .whitespace_nowrap()
                         .overflow_hidden()
                         .text_ellipsis()

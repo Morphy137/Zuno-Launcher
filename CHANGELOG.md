@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Features
+- **Automatic updates**: Zuno looks for a new version on GitHub when it opens, installs it and comes back in a few seconds. Settings › About shows where it stands, checks on demand and turns it off.
 - **New installer window**: a guided tour shows the dock, sets, window and widgets while you install, update or remove Zuno. Folder, desktop shortcut and start with Windows are under Options, and removing Zuno can also delete your settings. Silent updates work as before.
 - **New icon**: a white Z with the dot of an open app on an orange, pink and violet tile, in the taskbar, the tray, the installer and the title bar.
 - **Icon families**: choose Phosphor Duotone (default) or Tabler Outline for every interface, widget and title bar glyph, independently of the theme.

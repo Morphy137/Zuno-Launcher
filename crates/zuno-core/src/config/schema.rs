@@ -114,11 +114,18 @@ pub struct General {
     pub start_with_windows: bool,
     /// Accelerator such as `ctrl+alt+z` (`zuno_shell::Accelerator` syntax).
     pub hotkey: String,
+    /// Look for a new Zuno when it starts, and install it.
+    pub auto_update: bool,
 }
 
 impl Default for General {
     fn default() -> Self {
-        Self { language: LanguagePref::System, start_with_windows: false, hotkey: "ctrl+alt+z".into() }
+        Self {
+            language: LanguagePref::System,
+            start_with_windows: false,
+            hotkey: "ctrl+alt+z".into(),
+            auto_update: true,
+        }
     }
 }
 

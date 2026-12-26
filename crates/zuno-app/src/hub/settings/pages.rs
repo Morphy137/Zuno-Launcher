@@ -10,7 +10,7 @@ use zuno_core::{
 use zuno_shell::{
     gpui::{
         AnyElement, App, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-        SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+        SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
     },
     hotkey,
 };
@@ -18,11 +18,18 @@ use zuno_ui::{
     I18n, Theme,
     components::{AppIcon, Button, ColorPicker, Dialog, Glyph, HotkeyCard, InfoBar, ItemKind, SettingCard, Toggle},
     i18n::{t, t_with},
+    motion::swap,
     theme::{TextSize, hsla},
 };
 
 use super::{Hub, action, config_dropdown, config_toggle, edit, gap, summary};
-use crate::{hotkeys::HotkeyKind, hub::home::on_hub, state::Store};
+use crate::{
+    app::{Input, Inputs},
+    hotkeys::HotkeyKind,
+    hub::home::on_hub,
+    state::Store,
+    update::{self, Stage},
+};
 
 const LANGUAGES: [(LanguagePref, &str); 3] = [
     (LanguagePref::System, "settings.language.system"),
@@ -492,10 +499,48 @@ fn last_export(cx: &App) -> SharedString {
     t_with(cx, "settings.backup.info", &[("date", &date), ("file", &last.file)])
 }
 
-pub fn about(cx: &mut Context<Hub>) -> Vec<AnyElement> {
+/// Where Zuno's own update stands, and the button that moves it on.
+fn update_card(window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
+    let stage = update::stage(cx);
+    let (text, problem) = update::describe(cx);
+    let text = swap("settings-update-text", text.clone(), text, window, cx);
+    let button = match &stage {
+        Stage::Ready(_) => "update.install",
+        Stage::Offline | Stage::Failed(_) => "update.retry",
+        _ => "update.check",
+    };
+    let key = swap("settings-update-key", button, button, window, cx);
+    let busy = matches!(stage, Stage::Checking | Stage::Downloading(_) | Stage::Installing(_));
+    let installs = update::offer(cx).is_some();
+    let supported = update::supported(cx);
+    SettingCard::new("settings-update", "import", t(cx, "update.title"))
+        .description(text.value)
+        .description_opacity(text.opacity)
+        .error(problem && !text.leaving)
+        .when(supported, |card| {
+            let button = action("settings-update-button", key.value, cx, move |_, _, cx| {
+                if installs {
+                    cx.global::<Inputs>().send(Input::InstallUpdate);
+                } else {
+                    update::check(cx);
+                }
+            });
+            card.control(div().opacity(key.opacity).child(button.disabled(busy)))
+        })
+        .into_any_element()
+}
+
+pub fn about(window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
+    let automatic = Store::of(cx).config.general.auto_update;
     let version = t_with(cx, "settings.about.app.desc", &[("version", &env!("CARGO_PKG_VERSION"))]);
     vec![
         SettingCard::new("settings-about", "info", t(cx, "settings.about.app")).description(version).into_any_element(),
+        update_card(window, cx),
+        card("settings-auto-update", "sync", "update.auto", "update.auto.desc", cx)
+            .control(config_toggle("settings-auto-update-toggle", t(cx, "update.auto"), automatic, |c, on| {
+                c.general.auto_update = on
+            }))
+            .into_any_element(),
         card("settings-project", "link", "settings.about.project", "settings.about.project.desc", cx)
             .control(action("settings-project-button", "settings.about.project.button", cx, |hub, _, _| {
                 hub.open_project_page()
