@@ -17,9 +17,9 @@ Windows app hub + widget layer (see `README.md`). Product decisions live in
 
 ## Layout
 - `crates/` — `zuno-core` (UI-agnostic core), `zuno-shell` (GPUI + Win32 glue), `zuno-ui` (components),
-  `zuno-app` (the app, binary `zuno.exe`).
+  `zuno-app` (the app, binary `zuno.exe`), `zuno-setup` (the installer's window).
 - `resources/` — locales, themes, glyphs and Windows resources (icon, version info).
-- `installer/` — the NSIS installer and its en/es strings; `scripts/` — local update and vendoring scripts.
+- `installer/` — the installer window's page (`ui/`), the NSIS package and their en/es strings; `scripts/` — local update and vendoring scripts.
 - `vendor/` — patched GPUI Windows backend and renderer (`scripts/vendor-gpui.ps1`; do not upgrade casually).
 - `design/` — OpenPencil design files (source of truth for the visual prototype).
 - `docs/` — decisions and technical notes.

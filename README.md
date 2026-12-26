@@ -23,7 +23,8 @@ A fast, premium-feeling app hub and widget layer for Windows.
 | `crates/zuno-ui` | Component library drawn with Zuno's theme tokens. |
 | `crates/zuno-app` | The app (`zuno.exe`): dock, hub with settings, desktop widgets. |
 | `resources/` | `locales/{en,es}.json`, `themes/*.json`, glyph SVGs and `windows/` (app icon, version info). |
-| `installer/` | Per-user NSIS installer (`zuno.nsi`, en/es strings) and `build.ps1`. |
+| `crates/zuno-setup` | The installer's and uninstaller's own window. |
+| `installer/` | Per-user installer: the window's page (`ui/`), the NSIS package (`zuno.nsi`) and `build.ps1`. |
 | `vendor/` | Patched GPUI Windows backend and renderer (`scripts/vendor-gpui.ps1`). |
 | `spikes/` | M0 throwaway spikes with their `FINDINGS.md` (not part of the workspace). |
 | `docs/`, `design/` | Decisions, MVP scope, migration notes and OpenPencil design files. |
@@ -31,7 +32,7 @@ A fast, premium-feeling app hub and widget layer for Windows.
 ## Development
 
 Requirements: Windows 10/11 and Rust (the toolchain pinned in `rust-toolchain.toml`, MSVC build tools and the
-Windows SDK for `rc.exe`). No Node.js and no WebView2. The installer also needs [NSIS 3](https://nsis.sourceforge.io).
+Windows SDK for `rc.exe`). No Node.js; only the installer's window uses WebView2, which comes with Windows. The installer also needs [NSIS 3](https://nsis.sourceforge.io).
 
 ```powershell
 cargo run -p zuno-app                  # debug build with a console for logs
