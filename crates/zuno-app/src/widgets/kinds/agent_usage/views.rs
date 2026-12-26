@@ -153,6 +153,8 @@ pub fn mini(look: &Look, id: &'static str, icon: &str, value: String, label: Sha
 /// The providers side by side: mark, share of the most used one, figure and change.
 /// Providers the small cards show one under another; more of them take two columns.
 const PROVIDER_LINES: usize = 3;
+/// The most providers a card lists, the most used ones.
+const PROVIDER_MOST: usize = 6;
 const PROVIDER_H: f32 = 20.0;
 const PROVIDER_GAP: f32 = 6.0;
 
@@ -162,18 +164,20 @@ fn used(report: &Report) -> impl Iterator<Item = &ProviderUse> {
 
 /// Height of [`providers`], unscaled px, in a small card (`tight`).
 pub fn providers_height(count: usize) -> f32 {
+    let count = count.min(PROVIDER_MOST);
     let lines = if count > PROVIDER_LINES { count.div_ceil(2) } else { count };
     lines as f32 * (PROVIDER_H + PROVIDER_GAP) - if lines > 0 { PROVIDER_GAP } else { 0.0 }
 }
 
 pub fn providers_count(report: &Report) -> usize {
-    used(report).count()
+    used(report).count().min(PROVIDER_MOST)
 }
 
 pub fn providers(look: &Look, report: &Report, costs: bool, tight: bool, window: &mut Window, cx: &mut App) -> Div {
     let value = |totals: &Totals| if costs { totals.cost } else { totals.tokens as f64 };
     let mut shown: Vec<_> = used(report).collect();
     shown.sort_by(|a, b| value(&b.totals).total_cmp(&value(&a.totals)));
+    shown.truncate(PROVIDER_MOST);
     let max = shown.first().map_or(0.0, |p| value(&p.totals));
     let columns = tight && shown.len() > PROVIDER_LINES;
     // One width for every row, so the bars compare.

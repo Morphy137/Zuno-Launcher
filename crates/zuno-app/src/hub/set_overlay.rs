@@ -20,7 +20,7 @@ use zuno_shell::gpui::{
 use zuno_ui::{
     Theme,
     actions::ShowContextMenu,
-    components::{AppIcon, Button, Dialog, Glyph, ItemKind, Tile, TileStatus, Toggle},
+    components::{AppIcon, Button, Dialog, Glyph, ItemKind, Tile, TileStatus},
     i18n::{t, t_with},
     marker::cascade,
     motion::{Transition, animate, animate_from, lerp, swap},
@@ -220,7 +220,6 @@ fn popup(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hub
     };
     if hub.set.renaming {
         let empty = hub.set.rename.read(cx).value().trim().is_empty();
-        let view = cx.entity().downgrade();
         return div()
             .w(s(POPUP_WIDTH))
             .flex()
@@ -230,26 +229,6 @@ fn popup(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hub
             .p(s(POPUP_PAD))
             .text_color(hsla(c.text_primary))
             .child(title)
-            .when_some(hub.set.draft.as_ref(), |el, draft| {
-                let label = t(cx, "set.dock");
-                el.child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(s(10.0))
-                        .child(div().min_w_0().truncate().child(label.clone()))
-                        .child(Toggle::new("set-dock", draft.dock, label).on_change(move |on, _, cx| {
-                            let _ = view.update(cx, |hub, cx| {
-                                if let Some(draft) = &mut hub.set.draft {
-                                    draft.dock = on;
-                                }
-                                cx.notify();
-                            });
-                        })),
-                )
-            })
             .child(
                 div()
                     .w_full()

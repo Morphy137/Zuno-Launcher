@@ -17,7 +17,7 @@ use zuno_core::{
     tokens::Rgba,
     widgets::{
         WidgetSize,
-        games::{Clock, Energy, Entry, Game, GameReminders, Region, Reminder, Schedule, engine, time},
+        games::{Clock, Energy, Entry, Game, GameReminders, Region, Reminder, Schedule, engine, presets, time},
     },
 };
 use zuno_shell::gpui::{
@@ -198,7 +198,10 @@ pub fn accent(game: &Game, theme: &Theme) -> Hsla {
 /// The icon the installed game ships: the linked catalog app, else one with the game's name.
 fn catalog_icon(game: &Game, cx: &App) -> Option<String> {
     let apps = &Store::of(cx).apps;
-    let named = || apps.iter().find(|a| a.name.eq_ignore_ascii_case(game.name.trim()));
+    let preset = game.preset.as_deref().and_then(presets::find);
+    let named = || {
+        apps.iter().find(|a| a.name.eq_ignore_ascii_case(game.name.trim()) || preset.is_some_and(|p| p.is_app(&a.name)))
+    };
     let linked = game.app.as_ref().and_then(|id| apps.iter().find(|a| &a.id == id));
     linked.or_else(named).and_then(|a| a.icon.clone())
 }
@@ -227,16 +230,25 @@ pub fn game_icon(theme: &Theme, game: &Game, size: f32, radius: f32, cx: &App) -
             .child(AppIcon::new(ItemKind::App, Some(icon.into())).size(size).circular(radius >= size * 0.5 - 0.1))
             .into_any_element();
     }
-    div()
+    let tile = div()
         .flex_none()
         .size(s(size))
         .flex()
         .items_center()
         .justify_center()
         .rounded(s(radius))
-        .bg(hsla(c.glyph_muted))
+        .font_weight(theme.semibold());
+    if let Some(preset) = game.preset.as_deref().and_then(presets::find) {
+        let letters = preset.short.chars().count().max(2) as f32;
+        return tile
+            .bg(gpui::rgb(preset.color()))
+            .text_size(s(size * (1.05 / letters).min(0.42)))
+            .text_color(gpui::white())
+            .child(preset.short)
+            .into_any_element();
+    }
+    tile.bg(hsla(c.glyph_muted))
         .text_size(s(size * 0.4))
-        .font_weight(theme.semibold())
         .text_color(hsla(c.card_solid))
         .child(initials(&game.name))
         .into_any_element()

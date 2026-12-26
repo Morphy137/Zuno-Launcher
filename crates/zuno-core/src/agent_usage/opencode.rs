@@ -21,13 +21,13 @@ use super::{
 const PENDING_FOR: i64 = 6 * 3600 * 1000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Stamp {
+pub(super) struct Stamp {
     db: (u64, Option<SystemTime>),
     wal: (u64, Option<SystemTime>),
 }
 
 impl Stamp {
-    fn of(db: &Path) -> Option<Self> {
+    pub(super) fn of(db: &Path) -> Option<Self> {
         let file = |path: &Path| std::fs::metadata(path).ok().map(|m| (m.len(), m.modified().ok()));
         let mut wal = db.as_os_str().to_owned();
         wal.push("-wal");
@@ -126,15 +126,19 @@ pub fn read(db: &Path, cursor: &mut Cursor, since: i64, now: i64) -> Read {
     }
 }
 
-fn query(db: &Path, cursor: &mut Cursor, since_ms: i64, now_ms: i64) -> rusqlite::Result<Vec<Entry>> {
-    // Read-only (`mode=ro`) and without a mutex: one connection per scan, on one thread.
+/// `db` opened read-only (`mode=ro`) and without a mutex: one connection per scan, on one thread.
+pub(super) fn open(db: &Path) -> rusqlite::Result<Connection> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let connection = Connection::open_with_flags(db, flags)?;
     connection.busy_timeout(Duration::from_millis(250))?;
     connection.pragma_update(None, "query_only", true)?;
     // A small page cache: the rows are read once.
     connection.pragma_update(None, "cache_size", -2048)?;
+    Ok(connection)
+}
 
+fn query(db: &Path, cursor: &mut Cursor, since_ms: i64, now_ms: i64) -> rusqlite::Result<Vec<Entry>> {
+    let connection = open(db)?;
     let top: i64 = connection.query_row("SELECT COALESCE(MAX(rowid), 0) FROM message", [], |row| row.get(0))?;
     if top < cursor.last {
         cursor.last = 0;

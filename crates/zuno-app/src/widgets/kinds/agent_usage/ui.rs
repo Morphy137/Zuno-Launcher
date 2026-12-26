@@ -12,7 +12,7 @@ use zuno_core::{
 use zuno_shell::gpui::{
     AnyElement, App, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Toggled, Window, div,
-    prelude::FluentBuilder as _, relative, rgb, svg,
+    prelude::FluentBuilder as _, relative, rgb, svg, white,
 };
 use zuno_ui::{
     Theme,
@@ -161,13 +161,7 @@ pub fn family_name(family: Family, cx: &App) -> SharedString {
 }
 
 pub fn agent_name(agent: Agent) -> &'static str {
-    match agent {
-        Agent::ClaudeCode => "Claude Code",
-        Agent::Codex => "Codex",
-        Agent::OpenCode => "OpenCode",
-        Agent::GeminiCli => "Gemini CLI",
-        Agent::Antigravity => "Antigravity",
-    }
+    agent.name()
 }
 
 /// A glyph of `icons/usage/` in `color`.
@@ -180,7 +174,7 @@ pub fn icon(look: &Look, name: &str, size: f32, color: Hsla) -> AnyElement {
         .into_any_element()
 }
 
-/// The agent's app icon (Claude, ChatGPT / Codex, OpenCode, Gemini) cut to `shape`.
+/// The agent's app icon cut to `shape`; one without a free logo shows its initials on its colour.
 pub fn agent_icon(look: &Look, agent: Agent, size: f32, shape: Shape) -> AnyElement {
     let brand = match agent {
         Agent::ClaudeCode => Brand::Claude,
@@ -188,8 +182,43 @@ pub fn agent_icon(look: &Look, agent: Agent, size: f32, shape: Shape) -> AnyElem
         Agent::OpenCode => Brand::OpenCode,
         Agent::GeminiCli => Brand::Gemini,
         Agent::Antigravity => Brand::Antigravity,
+        Agent::Copilot => Brand::Copilot,
+        Agent::Qwen => Brand::Qwen,
+        Agent::Kimi => Brand::Kimi,
+        Agent::Cline => Brand::Cline,
+        Agent::DeepSeek => Brand::DeepSeek,
+        Agent::ZCode => Brand::ZCode,
+        Agent::Pi => Brand::Pi,
+        Agent::Grok => return initials(look, agent, "GK", size, shape),
+        Agent::Kilo => return initials(look, agent, "KC", size, shape),
+        Agent::Amp => return initials(look, agent, "A", size, shape),
+        Agent::Droid => return initials(look, agent, "D", size, shape),
+        Agent::Goose => return initials(look, agent, "G", size, shape),
+        Agent::OpenClaw => return initials(look, agent, "OC", size, shape),
+        Agent::Hermes => return initials(look, agent, "H", size, shape),
+        Agent::Codebuff => return initials(look, agent, "CB", size, shape),
     };
     brand::icon(brand, look.px(size), shape, &look.theme)
+}
+
+fn initials(look: &Look, agent: Agent, text: &'static str, size: f32, shape: Shape) -> AnyElement {
+    let corner = match shape {
+        Shape::Rounded(corner) => corner,
+        _ => look.px(size / 2.0),
+    };
+    div()
+        .flex_none()
+        .size(look.px(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(corner)
+        .bg(agent_color(agent))
+        .text_size(look.px(size * if text.chars().count() > 1 { 0.4 } else { 0.55 }))
+        .font_weight(look.bold())
+        .text_color(white())
+        .child(text)
+        .into_any_element()
 }
 
 /// The agents with usage in the snapshot, most used first; every source the settings read
@@ -203,8 +232,11 @@ pub fn shown_agents(data: Option<&Snapshot>, cx: &App) -> Vec<Agent> {
     }
 }
 
-/// The agents' app icons in overlapping circles, the first on top.
+/// The agents' app icons in overlapping circles, the first on top. Past the first few, more of
+/// them would only crowd the title next to them.
 pub fn agents(look: &Look, agents: &[Agent], circle: f32, offset: f32, ring: Hsla) -> Div {
+    const MOST: usize = 4;
+    let agents = &agents[..agents.len().min(MOST)];
     let width = circle + offset * agents.len().saturating_sub(1) as f32;
     let mut out = div().flex_none().relative().w(look.px(width)).h(look.px(circle));
     for (i, &agent) in agents.iter().enumerate().rev() {
@@ -243,6 +275,21 @@ pub fn agent_color(agent: Agent) -> Hsla {
         Agent::OpenCode => 0x8A92A0,
         Agent::GeminiCli => 0x9B72CB,
         Agent::Antigravity => 0x2FB8A6,
+        Agent::Copilot => 0x6E7F96,
+        Agent::Qwen => 0x615CED,
+        Agent::Kimi => 0x1783FF,
+        Agent::Grok => 0x52525B,
+        Agent::DeepSeek => 0x4D6BFE,
+        Agent::Cline => 0x8B7CF6,
+        Agent::Kilo => 0xB58A00,
+        Agent::Amp => 0xE5484D,
+        Agent::Droid => 0xD9622B,
+        Agent::Goose => 0x3F8F6B,
+        Agent::Pi => 0xC2477F,
+        Agent::OpenClaw => 0xD13B3B,
+        Agent::Hermes => 0xA0742A,
+        Agent::ZCode => 0x3C82C4,
+        Agent::Codebuff => 0x4E9A2E,
     })
     .into()
 }

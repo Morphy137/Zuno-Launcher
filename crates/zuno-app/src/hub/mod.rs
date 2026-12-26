@@ -159,7 +159,6 @@ pub enum SetMode {
 struct SetDraft {
     view: model::SetView,
     item: Option<Item>,
-    dock: bool,
 }
 
 pub struct SetUi {
@@ -949,7 +948,6 @@ impl Hub {
         self.set.draft = Some(SetDraft {
             view: model::SetView { id: String::new(), name, items: vec![], layout: vec![], layout_monitors: 0 },
             item,
-            dock: Store::of(cx).config.dock.sections.is_none(),
         });
         self.swallow_click = false;
         self.open_set("", None, true, window, cx);
@@ -1106,7 +1104,7 @@ impl Hub {
         if let Some(draft) = self.set.draft.take() {
             self.set.deleted = None;
             let id = edit(cx, |c| {
-                let id = c.create_set_with_dock(&name, draft.dock);
+                let id = c.create_set(&name);
                 if let Some(item) = draft.item {
                     c.add_to_set(&id, item);
                 }
@@ -1232,6 +1230,14 @@ impl Hub {
                 entries.push(if index == 0 { entry.separated() } else { entry });
             }
         };
+        let dock_entry = |set_id: &str| {
+            let docked = Store::of(cx).config.set_in_dock(set_id);
+            let id = set_id.to_string();
+            MenuEntry::new(
+                text(if docked { "menu.removeFromDock" } else { "menu.addToDock" }),
+                on(Box::new(move |_, _, cx| edit(cx, |c| c.show_set_in_dock(&id, !docked)))),
+            )
+        };
         match spec.clone() {
             MenuSpec::Grid => {
                 entries.push(
@@ -1340,6 +1346,7 @@ impl Hub {
                 if let Some(index) = pinned {
                     moves(&mut entries, format!("set:{set_id}"), index);
                 }
+                entries.push(dock_entry(&set_id));
                 entries.push(
                     MenuEntry::new(
                         text("menu.deleteSet"),
@@ -1377,6 +1384,7 @@ impl Hub {
                         on(Box::new(move |hub, window, cx| hub.edit_set_layout(&id, window, cx))),
                     ));
                 }
+                entries.push(dock_entry(&set_id));
                 entries.push(
                     MenuEntry::new(
                         text("menu.deleteSet"),

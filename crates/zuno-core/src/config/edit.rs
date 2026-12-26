@@ -527,8 +527,12 @@ impl Config {
         self.hidden_apps.len() != before
     }
 
-    /// Creates an empty set and pins it as a folder tile. Returns its id.
+    /// Creates an empty set and pins it as a folder tile; the dock shows it only once it is added
+    /// there ([`Self::show_set_in_dock`]). Returns its id.
     pub fn create_set(&mut self, name: &str) -> String {
+        if self.dock.sections.is_none() {
+            self.dock.sections = Some(self.sets.iter().map(|s| s.id.clone()).collect());
+        }
         let id = (1..)
             .map(|n| format!("set-{n}"))
             .find(|candidate| self.sets.iter().all(|s| &s.id != candidate))
@@ -550,18 +554,14 @@ impl Config {
         }
     }
 
-    pub fn create_set_with_dock(&mut self, name: &str, dock: bool) -> String {
-        if !dock && self.dock.sections.is_none() {
-            self.dock.sections = Some(self.sets.iter().map(|s| s.id.clone()).collect());
-        }
-        let id = self.create_set(name);
-        if let Some(ids) = &mut self.dock.sections {
-            ids.retain(|v| v != &id);
-            if dock {
-                ids.push(id.clone());
-            }
-        }
-        id
+    pub fn set_in_dock(&self, set_id: &str) -> bool {
+        self.dock.sections.as_ref().is_none_or(|ids| ids.iter().any(|id| id == set_id))
+    }
+
+    /// Adds a set to the dock's sections, which follow the order of the sets, or takes it out.
+    pub fn show_set_in_dock(&mut self, set_id: &str, on: bool) {
+        let ids = self.sets.iter().filter(|s| if s.id == set_id { on } else { self.set_in_dock(&s.id) });
+        self.dock.sections = Some(ids.map(|s| s.id.clone()).collect());
     }
 
     fn run_set_targets(&mut self) -> impl Iterator<Item = (&str, &mut String)> {
@@ -710,8 +710,9 @@ mod tests {
     #[test]
     fn set_sections_round_trip_beyond_visible_dots() {
         let mut cfg = Config::default();
-        cfg.create_set_with_dock("Hidden", false);
-        let ids: Vec<_> = (0..32).map(|n| cfg.create_set_with_dock(&n.to_string(), true)).collect();
+        cfg.create_set("Hidden");
+        let ids: Vec<_> = (0..32).map(|n| cfg.create_set(&n.to_string())).collect();
+        ids.iter().for_each(|id| cfg.show_set_in_dock(id, true));
         cfg.dock.active_section = ids.last().cloned();
         let loaded = crate::config::parse(&serde_json::to_string(&cfg).unwrap()).unwrap();
         assert_eq!(loaded.dock.active_section, cfg.dock.active_section);
@@ -720,11 +721,27 @@ mod tests {
     }
 
     #[test]
+    fn a_new_set_leaves_the_dock_as_it_was() {
+        // "Every set" from an older config: the ones it has stay, the new one waits to be added.
+        let mut cfg =
+            Config { sets: ["a", "b"].map(|id| Set { id: id.into(), ..Set::default() }).into(), ..Config::default() };
+        assert!(cfg.dock.sections.is_none() && cfg.set_in_dock("a"));
+        let id = cfg.create_set("Work");
+        assert!(cfg.set_in_dock("a") && cfg.set_in_dock("b") && !cfg.set_in_dock(&id));
+        cfg.show_set_in_dock("a", false);
+        cfg.show_set_in_dock(&id, true);
+        assert_eq!(cfg.dock.sections, Some(vec!["b".into(), id]));
+        cfg.show_set_in_dock("a", true);
+        assert_eq!(cfg.dock.sections.as_ref().unwrap()[0], "a");
+    }
+
+    #[test]
     fn set_dock_opt_out_and_undo() {
         let mut cfg = Config::default();
-        let hidden = cfg.create_set_with_dock("Hidden", false);
+        let hidden = cfg.create_set("Hidden");
         assert_eq!(cfg.dock.sections, Some(vec![]));
-        let id = cfg.create_set_with_dock("Work", true);
+        let id = cfg.create_set("Work");
+        cfg.show_set_in_dock(&id, true);
         assert_eq!(cfg.dock.sections, Some(vec![id.clone()]));
         cfg.dock.active_section = Some(id.clone());
         cfg.add_to_set(&id, Item::folder("C:/Test"));

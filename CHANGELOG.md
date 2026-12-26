@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.6.0] - 2026-12-26
+
+### Features
+- **Agent usage**: fifteen more agents can be followed, among them GitHub Copilot, Qwen Code, Kimi Code, Grok, DeepSeek and Cline. Choose them in the settings catalog, where the ones found on the PC come first. Includes prices for DeepSeek, Kimi, Grok, GLM and Qwen models.
+- **Subscriptions**: the catalog grows to 117 services, with search and categories.
+- **Game reminders**: the catalog grows to 54 games, with search.
+- **Window artwork**: the decoration of every theme is redrawn.
+
+### Changes
+- **Sets**: a new set no longer goes straight to the dock. Right-click it and choose "Add to dock".
+
 ## [0.5.0] - 2026-12-26
 
 ### Features
