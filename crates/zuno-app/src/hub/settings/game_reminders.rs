@@ -18,7 +18,7 @@ use zuno_shell::gpui::{
     self, AnyElement, App, Bounds, ClipboardEntry, Context, Div, ElementId, Entity, ExternalPaths, FontWeight,
     ImageFormat, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     ObjectFit, ParentElement as _, Pixels, Point, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Window, div, img, linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px,
+    StyledImage as _, Window, div, img, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px,
 };
 use zuno_ui::{
     InputState, Theme,
@@ -28,7 +28,10 @@ use zuno_ui::{
     theme::hsla,
 };
 
-use super::Hub;
+use super::{
+    Hub,
+    catalog::{self, Catalog, Offer, Setup},
+};
 use crate::{
     hub::{
         home::on_hub,
@@ -104,7 +107,6 @@ enum Slot {
 enum MenuFor {
     Reminder(String),
     Game(String),
-    Presets,
 }
 
 struct Menu {
@@ -147,6 +149,7 @@ pub struct GamesUi {
     failed: bool,
     /// The selected game's name, server and reset fields are shown.
     rules: bool,
+    catalog: Catalog,
 }
 
 impl GamesUi {
@@ -181,7 +184,16 @@ impl GamesUi {
             game_short: input(true),
             reset: input(true),
         };
-        Self { game: None, form: None, inputs, menu: None, drag: None, failed: false, rules: false }
+        Self {
+            game: None,
+            form: None,
+            inputs,
+            menu: None,
+            drag: None,
+            failed: false,
+            rules: false,
+            catalog: Catalog::new(window, cx),
+        }
     }
 
     /// Closes menus and the editor (leaving the page).
@@ -860,20 +872,6 @@ fn games_column(hub: &mut Hub, data: &GameReminders, window: &mut Window, cx: &m
             ui::measure(&id, el, window, cx).into_any_element()
         })
         .collect();
-    let presets_id: ElementId = "games-presets".into();
-    let presets = link(
-        "games-presets",
-        "wandLine",
-        t(cx, "games.settings.fromPreset"),
-        false,
-        false,
-        move |hub, _, cx| {
-            let at = ui::anchor(&presets_id, cx).map_or(point(px(0.), px(0.)), |b| b.bottom_left());
-            hub.open_games_menu(at, MenuFor::Presets, cx);
-        },
-        window,
-        cx,
-    );
     panel(&theme)
         .w(s(238.0))
         .flex_none()
@@ -886,10 +884,49 @@ fn games_column(hub: &mut Hub, data: &GameReminders, window: &mut Window, cx: &m
                 .child(add),
         )
         .children(rows)
-        .child(
-            div().flex().flex_col().rounded(theme.radius_control()).shadow(vec![theme.ring(c.stroke)]).child(presets),
-        )
-        .child(caption(&theme, t(cx, "games.settings.presetsNote")).text_size(s(10.0)))
+        .into_any_element()
+}
+
+/// The games to start from. Its own artwork when it has some, else the installed game's icon or
+/// its short name on its colour.
+fn catalog_panel(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
+    let theme = Theme::of(cx).clone();
+    let catalog = &hub.settings.games.catalog;
+    let offers = presets::search(&catalog.query(cx))
+        .into_iter()
+        .map(|p| Offer { id: p.id, name: p.name, label: p.name, group: 0 })
+        .collect();
+    let setup = Setup {
+        key: "games-catalog",
+        of: |hub| &mut hub.settings.games.catalog,
+        search: t(cx, "games.catalog.search"),
+        groups: Vec::new(),
+        first: 14,
+        tile_width: 112.0,
+        extra: None,
+    };
+    let mark = |offer: &Offer, theme: &Theme, cx: &mut App| {
+        let side = catalog::MARK;
+        if let Some((icon, _)) = preset_art(offer.id) {
+            let size = gpui::size(theme.px(side), theme.px(side));
+            return img(picture::embedded(format!("games-preset/{}", offer.id), icon, size, Fit::Cover))
+                .size(theme.px(side))
+                .rounded(theme.px(7.0))
+                .object_fit(ObjectFit::Cover)
+                .into_any_element();
+        }
+        let game = Game { name: offer.name.into(), preset: Some(offer.id.into()), ..Game::default() };
+        widget::game_icon(theme, &game, side, 7.0, cx)
+    };
+    let choose = |id: &'static str, hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>| {
+        hub.add_game(Some(id), window, cx)
+    };
+    panel(&theme)
+        .w_full()
+        .mt(theme.px(12.0))
+        .child(div().text_size(theme.px(13.0)).font_weight(BOLD).child(t(cx, "games.catalog")))
+        .child(catalog::grid(catalog, setup, offers, mark, choose, window, cx))
+        .child(caption(&theme, t(cx, "games.settings.presetsNote")).text_size(theme.px(10.0)))
         .into_any_element()
 }
 
@@ -1769,7 +1806,8 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
     let drag = hub.settings.games.drag.is_some().then(|| {
         ui::window_pointer(cx.entity().downgrade(), Hub::drag_reminder, Some(Hub::drop_reminder)).into_any_element()
     });
-    let mut out = vec![header, columns.into_any_element()];
+    let offers = catalog_panel(hub, window, cx);
+    let mut out = vec![header, columns.into_any_element(), offers];
     out.extend(drag);
     out
 }
@@ -1822,13 +1860,6 @@ pub fn overlays(hub: &Hub, cx: &mut Context<Hub>) -> Option<AnyElement> {
                 .danger(),
             ]
         }
-        MenuFor::Presets => presets::PRESETS
-            .iter()
-            .map(|preset| {
-                let id = preset.id;
-                entry(preset.name.into(), Box::new(move |hub, window, cx| hub.add_game(Some(id), window, cx)))
-            })
-            .collect(),
     };
     let close = on_hub(cx, |hub, _, cx| {
         if let Some(menu) = hub.settings.games.menu.as_mut() {

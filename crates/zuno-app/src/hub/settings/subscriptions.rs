@@ -29,7 +29,11 @@ use zuno_ui::{
     theme::hsla,
 };
 
-use super::{Hub, edit, widget_header};
+use super::{
+    Hub,
+    catalog::{self, Catalog, Offer, Setup},
+    edit, widget_header,
+};
 use crate::{
     hub::{
         home::on_hub,
@@ -44,6 +48,8 @@ use crate::{
 
 /// Services the catalog shows before a search (with "Custom" they fill the designed grid).
 const CATALOG_FIRST: usize = 11;
+/// Width of the catalog's tiles.
+const TILE: f32 = 86.0;
 /// Days-before choices of "Remind me".
 const REMINDERS: [u32; 4] = [1, 2, 3, 7];
 
@@ -77,7 +83,7 @@ pub struct SubsUi {
     date: Entity<InputState>,
     every: Entity<InputState>,
     search: Entity<InputState>,
-    catalog: Entity<InputState>,
+    catalog: Catalog,
     draft: Option<Draft>,
     sort: Sort,
     menu: Option<Menu>,
@@ -87,8 +93,7 @@ pub struct SubsUi {
 impl SubsUi {
     pub fn new(window: &mut Window, cx: &mut Context<Hub>) -> Self {
         let field = |cx: &mut Context<Hub>, window: &mut Window| SearchInput::state(window, cx);
-        let (name, plan, price, date, every, search, catalog) = (
-            field(cx, window),
+        let (name, plan, price, date, every, search) = (
             field(cx, window),
             field(cx, window),
             field(cx, window),
@@ -114,7 +119,8 @@ impl SubsUi {
             }
         })
         .detach();
-        for state in [&search, &catalog] {
+        {
+            let state = &search;
             cx.subscribe_in(state, window, |_, _, event: &InputEvent, _, cx| {
                 if let InputEvent::Change = event {
                     cx.notify();
@@ -129,7 +135,7 @@ impl SubsUi {
             date,
             every,
             search,
-            catalog,
+            catalog: Catalog::new(window, cx),
             draft: None,
             sort: Sort::Next,
             menu: None,
@@ -855,11 +861,9 @@ fn editor_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Context
                             .on_click(on_hub(cx, |hub, window, cx| hub.pick_logo(window, cx))),
                     )
                     .child(
-                        Button::secondary("subs-from-catalog", t(cx, "subs.logo.catalog")).glyph("wandLine").on_click(
-                            on_hub(cx, |hub, window, cx| {
-                                hub.settings.subs.catalog.update(cx, |s, cx| s.focus(window, cx))
-                            }),
-                        ),
+                        Button::secondary("subs-from-catalog", t(cx, "subs.logo.catalog"))
+                            .glyph("wandLine")
+                            .on_click(on_hub(cx, |hub, window, cx| hub.settings.subs.catalog.focus(window, cx))),
                     ),
             )
             .child(hint(theme, t(cx, "subs.logo.hint"))),
@@ -1045,56 +1049,6 @@ fn editor_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Context
 fn catalog_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Context<Hub>) -> Div {
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
-    let query = ui.catalog.read(cx).value().to_string();
-    let search = div().flex().child(SearchInput::new("subs-catalog-search", &ui.catalog, t(cx, "subs.catalog.search")));
-    let mut tiles: Vec<AnyElement> = Vec::new();
-    let shown = if query.trim().is_empty() { CATALOG_FIRST } else { usize::MAX };
-    for preset in presets::search(&query).into_iter().take(shown) {
-        let id: ElementId = SharedString::from(format!("subs-preset:{}", preset.id)).into();
-        let (el, i) = interactive(
-            id.clone(),
-            preset.name,
-            Some(handler(on_hub(cx, move |hub, window, cx| hub.use_preset(preset, window, cx)))),
-            window,
-            cx,
-        );
-        let row = Row {
-            id: String::new(),
-            name: preset.name.into(),
-            plan: String::new(),
-            logo: Some(presets::logo_ref(preset.id)),
-            icon: None,
-            price: 0.0,
-            currency: "USD".into(),
-            worth: None,
-            next: widgets::today(),
-            days: 0,
-            progress: 0.0,
-            trial: false,
-            category: preset.category,
-        };
-        let el = el
-            .w(s(86.0))
-            .h(s(70.0))
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(s(6.0))
-            .rounded(s(8.0))
-            .bg(hsla(c.subtle_hover).opacity(0.5 + 0.5 * i.hover))
-            .shadow(vec![theme.ring(c.stroke)])
-            .child(logo(theme, &row, 26.0))
-            .child(
-                ui::ellipsis(preset.short)
-                    .flex_none()
-                    .max_w(s(78.0))
-                    .text_size(s(10.0))
-                    .text_color(hsla(c.text_secondary)),
-            )
-            .when(i.ring, |el| el.child(focus_ring(theme, s(8.0), 0.0)));
-        tiles.push(ui::measure(&id, el, window, cx).into_any_element());
-    }
     let custom_id: ElementId = "subs-preset-custom".into();
     let (custom, i) = interactive(
         custom_id.clone(),
@@ -1103,17 +1057,7 @@ fn catalog_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Contex
         window,
         cx,
     );
-    let custom = custom
-        .w(s(86.0))
-        .h(s(70.0))
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(s(6.0))
-        .rounded(s(8.0))
-        .bg(hsla(c.subtle_hover).opacity(0.5 + 0.5 * i.hover))
-        .shadow(vec![theme.ring(c.stroke_strong)])
+    let custom = catalog::tile(custom, TILE, i.hover, theme)
         .child(
             div()
                 .size(s(22.0))
@@ -1126,11 +1070,54 @@ fn catalog_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Contex
         )
         .child(div().text_size(s(10.0)).text_color(hsla(c.text_secondary)).child(t(cx, "subs.catalog.custom")))
         .when(i.ring, |el| el.child(focus_ring(theme, s(8.0), 0.0)));
-    tiles.push(ui::measure(&custom_id, custom, window, cx).into_any_element());
+    let custom = ui::measure(&custom_id, custom, window, cx).into_any_element();
+    // Only the categories that have services.
+    let groups: Vec<Category> =
+        Category::ALL.into_iter().filter(|g| presets::ALL.iter().any(|p| p.category == *g)).collect();
+    let offers = presets::search(&ui.catalog.query(cx))
+        .into_iter()
+        .map(|p| Offer {
+            id: p.id,
+            name: p.name,
+            label: p.short,
+            group: groups.iter().position(|g| *g == p.category).unwrap_or_default(),
+        })
+        .collect();
+    let setup = Setup {
+        key: "subs-catalog",
+        of: |hub| &mut hub.settings.subs.catalog,
+        search: t(cx, "subs.catalog.search"),
+        groups: groups.iter().map(|g| t(cx, g.key())).collect(),
+        first: CATALOG_FIRST,
+        tile_width: TILE,
+        extra: Some(custom),
+    };
+    let mark = |offer: &Offer, theme: &Theme, _: &mut App| {
+        let row = Row {
+            id: String::new(),
+            name: offer.name.into(),
+            plan: String::new(),
+            logo: Some(presets::logo_ref(offer.id)),
+            icon: None,
+            price: 0.0,
+            currency: "USD".into(),
+            worth: None,
+            next: widgets::today(),
+            days: 0,
+            progress: 0.0,
+            trial: false,
+            category: Category::default(),
+        };
+        logo(theme, &row, catalog::MARK)
+    };
+    let choose = |id: &'static str, hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>| {
+        if let Some(preset) = presets::ALL.iter().find(|p| p.id == id) {
+            hub.use_preset(preset, window, cx);
+        }
+    };
     card_pane(theme)
         .child(div().text_size(s(13.0)).font_weight(FontWeight::BOLD).child(t(cx, "subs.catalog")))
-        .child(search)
-        .child(div().flex().flex_wrap().gap(s(8.0)).children(tiles))
+        .child(catalog::grid(&ui.catalog, setup, offers, mark, choose, window, cx))
         .child(hint(theme, t(cx, "subs.catalog.hint")))
 }
 

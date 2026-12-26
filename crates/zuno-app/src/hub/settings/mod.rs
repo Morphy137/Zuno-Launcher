@@ -2,6 +2,7 @@
 //! the page list on the left, plus the gear's quick flyout. Every change goes through
 //! [`ConfigStore::edit`](zuno_core::config::ConfigStore::edit) and applies live.
 
+mod catalog;
 mod commands;
 #[cfg(feature = "focus")]
 mod focus;
