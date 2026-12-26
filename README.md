@@ -46,6 +46,9 @@ included: it closes the running Zuno, keeps the config and starts Zuno again. Fl
 only, `/UPDATE`, `/R` start Zuno afterwards, `/NS` no shortcuts, `/D=<folder>`. `zuno.exe --quit` asks a running
 Zuno to quit.
 
+An installed Zuno updates itself from this repository's
+[releases](https://github.com/Morphy137/Zuno-Launcher/releases) when it starts (Settings › About turns it off).
+
 Zuno starts in the tray with the dock collapsed to a micro notch on the top edge; the very first start
 also opens the main window. Use the tray icon, the global hotkey (default `Ctrl+Alt+Z`, changeable in
 Settings) or launch it again to show it. Hover the notch or press the dock hotkey (default `Ctrl+Alt+D`) to

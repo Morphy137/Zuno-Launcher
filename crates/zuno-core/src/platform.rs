@@ -30,6 +30,13 @@ use windows::{
 
 use crate::geometry::Rect;
 
+/// The folder the installer put Zuno in (`installer/zuno.nsi`).
+pub fn installed_dir() -> Option<std::path::PathBuf> {
+    crate::autostart::read_string(windows::core::w!(r"Software\Zuno\Zuno"), windows::core::w!(""))
+        .filter(|dir| !dir.is_empty())
+        .map(Into::into)
+}
+
 fn hwnd(raw: isize) -> HWND {
     HWND(raw as *mut _)
 }

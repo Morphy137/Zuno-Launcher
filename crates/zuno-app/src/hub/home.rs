@@ -27,7 +27,10 @@ use super::{
     tile_id,
     ui::{self, handler, nav},
 };
-use crate::state::Store;
+use crate::{
+    app::{Input, Inputs},
+    state::Store,
+};
 
 /// Recent shows about four rows; the rest scrolls.
 const RECENT_MAX: f32 = 164.0;
@@ -766,6 +769,7 @@ fn footer(
         window,
         cx,
     );
+    let update = update_button(window, cx);
     div()
         .flex_none()
         .h(s(ACTION_SIZE))
@@ -773,10 +777,37 @@ fn footer(
         .items_center()
         .gap(s(4.0))
         .child(search)
+        .children(update)
         .children(recent_toggle)
         .child(all_apps)
         .child(gear)
         .into_any_element()
+}
+
+/// A new Zuno waits to be installed: the button grows into the bar, and out of it when it is done.
+fn update_button(window: &mut Window, cx: &mut Context<Hub>) -> Option<AnyElement> {
+    let offer = crate::update::offer(cx);
+    let target = f32::from(u8::from(offer.is_some()));
+    let shown = animate_from("hub-update-shown", 0.0, target, Transition::enter(cx), window, cx);
+    if offer.is_none() && shown < 0.01 {
+        return None;
+    }
+    let label = match offer {
+        Some(version) => t_with(cx, "update.label", &[("version", &version)]),
+        None => t(cx, "update.title"),
+    };
+    let button = ui::square(
+        "hub-update",
+        "import",
+        label,
+        ACTION_SIZE,
+        true,
+        handler(on_hub(cx, |_, _, cx| cx.global::<Inputs>().send(Input::InstallUpdate))),
+        window,
+        cx,
+    );
+    let width = Theme::of(cx).px(ACTION_SIZE * shown);
+    Some(div().flex_none().w(width).flex().justify_center().opacity(shown).child(button).into_any_element())
 }
 
 /// Live drag over the Pinned grid: the slot under the dragged tile's centre takes it.

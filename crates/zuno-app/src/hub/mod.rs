@@ -373,7 +373,7 @@ impl Hub {
 
     // ---- Visibility -----------------------------------------------------------------------------
 
-    fn is_shown(&self) -> bool {
+    pub(crate) fn is_shown(&self) -> bool {
         self.surface.is_visible()
     }
 
@@ -415,6 +415,7 @@ impl Hub {
             return;
         }
         crate::catalog::reconcile_if_stale(cx);
+        crate::update::window_opened(cx);
         self.refresh(cx);
         winevents::watch_windows(Watcher::Hub, true);
         self.watch_live(true, cx);
@@ -805,6 +806,14 @@ impl Hub {
     pub fn catalog_busy_changed(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.settings.refresh(cx);
         cx.notify();
+    }
+
+    /// The look for a new Zuno moved on: the bottom bar and Settings show it.
+    pub fn update_changed(&mut self, cx: &mut Context<Self>) {
+        if self.is_shown() {
+            self.left.update(cx, |_, cx| cx.notify());
+            cx.notify();
+        }
     }
 
     /// The Focus timer moved: redraw while visible.

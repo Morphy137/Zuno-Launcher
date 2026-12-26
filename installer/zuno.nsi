@@ -286,6 +286,14 @@ Function .onInstSuccess
   ${EndIf}
 FunctionEnd
 
+; An update that failed gives back the Zuno it closed.
+Function .onInstFailed
+  ${If} $Relaunch == 1
+  ${AndIf} ${FileExists} "$INSTDIR\${EXE}"
+    Exec '"$INSTDIR\${EXE}"'
+  ${EndIf}
+FunctionEnd
+
 Function un.onInit
   ReadRegStr $0 HKCU "${APP_KEY}" "Installer Language"
   ${If} $0 != ""

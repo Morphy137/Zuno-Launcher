@@ -63,6 +63,10 @@ pub enum Input {
     /// A Zuno actions key was pressed or edited.
     #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
     ZunoActions(zuno_actions::Command),
+    /// The look for a new Zuno moved on, or it is time to see if it can be installed.
+    Update,
+    /// The user asked to install the new Zuno.
+    InstallUpdate,
     /// Progress of `Hub::launch_set`.
     SetProgress(String, Progress),
     SetDone(String, Vec<Report>),
@@ -117,6 +121,12 @@ impl Modules {
         if let Some(hub) = &self.hub {
             let _ = hub.update(cx, f);
         }
+    }
+
+    fn hub_shown(&self, cx: &mut App) -> bool {
+        let mut shown = false;
+        self.hub(cx, |h, _, _| shown = h.is_shown());
+        shown
     }
 
     pub(crate) fn desktop(&self, cx: &mut App, f: impl FnOnce(&mut Desktop, &mut Context<Desktop>)) {
@@ -193,6 +203,9 @@ pub fn run(
             if Store::of(cx).first_run {
                 // Saved once, so the hub opens by itself only on the very first start.
                 cx.update_global(|store: &mut Store, _| store.edit(|_| ()));
+                modules.hub(cx, |h, w, cx| h.show(w, cx));
+            }
+            if crate::update::start(cx) {
                 modules.hub(cx, |h, w, cx| h.show(w, cx));
             }
         });
@@ -359,6 +372,11 @@ fn handle(
         Input::StoreEdited(changes) => apply(modules, service, changes, cx),
         Input::CatalogChanged => catalog::changed(cx),
         Input::CatalogBusy => modules.hub(cx, |h, w, cx| h.catalog_busy_changed(w, cx)),
+        Input::Update => {
+            modules.hub(cx, |h, _, cx| h.update_changed(cx));
+            crate::update::settle(modules.hub_shown(cx), cx);
+        }
+        Input::InstallUpdate => crate::update::install(modules.hub_shown(cx), cx),
         Input::SetProgress(set_id, progress) => modules.hub(cx, |h, w, cx| h.on_set_progress(&set_id, progress, w, cx)),
         Input::SetDone(set_id, reports) => modules.hub(cx, |h, w, cx| h.on_set_done(&set_id, &reports, w, cx)),
     }
