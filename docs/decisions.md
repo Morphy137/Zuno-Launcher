@@ -75,8 +75,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 
 ## Sets
 - Creating a set starts an in-memory draft, including any initial app. Save or Enter commits the
-  name and dock choice together. Cancel, Escape and outside clicks discard edits. The dock toggle
-  defaults on when all sets are included by default. Rename uses the same centered editor.
+  name. Cancel, Escape and outside clicks discard edits. A new set stays out of the dock until the
+  user picks **Add to dock** in its context menu (owner, 2026-12-26). Rename uses the same centered editor.
 - Deleting even an empty set requires confirmation. The hub offers one Undo for the last deletion,
   including the saved layout, pin, dock position and Run a set references.
 - A set behaves like a folder of launchable items (apps, folders, scripts).
@@ -228,7 +228,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   the clip keeps crisp straight sides at every interface size; no CSS `mask` is used. The page reports the shape; `SetWindowRgn` only limits hit-testing, grown 2 px
   outside the drawn edge so it never cuts it. The soft shadow is a separate **click-through layered
   window** painted from the same geometry, so the shadow never swallows clicks and is never cut.
-- Dock sections are the sets listed in `dock.sections` (default: every set, in order); with no sets
+- Dock sections are the sets listed in `dock.sections` (in order; new sets are not added on their own); with no sets
   the dock shows the pinned items as one section. The active section is remembered.
 - Dock app slots: click launches, or focuses the app's window when it runs (minimizes it when it is
   already in front, like the taskbar). Running/active state is computed only while the dock is
@@ -637,6 +637,12 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - **Prices:** a model version missing from the table stays unpriced; it never takes an older version's price.
   - **Dependency:** `ruzstd` (pure Rust), only with the `agent-usage` feature, because Codex compresses logs;
     kept for now, pending the owner's explicit yes.
+  - **More agents** (2026-12-26): fifteen others (GitHub Copilot, Qwen Code, Kimi Code, Grok, DeepSeek, Cline,
+    Kilo Code, Amp, Droid, Goose, Pi, OpenClaw, Hermes, ZCode, Codebuff) are off until chosen in the settings catalog,
+    which lists the ones found on the PC first. Nothing of an agent that is off is read. Log formats follow the
+    documentation of ccusage (MIT) with our own readers, tested with sample logs only. DeepSeek, Kimi, Grok, GLM and
+    Qwen rates come from LiteLLM's table; a model without a rate shows tokens and no cost. Cards list the six most
+    used providers.
   - **OpenCode and Gemini CLI** (2026-12-14), each with its own source toggle (on by default):
     - **OpenCode** keeps everything in `opencode.db` (SQLite in WAL mode, gigabytes because of the message parts;
       `$XDG_DATA_HOME/opencode`, else `~/.local/share/opencode`). Only the `message` table is read: each
@@ -737,7 +743,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - Everything is computed locally from what the player enters. Six types: energy (current / maximum, minutes per
     point, optional stored overflow), daily, weekly, every N days, monthly pass and event. Resets follow the
     game's server (Asia UTC+8, America UTC−5, Europe UTC+1, TW/HK/MO UTC+8, or the PC's time zone). Presets for
-    four popular games are starting points and stay editable; their dated reminders start switched off.
+    54 games are starting points and stay editable; their dated reminders start switched off. Four ship art; the
+    others show the installed game's icon or a tile with their initials, so no more artwork is redistributed.
   - One check completes a reminder for its cycle; on energy it means "spent" (back to 0, stored overflow kept).
     Spent energy counts as completed until it is full again (owner, 2026-12-14): it shows "Done" instead of
     `0/240` and leaves the queue like any other; reopening it does not give the energy back. The board's energy
@@ -900,7 +907,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     cache folder, local to the PC), checked at start, on config changes and as the day changes.
   - Catalog presets carry their own small SVG logos (`resources/subscription-presets`, ≈20 KB in all, CC0 sets;
     `NOTICE.md` lists sources; trademarks belong to their owners). Disney+ and Prime Video are text marks. The
-    catalog shows eleven and "Custom"; searching reaches the rest.
+    catalog (117 services since 2026-12-26) has a search box and category chips, and unfolds to show them all.
+    Games and agents use the same component (`hub/settings/catalog.rs`).
   - Uploaded logos (PNG, JPG, WebP, SVG) are copied to `%APPDATA%\Zuno\subscriptions`; only Zuno's copy is ever
     deleted. Left out of the design: ICO and drop-onto-the-logo. The next charge is typed as `YYYY-MM-DD`.
 

@@ -19,7 +19,11 @@ use windows::{
     },
     core::HSTRING,
 };
-use zuno_core::{agent_usage::store::Roots, catalog::CatalogCache, widgets::AgentUsageSettings};
+use zuno_core::{
+    agent_usage::{others, store::Roots},
+    catalog::CatalogCache,
+    widgets::AgentUsageSettings,
+};
 
 /// An agent at work writes every second or so, and a reading of a long history costs some 75 ms of
 /// one core: often enough to feel live, rare enough to be about half a percent of it.
@@ -64,17 +68,22 @@ struct Source {
 
 fn sources(roots: Roots, claude: Option<PathBuf>) -> BTreeMap<PathBuf, Source> {
     let mut dirs = BTreeMap::<PathBuf, Source>::new();
-    for dir in [roots.claude, roots.codex, roots.gemini].into_iter().flatten() {
+    let (databases, logs): (Vec<_>, Vec<_>) =
+        roots.others.into_iter().partition(|(agent, _)| others::is_database(*agent));
+    let native = [roots.claude, roots.codex, roots.gemini].into_iter().flatten();
+    for dir in native.chain(logs.into_iter().map(|(_, dir)| dir)) {
         dirs.entry(dir).or_default().recursive = true;
     }
-    let wal = roots.opencode.as_ref().map(|file| {
-        let mut path = file.as_os_str().to_owned();
-        path.push("-wal");
-        PathBuf::from(path)
-    });
-    for file in [roots.opencode, wal, roots.claude_telemetry, roots.gemini_telemetry, roots.antigravity, claude]
+    let with_wal = |file: PathBuf| {
+        let mut wal = file.as_os_str().to_owned();
+        wal.push("-wal");
+        [file, PathBuf::from(wal)]
+    };
+    let databases = roots.opencode.into_iter().chain(databases.into_iter().map(|(_, file)| file)).flat_map(with_wal);
+    for file in [roots.claude_telemetry, roots.gemini_telemetry, roots.antigravity, claude]
         .into_iter()
         .flatten()
+        .chain(databases)
     {
         if let Some(dir) = file.parent() {
             dirs.entry(dir.to_owned()).or_default().files.push(file);

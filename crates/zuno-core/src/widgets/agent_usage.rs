@@ -121,6 +121,9 @@ pub struct AgentUsageSettings {
     pub claude_telemetry: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub gemini_telemetry: bool,
+    /// Agents added from the catalog, by id. Ids this version does not know are kept.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub more: Vec<String>,
     /// Cache reads and writes count towards tokens and cost.
     pub count_cache: bool,
     pub dock: DockShows,
@@ -152,6 +155,7 @@ impl Default for AgentUsageSettings {
             antigravity: false,
             claude_telemetry: false,
             gemini_telemetry: false,
+            more: Vec::new(),
             count_cache: true,
             dock: DockShows::default(),
             rail: RailShows::default(),
@@ -172,6 +176,14 @@ impl Default for AgentUsageSettings {
 impl AgentUsageSettings {
     pub fn any_alert(&self) -> bool {
         self.alert_daily || self.alert_spike || self.alert_limits || self.alert_weekly
+    }
+
+    /// Adds an agent of the catalog, or takes it out if it was there.
+    pub fn toggle_agent(&mut self, id: &str) {
+        match self.more.iter().position(|m| m == id) {
+            Some(at) => drop(self.more.remove(at)),
+            None => self.more.push(id.to_string()),
+        }
     }
 
     /// Moves a section to `to` (its index once moved, clamped).

@@ -186,12 +186,8 @@ pub fn dock(cx: &mut Context<Hub>) -> Vec<AnyElement> {
             .control(config_toggle(switch, t(cx, title), checked, set))
             .into_any_element()
     };
-    let enabled: Vec<&str> = config
-        .sets
-        .iter()
-        .filter(|s| dock.sections.as_ref().is_none_or(|ids| ids.contains(&s.id)))
-        .map(|s| s.name.as_str())
-        .collect();
+    let enabled: Vec<&str> =
+        config.sets.iter().filter(|s| config.set_in_dock(&s.id)).map(|s| s.name.as_str()).collect();
     let chosen: SharedString =
         if enabled.is_empty() { t(cx, "settings.dock.sections.none") } else { enabled.join(", ").into() };
     let chevron_color = hsla(Theme::of(cx).tokens().colors.text_secondary);
@@ -316,14 +312,14 @@ pub fn sections(cx: &mut Context<Hub>) -> Vec<AnyElement> {
         .sets
         .iter()
         .map(|set| {
-            let enabled = config.dock.sections.as_ref().is_none_or(|ids| ids.contains(&set.id));
+            let enabled = config.set_in_dock(&set.id);
             let id = set.id.clone();
             let name = SharedString::from(set.name.clone());
             let toggle = Toggle::new(SharedString::from(format!("section-toggle:{id}")), enabled, name.clone())
                 .label()
                 .on_change({
                     let id = id.clone();
-                    move |on, _, cx| edit(cx, |c| set_section(c, &id, on))
+                    move |on, _, cx| edit(cx, |c| c.show_set_in_dock(&id, on))
                 });
             SettingCard::new(SharedString::from(format!("section:{id}")), "apps", name)
                 .control(toggle)
@@ -333,19 +329,6 @@ pub fn sections(cx: &mut Context<Hub>) -> Vec<AnyElement> {
     rows.push(gap(2.0, cx));
     rows.push(InfoBar::new("settings-sections-hint", t(cx, "settings.dock.sections.hint")).into_any_element());
     rows
-}
-
-/// The dock's sections are sets in set order; "all of them" is stored as `None`, so sets created
-/// later appear too.
-fn set_section(config: &mut zuno_core::config::Config, id: &str, on: bool) {
-    let shown = &config.dock.sections;
-    let ordered: Vec<String> = config
-        .sets
-        .iter()
-        .filter(|s| if s.id == id { on } else { shown.as_ref().is_none_or(|ids| ids.contains(&s.id)) })
-        .map(|s| s.id.clone())
-        .collect();
-    config.dock.sections = (ordered.len() != config.sets.len()).then_some(ordered);
 }
 
 pub fn apps(hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {

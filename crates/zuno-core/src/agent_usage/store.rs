@@ -14,7 +14,7 @@ use std::{
 };
 
 use super::{
-    Agent, Record, limits, opencode,
+    Agent, Record, databases, limits, opencode, others,
     parse::{self, CodexSession, Entry, GeminiSession},
 };
 use crate::widgets::AgentUsageSettings;
@@ -60,6 +60,8 @@ enum Tail {
     Claude(Vec<limits::Limit>),
     Codex(CodexSession),
     Gemini(GeminiSession),
+    /// An agent added from the catalog.
+    Other(Box<others::Session>),
 }
 
 impl Tail {
@@ -74,6 +76,7 @@ impl Tail {
             Agent::GeminiCli => Self::Gemini(GeminiSession::for_file(&file, gemini_project(path, root))),
             Agent::ClaudeCode | Agent::OpenCode => Self::Claude(Vec::new()),
             Agent::Antigravity => Self::Telemetry(agent),
+            _ => Self::Other(Box::new(others::Session::for_file(agent, path))),
         }
     }
 
@@ -88,6 +91,7 @@ impl Tail {
             }
             Self::Codex(session) => session.line(text),
             Self::Gemini(session) => session.line(text),
+            Self::Other(_) => None,
         }
     }
 
@@ -96,7 +100,7 @@ impl Tail {
         match self {
             Self::Claude(limits) => limits,
             Self::Codex(session) => &session.limits,
-            Self::Telemetry(_) | Self::Gemini(_) => &[],
+            Self::Telemetry(_) | Self::Gemini(_) | Self::Other(_) => &[],
         }
     }
 }
@@ -126,6 +130,8 @@ pub struct Roots {
     pub antigravity: Option<PathBuf>,
     pub claude_telemetry: Option<PathBuf>,
     pub gemini_telemetry: Option<PathBuf>,
+    /// The places of the agents added from the catalog.
+    pub others: Vec<(Agent, PathBuf)>,
 }
 
 impl Roots {
@@ -154,6 +160,11 @@ impl Roots {
             codex: on(settings.codex, "CODEX_HOME", ".codex", "sessions"),
             opencode: on(settings.opencode, "XDG_DATA_HOME", ".local/share", "opencode/opencode.db"),
             gemini: on(settings.gemini && !settings.gemini_telemetry, "GEMINI_CLI_HOME", "", ".gemini/tmp"),
+            others: Agent::catalog()
+                .iter()
+                .filter(|agent| agent.is_on(settings))
+                .flat_map(|&agent| others::places(agent).into_iter().map(move |place| (agent, place)))
+                .collect(),
         }
     }
 }
@@ -177,6 +188,8 @@ pub struct Store {
     names: Names,
     files: HashMap<PathBuf, File>,
     opencode: opencode::Cursor,
+    /// The databases of the added agents.
+    databases: HashMap<PathBuf, databases::Cursor>,
     scans: u64,
     telemetry: [bool; 2],
     /// Unix seconds → seconds on the local clock.
@@ -192,6 +205,7 @@ impl Store {
             names: Names::default(),
             files: HashMap::new(),
             opencode: opencode::Cursor::default(),
+            databases: HashMap::new(),
             scans: 0,
             telemetry: [false; 2],
             local,
@@ -260,6 +274,32 @@ impl Store {
             // Turned off: read it all again if it comes back.
             None => self.opencode = opencode::Cursor::default(),
         }
+        // One turned off is read again from the start if it comes back.
+        let mut kept = HashMap::new();
+        for (agent, place) in &roots.others {
+            let mut found = Vec::new();
+            if others::is_database(*agent) {
+                found.push(place.clone());
+            } else {
+                for (path, meta) in logs(place, *agent) {
+                    if path.extension().is_some_and(|e| e == "sqlite") {
+                        found.push(path);
+                    } else {
+                        self.read(*agent, place, path, &meta, cutoff, now, &mut stats);
+                    }
+                }
+            }
+            for db in found {
+                let mut cursor = self.databases.remove(&db).unwrap_or_default();
+                let read = databases::read(*agent, &db, &mut cursor, now - HISTORY_DAYS * 86_400, now);
+                stats.files_read += usize::from(read.opened);
+                for entry in read.entries {
+                    stats.changed |= self.insert(*agent, entry, now);
+                }
+                kept.insert(db, cursor);
+            }
+        }
+        self.databases = kept;
         let scan = self.scans;
         self.files.retain(|_, f| f.listed == scan);
         stats.duration = started.elapsed();
@@ -282,8 +322,8 @@ impl Store {
             return;
         }
         let created = meta.created().ok();
-        let compressed = path.extension().is_some_and(|e| e == "zst");
-        // Gemini CLI's older chats are one JSON object, rewritten whole.
+        let compressed = path.extension().is_some_and(|e| e == "zst" || e == "zstd");
+        // One JSON document, rewritten whole (Gemini CLI's older chats, and some added agents).
         let whole = path.extension().is_some_and(|e| e == "json");
         let scan = self.scans;
         if let Some(f) = self.files.get_mut(&path) {
@@ -309,6 +349,11 @@ impl Store {
                 for entry in session.record(&text) {
                     stats.changed |= self.insert(agent, entry, now);
                 }
+            } else if let Tail::Other(session) = &mut tail {
+                session.modified = modified.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+                for entry in session.record(&text) {
+                    stats.changed |= self.insert(agent, entry, now);
+                }
             }
             self.files.insert(path, File { len, modified, created, listed: scan, offset: len, tail });
             return;
@@ -317,10 +362,7 @@ impl Store {
             return;
         }
         let reader: Box<dyn Read> = if compressed {
-            match ruzstd::decoding::StreamingDecoder::new(file) {
-                Ok(decoder) => Box::new(decoder),
-                Err(_) => return,
-            }
+            Box::new(Frames { source: Some(BufReader::new(file)), frame: None })
         } else {
             Box::new(file)
         };
@@ -340,7 +382,11 @@ impl Store {
             offset += read as u64;
             stats.bytes_read += read as u64;
             let Ok(text) = std::str::from_utf8(&line) else { continue };
-            if let Some(entry) = tail.line(text) {
+            if let Tail::Other(session) = &mut tail {
+                for entry in session.line(text) {
+                    stats.changed |= self.insert(agent, entry, now);
+                }
+            } else if let Some(entry) = tail.line(text) {
                 stats.changed |= self.insert(agent, entry, now);
             }
         }
@@ -417,6 +463,31 @@ impl Store {
     }
 }
 
+/// A compressed log, which may be several frames one after another (one per write).
+struct Frames {
+    source: Option<BufReader<std::fs::File>>,
+    frame: Option<ruzstd::decoding::StreamingDecoder<BufReader<std::fs::File>, ruzstd::decoding::FrameDecoder>>,
+}
+
+impl Read for Frames {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            if let Some(frame) = &mut self.frame {
+                let read = frame.read(buffer)?;
+                if read > 0 || buffer.is_empty() {
+                    return Ok(read);
+                }
+                self.source = self.frame.take().map(|frame| frame.into_inner());
+            }
+            let Some(mut source) = self.source.take() else { return Ok(0) };
+            if source.fill_buf()?.is_empty() {
+                return Ok(0);
+            }
+            self.frame = Some(ruzstd::decoding::StreamingDecoder::new(source).map_err(std::io::Error::other)?);
+        }
+    }
+}
+
 /// A log changed this recently may still be open. Windows only updates a folder listing when the
 /// writer closes the file, so its real size takes a `stat`.
 const OPEN_FOR: Duration = Duration::from_secs(3 * 86_400);
@@ -425,21 +496,20 @@ const OPEN_FOR: Duration = Duration::from_secs(3 * 86_400);
 /// listing already carries (an extra `stat` only for recent files). Gemini CLI's are the
 /// `*.jsonl` and older `*.json` of its `chats` folders.
 fn logs(root: &Path, agent: Agent) -> Vec<(PathBuf, Metadata)> {
-    let gemini = agent == Agent::GeminiCli;
     let mut out = Vec::new();
     let mut folders = vec![root.to_path_buf()];
     while let Some(folder) = folders.pop() {
-        let Ok(entries) = std::fs::read_dir(folder) else { continue };
+        let Ok(entries) = std::fs::read_dir(&folder) else { continue };
         for entry in entries.flatten() {
             let Ok(kind) = entry.file_type() else { continue };
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if kind.is_dir() {
                 folders.push(entry.path());
-            } else if (if gemini {
-                is_gemini_chat(&entry.path())
-            } else {
-                name.ends_with(".jsonl") || name.ends_with(".jsonl.zst")
+            } else if (match agent {
+                Agent::GeminiCli => is_gemini_chat(&entry.path()),
+                _ if Agent::catalog().contains(&agent) => others::is_log(agent, &name, &folder),
+                _ => name.ends_with(".jsonl") || name.ends_with(".jsonl.zst"),
             }) && let Ok(meta) = entry.metadata()
             {
                 let path = entry.path();

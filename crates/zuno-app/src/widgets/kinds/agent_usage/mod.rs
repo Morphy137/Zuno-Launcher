@@ -19,7 +19,7 @@ mod panel;
 #[cfg(feature = "agent-usage")]
 pub mod settings;
 #[cfg(feature = "agent-usage")]
-mod ui;
+pub mod ui;
 #[cfg(feature = "agent-usage")]
 mod views;
 

@@ -399,8 +399,8 @@ mod tests {
             snap.today.hours[12].models.iter().map(|m| (m.name.as_str(), m.tokens)).collect::<Vec<_>>(),
             [("gpt-5.4-mini", 10), ("gpt-9-nova", 20)]
         );
-        assert_eq!(snap.today.hours[12].tokens_by_agent, [0, 30, 0, 0, 0]);
-        assert_eq!(snap.report(Range::Week).days[6].tokens, [0, 30, 0, 0, 0]);
+        assert_eq!(snap.today.hours[12].tokens_by_agent[..5], [0, 30, 0, 0, 0]);
+        assert_eq!(snap.report(Range::Week).days[6].tokens[..5], [0, 30, 0, 0, 0]);
         assert!(snap.today.hours[11].models.is_empty());
         assert_eq!(snap.today.totals.unpriced_tokens, 20);
     }
