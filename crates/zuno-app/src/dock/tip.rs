@@ -76,7 +76,7 @@ pub(super) struct TipLayout {
 
 pub(super) struct TipMotion {
     pub enter_fast: Curve,
-    pub exit_fast: Curve,
+    pub exit: Curve,
     pub capsule_enter: Curve,
     pub animations_enabled: bool,
 }
@@ -100,6 +100,11 @@ pub struct TipState {
     presence: Value,
     left: Value,
     width: Value,
+    /// The words in it now, and the ones they take the place of while it glides to another
+    /// control (0 → 1).
+    says: SharedString,
+    said: SharedString,
+    turn: Value,
 }
 
 impl Default for Value {
@@ -114,7 +119,7 @@ pub fn text(dock: &Dock, control: Control, cx: &App) -> (SharedString, Option<Sh
     match control {
         Control::Open => (t(cx, "dock.openZuno"), None),
         // Its preview takes the label's place.
-        Control::OpenApps => (t(cx, "widgets.kind.openApps"), None),
+        Control::OpenApps | Control::OpenAppsIcon(_) => (t(cx, "widgets.kind.openApps"), None),
         Control::Add => (t(cx, "dock.addApps"), None),
         Control::Dot(i) => {
             let name = view.sections.get(i).map(|s| s.name.clone()).unwrap_or_default();
@@ -128,10 +133,7 @@ pub fn text(dock: &Dock, control: Control, cx: &App) -> (SharedString, Option<Sh
         // The calendar says it all.
         Control::Renewal => (SharedString::default(), None),
         Control::Running => match &view.running_set {
-            Some(r) => (
-                r.name.clone().into(),
-                Some(t_with(cx, "widgets.running.detail", &[("open", &r.open), ("total", &r.total)])),
-            ),
+            Some(r) => (r.name.clone().into(), Some(r.open_names(3).into())),
             None => (SharedString::default(), None),
         },
         // The usage well shows its preview instead of a label.
@@ -145,7 +147,7 @@ pub fn text(dock: &Dock, control: Control, cx: &App) -> (SharedString, Option<Sh
         // The preview says it all.
         Control::Games | Control::GamesDone => (SharedString::default(), None),
         Control::Agents | Control::AgentsAllow | Control::AgentsDeny => (SharedString::default(), None),
-        Control::Github | Control::GithubRerun | Control::Status => (SharedString::default(), None),
+        Control::Github | Control::GithubRerun => (SharedString::default(), None),
         Control::Previous => (t(cx, "dock.media.previous"), None),
         // Never shown: the actions well has its preview.
         Control::Actions | Control::Action(_) => (SharedString::default(), None),
@@ -265,7 +267,7 @@ impl TipState {
     ) -> Option<TipFrame> {
         if !floating {
             self.shown?;
-            self.presence.go(0.0, motion.exit_fast, now);
+            self.presence.go(0.0, motion.exit, now);
             let p = self.presence.at(now);
             if p <= 0.001 || !motion.animations_enabled {
                 self.shown = None;
@@ -307,6 +309,20 @@ impl TipState {
     }
 }
 
+impl TipState {
+    /// Opacity of the words now and of the ones they replace: these are gone before the new ones
+    /// can be read. `gliding` is false for a label that just appeared.
+    fn reword(&mut self, label: &SharedString, gliding: bool, over: Curve, now: Instant) -> (f32, f32) {
+        if self.says != *label {
+            self.said = std::mem::replace(&mut self.says, label.clone());
+            self.turn.set(if gliding { 0.0 } else { 1.0 });
+            self.turn.go(1.0, over, now);
+        }
+        let t = self.turn.at(now);
+        (((t - 0.35) / 0.65).clamp(0.0, 1.0), (1.0 - t / 0.5).clamp(0.0, 1.0))
+    }
+}
+
 impl Dock {
     fn tip_style(&self) -> TooltipStyle {
         self.view.tooltip
@@ -341,7 +357,7 @@ impl Dock {
                 | Control::Discord
                 | Control::Usage
         );
-        let net = super::netflyout::owner(tip.control).is_some();
+        let net = matches!(tip.control, Control::Github | Control::GithubRerun);
         self.tip.visible && !self.card_open() && !inline_item && !games && !net
     }
 
@@ -504,8 +520,8 @@ impl Dock {
             self.leave_agents();
             return;
         }
-        if self.net.open.is_some() && self.mode == Mode::Expanded {
-            self.leave_net();
+        if self.github.open && self.mode == Mode::Expanded {
+            self.leave_github();
             return;
         }
         if self.apps_preview_open() && self.mode == Mode::Expanded {
@@ -560,12 +576,15 @@ impl Dock {
 
         let motion = TipMotion {
             enter_fast: Curve::new(Duration::ZERO, m.duration_fast(), m.enter),
-            exit_fast: Curve::new(Duration::ZERO, m.duration_fast(), m.exit),
+            exit: Curve::new(Duration::ZERO, m.duration_faster(), m.exit),
             capsule_enter: Curve::new(Duration::ZERO, m.duration_faster(), m.enter),
             animations_enabled: m.enabled,
         };
+        let gliding = self.tip.shown.is_some();
         let frame = self.tip.advance(floating, self.tip.tip, layout, &motion, now)?;
-        let (p, left, width, animating) = (frame.presence, frame.left, frame.width, frame.animating);
+        let (p, left, width) = (frame.presence, frame.left, frame.width);
+        let (fresh, stale) = self.tip.reword(&label, gliding, motion.enter_fast, now);
+        let animating = frame.animating || self.tip.turn.running(now);
         let sub = if frame.layout.show_sub { sub } else { None };
         let c = &theme.tokens().colors;
         let body_bottom = full.bottom();
@@ -573,7 +592,8 @@ impl Dock {
         let pad_px = (frame.layout.pad * z).min(width * 0.5);
         let inner_w = (width - 2.0 * pad_px).max(0.0);
 
-        let mut label_el = div().font_weight(theme.semibold()).child(label);
+        let mut label_el = div().font_weight(theme.semibold()).opacity(fresh).child(label);
+        let said = (stale > 0.0).then(|| self.tip.said.clone());
         if frame.layout.truncated {
             label_el = label_el.min_w_0().max_w(px(inner_w)).truncate();
         }
@@ -600,6 +620,10 @@ impl Dock {
             .whitespace_nowrap()
             .text_size(px(12.0 * z))
             .text_color(hsla(c.text_primary))
+            .children(said.map(|said| {
+                let el = div().absolute().left_0().top_0().size_full().flex().items_center().justify_center();
+                el.font_weight(theme.semibold()).opacity(stale).child(said)
+            }))
             .child(label_el)
             .children(sub_el);
         let (element, top) = match frame.layout.kind {
@@ -724,7 +748,7 @@ mod tests {
         let faster = Duration::from_millis(120);
         TipMotion {
             enter_fast: Curve::new(Duration::ZERO, fast, CubicBezier::new(0.22, 0.9, 0.32, 1.0)),
-            exit_fast: Curve::new(Duration::ZERO, fast, CubicBezier::new(0.55, 0.0, 0.8, 0.4)),
+            exit: Curve::new(Duration::ZERO, faster, CubicBezier::new(0.55, 0.0, 0.8, 0.4)),
             capsule_enter: Curve::new(Duration::ZERO, faster, CubicBezier::new(0.22, 0.9, 0.32, 1.0)),
             animations_enabled: true,
         }
@@ -755,6 +779,18 @@ mod tests {
             top: 0.0,
             top_corner: 0.0,
         }
+    }
+
+    #[test]
+    fn words_cross_only_while_the_label_glides() {
+        let (m, t0) = (motion(), Instant::now());
+        let mut tip = TipState::default();
+        assert_eq!(tip.reword(&"Paint".into(), false, m.enter_fast, t0), (1.0, 0.0), "a new label is legible at once");
+        assert_eq!(tip.reword(&"Clock".into(), true, m.enter_fast, t0), (0.0, 1.0));
+        let mid = t0 + Duration::from_millis(60);
+        let (fresh, stale) = tip.reword(&"Clock".into(), true, m.enter_fast, mid);
+        assert!(fresh < 1.0 && stale < 1.0 && fresh.min(stale) < 0.3, "{fresh} {stale}");
+        assert_eq!(tip.reword(&"Clock".into(), true, m.enter_fast, t0 + Duration::from_millis(200)), (1.0, 0.0));
     }
 
     #[test]

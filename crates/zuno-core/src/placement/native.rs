@@ -43,7 +43,7 @@ use windows::{
 };
 
 use super::layout::{Display, Frame, sort_displays};
-use crate::window::desktop::{hwnd, pid_of};
+use crate::window::desktop::{self, hwnd, pid_of};
 
 fn frame_of(r: RECT) -> Frame {
     Frame::new(r.left, r.top, r.right - r.left, r.bottom - r.top)
@@ -191,6 +191,11 @@ pub fn frame_bounds(window: isize) -> Frame {
         }
     }
     frame_of(r)
+}
+
+/// Visible frames of the app windows that are not minimized, topmost first.
+pub fn app_frames() -> Vec<Frame> {
+    desktop::app_windows().into_iter().filter(|&w| !unsafe { IsIconic(hwnd(w)) }.as_bool()).map(frame_bounds).collect()
 }
 
 fn window_rect(window: isize) -> Frame {

@@ -1,0 +1,101 @@
+<!doctype html>
+<html>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width" />
+  <title>Zuno</title>
+  <style>
+    /*CSS*/
+  </style>
+  <main id="win">
+    <div id="stage">
+      <div id="cam" inert>
+        <div id="mini" class="win off">
+          <header></header>
+          <p style="width: 46%"></p>
+          <p style="width: 78%"></p>
+          <p style="width: 70%"></p>
+          <p style="width: 82%"></p>
+          <p style="width: 38%"></p>
+        </div>
+        <div id="hub" class="win off">
+          <svg id="ice" viewBox="0 0 1 1">
+            <defs>
+              <linearGradient id="i1" x2=".6" y2="1">
+                <stop stop-color="#fff" stop-opacity=".75" />
+                <stop offset="1" stop-color="#62BEED" stop-opacity=".5" />
+              </linearGradient>
+              <linearGradient id="i2" y2="1" x2=".2">
+                <stop stop-color="#2D6DB5" stop-opacity=".1" />
+                <stop offset="1" stop-color="#3E9BE0" stop-opacity=".38" />
+              </linearGradient>
+            </defs>
+            <path d="M0 .52L.26 .27L.17 .8L0 1z" fill="url(#i1)" />
+            <path d="M.17 .8L.26 .27L.58 1H.1z" fill="url(#i2)" />
+            <path d="M0 .84L.18 .65L.4 1H0z" fill="url(#i1)" />
+            <path d="M.26 .27L.29 .42L.23 .47z" fill="#fff" opacity=".6" />
+          </svg>
+          <div id="tb"></div>
+          <div id="left">
+            <div id="views"><div id="grid"></div></div>
+            <div id="fb"><div id="q"></div></div>
+          </div>
+          <div id="panel">
+            <div id="ph"></div>
+            <div id="slot"></div>
+          </div>
+        </div>
+        <div id="dock">
+          <svg id="slab" class="sh" width="1040" height="60">
+            <defs>
+              <linearGradient id="sl" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="0" y2="48">
+                <stop offset="0" stop-color="#E4F2F8" />
+                <stop offset=".5" stop-color="#EDF7FC" />
+                <stop offset="1" stop-color="#E1F3FC" />
+              </linearGradient>
+            </defs>
+            <path id="body" fill="url(#sl)" stroke="#FFFFFFCC" />
+          </svg>
+          <div id="dripclip">
+            <svg id="drip" class="sh"><path /></svg>
+            <div id="lab"></div>
+          </div>
+          <div id="row"></div>
+        </div>
+      </div>
+      <div id="ghost">
+        <i></i
+        ><svg viewBox="0 0 20 26">
+          <path
+            d="M2 2v18.2l4.7-4.2 3 7.2 3.7-1.6-3-7h6.2z"
+            fill="#fff"
+            stroke="#14121C"
+            stroke-width="1.5"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </div>
+      <button id="x" data-go="close"></button>
+    </div>
+    <div id="seam"><i></i></div>
+    <div id="foot">
+      <div id="bar">
+        <div id="logo"><!--LOGO--></div>
+        <div id="txt">
+          <div id="h" role="status"></div>
+          <div id="p"></div>
+        </div>
+        <div id="acts"></div>
+      </div>
+      <div id="opt" inert></div>
+      <div id="steps" aria-hidden="true">
+        <span></span>
+        <div><b></b><b></b><b></b><b></b><b></b></div>
+      </div>
+    </div>
+  </main>
+  <nav id="states"></nav>
+
+  <script>
+    /*JS*/
+  </script>
+</html>

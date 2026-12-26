@@ -44,14 +44,18 @@ static TABLE: LazyLock<Table> = LazyLock::new(|| {
         .expect("the embedded price table is checked by a test")
 });
 
+/// Whether `rest` only dates or tags the id before it. `-6` after `claude-opus-5` is another
+/// version with prices of its own, better unpriced than priced as an older model.
+fn is_variant(rest: &str) -> bool {
+    let Some(tag) = rest.strip_prefix('-') else { return rest.is_empty() || rest.starts_with('[') };
+    let word = tag.split(['-', '[']).next().unwrap_or_default();
+    word == "0" || word.len() > 2 || !word.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// The entry with the longest id that prefixes `model` (dated names carry a suffix).
 fn find(model: &str) -> Option<&'static Model> {
     let model = super::model_name(model);
-    TABLE
-        .models
-        .iter()
-        .filter(|m| model.strip_prefix(&m.id).is_some_and(|rest| rest.is_empty() || rest.starts_with(['-', '['])))
-        .max_by_key(|m| m.id.len())
+    TABLE.models.iter().filter(|m| model.strip_prefix(&m.id).is_some_and(is_variant)).max_by_key(|m| m.id.len())
 }
 
 /// Price of one request.
@@ -117,10 +121,16 @@ mod tests {
         let price = |model: &str| cost(model, &one).map(|c| c.total);
         assert_eq!(price("claude-haiku-4-5-20251001"), Some(1.0));
         assert_eq!(price("claude-opus-5"), Some(5.0));
+        assert_eq!(price("claude-opus-5-6"), Some(4.0));
+        assert_eq!(price("claude-opus-5-6[1m]"), Some(4.0));
+        assert_eq!(price("claude-opus-4-1-20250805"), Some(15.0));
+        assert_eq!(price("claude-opus-4-20250514"), Some(15.0));
         assert_eq!(price("claude-sonnet-4-5"), Some(3.0));
         assert_eq!(price("gpt-5-codex"), Some(1.25));
         assert_eq!(price("gpt-5.4-mini"), Some(0.75));
         assert_eq!(price("mystery-model"), None);
+        // A version the table does not have yet.
+        assert_eq!(price("claude-opus-5-9"), None);
         assert_eq!(price("gpt-55"), None);
         assert_eq!(price("anthropic/claude-sonnet-4.5"), Some(3.0));
         // A million prompt tokens is past the 200k tier.

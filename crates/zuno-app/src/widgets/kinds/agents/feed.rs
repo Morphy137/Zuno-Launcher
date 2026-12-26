@@ -1,7 +1,7 @@
 //! The live state behind every surface: sessions, requests waiting in the widget and the pipe the
 //! hook helper talks to. Everything starts when the widget is placed and stops when it is removed
-//! (no pipe, no timer). Codex session files are read every [`SHOWING`] while a surface shows the
-//! widget, every [`HIDDEN`] otherwise.
+//! (no pipe, no timer). What the agents write on disk is read, and the ones that went away looked
+//! for, every [`SHOWING`] while a surface shows the widget, every [`HIDDEN`] otherwise.
 
 use std::{
     collections::HashMap,
@@ -11,10 +11,10 @@ use std::{
 
 use zuno_core::{
     agents::{
-        Agent, codex, native, pipe,
+        Agent, claude, codex, native, opencode, pipe, process,
         protocol::{Decision, Envelope, EventKind, HookEvent, Reply},
         rules::{self, Verdict},
-        sessions::{Change, Session, Sessions, transcript_tokens},
+        sessions::{Change, Recent, Session, Sessions, State},
         unix_now,
     },
     widgets::{
@@ -25,18 +25,12 @@ use zuno_core::{
 use zuno_shell::gpui::{App, AppContext as _, Global, Task};
 use zuno_ui::i18n::{t, t_with};
 
-use crate::state::Store;
+use crate::{state::Store, widgets::live};
 
 const SHOWING: Duration = Duration::from_secs(4);
 const HIDDEN: Duration = Duration::from_secs(30);
-
-/// A surface that can show the widget.
-#[derive(Clone, Copy, Debug)]
-pub enum Place {
-    Hub,
-    Desktop,
-    Dock,
-}
+/// Waits between attempts to open a pipe another Zuno serves; the last one repeats.
+const RETRY: [u64; 4] = [5, 15, 30, 60];
 
 struct Incoming {
     line: String,
@@ -48,22 +42,49 @@ struct Pending {
     _timeout: Task<()>,
 }
 
-type CodexState = Arc<Mutex<(codex::Reader, Sessions)>>;
+/// What reads the agents' files, kept between reads.
+#[derive(Default)]
+struct Readers {
+    claude: claude::Reader,
+    codex: codex::Reader,
+    opencode: opencode::Reader,
+}
+
+/// The agents whose files are read.
+const READ: [Agent; 3] = [Agent::Claude, Agent::Codex, Agent::OpenCode];
+
+impl Readers {
+    fn read(&mut self, agent: Agent, known: &[Session], now: i64) -> Option<Sessions> {
+        match agent {
+            Agent::Claude => Some(self.claude.read(&claude::root()?, known, now)),
+            Agent::Codex => Some(self.codex.read(&codex::sessions_root()?, now)),
+            Agent::OpenCode => Some(self.opencode.read(&opencode::database()?, now)),
+            Agent::Gemini => None,
+        }
+    }
+}
 
 #[derive(Default)]
 struct Feed {
     settings: Option<AgentsSettings>,
     sessions: Sessions,
-    visible: [bool; 3],
+    recent: Recent,
+    visible: bool,
     server: Option<pipe::Server>,
     /// Why the pipe could not be opened (another Zuno serves it).
     pipe_error: bool,
     listener: Option<Task<()>>,
+    retries: usize,
+    retry: Option<Task<()>>,
     pending: HashMap<u64, Pending>,
-    codex: Option<CodexState>,
-    codex_timer: Option<Task<()>>,
+    readers: Option<Arc<Mutex<Readers>>>,
+    /// When each agent's files were last read: what ended before is old news.
+    read_at: HashMap<Agent, i64>,
+    scan_timer: Option<Task<()>>,
     scanning: bool,
     expiry: Option<Task<()>>,
+    /// Redraws when a time on screen changes.
+    clock: Option<Task<()>>,
 }
 
 impl Global for Feed {}
@@ -74,21 +95,24 @@ pub fn sessions(cx: &App) -> Option<&Sessions> {
     feed.settings.as_ref().map(|_| &feed.sessions)
 }
 
+/// The last sessions that ended, for when there is none to show.
+pub fn recent(cx: &App) -> Vec<Session> {
+    let Some(feed) = cx.try_global::<Feed>().filter(|f| f.settings.is_some()) else { return Vec::new() };
+    feed.recent.besides(&feed.sessions).cloned().collect()
+}
+
 /// The pipe could not be opened: hooks cannot reach this Zuno.
 pub fn pipe_failed(cx: &App) -> bool {
     cx.try_global::<Feed>().is_some_and(|f| f.pipe_error)
 }
 
-pub fn set_visible(place: Place, visible: bool, cx: &mut App) {
-    let feed = cx.default_global::<Feed>();
-    if feed.visible[place as usize] == visible {
-        return;
+/// The first surface showing the widget appeared, or the last one went.
+pub fn shown_changed(shown: bool, cx: &mut App) {
+    cx.default_global::<Feed>().visible = shown;
+    if shown {
+        scan(cx);
     }
-    let was = feed.visible.contains(&true);
-    feed.visible[place as usize] = visible;
-    if visible && !was {
-        scan_codex(cx);
-    }
+    tick(cx);
 }
 
 /// Follows the config: the widget placed, removed or its settings changed.
@@ -107,27 +131,28 @@ pub fn sync(cx: &mut App) {
         for (_, pending) in feed.pending {
             pending.responder.send(&Reply::pass().line());
         }
-        cx.refresh_windows();
+        live::changed(WidgetKind::Agents, cx);
         return;
     };
-    if feed.server.is_none() && !feed.pipe_error {
+    if feed.server.is_none() && feed.retry.is_none() {
         listen(cx);
     }
     let feed = cx.default_global::<Feed>();
-    if settings.codex {
-        if feed.codex.is_none() {
-            feed.codex = Some(Arc::new(Mutex::new(Default::default())));
-            scan_codex(cx);
+    for agent in [Agent::Claude, Agent::Codex, Agent::Gemini, Agent::OpenCode] {
+        if !agent_on(&settings, agent) {
+            feed.sessions.remove_agent(agent);
+            feed.recent.remove_agent(agent);
+            feed.read_at.remove(&agent);
         }
-    } else {
-        feed.codex = None;
-        feed.codex_timer = None;
-        feed.sessions.remove_agent(Agent::Codex);
     }
+    if feed.readers.is_none() {
+        feed.readers = Some(Default::default());
+    }
+    scan(cx);
     if keep_changed {
         expire(cx);
     }
-    cx.refresh_windows();
+    live::changed(WidgetKind::Agents, cx);
 }
 
 fn listen(cx: &mut App) {
@@ -138,10 +163,26 @@ fn listen(cx: &mut App) {
     });
     let feed = cx.default_global::<Feed>();
     match server {
-        Ok(server) => feed.server = Some(server),
+        Ok(server) => {
+            feed.server = Some(server);
+            (feed.retries, feed.retry) = (0, None);
+            if std::mem::take(&mut feed.pipe_error) {
+                live::changed(WidgetKind::Agents, cx);
+            }
+        }
         Err(e) => {
-            eprintln!("agents: pipe {name} not opened: {e}");
-            feed.pipe_error = true;
+            if !std::mem::replace(&mut feed.pipe_error, true) {
+                eprintln!("agents: pipe {name} not opened: {e}");
+                live::changed(WidgetKind::Agents, cx);
+            }
+            let feed = cx.default_global::<Feed>();
+            let wait = Duration::from_secs(RETRY[feed.retries.min(RETRY.len() - 1)]);
+            feed.retries += 1;
+            let retry = cx.spawn(async move |cx| {
+                cx.background_executor().timer(wait).await;
+                cx.update(listen);
+            });
+            cx.default_global::<Feed>().retry = Some(retry);
             return;
         }
     }
@@ -158,6 +199,7 @@ fn agent_on(settings: &AgentsSettings, agent: Agent) -> bool {
         Agent::Claude => settings.claude,
         Agent::Codex => settings.codex,
         Agent::Gemini => settings.gemini,
+        Agent::OpenCode => settings.open_code,
     }
 }
 
@@ -183,8 +225,35 @@ fn receive(incoming: Incoming, cx: &mut App) {
     }
     if change != Change::None {
         expire(cx);
-        cx.refresh_windows();
+        changed(cx);
     }
+}
+
+/// The sessions changed: the surfaces redraw and their clock follows.
+fn changed(cx: &mut App) {
+    live::changed(WidgetKind::Agents, cx);
+    tick(cx);
+}
+
+/// Waits for the next change of a time on screen: the seconds left to answer, else the minutes a
+/// session has been going. Nothing runs while the widget is out of sight or every session ended.
+fn tick(cx: &mut App) {
+    let feed = cx.default_global::<Feed>();
+    feed.clock = None;
+    if !feed.visible {
+        return;
+    }
+    let now = unix_now();
+    let live = feed.sessions.all().iter().filter(|s| s.state != State::Done);
+    let next = live.map(|s| if s.request.is_some() { 1 } else { 60 - (now - s.turn).rem_euclid(60) }).min();
+    // How long ago the last ones ended.
+    let next = next.or_else(|| feed.recent.besides(&feed.sessions).next().map(|_| 60));
+    let Some(seconds) = next else { return };
+    let clock = cx.spawn(async move |cx| {
+        cx.background_executor().timer(Duration::from_secs(seconds as u64)).await;
+        cx.update(changed);
+    });
+    cx.default_global::<Feed>().clock = Some(clock);
 }
 
 /// A permission request: the rules answer, or the user in the widget.
@@ -204,7 +273,7 @@ fn request(
         Verdict::Deny => Reply { decision: Decision::Deny, message: Some(t(cx, "widgets.agents.denied.rule").into()) },
         Verdict::Pass => Reply::pass(),
         Verdict::Ask => {
-            let id = feed.sessions.ask(agent, event, category, pids, unix_now());
+            let id = feed.sessions.ask(agent, event, category, pids, settings.timeout_secs.max(5), unix_now());
             let wait = Duration::from_secs(u64::from(settings.timeout_secs.max(5)));
             let timeout = cx.spawn(async move |cx| {
                 cx.background_executor().timer(wait).await;
@@ -214,7 +283,7 @@ fn request(
             if settings.sound {
                 std::thread::spawn(native::play_request_sound);
             }
-            cx.refresh_windows();
+            changed(cx);
             return;
         }
     };
@@ -222,7 +291,7 @@ fn request(
     // Answered by a rule: the session goes on.
     let feed = cx.default_global::<Feed>();
     feed.sessions.entry(agent, &event.session_id, &event.cwd, unix_now()).work(unix_now());
-    cx.refresh_windows();
+    changed(cx);
 }
 
 fn timed_out(id: u64, cx: &mut App) {
@@ -243,7 +312,7 @@ fn reply(id: u64, decision: Decision, denied: &str, cx: &mut App) {
     let Some(pending) = feed.pending.remove(&id) else { return };
     pending.responder.send(&Reply { decision, message }.line());
     feed.sessions.resolve(id, unix_now());
-    cx.refresh_windows();
+    changed(cx);
 }
 
 /// Allows request `id` and the rest of its category in that session (the shield).
@@ -277,8 +346,6 @@ pub fn open(session: &Session, _cx: &mut App) {
 fn finished(agent: Agent, id: &str, settings: &AgentsSettings, cx: &mut App) {
     let feed = cx.default_global::<Feed>();
     let Some(session) = feed.sessions.get(agent, id) else { return };
-    let transcript = (settings.show_tokens && agent == Agent::Claude && !session.transcript.is_empty())
-        .then(|| session.transcript.clone());
     let body = format!("{} · {}", session.title, session.project);
     if settings.notify_done {
         let title = t_with(cx, "widgets.agents.notify.done", &[("agent", &agent.name())]).to_string();
@@ -288,33 +355,17 @@ fn finished(agent: Agent, id: &str, settings: &AgentsSettings, cx: &mut App) {
             }
         });
     }
-    if let Some(path) = transcript {
-        let id = id.to_string();
-        cx.spawn(async move |cx| {
-            let tokens = cx
-                .background_spawn(async move { std::fs::read_to_string(path).map(|t| transcript_tokens(&t)).ok() })
-                .await;
-            cx.update(|cx| {
-                if let Some(session) = cx.default_global::<Feed>().sessions.get_mut(agent, &id) {
-                    session.tokens = tokens;
-                }
-                cx.refresh_windows();
-            });
-        })
-        .detach();
-    }
 }
 
 /// Drops finished sessions past "keep for" and waits for the next one to expire.
 fn expire(cx: &mut App) {
     let feed = cx.default_global::<Feed>();
-    let Some(keep) = feed.settings.as_ref().map(|s| i64::from(s.keep_minutes) * 60) else { return };
+    let Some(keep) = feed.settings.as_ref().map(keep_secs) else { return };
     let now = unix_now();
-    if feed.sessions.prune(now, keep) {
-        if let Some(codex) = &feed.codex {
-            codex.lock().unwrap_or_else(|e| e.into_inner()).1.prune(now, keep);
-        }
-        cx.refresh_windows();
+    let old = feed.sessions.take_old(now, keep);
+    if !old.is_empty() {
+        feed.recent.remember(old);
+        changed(cx);
     }
     let next = cx.default_global::<Feed>().sessions.next_expiry(keep);
     let expiry = next.map(|at| {
@@ -327,61 +378,72 @@ fn expire(cx: &mut App) {
     cx.default_global::<Feed>().expiry = expiry;
 }
 
-fn scan_codex(cx: &mut App) {
+fn keep_secs(settings: &AgentsSettings) -> i64 {
+    i64::from(settings.keep_minutes) * 60
+}
+
+/// Reads what the agents wrote since the last time and looks for the ones that went away, on a
+/// worker thread.
+fn scan(cx: &mut App) {
     let feed = cx.default_global::<Feed>();
-    let (Some(state), Some(root)) = (feed.codex.clone(), codex::sessions_root()) else { return };
+    let (Some(readers), Some(settings)) = (feed.readers.clone(), feed.settings.clone()) else { return };
     if feed.scanning {
         return;
     }
     feed.scanning = true;
-    let notify_done = feed.settings.as_ref().is_some_and(|s| s.notify_done);
+    let known = feed.sessions.all().to_vec();
+    let watched = feed.sessions.watched();
+    let (state, now, keep) = (readers.clone(), unix_now(), keep_secs(&settings));
     cx.spawn(async move |cx| {
-        let read = cx.background_spawn(async move {
-            let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
-            let (reader, sessions) = &mut *guard;
-            let finished = reader.scan(&root, sessions, unix_now());
-            (sessions.clone(), finished)
+        let work = cx.background_spawn(async move {
+            let mut readers = readers.lock().unwrap_or_else(|e| e.into_inner());
+            let on = READ.into_iter().filter(|agent| agent_on(&settings, *agent));
+            let mut old = Vec::new();
+            let read: Vec<(Agent, Sessions)> = on
+                .filter_map(|agent| {
+                    let mut found = readers.read(agent, &known, now)?;
+                    old.extend(found.take_old(now, keep));
+                    Some((agent, found))
+                })
+                .collect();
+            let mut gone = watched;
+            gone.retain(|session| session.is_gone(now, process::alive));
+            (read, old, gone)
         });
-        let (codex_sessions, finished) = read.await;
+        let (read, old, gone) = work.await;
         cx.update(|cx| {
             let feed = cx.default_global::<Feed>();
-            feed.scanning = false;
-            if feed.settings.as_ref().is_none_or(|s| !s.codex) {
+            // Removed meanwhile, or removed and placed again.
+            if !feed.readers.as_ref().is_some_and(|current| Arc::ptr_eq(current, &state)) {
                 return;
             }
+            feed.scanning = false;
+            let Some(settings) = feed.settings.clone() else { return };
             let before = feed.sessions.clone();
-            feed.sessions.merge_agent(&codex_sessions, Agent::Codex);
-            let changed = feed.sessions != before;
-            let settings = feed.settings.clone();
-            if notify_done && let Some(settings) = &settings {
-                for id in &finished {
-                    finished_codex(id, settings, cx);
-                }
+            let abandoned = feed.sessions.end_gone(&gone, now);
+            // Dropped: nobody reads the answer any more.
+            feed.pending.retain(|id, _| !abandoned.contains(id));
+            let mut ended = Vec::new();
+            for (agent, found) in read.iter().filter(|(agent, _)| agent_on(&settings, *agent)) {
+                let since = feed.read_at.insert(*agent, now);
+                ended.extend(feed.sessions.merge(found, *agent, since).into_iter().map(|id| (*agent, id)));
             }
-            if changed {
-                expire(cx);
-                cx.refresh_windows();
+            let old = old.into_iter().filter(|s| agent_on(&settings, s.agent)).collect();
+            let different = feed.recent.remember(old) | (feed.sessions != before);
+            for (agent, id) in ended {
+                finished(agent, &id, &settings, cx);
             }
-            schedule_codex(cx);
+            expire(cx);
+            if different {
+                changed(cx);
+            }
+            let wait = if cx.default_global::<Feed>().visible { SHOWING } else { HIDDEN };
+            let timer = cx.spawn(async move |cx| {
+                cx.background_executor().timer(wait).await;
+                cx.update(scan);
+            });
+            cx.default_global::<Feed>().scan_timer = Some(timer);
         });
     })
     .detach();
-}
-
-fn finished_codex(id: &str, settings: &AgentsSettings, cx: &mut App) {
-    finished(Agent::Codex, id, settings, cx);
-}
-
-fn schedule_codex(cx: &mut App) {
-    let feed = cx.default_global::<Feed>();
-    if feed.codex.is_none() {
-        feed.codex_timer = None;
-        return;
-    }
-    let wait = if feed.visible.contains(&true) { SHOWING } else { HIDDEN };
-    let timer = cx.spawn(async move |cx| {
-        cx.background_executor().timer(wait).await;
-        cx.update(scan_codex);
-    });
-    cx.default_global::<Feed>().codex_timer = Some(timer);
 }

@@ -12,14 +12,20 @@
 mod decoration;
 mod home;
 pub(crate) mod launch;
+mod material;
 mod native;
 mod panel;
+mod part;
 mod set_overlay;
 mod settings;
+mod shelf;
 mod sort;
 pub(crate) mod ui;
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use gpui_base::input::InputEvent;
 use zuno_core::{
@@ -36,7 +42,6 @@ use zuno_core::{
         session::{Progress, Report},
     },
     platform,
-    theme::Material,
     tokens::{DurationToken, EasingToken},
     widgets::{self, WidgetKind},
 };
@@ -45,7 +50,7 @@ use zuno_shell::{
     gpui::{
         self, App, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle, Focusable as _,
         InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
-        ParentElement as _, Pixels, Point, Render, SharedString, Styled as _, Task, Window, WindowBackgroundAppearance,
+        ParentElement as _, Pixels, Point, Render, SharedString, StyleRefinement, Styled as _, Task, Window,
         WindowHandle, actions, div, point, prelude::FluentBuilder as _, px, size,
     },
 };
@@ -60,13 +65,13 @@ use zuno_ui::{
 
 use self::{
     launch::SetRuntime,
-    sort::{Drag, Flip},
+    sort::{Comers, Drag, Flip},
     ui::NavTargets,
 };
 use crate::{
     app::{Input, Inputs},
     state::{Changes, Store},
-    widgets::{Desktop, kinds::open_apps},
+    widgets::{Desktop, live},
 };
 
 /// Key context of the hub's root: its own bindings sit below every component's.
@@ -84,7 +89,7 @@ const RAIL_WIDTH: f32 = 80.0;
 /// widget detaches onto the desktop, so vertical reordering near the edge does not eject it.
 const DETACH_MARGIN: f32 = 28.0;
 
-actions!(zuno_hub, [Escape, NavUp, NavDown, NavLeft, NavRight, MoveWidgetUp, MoveWidgetDown]);
+actions!(zuno_hub, [Escape, NavUp, NavDown, NavLeft, NavRight, MoveWidgetUp, MoveWidgetDown, ShrinkWidget, GrowWidget]);
 
 fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -97,6 +102,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("right", NavRight, Some(CONTEXT)),
         KeyBinding::new("alt-up", MoveWidgetUp, Some(CONTEXT)),
         KeyBinding::new("alt-down", MoveWidgetDown, Some(CONTEXT)),
+        KeyBinding::new("alt-shift-up", ShrinkWidget, Some(CONTEXT)),
+        KeyBinding::new("alt-shift-down", GrowWidget, Some(CONTEXT)),
     ]);
 }
 
@@ -183,6 +190,8 @@ struct Motion {
     restore_maximized: bool,
     /// Left column width held while the window changes width (logical px).
     held_left: Option<f32>,
+    /// The last input.
+    touched: Option<Instant>,
 }
 
 pub struct Hub {
@@ -209,11 +218,22 @@ pub struct Hub {
     notice: Option<SharedString>,
     notice_task: Option<Task<()>>,
     pin_drag: Option<Drag>,
+    /// The cards of the panel.
+    cards: HashMap<WidgetKind, Entity<part::Part>>,
+    /// The side with the search, the home and All apps.
+    left: Entity<part::Part>,
     widget_drag: Option<Drag>,
+    /// The bottom edge of a card being dragged to another size.
+    widget_resize: Option<shelf::Resize>,
     /// The dragged widget is outside the hub: its ghost follows the pointer on the desktop.
     widget_out: bool,
     pin_flip: Flip,
+    pin_comers: Comers<model::PinnedView>,
+    /// The same for the search results.
+    result_flip: Flip,
+    result_comers: Comers<()>,
     widget_flip: Flip,
+    widget_shelf: shelf::Shelf,
     /// A drag just ended: the click it ends with must not open the tile.
     swallow_click: bool,
     motion: Motion,
@@ -224,6 +244,8 @@ pub struct Hub {
     windows_task: Option<Task<()>>,
     root_focus: FocusHandle,
     apps_focus: FocusHandle,
+    backing: material::Backing,
+    glide: material::ThemeGlide,
 }
 
 /// Opens the hub window hidden; it renders nothing until the first [`Hub::show`].
@@ -313,10 +335,17 @@ impl Hub {
             notice: None,
             notice_task: None,
             pin_drag: None,
+            cards: HashMap::new(),
+            left: part::Part::new(cx),
             widget_drag: None,
+            widget_resize: None,
             widget_out: false,
             pin_flip: Flip::default(),
+            pin_comers: Comers::default(),
+            result_flip: Flip::default(),
+            result_comers: Comers::default(),
             widget_flip: Flip::default(),
+            widget_shelf: shelf::Shelf::default(),
             swallow_click: false,
             motion: Motion { restore_maximized, ..Motion::default() },
             settings,
@@ -325,17 +354,48 @@ impl Hub {
             windows_task: None,
             root_focus: cx.focus_handle(),
             apps_focus: cx.focus_handle(),
+            backing: material::Backing::default(),
+            glide: material::ThemeGlide::new(cx),
         };
+        hub.watch_transparency(window, cx);
         hub.apply_material(window, cx);
         hub.restore_placement(window, cx);
-        open_apps::observe(|hub: &Hub| hub.surface.is_visible(), cx);
+        for kind in WidgetKind::ALL {
+            live::follow(kind, move |hub: &mut Hub, cx| hub.data_changed(kind, cx), cx);
+        }
+        // What changes in the hub may show in any part of it.
+        cx.observe_self(|hub, cx| {
+            hub.parts().for_each(|part| part.update(cx, |_, cx| cx.notify()));
+        })
+        .detach();
         hub
     }
 
     // ---- Visibility -----------------------------------------------------------------------------
 
-    fn is_shown(&self) -> bool {
+    pub(crate) fn is_shown(&self) -> bool {
         self.surface.is_visible()
+    }
+
+    /// What draws on its own.
+    fn parts(&self) -> impl Iterator<Item = &Entity<part::Part>> {
+        std::iter::once(&self.left).chain(self.cards.values())
+    }
+
+    /// Whether widget data shows outside the panel's cards: in the rail or in Settings.
+    fn draws_data(&self, cx: &App) -> bool {
+        self.settings.open || self.widgets_collapsed(cx)
+    }
+
+    /// New data of a widget: only what shows it draws again.
+    fn data_changed(&self, kind: WidgetKind, cx: &mut Context<Self>) {
+        if !self.is_shown() {
+            return;
+        }
+        match self.cards.get(&kind) {
+            Some(card) if !self.draws_data(cx) => card.update(cx, |_, cx| cx.notify()),
+            _ => cx.notify(),
+        }
     }
 
     /// The hotkey and the dock's Open button, like a taskbar button: show a hidden hub, minimize
@@ -355,9 +415,10 @@ impl Hub {
             return;
         }
         crate::catalog::reconcile_if_stale(cx);
+        crate::update::window_opened(cx);
         self.refresh(cx);
         winevents::watch_windows(Watcher::Hub, true);
-        self.watch_usage(true, cx);
+        self.watch_live(true, cx);
         self.place_for_show(window, cx);
         if std::mem::take(&mut self.motion.restore_maximized) {
             self.surface.show_maximized(window);
@@ -399,11 +460,11 @@ impl Hub {
         self.save_placement(window, cx);
         self.surface.hide();
         ui::clear_anchors(window, cx);
-        self.watch_usage(false, cx);
+        self.watch_live(false, cx);
         winevents::watch_windows(Watcher::Hub, false);
         self.reset_view(window, cx);
         self.sync_open_apps(cx);
-        self.art.clear();
+        self.art.clear(window);
         cx.notify();
     }
 
@@ -512,13 +573,16 @@ impl Hub {
         self.reset_settings_view(cx);
         self.pin_drag = None;
         self.widget_drag = None;
+        self.widget_resize = None;
         if std::mem::take(&mut self.widget_out)
             && let Some(desktop) = Desktop::get(cx)
         {
             desktop.update(cx, |d, cx| d.cancel_ghost(cx));
         }
         self.pin_flip.reset();
+        self.pin_comers = Comers::default();
         self.widget_flip.reset();
+        self.widget_shelf.reset();
     }
 
     /// Closes the set popup without animation or focus: another page
@@ -597,6 +661,7 @@ impl Hub {
 
     pub fn theme_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.apply_material(window, cx);
+        self.blend_theme(window, cx);
         self.apply_min_size(cx);
         let zoom = self.zoom(cx);
         let from = std::mem::replace(&mut self.zoom_applied, zoom);
@@ -667,52 +732,13 @@ impl Hub {
         );
     }
 
-    fn background(&self, cx: &App) -> WindowBackgroundAppearance {
-        match Theme::of(cx).tokens().materials.window {
-            Material::Mica => WindowBackgroundAppearance::MicaBackdrop,
-            Material::MicaAlt => WindowBackgroundAppearance::MicaAltBackdrop,
-            Material::Acrylic => WindowBackgroundAppearance::Blurred,
-            Material::Solid => WindowBackgroundAppearance::Opaque,
+    /// Feeds read while a surface shows their widget.
+    fn watch_live(&self, shown: bool, cx: &mut Context<Self>) {
+        for kind in WidgetKind::ALL.into_iter().filter(|k| *k != WidgetKind::OpenApps) {
+            let placed = shown && self.widgets.iter().any(|w| w.kind() == kind);
+            live::set_shown(kind, live::Place::Hub, placed, cx);
         }
-    }
-
-    /// DWM side of the theme: system backdrop, dark frame tint, corner rounding and (for Solid
-    /// windows) caption row colour.
-    pub fn apply_material(&self, window: &mut Window, cx: &App) {
-        let tokens = Theme::of(cx).tokens();
-        let translucent = tokens.materials.window != Material::Solid;
-        window.set_background_appearance(self.background(cx));
-        platform::set_dark_frame(self.hwnd, tokens.scheme.is_dark());
-        platform::hide_accent_border(self.hwnd);
-        platform::set_rounded_corners(self.hwnd, tokens.rounded_window);
-        if !translucent {
-            let top = tokens.colors.surface_top;
-            platform::set_caption_color(self.hwnd, [top.r, top.g, top.b]);
-        }
-    }
-
-    /// The usage logs are read while the hub shows that widget.
-    fn watch_usage(&self, shown: bool, cx: &mut Context<Self>) {
-        #[cfg(feature = "discord")]
-        {
-            use crate::widgets::kinds::discord::feed;
-            let placed = self.widgets.iter().any(|w| w.kind() == WidgetKind::Discord);
-            feed::set_visible(feed::Place::Hub, shown && placed, cx);
-        }
-        #[cfg(feature = "agent-usage")]
-        {
-            use crate::widgets::kinds::agent_usage::feed;
-            let placed = self.widgets.iter().any(|w| w.kind() == WidgetKind::AgentUsage);
-            feed::set_visible(feed::Place::Hub, shown && placed, cx);
-        }
-        #[cfg(feature = "agents")]
-        {
-            use crate::widgets::kinds::agents::feed;
-            let placed = self.widgets.iter().any(|w| w.kind() == WidgetKind::Agents);
-            feed::set_visible(feed::Place::Hub, shown && placed, cx);
-        }
-        #[cfg(not(any(feature = "agent-usage", feature = "discord", feature = "agents")))]
-        let _ = (shown, cx);
+        self.sync_open_apps(cx);
     }
 
     // ---- Data -------------------------------------------------------------------------------------
@@ -726,7 +752,13 @@ impl Hub {
         } else {
             Vec::new()
         };
-        self.widgets = model::widget_views(&store.config, &store.apps, &self.running, widgets::today());
+        self.widgets = model::widget_views(
+            &store.config,
+            &store.apps,
+            &self.running,
+            widgets::today(),
+            crate::widgets::exchange::rates(cx),
+        );
         self.widgets.retain(|w| crate::widgets::available(w.kind()));
         self.results = model::search(&self.model, &self.query);
         if self.collapsed_choice == Some(store.config.hub.widgets.collapsed) {
@@ -750,12 +782,14 @@ impl Hub {
         cx.notify();
     }
 
-    /// Tells the Open apps monitor whether its card or rail icon can be seen here.
+    /// Whether the Open apps card or rail icon can be seen here. Measuring costs more than reading
+    /// a feed, so Settings and a minimized hub pause it too.
     fn sync_open_apps(&self, cx: &mut Context<Self>) {
         let shown = self.surface.is_visible()
+            && !self.surface.is_minimized()
             && !self.settings.open
             && self.widgets.iter().any(|w| w.kind() == WidgetKind::OpenApps);
-        open_apps::in_hub(shown.then_some(self.hwnd), cx);
+        live::set_shown(WidgetKind::OpenApps, live::Place::Hub, shown, cx);
     }
 
     pub fn store_changed(&mut self, changes: Changes, window: &mut Window, cx: &mut Context<Self>) {
@@ -764,7 +798,7 @@ impl Hub {
         }
         if self.surface.is_visible() {
             self.refresh(cx);
-            self.watch_usage(true, cx);
+            self.watch_live(true, cx);
         }
     }
 
@@ -774,12 +808,18 @@ impl Hub {
         cx.notify();
     }
 
+    /// The look for a new Zuno moved on: the bottom bar and Settings show it.
+    pub fn update_changed(&mut self, cx: &mut Context<Self>) {
+        if self.is_shown() {
+            self.left.update(cx, |_, cx| cx.notify());
+            cx.notify();
+        }
+    }
+
     /// The Focus timer moved: redraw while visible.
     #[cfg(feature = "focus")]
     pub fn focus_changed(&mut self, cx: &mut Context<Self>) {
-        if self.surface.is_visible() {
-            cx.notify();
-        }
+        self.data_changed(WidgetKind::Focus, cx);
     }
 
     pub fn set_media(&mut self, info: Option<MediaInfo>, _window: &mut Window, cx: &mut Context<Self>) {
@@ -787,13 +827,14 @@ impl Hub {
             return;
         }
         self.media = info;
-        if self.surface.is_visible() {
-            cx.notify();
-        }
+        self.data_changed(WidgetKind::Media, cx);
     }
 
     /// Window changes while shown: the Running sets widget follows (coalesced).
     pub fn on_win_event(&mut self, event: WinEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(event, WinEvent::ForegroundMoved(_)) {
+            self.sync_open_apps(cx);
+        }
         if event != WinEvent::WindowsChanged
             || !self.surface.is_visible()
             || !panel_shows_running_sets(&Store::of(cx).config)
@@ -950,6 +991,30 @@ impl Hub {
         .detach();
     }
 
+    fn decoration_safe_area(&self, window: &Window, cx: &App) -> Bounds<Pixels> {
+        let viewport = window.viewport_size();
+        let zoom = self.zoom(cx) as f32;
+        let maximized = window.is_maximized();
+        let panel = if maximized || !self.widgets_collapsed(cx) { PANEL_WIDTH } else { RAIL_WIDTH };
+        let left = self.motion.held_left.map(px).unwrap_or(viewport.width - px(panel * zoom + 1.0));
+        let left = if maximized {
+            left
+        } else {
+            let (frame, _) = self.surface.client_offset();
+            decoration::stable_left(left, platform::work_area(self.hwnd).width(), 2 * frame, self.surface.scale(), zoom)
+        };
+        decoration::safe_area(viewport, left, zoom)
+    }
+
+    fn decoration_reference(&self, window: &Window, safe: Bounds<Pixels>, cx: &App) -> zuno_shell::gpui::Size<Pixels> {
+        let viewport = window.viewport_size();
+        if window.is_maximized() {
+            viewport
+        } else {
+            size(safe.size.width + px(PANEL_WIDTH * self.zoom(cx) as f32 + 1.0), viewport.height)
+        }
+    }
+
     fn set_section(&mut self, recent: bool, f: impl FnOnce(&mut SectionPrefs), cx: &mut Context<Self>) {
         edit(cx, |c| f(if recent { &mut c.hub.recent } else { &mut c.hub.all_apps }));
     }
@@ -1068,7 +1133,6 @@ impl Hub {
         self.model.sets.iter().find(|s| &s.id == id)
     }
 
-    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
     pub fn launch_set(&mut self, set_id: &str, cx: &mut Context<Self>) {
         let store = Store::of(cx);
         let Some(set) = store.config.set(set_id).cloned() else { return };
@@ -1350,6 +1414,19 @@ impl Hub {
                         edit(cx, |c| c.set_widget_dock(kind, !in_dock));
                     })),
                 );
+                if config.widget_in_panel(kind) && !config.hub.widgets.collapsed {
+                    let current = config.widget_surfaces(kind).size;
+                    for size in widgets::WidgetSize::ALL.into_iter().filter(|s| *s != current) {
+                        let entry = MenuEntry::new(
+                            text(crate::widgets::size_label(size)),
+                            on(Box::new(move |_, _, cx| {
+                                edit(cx, |c| c.set_widget_panel_size(kind, size));
+                            })),
+                        );
+                        entries.push(if std::mem::take(&mut sep_next) { entry.separated() } else { entry });
+                    }
+                    sep_next = true;
+                }
                 entries.push(if sep_next { dock_entry.separated() } else { dock_entry });
                 entries.push(MenuEntry::new(
                     text(if on_desktop { "widgets.menu.removeFromDesktop" } else { "widgets.desktop.place" }),
@@ -1426,7 +1503,8 @@ impl Hub {
             }
             return;
         }
-        let targets = cx.default_global::<NavTargets>().0.clone();
+        let mut targets = cx.default_global::<NavTargets>().0.clone();
+        targets.extend(self.parts().flat_map(|part| part.read(cx).nav.clone()));
         let search = self.search.read(cx).focus_handle(cx);
         let in_search = search.contains_focused(window, cx);
         // Horizontal arrows edit the query. Up moves spatially and Down jumps to the first result.
@@ -1483,13 +1561,33 @@ impl Hub {
         }
     }
 
+    /// The place of the widget with the keyboard focus on it or inside it.
+    fn focused_widget(&self, window: &Window, cx: &App) -> Option<usize> {
+        self.widgets.iter().position(|w| {
+            ui::anchor_focus(&panel::widget_focus_id(w.kind()), window, cx)
+                .is_some_and(|f| f.contains_focused(window, cx))
+        })
+    }
+
+    /// Alt+Shift+Up / Alt+Shift+Down take the focused card to the next size (the keyboard
+    /// alternative to dragging its edge).
+    fn resize_widget_by_key(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.widgets_collapsed(cx) {
+            return;
+        }
+        let Some(kind) = self.focused_widget(window, cx).map(|i| self.widgets[i].kind()) else { return };
+        let Some(size) = shelf::neighbour(Store::of(cx).config.widget_surfaces(kind).size, by) else { return };
+        // The control that has the focus may not be there at the new size.
+        if let Some(focus) = ui::anchor_focus(&panel::widget_focus_id(kind), window, cx) {
+            window.focus(&focus, cx);
+        }
+        edit(cx, |c| c.set_widget_panel_size(kind, size));
+    }
+
     /// Alt+Up / Alt+Down move the focused widget (the keyboard alternative to dragging).
     fn move_widget_by_key(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
         let kinds: Vec<WidgetKind> = self.widgets.iter().map(|w| w.kind()).collect();
-        let focused = kinds.iter().position(|kind| {
-            ui::anchor_focus(&panel::widget_focus_id(*kind), window, cx).is_some_and(|f| f.contains_focused(window, cx))
-        });
-        let Some(index) = focused else { return };
+        let Some(index) = self.focused_widget(window, cx) else { return };
         let to = index as isize + delta;
         if to < 0 || to as usize >= kinds.len() {
             return;
@@ -1534,11 +1632,17 @@ impl Hub {
     // ---- Pointer ----------------------------------------------------------------------------------
 
     fn on_mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        part::touch(self);
         if event.pressed_button != Some(MouseButton::Left) {
             return;
         }
         if self.pin_drag.is_some() {
             home::drag_pinned(self, event.position, cx);
+        }
+        if let Some(resize) = &mut self.widget_resize {
+            resize.moved(event.position.y, Theme::of(cx).px(1.0));
+            cx.notify();
+            return;
         }
         if self.widget_drag.is_some() && !self.drag_widget_out(event.position, window, cx) {
             panel::drag_widget(self, event.position, cx);
@@ -1587,6 +1691,7 @@ impl Hub {
     }
 
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        home::release_pinned(self, cx);
         if let Some(drag) = self.pin_drag.take()
             && drag.active
         {
@@ -1597,6 +1702,12 @@ impl Hub {
             }
             cx.notify();
         }
+        if let Some(resize) = self.widget_resize.take() {
+            self.swallow_click = true;
+            edit(cx, |c| c.set_widget_panel_size(resize.kind, resize.size));
+            cx.notify();
+        }
+        panel::release_card(self, cx);
         if let Some(drag) = self.widget_drag.take()
             && drag.active
         {
@@ -1650,7 +1761,6 @@ pub(crate) fn has_settings(kind: WidgetKind) -> bool {
             | WidgetKind::ZunoActions
             | WidgetKind::Agents
             | WidgetKind::Github
-            | WidgetKind::ServiceStatus
     ) && crate::widgets::available(kind)
 }
 
@@ -1738,7 +1848,8 @@ impl Render for Hub {
         });
 
         let home_layer = (!covered).then(|| {
-            let left = home::render(self, window, cx);
+            let left =
+                part::Part::element(&self.left.clone(), StyleRefinement::default().size_full(), home::render, cx);
             let panel_width = if collapsed { RAIL_WIDTH } else { PANEL_WIDTH };
             let panel = panel::render(self, collapsed, window, cx);
             let held_left = self.motion.held_left;
@@ -1777,19 +1888,21 @@ impl Render for Hub {
             .into_any_element()
         });
         let overlay = set_overlay::render(self, window, cx);
+        let deletion = set_overlay::deletion(self, window, cx);
         let quick = settings::render_quick(self, window, cx);
         let settings_overlays = settings::overlays(self, window, cx);
 
-        let backdrop = if tokens.materials.window == Material::Solid {
-            &tokens.gradients.window_solid
-        } else {
-            &tokens.gradients.window_backdrop
-        };
         let ornament_opacity =
             if self.searching() || self.page == Page::AllApps { 0.4 } else { 1.0 - 0.6 * shown.clamp(0.0, 1.0) };
-        let decoration = self.settings.decoration_draft.as_ref()
-            .or(Store::of(cx).config.appearance.decoration.as_ref()).cloned();
-        let decoration = self.decoration_art.render(decoration.as_ref(), ornament_opacity, window, cx);
+        let decoration =
+            self.settings.decoration_draft.as_ref().or(Store::of(cx).config.appearance.decoration.as_ref()).cloned();
+        let decoration = if decoration.is_some() {
+            let safe = self.decoration_safe_area(window, cx);
+            let reference = self.decoration_reference(window, safe, cx);
+            self.decoration_art.render(decoration.as_ref(), ornament_opacity, safe, reference, window, cx)
+        } else {
+            self.decoration_art.render(None, ornament_opacity, Bounds::default(), size(px(0.0), px(0.0)), window, cx)
+        };
         let ornament_opacity = if decoration.is_some() { ornament_opacity * 0.2 } else { ornament_opacity };
         let stage = div().relative().size_full().flex().flex_col().child(titlebar).child(workspace);
         div()
@@ -1803,7 +1916,7 @@ impl Render for Hub {
             .text_size(theme.text_size(TextSize::Body))
             .text_color(hsla(c.text_primary))
             // No edge or corner radius of its own: DWM clips the window to the Windows corners.
-            .bg(theme.gradient(backdrop))
+            .when_some(self.backing.paint(tokens), |el, backdrop| el.bg(theme.gradient(backdrop)))
             .on_action(cx.listener(Self::escape))
             .on_action(cx.listener(|hub, _: &ShowContextMenu, window, cx| {
                 if hub.root_focus.is_focused(window)
@@ -1825,19 +1938,25 @@ impl Render for Hub {
             .on_action(cx.listener(|hub, _: &NavRight, window, cx| hub.navigate((1.0, 0.0), window, cx)))
             .on_action(cx.listener(|hub, _: &MoveWidgetUp, window, cx| hub.move_widget_by_key(-1, window, cx)))
             .on_action(cx.listener(|hub, _: &MoveWidgetDown, window, cx| hub.move_widget_by_key(1, window, cx)))
+            .on_action(cx.listener(|hub, _: &ShrinkWidget, window, cx| hub.resize_widget_by_key(-1, window, cx)))
+            .on_action(cx.listener(|hub, _: &GrowWidget, window, cx| hub.resize_widget_by_key(1, window, cx)))
+            .capture_key_down(cx.listener(|hub, _, _, _| part::touch(hub)))
+            .capture_any_mouse_down(cx.listener(|hub, _, _, _| part::touch(hub)))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .children(self.backing.grain(tokens).map(material::grain))
             .child(zuno_ui::surface::window_decoration_with_opacity(&theme, ornament_opacity))
             .children(decoration)
             .child(stage)
-            // A widget dragged out of the window is still followed (see `drag_widget_out`).
-            .when(self.widget_drag.is_some(), |el| {
+            // A widget dragged out of the window is still followed (see `drag_widget_out`), like the
+            // edge of a card.
+            .when(self.widget_drag.is_some() || self.widget_resize.is_some(), |el| {
                 el.child(ui::window_pointer(cx.entity().downgrade(), Self::pointer_outside, None))
             })
             .children(overlay)
-            .children(set_overlay::deletion(self, cx))
+            .children(deletion)
             .children(settings_overlays)
             .children(quick)
             .children(menu)

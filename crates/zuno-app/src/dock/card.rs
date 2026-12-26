@@ -2,11 +2,15 @@
 //! a card under it with the name, window count and set, live window previews (DWM thumbnails
 //! registered on the dock window only while the card is open), New window / Open and Close all.
 
-use std::{cell::RefCell, rc::Rc, time::Instant};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use zuno_core::{
     catalog::lookup::Lookup,
-    dock::thumbnails::Thumbnails,
+    dock::{thumbnails::Thumbnails, view::DockItem},
     geometry::Rect,
     placement::native,
     tokens::{
@@ -27,7 +31,11 @@ use zuno_ui::{
     theme::hsla,
 };
 
-use super::{Dock, Mode, view};
+use super::{
+    Dock, Mode,
+    motion::{Curve, MotionExt as _, Presence, Value},
+    view,
+};
 use crate::state::Store;
 
 const PREVIEWS: usize = 3;
@@ -43,9 +51,16 @@ pub(super) const TIMER_PREVIEWS: usize = 13;
 
 pub struct Card {
     item: usize,
+    app: DockItem,
     windows: Vec<(isize, SharedString)>,
     set: Option<SharedString>,
-    opened: Instant,
+    /// Where the app's slot was last, window px.
+    anchor: f32,
+    presence: Presence,
+    /// Left edge and height of the card, page px: it glides from one app to the next while the
+    /// contents (0 → 1) change inside.
+    frame: Option<(Value, Value)>,
+    content: Value,
     /// Window bounds of each preview slot, logical px (DWM draws the thumbnails there).
     /// Filled while painting from the placeholders' laid-out bounds.
     slots: Slots,
@@ -72,6 +87,7 @@ impl Dock {
         }
         let Some(section) = self.view.section() else { return };
         let Some(item) = section.items.get(index) else { return };
+        let app = item.clone();
         let set = section.is_set.then(|| SharedString::from(section.name.clone()));
         let store = Store::of(cx);
         let windows = if item.running {
@@ -89,23 +105,30 @@ impl Dock {
         } else {
             Vec::new()
         };
-        let swapping = self.card.is_some();
+        let m = self.theme(cx).tokens().motion.clone();
+        let now = Instant::now();
+        // Another app's card, open or on its way out, turns into this one.
         self.close_card(cx);
+        let before = self.closing_card.take();
+        let swapping = before.is_some();
+        let (mut presence, frame) = before.map(|card| (card.presence, card.frame)).unwrap_or_default();
+        presence.show(if swapping { m.duration_fast() } else { m.duration_normal() }, &m, now);
+        let mut content = Value::new(if swapping { 0.0 } else { 1.0 });
+        content.go(1.0, Curve::new(Duration::ZERO, m.duration_fast(), m.enter), now);
         self.card = Some(Card {
             item: index,
+            app,
             windows,
             set,
-            opened: Instant::now(),
+            anchor: 0.0,
+            presence,
+            frame,
+            content,
             slots: Rc::default(),
             thumbnails: Thumbnails::default(),
         });
         // Previews appear once the card has grown (DWM draws them at once, unanimated).
-        let m = &self.theme(cx).tokens().motion;
-        let wait = if swapping {
-            m.duration(zuno_core::tokens::DurationToken::Faster)
-        } else {
-            m.duration(zuno_core::tokens::DurationToken::Normal)
-        };
+        let wait = if swapping { m.duration_fast() } else { m.duration_normal() };
         self.notch.set_timer(TIMER_PREVIEWS, super::ms(wait) + 20);
         cx.notify();
     }
@@ -140,31 +163,45 @@ impl Dock {
         card.thumbnails.show(self.hwnd, &sources);
     }
 
-    pub(super) fn close_card(&mut self, _cx: &mut Context<Self>) {
+    /// Closes the card, which fades out without its window previews.
+    pub(super) fn close_card(&mut self, cx: &mut Context<Self>) {
         self.notch.kill_timer(super::TIMER_CARD);
         self.notch.kill_timer(TIMER_PREVIEWS);
         if let Some(mut card) = self.card.take() {
             card.thumbnails.clear();
+            card.presence.hide(&self.theme(cx).tokens().motion, Instant::now());
+            self.closing_card = Some(card);
+            cx.notify();
         }
     }
 
     fn card_action(&mut self, cx: &mut Context<Self>, run: impl FnOnce(&Dock, &mut Context<Self>)) {
+        // Not from a card on its way out.
+        if self.card.is_none() {
+            return;
+        }
         run(self, cx);
         self.hovered = None;
         self.hide_tooltip(cx);
     }
 
-    /// The card and the region it needs (from the body down, so the pointer can travel into it).
+    /// The card (`anchor_x`: its app's slot), or the closed one on its way out, and the region it
+    /// needs (from the body down, so the pointer can travel into it).
     pub(super) fn render_card(
         &mut self,
-        anchor_x: f32,
+        anchor_x: Option<f32>,
         body_h: f32,
         theme: &Theme,
+        now: Instant,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<(AnyElement, Bounds<Pixels>, bool)> {
-        let card = self.card.as_ref()?;
-        let item = self.view.section()?.items.get(card.item)?.clone();
+        self.closing_card.take_if(|card| self.card.is_some() || !card.presence.running(now));
+        let screen_w = self.screen_width(window);
+        let card = self.card.as_mut().or(self.closing_card.as_mut())?;
+        card.anchor = anchor_x.unwrap_or(card.anchor);
+        let anchor_x = card.anchor;
+        let item = card.app.clone();
         let z = theme.tokens().ui_scale;
         let c = &theme.tokens().colors;
         let u = |v: f32| px(v * z);
@@ -187,17 +224,22 @@ impl Dock {
             + 11.0
             + 26.0
             + PAD;
-        let window_w = self.screen_width(window) / z;
+        let window_w = screen_w / z;
         let left = (anchor_x / z - width / 2.0)
             .clamp(sizes::SCREEN_MARGIN, (window_w - width - sizes::SCREEN_MARGIN).max(sizes::SCREEN_MARGIN))
             .round();
         let top = body_h / z + GAP;
         let m = &theme.tokens().motion;
-        let normal = m.duration(zuno_core::tokens::DurationToken::Normal);
-        let elapsed = card.opened.elapsed();
-        let p =
-            if normal.is_zero() { 1.0 } else { m.enter.ease((elapsed.as_secs_f32() / normal.as_secs_f32()).min(1.0)) };
-        let animating = elapsed < normal;
+        let glide = Curve::new(Duration::ZERO, m.duration_fast(), m.enter);
+        let (x, h) = card.frame.get_or_insert((Value::new(left), Value::new(height)));
+        for (value, goal) in [(&mut *x, left), (&mut *h, height)] {
+            if (value.target() - goal).abs() > 0.01 {
+                value.go(goal, glide, now);
+            }
+        }
+        let animating = card.presence.running(now) || card.content.running(now) || x.running(now) || h.running(now);
+        let (left_now, height_now) = (x.at(now), h.at(now));
+        let (p, rise, fresh) = (card.presence.at(now), card.presence.rise(now), card.content.at(now));
         card.slots.borrow_mut().clear();
         let slots = card.slots.clone();
         let previews = card.windows.iter().take(PREVIEWS).enumerate().map(|(i, (hwnd, title))| {
@@ -260,6 +302,11 @@ impl Dock {
         let new_window = button("card-new", "plus", if count > 0 { "dock.card.newWindow" } else { "dock.card.open" })
             .on_click(cx.listener(move |this, _, _, cx| {
                 let id = id.clone();
+                if count == 0
+                    && let Some(index) = this.card_item()
+                {
+                    this.show_opening(index, cx);
+                }
                 this.card_action(cx, move |_, cx| {
                     let store = Store::of(cx);
                     if let Some(item) = store.find_item(&id) {
@@ -287,14 +334,11 @@ impl Dock {
             .role(Role::Dialog)
             .aria_label(SharedString::from(item.name.clone()))
             .absolute()
-            .left(u(left))
-            .top(u(top))
+            .left(u(left_now))
+            .top(u(top - rise))
             .w(u(width))
+            .h(u(height_now))
             .opacity(p)
-            .p(u(PAD))
-            .flex()
-            .flex_col()
-            .gap(u(10.0))
             .rounded(u(12.0))
             .text_color(hsla(c.text_primary))
             .bg(linear_gradient(
@@ -314,6 +358,9 @@ impl Dock {
                 linear_color_stop(hsla(c.sheen), 1.0),
             )))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if this.card.is_none() {
+                    return;
+                }
                 if *hovered {
                     this.notch.kill_timer(super::TIMER_GRACE);
                 } else {
@@ -322,53 +369,68 @@ impl Dock {
                 cx.notify();
             }))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(u(8.0))
-                    .child(AppIcon::new(view::item_kind(item.kind), item.icon.clone().map(Into::into)).size(24.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_size(u(13.0))
-                                    .line_height(u(16.0))
-                                    .font_weight(theme.semibold())
-                                    .truncate()
-                                    .child(item.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .text_size(u(10.0))
-                                    .line_height(u(13.0))
-                                    .text_color(hsla(c.text_secondary))
-                                    .children((count > 0).then(|| view::live_dot(theme)))
-                                    .child(div().min_w_0().truncate().child(detail)),
-                            ),
-                    ),
-            )
-            .children((shown > 0).then(|| div().flex().gap(u(12.0)).children(previews)))
-            .children(more_text.map(|s| div().text_size(u(10.0)).text_color(hsla(c.text_secondary)).child(s)))
-            .child(
-                div()
-                    .flex()
-                    .gap(u(6.0))
-                    .pt(u(10.0))
-                    .border_t_1()
-                    .border_color(hsla(c.card_stroke))
-                    .child(new_window)
-                    .children(close_all),
+                div().size_full().overflow_hidden().child(
+                    div()
+                        .opacity(fresh)
+                        .p(u(PAD))
+                        .flex()
+                        .flex_col()
+                        .gap(u(10.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(u(8.0))
+                                .child(
+                                    AppIcon::new(view::item_kind(item.kind), item.icon.clone().map(Into::into))
+                                        .size(24.0),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .child(
+                                            div()
+                                                .text_size(u(13.0))
+                                                .line_height(u(16.0))
+                                                .font_weight(theme.semibold())
+                                                .truncate()
+                                                .child(item.name.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .text_size(u(10.0))
+                                                .line_height(u(13.0))
+                                                .text_color(hsla(c.text_secondary))
+                                                .children((count > 0).then(|| view::live_dot(theme)))
+                                                .child(div().min_w_0().truncate().child(detail)),
+                                        ),
+                                ),
+                        )
+                        .children((shown > 0).then(|| div().flex().gap(u(12.0)).children(previews)))
+                        .children(
+                            more_text.map(|s| div().text_size(u(10.0)).text_color(hsla(c.text_secondary)).child(s)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap(u(6.0))
+                                .pt(u(10.0))
+                                .border_t_1()
+                                .border_color(hsla(c.card_stroke))
+                                .child(new_window)
+                                .children(close_all),
+                        ),
+                ),
             );
         let (side, below) = super::flyout::shadow_reach(CARD_SHADOW.y, CARD_SHADOW.blur);
         let extra = Bounds::new(
-            point(u(left - side), px(body_h - 2.0 * z)),
-            size(u(width + 2.0 * side), u(2.0 + GAP + height + below)),
+            point(u(left.min(left_now) - side), px(body_h - 2.0 * z)),
+            size(u(width + (left - left_now).abs() + 2.0 * side), u(2.0 + GAP + height.max(height_now) + below)),
         );
         Some((element.into_any_element(), extra, animating))
     }

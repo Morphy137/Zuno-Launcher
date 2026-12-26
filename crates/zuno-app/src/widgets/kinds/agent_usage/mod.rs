@@ -5,11 +5,15 @@
 #[cfg(feature = "agent-usage")]
 mod card;
 #[cfg(feature = "agent-usage")]
+pub mod currency;
+#[cfg(feature = "agent-usage")]
 pub mod dock;
 #[cfg(feature = "agent-usage")]
 pub mod feed;
 #[cfg(feature = "agent-usage")]
 mod format;
+#[cfg(feature = "agent-usage")]
+mod gauges;
 #[cfg(feature = "agent-usage")]
 mod panel;
 #[cfg(feature = "agent-usage")]

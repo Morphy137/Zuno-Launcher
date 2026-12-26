@@ -8,11 +8,11 @@ use zuno_core::{
 };
 use zuno_shell::gpui::{
     AnyElement, App, Div, ElementId, Entity, Hsla, IntoElement as _, ParentElement as _, SharedString, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _, rgb, svg,
+    Subscription, Window, div, prelude::FluentBuilder as _, rgb,
 };
 use zuno_ui::{
     InputState,
-    components::{Dropdown, Glyph, SearchInput, Toggle},
+    components::{Dropdown, Glyph, SearchInput, Tick, Toggle},
     i18n::{t, t_with},
     style::focus_ring,
     theme::hsla,
@@ -156,30 +156,16 @@ fn check(
     cx: &mut App,
 ) -> AnyElement {
     let theme = &paint.theme;
-    let c = &theme.tokens().colors;
     let handler = apply.map(|apply| hub_ui::handler(move |_, cx| set(cx, |s| apply(s, !on))));
     let enabled = handler.is_some();
     let (el, i) = hub_ui::interactive(id, text.clone(), handler, window, cx);
-    let boxed = div()
-        .flex_none()
-        .size(paint.px(16.0))
-        .rounded(paint.px(4.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(on, |el| {
-            el.bg(hsla(c.accent)).child(
-                svg().path("icons/actions/checkRead.svg").size(paint.px(12.0)).text_color(hsla(c.text_on_accent)),
-            )
-        })
-        .when(!on, |el| el.border_1().border_color(hsla(c.stroke_strong)));
     el.flex()
         .items_center()
         .gap(paint.px(8.0))
         .ml(paint.px(38.0))
         .rounded(theme.radius_control())
         .when(!enabled, |el| el.opacity(0.45))
-        .child(boxed)
+        .child(Tick::new(id, on))
         .child(paint.text(text, 11.0, paint.primary()).whitespace_normal().min_w_0())
         .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 0.0)))
         .into_any_element()

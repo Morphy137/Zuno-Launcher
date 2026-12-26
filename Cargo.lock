@@ -2011,8 +2011,6 @@ dependencies = [
 [[package]]
 name = "gpui-pre-d3d11"
 version = "0.3.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12b6dcd2d72f51b62968b5824ffd44bc14ad6de8ee5c4dcf24e35f2d8c72942c"
 dependencies = [
  "anyhow",
  "etagere",
@@ -5993,6 +5991,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "webview2-com"
+version = "0.39.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f89fca7a704cee10dcb3654c1dbb8941d1783132f1917358af75bec37a7d7e6"
+dependencies = [
+ "webview2-com-macros",
+ "webview2-com-sys",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+]
+
+[[package]]
+name = "webview2-com-macros"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "67a921c1b6914c367b2b823cd4cde6f96beec77d30a939c8199bb377cf9b9b54"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "webview2-com-sys"
+version = "0.39.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b3a07132775117d6065853d9d1178157b8c90e228de47129d6bce2c7edebedfb"
+dependencies = [
+ "thiserror 2.0.21",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+]
+
+[[package]]
 name = "weezl"
 version = "0.1.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7122,7 +7154,7 @@ dependencies = [
 
 [[package]]
 name = "zuno-app"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -7137,7 +7169,7 @@ dependencies = [
 
 [[package]]
 name = "zuno-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "png",
  "roxmltree",
@@ -7150,8 +7182,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "zuno-setup"
+version = "0.5.0"
+dependencies = [
+ "embed-resource",
+ "serde_json",
+ "webview2-com",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "zuno-shell"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -7159,12 +7201,15 @@ dependencies = [
  "gpui-pre-platform",
  "raw-window-handle",
  "windows 0.62.2",
+ "windows-collections 0.3.2",
+ "windows-core 0.62.2",
+ "windows-numerics 0.3.1",
  "zuno-core",
 ]
 
 [[package]]
 name = "zuno-ui"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "gpui-base",

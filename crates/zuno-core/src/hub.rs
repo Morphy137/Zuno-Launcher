@@ -7,12 +7,13 @@ use serde::Serialize;
 
 use crate::{
     catalog::{CatalogApp, lookup::Lookup},
-    config::{Config, Item, Pinned, Target},
+    config::{Config, Item, Pinned, Set, Target},
     placement::layout::Display,
+    rates::Rates,
     recent::RecentList,
     widgets::{
-        AgentUsageSettings, Date, DiscordSettings, GithubSettings, ServiceStatusSettings, Widget, WidgetKind,
-        games::GameReminders, subs, zuno_actions,
+        AgentUsageSettings, Date, DiscordSettings, GithubSettings, Widget, WidgetKind, games::GameReminders, subs,
+        zuno_actions,
     },
 };
 
@@ -378,10 +379,53 @@ pub fn relative_time(elapsed: u64) -> (&'static str, u64) {
 pub struct RunningSetView {
     pub set_id: String,
     pub name: String,
-    pub open: usize,
-    pub total: usize,
+    /// Every item of the set, in its order.
+    pub apps: Vec<SetAppView>,
     /// Monitors the open windows are on.
     pub monitors: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetAppView {
+    pub id: String,
+    pub name: String,
+    pub kind: &'static str,
+    pub icon: Option<String>,
+    /// Its open window.
+    pub window: Option<isize>,
+}
+
+impl RunningSetView {
+    /// `windows`: each item's open window, in the set's order.
+    pub fn new(set: &Set, windows: &[Option<isize>], monitors: usize, lookup: &Lookup<'_>) -> Self {
+        let apps = set
+            .items
+            .iter()
+            .zip(windows.iter().copied().chain(std::iter::repeat(None)))
+            .map(|(item, window)| SetAppView {
+                id: item.id.clone(),
+                name: item.name.clone(),
+                kind: crate::dock::view::kind_of(item),
+                icon: lookup.find(item).and_then(|a| a.icon.clone()),
+                window,
+            })
+            .collect();
+        Self { set_id: set.id.clone(), name: set.name.clone(), apps, monitors }
+    }
+
+    pub fn open(&self) -> impl Iterator<Item = &SetAppView> {
+        self.apps.iter().filter(|a| a.window.is_some())
+    }
+
+    /// The names of its open apps, the first `limit` of them.
+    pub fn open_names(&self, limit: usize) -> String {
+        let mut names: Vec<&str> = self.open().take(limit).map(|a| a.name.as_str()).collect();
+        if self.open().nth(limit).is_some() {
+            names.push("…");
+        }
+        names.join(", ")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -420,9 +464,6 @@ pub enum WidgetView {
     Github {
         settings: GithubSettings,
     },
-    ServiceStatus {
-        settings: ServiceStatusSettings,
-    },
 }
 
 impl WidgetView {
@@ -439,7 +480,6 @@ impl WidgetView {
             Self::Agents { .. } => WidgetKind::Agents,
             Self::Discord { .. } => WidgetKind::Discord,
             Self::Github { .. } => WidgetKind::Github,
-            Self::ServiceStatus { .. } => WidgetKind::ServiceStatus,
         }
     }
 }
@@ -447,12 +487,18 @@ impl WidgetView {
 /// Widget views of the panel, in order (desktop widgets are not in it), subscriptions sorted by
 /// the nearest renewal. `running` is computed by the host (window detection), only while the
 /// Running sets widget shows.
-pub fn widget_views(config: &Config, apps: &[CatalogApp], running: &[RunningSetView], today: Date) -> Vec<WidgetView> {
+pub fn widget_views(
+    config: &Config,
+    apps: &[CatalogApp],
+    running: &[RunningSetView],
+    today: Date,
+    rates: Option<&Rates>,
+) -> Vec<WidgetView> {
     config
         .widgets
         .iter()
         .filter(|w| config.widget_in_panel(w.kind()))
-        .map(|widget| view_of(config, widget, apps, running, today))
+        .map(|widget| view_of(config, widget, apps, running, today, rates))
         .collect()
 }
 
@@ -463,8 +509,9 @@ pub fn widget_view(
     apps: &[CatalogApp],
     running: &[RunningSetView],
     today: Date,
+    rates: Option<&Rates>,
 ) -> Option<WidgetView> {
-    config.widgets.iter().find(|w| w.kind() == kind).map(|w| view_of(config, w, apps, running, today))
+    config.widgets.iter().find(|w| w.kind() == kind).map(|w| view_of(config, w, apps, running, today, rates))
 }
 
 fn view_of(
@@ -473,6 +520,7 @@ fn view_of(
     apps: &[CatalogApp],
     running: &[RunningSetView],
     today: Date,
+    rates: Option<&Rates>,
 ) -> WidgetView {
     match widget {
         Widget::Media(_) => WidgetView::Media,
@@ -480,11 +528,10 @@ fn view_of(
         Widget::OpenApps { .. } => WidgetView::OpenApps,
         Widget::Focus(_) => WidgetView::Focus,
         Widget::Subscriptions { entries, options } => {
-            WidgetView::Subscriptions { data: Box::new(subs::Data::build(entries, options, apps, today)) }
+            WidgetView::Subscriptions { data: Box::new(subs::Data::build(entries, options, apps, today, rates)) }
         }
         Widget::AgentUsage(settings) => WidgetView::AgentUsage { settings: settings.clone() },
         Widget::Github(settings) => WidgetView::Github { settings: settings.clone() },
-        Widget::ServiceStatus(settings) => WidgetView::ServiceStatus { settings: settings.clone() },
         Widget::GameReminders(data) => WidgetView::GameReminders { data: data.clone() },
         Widget::Agents(settings) => WidgetView::Agents { settings: settings.clone() },
         Widget::Discord(settings) => WidgetView::Discord { settings: settings.clone() },
@@ -581,15 +628,30 @@ mod tests {
             locked: false,
         });
         let today = Date::new(2026, 12, 9).unwrap();
-        let kinds: Vec<WidgetKind> = widget_views(&cfg, &[], &[], today).iter().map(WidgetView::kind).collect();
+        let kinds: Vec<WidgetKind> = widget_views(&cfg, &[], &[], today, None).iter().map(WidgetView::kind).collect();
         assert_eq!(kinds, [WidgetKind::Media, WidgetKind::Subscriptions]);
         assert!(!shows_running_sets(&cfg));
-        assert!(widget_view(&cfg, WidgetKind::RunningSets, &[], &[], today).is_some());
+        assert!(widget_view(&cfg, WidgetKind::RunningSets, &[], &[], today, None).is_some());
         // Turning panel back on shows the widget in both panel and desktop.
         assert!(cfg.set_widget_panel(WidgetKind::RunningSets, true));
         assert!(shows_running_sets(&cfg));
-        let kinds: Vec<WidgetKind> = widget_views(&cfg, &[], &[], today).iter().map(WidgetView::kind).collect();
+        let kinds: Vec<WidgetKind> = widget_views(&cfg, &[], &[], today, None).iter().map(WidgetView::kind).collect();
         assert_eq!(kinds, [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions]);
+    }
+
+    #[test]
+    fn a_running_set_lists_every_app_with_its_window() {
+        let item = |id: &str| Item {
+            id: id.into(),
+            name: id.to_uppercase(),
+            target: Target::Folder { path: format!(r"C:\{id}") },
+        };
+        let items = ["a", "b", "c", "d"].map(item).to_vec();
+        let set = Set { id: "s".into(), name: "Dev".into(), items, layout: Default::default() };
+        let view = RunningSetView::new(&set, &[Some(1), None, Some(3)], 1, &Lookup::new(&[]));
+        assert_eq!(view.apps.iter().map(|a| a.window).collect::<Vec<_>>(), [Some(1), None, Some(3), None]);
+        assert_eq!(view.open_names(3), "A, C");
+        assert_eq!(view.open_names(1), "A, …");
     }
 
     #[test]

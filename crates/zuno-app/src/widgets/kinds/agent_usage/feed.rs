@@ -25,19 +25,15 @@ use zuno_core::{
 use zuno_shell::gpui::{App, AppContext as _, Global, Task};
 use zuno_ui::i18n::t_with;
 
-use super::format::{money, tokens};
-use crate::state::Store;
+use super::{
+    currency,
+    format::{duration, money, percent, tokens},
+    ui::agent_name,
+};
+use crate::{state::Store, widgets::live};
 
 const SHOWING: Duration = Duration::from_secs(60);
 const WATCHING: Duration = Duration::from_secs(600);
-
-/// A surface that can show the widget.
-#[derive(Clone, Copy, Debug)]
-pub enum Place {
-    Hub,
-    Desktop,
-    Dock,
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum QuotaStatus {
@@ -60,7 +56,7 @@ struct Feed {
     pending: Vec<Limit>,
     revision: u64,
     saved: Arc<Mutex<u64>>,
-    visible: [bool; 3],
+    visible: bool,
     settings: Option<AgentUsageSettings>,
     logs: Option<Arc<Mutex<Logs>>>,
     data: Option<Arc<Snapshot>>,
@@ -78,14 +74,14 @@ impl Global for Feed {}
 impl Feed {
     /// File events can trigger many scans between the regular minute ticks.
     fn quota_paint_due(&self, now: Instant) -> bool {
-        self.visible.contains(&true)
+        self.visible
             && self.data.as_ref().is_some_and(|data| !data.limits.is_empty())
             && self.last_quota_paint.is_none_or(|last| now.duration_since(last) >= SHOWING)
     }
 
     fn interval(&self) -> Option<Duration> {
         let settings = self.settings.as_ref()?;
-        if self.visible.contains(&true) { Some(SHOWING) } else { settings.any_alert().then_some(WATCHING) }
+        if self.visible { Some(SHOWING) } else { settings.any_alert().then_some(WATCHING) }
     }
 }
 
@@ -96,7 +92,7 @@ pub fn data(cx: &App) -> Option<Arc<Snapshot>> {
 
 fn watch_sources(cx: &mut App) {
     let feed = cx.default_global::<Feed>();
-    if !feed.visible.contains(&true)
+    if !feed.visible
         || !feed
             .settings
             .as_ref()
@@ -123,7 +119,7 @@ fn watch_sources(cx: &mut App) {
 fn schedule_expiry(cx: &mut App) {
     let feed = cx.default_global::<Feed>();
     feed.expiry = None;
-    if !feed.visible.contains(&true) {
+    if !feed.visible {
         return;
     }
     let Some(data) = &mut feed.data else { return };
@@ -134,7 +130,7 @@ fn schedule_expiry(cx: &mut App) {
     }
     let next = data.limits.iter().map(|v| v.resets_at).min();
     if expired {
-        cx.refresh_windows();
+        live::changed(WidgetKind::AgentUsage, cx);
     }
     if let Some(next) = next {
         let wait = Duration::from_secs((next - now) as u64);
@@ -162,7 +158,7 @@ pub fn refresh_codex(cx: &mut App) {
     feed.last_request = Some(Instant::now());
     feed.quota_status = QuotaStatus::Loading;
     let generation = feed.quota_generation;
-    cx.refresh_windows();
+    live::changed(WidgetKind::AgentUsage, cx);
     cx.spawn(async move |cx| {
         let samples = cx.background_spawn(async { limits::read_codex().unwrap_or_default() }).await;
         cx.update(|cx| {
@@ -177,12 +173,13 @@ pub fn refresh_codex(cx: &mut App) {
                 feed.pending = samples;
                 if let Some(data) = &feed.data {
                     publish((**data).clone(), true, cx);
+                    alert(cx);
                     schedule(cx);
                 } else {
                     refresh(cx);
                 }
             }
-            cx.refresh_windows();
+            live::changed(WidgetKind::AgentUsage, cx);
         });
         cx.background_executor().timer(Duration::from_secs(15)).await;
         cx.update(|cx| {
@@ -192,24 +189,20 @@ pub fn refresh_codex(cx: &mut App) {
                 && feed.last_request.is_some_and(|at| at.elapsed() >= Duration::from_secs(15))
             {
                 feed.quota_status = QuotaStatus::Idle;
-                cx.refresh_windows();
+                live::changed(WidgetKind::AgentUsage, cx);
             }
         });
     })
     .detach();
 }
 
-pub fn set_visible(place: Place, visible: bool, cx: &mut App) {
-    let feed = cx.default_global::<Feed>();
-    if feed.visible[place as usize] == visible {
-        return;
-    }
-    let was = feed.visible.contains(&true);
-    feed.visible[place as usize] = visible;
+/// The first surface showing the widget appeared, or the last one went.
+pub fn shown_changed(shown: bool, cx: &mut App) {
+    cx.default_global::<Feed>().visible = shown;
     watch_sources(cx);
-    if visible && !was {
+    if shown {
         refresh(cx);
-    } else if !visible {
+    } else {
         schedule(cx);
     }
 }
@@ -218,6 +211,9 @@ pub fn set_visible(place: Place, visible: bool, cx: &mut App) {
 pub fn sync(cx: &mut App) {
     let config = &Store::of(cx).config;
     let settings = config.widget_active(WidgetKind::AgentUsage).then(|| config.agent_usage().cloned()).flatten();
+    if let Some(settings) = &settings {
+        currency::sync(&settings.currency, cx);
+    }
     let feed = cx.default_global::<Feed>();
     if feed.settings == settings {
         return;
@@ -242,7 +238,7 @@ pub fn sync(cx: &mut App) {
         feed.data = None;
         feed.loaded = false;
         feed.timer = None;
-        cx.refresh_windows();
+        live::changed(WidgetKind::AgentUsage, cx);
         return;
     }
     watch_sources(cx);
@@ -280,7 +276,8 @@ fn load(cx: &mut App) {
 
 fn refresh(cx: &mut App) {
     let feed = cx.default_global::<Feed>();
-    if feed.interval().is_none() {
+    // Nobody looks: only a first reading, so there is one to show at once later.
+    if feed.interval().is_none() && feed.data.is_some() {
         feed.timer = None;
         return;
     }
@@ -289,6 +286,8 @@ fn refresh(cx: &mut App) {
         return;
     }
     let Some(settings) = feed.settings.clone() else { return };
+    currency::keep_fresh(&settings.currency, cx);
+    let feed = cx.default_global::<Feed>();
     feed.scanning = true;
     let generation = feed.generation;
     feed.timer = None;
@@ -329,7 +328,7 @@ fn publish(mut snapshot: Snapshot, save: bool, cx: &mut App) {
     if feed.data.as_deref() == Some(&snapshot) {
         if feed.quota_paint_due(now) {
             feed.last_quota_paint = Some(now);
-            cx.refresh_windows();
+            live::changed(WidgetKind::AgentUsage, cx);
         }
         return;
     }
@@ -340,7 +339,7 @@ fn publish(mut snapshot: Snapshot, save: bool, cx: &mut App) {
     let revision = feed.revision;
     let saved = feed.saved.clone();
     let basis = Basis::of(settings);
-    cx.refresh_windows();
+    live::changed(WidgetKind::AgentUsage, cx);
     schedule_expiry(cx);
     if save && let Some(file) = cache::file() {
         cx.background_spawn(async move {
@@ -360,11 +359,8 @@ fn finish(snapshot: Snapshot, generation: u64, cx: &mut App) {
         return;
     }
     feed.scanning = false;
-    let Some(settings) = feed.settings.clone() else { return };
-    if settings.any_alert() {
-        alert(&snapshot, &settings, cx);
-    }
     publish(snapshot, true, cx);
+    alert(cx);
     if std::mem::take(&mut cx.default_global::<Feed>().again) {
         refresh(cx);
     } else {
@@ -390,12 +386,23 @@ fn schedule(cx: &mut App) {
 
 // ---- Alerts ---------------------------------------------------------------------------------------
 
-fn alert(snapshot: &Snapshot, settings: &AgentUsageSettings, cx: &mut App) {
+/// Tells what the last reading crossed.
+fn alert(cx: &mut App) {
     let feed = cx.default_global::<Feed>();
-    let before = *feed.sent.get_or_insert_with(Sent::load);
-    let mut sent = before;
-    let due = alerts::due(snapshot, settings, snapshot.usual_hour, &mut sent);
-    feed.sent = Some(sent);
+    let (Some(snapshot), Some(mut settings)) = (feed.data.clone(), feed.settings.clone()) else { return };
+    if !settings.any_alert() {
+        return;
+    }
+    // Usage is summed in dollars; a limit whose rate is unknown waits for it.
+    match currency::in_dollars(settings.daily_limit, &settings.currency, cx) {
+        Some(limit) => settings.daily_limit = limit,
+        None => settings.alert_daily = false,
+    }
+    let feed = cx.default_global::<Feed>();
+    let before = feed.sent.get_or_insert_with(Sent::load).clone();
+    let mut sent = before.clone();
+    let due = alerts::due(&snapshot, &settings, snapshot.usual_hour, unix_now(), &mut sent);
+    feed.sent = Some(sent.clone());
     let texts: Vec<_> = due.iter().map(|a| text(a, cx)).collect();
     cx.background_spawn(async move {
         if sent != before {
@@ -421,6 +428,19 @@ fn text(alert: &Alert, cx: &App) -> (String, String) {
             t("widgets.agentUsage.notify.spike.title", &[]),
             t("widgets.agentUsage.notify.spike.body", &[("last", &money(last_hour)), ("usual", &money(usual))]),
         ),
+        Alert::Limit(limit) => (
+            t(
+                "widgets.agentUsage.notify.limit.title",
+                &[("agent", &agent_name(limit.agent)), ("percent", &percent(limit.used_percent))],
+            ),
+            t(
+                "widgets.agentUsage.notify.limit.body",
+                &[
+                    ("window", &duration(i64::from(limit.window_minutes) * 60)),
+                    ("time", &duration(limit.resets_at - unix_now())),
+                ],
+            ),
+        ),
         Alert::WeeklySummary { cost, tokens: count, sessions } => (
             t("widgets.agentUsage.notify.weekly.title", &[]),
             t(
@@ -441,7 +461,7 @@ mod tests {
         let now = Instant::now();
         let later = now + SHOWING;
         let mut feed = Feed { last_quota_paint: Some(now), ..Default::default() };
-        feed.visible[Place::Dock as usize] = true;
+        feed.visible = true;
         feed.data = Some(Arc::new(Snapshot::default()));
         assert!(!feed.quota_paint_due(later));
         let limit =
@@ -451,7 +471,7 @@ mod tests {
         assert!(feed.quota_paint_due(later));
         feed.last_quota_paint = Some(later);
         assert!(!feed.quota_paint_due(later + Duration::from_secs(1)));
-        feed.visible[Place::Dock as usize] = false;
+        feed.visible = false;
         assert!(!feed.quota_paint_due(later + WATCHING));
     }
 

@@ -2,19 +2,19 @@
 //! transparency, shape, layout, icons and motion.
 
 use zuno_core::{
-    config::{Corners, Density, DockShape, IconStyle, MaterialPref, MotionPref, TileSize, UI_SCALES},
+    config::{Corners, Density, DockShape, IconStyle, MotionPref, TileSize, UI_SCALES},
     dialog, personalize,
     tokens::Rgba,
 };
 use zuno_shell::gpui::{
-    self, AnyElement, App, Context, ElementId, Focusable as _, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window,
-    div, img,
+    self, AnyElement, App, Context, DispatchPhase, ElementId, Focusable as _, InteractiveElement as _, IntoElement,
+    MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, Window, canvas, div, img,
 };
 use zuno_ui::{
     Theme,
     components::{
-        Button, ContextMenu, Dialog, Dropdown, InfoBar, MenuEntry, ScrollArea, SettingCard, Slider, Swatch,
+        Button, ContextMenu, Dialog, Dropdown, Glyph, InfoBar, MenuEntry, ScrollArea, SettingCard, Slider, Swatch,
         SwatchStyle, ThemeCard,
     },
     i18n::{t, t_with},
@@ -23,21 +23,14 @@ use zuno_ui::{
 };
 
 use super::{
-    Hub, Notice, ThemeDialog, ThemeMenu, ThemeOption, action, config_dropdown, config_toggle, edit, gap, group_title,
-    summary,
+    Hub, NAV_WIDTH, Notice, ThemeDialog, ThemeMenu, ThemeOption, action, config_dropdown, config_toggle, edit, gap,
+    group_title, materials, summary,
 };
 use crate::{
     hub::{home::on_hub, ui},
     state::Store,
 };
 
-const MATERIALS: [(MaterialPref, &str); 5] = [
-    (MaterialPref::Theme, "settings.material.theme"),
-    (MaterialPref::Mica, "settings.material.mica"),
-    (MaterialPref::MicaAlt, "settings.material.micaAlt"),
-    (MaterialPref::Acrylic, "settings.material.acrylic"),
-    (MaterialPref::Solid, "settings.material.solid"),
-];
 const CORNERS: [(Corners, &str); 3] = [
     (Corners::Sharp, "settings.corners.sharp"),
     (Corners::Default, "settings.corners.default"),
@@ -55,11 +48,6 @@ const TILE_SIZES: [(TileSize, &str); 3] = [
 ];
 const DENSITIES: [(Density, &str); 2] =
     [(Density::Compact, "settings.density.compact"), (Density::Comfortable, "settings.density.comfortable")];
-const ICON_STYLES: [(IconStyle, &str); 3] = [
-    (IconStyle::Highlight, "settings.icons.highlight"),
-    (IconStyle::Color, "settings.icons.color"),
-    (IconStyle::Mono, "settings.icons.mono"),
-];
 const MOTIONS: [(MotionPref, &str); 4] = [
     (MotionPref::System, "settings.motion.system"),
     (MotionPref::Full, "settings.motion.full"),
@@ -328,17 +316,13 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
 
     items.push(group_title("settings.personalization.material", cx));
     items.push(
-        card("settings-material", "layers", "settings.material", "settings.material.desc", cx)
-            .control(config_dropdown(
-                "settings-material-list",
-                "settings.material",
-                &MATERIALS,
-                appearance.material,
-                |c, v| c.appearance.material = v,
-                cx,
-            ))
-            .into_any_element(),
+        card("settings-material", "layers", "settings.material", "settings.material.desc", cx).into_any_element(),
     );
+    items.push(gap(4.0, cx));
+    let width = f32::from(window.viewport_size().width) / Theme::of(cx).tokens().ui_scale - NAV_WIDTH - 32.0;
+    items.push(materials::grid(hub, width, window, cx));
+    items.push(gap(4.0, cx));
+    items.extend(materials::hint(cx));
     items.push(transparency(hub, appearance.transparency, cx));
 
     items.push(group_title("settings.personalization.shape", cx));
@@ -404,18 +388,48 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
     items.push(ui_scale(appearance.widget_scale, "widget", cx));
 
     items.push(group_title("settings.personalization.icons", cx));
-    items.push(
-        card("settings-icons", "sparkle", "settings.icons", "settings.icons.desc", cx)
-            .control(config_dropdown(
-                "settings-icons-list",
-                "settings.icons",
-                &ICON_STYLES,
-                appearance.icons,
-                |c, v| c.appearance.icons = v,
-                cx,
-            ))
-            .into_any_element(),
-    );
+    for (style, key, description, id, button_id) in [
+        (
+            IconStyle::Phosphor,
+            "settings.icons.phosphor",
+            "settings.icons.phosphor.desc",
+            "icons-phosphor",
+            "icons-phosphor-button",
+        ),
+        (
+            IconStyle::Tabler,
+            "settings.icons.tabler",
+            "settings.icons.tabler.desc",
+            "icons-tabler",
+            "icons-tabler-button",
+        ),
+    ] {
+        let selected = appearance.icons == style;
+        let theme = Theme::for_window(window, cx);
+        let preview = div().flex().items_center().gap(theme.px(8.0)).children(
+            ["search", "settings", "folder"].into_iter().map(|name| Glyph::new(name).style(style).size(20.0)),
+        );
+        let button = Button::secondary(
+            button_id,
+            t(cx, if selected { "settings.icons.selected" } else { "settings.icons.use" }),
+        )
+        .wide()
+        .disabled(selected)
+        .on_click(move |_, cx| edit(cx, |c| c.appearance.icons = style));
+        items.push(
+            SettingCard::new(id, "sparkle", t(cx, key))
+                .description(t(cx, description))
+                .control(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.px(12.0))
+                        .child(preview)
+                        .child(div().flex().flex_none().w(theme.px(80.0)).child(button)),
+                )
+                .into_any_element(),
+        );
+    }
 
     items.push(group_title("settings.personalization.motion", cx));
     items.push(
@@ -457,6 +471,17 @@ enum DecorationField {
     Y,
     Size,
     Opacity,
+}
+
+fn decoration_position(pointer: f32, origin: f32, grab: f32, travel: f32) -> u8 {
+    (((pointer - origin - grab) / travel.max(1.0)) * 100.0).round().clamp(0.0, 100.0) as u8
+}
+
+#[test]
+fn decoration_position_clamps_and_preserves_grab() {
+    assert_eq!(decoration_position(75.0, 10.0, 15.0, 100.0), 50);
+    assert_eq!(decoration_position(-100.0, 10.0, 15.0, 100.0), 0);
+    assert_eq!(decoration_position(500.0, 10.0, 15.0, 100.0), 100);
 }
 
 fn decoration_from_slider(input: u8, min: u8, max: u8) -> u8 {
@@ -551,26 +576,33 @@ fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<
             let viewport = window.viewport_size();
             let width = theme.px(240.0);
             let height = width * (f32::from(viewport.height) / f32::from(viewport.width));
-            let rect = crate::hub::decoration::bounds(gpui::size(width, height), current);
+            let scale = width / viewport.width;
+            let actual_safe = hub.decoration_safe_area(window, cx);
+            let safe = gpui::Bounds::new(
+                actual_safe.origin * scale,
+                gpui::size(actual_safe.size.width * scale, actual_safe.size.height * scale),
+            );
+            let reference = hub.decoration_reference(window, actual_safe, cx);
+            let reference = gpui::size(reference.width * scale, reference.height * scale);
+            let rect = crate::hub::decoration::bounds(reference, safe, current);
             let side = rect.size.width;
             let left = rect.origin.x;
             let top = rect.origin.y;
             let bounds = bounds_state(&"decoration-preview".into(), window, cx);
-            let click_bounds = bounds.clone();
-            let view = cx.entity().downgrade();
-            let colors = &theme.tokens().colors;
-            let preview = div()
-                .id("decoration-preview")
-                .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                    let Some(bounds) = *click_bounds.read(cx) else { return };
-                    let x = ((f32::from(event.position.x - bounds.origin.x - side / 2.0) / f32::from(width - side))
-                        * 100.0)
-                        .round()
-                        .clamp(0.0, 100.0) as u8;
-                    let y = ((f32::from(event.position.y - bounds.origin.y - side / 2.0) / f32::from(height - side))
-                        * 100.0)
-                        .round()
-                        .clamp(0.0, 100.0) as u8;
+            let dragging = window.use_keyed_state("decoration-preview-drag", cx, |window, cx| {
+                cx.observe_window_activation(window, |drag: &mut Option<(f32, f32, u8, u8)>, window, cx| {
+                    if !window.is_window_active() && drag.is_some() {
+                        cx.notify();
+                    }
+                })
+                .detach();
+                None::<(f32, f32, u8, u8)>
+            });
+            if !window.is_window_active()
+                && let Some((_, _, x, y)) = dragging.update(cx, |d, _| d.take())
+            {
+                let view = cx.entity().downgrade();
+                window.defer(cx, move |_, cx| {
                     let _ = view.update(cx, |hub, cx| {
                         hub.settings.decoration_draft = None;
                         edit(cx, |c| {
@@ -581,6 +613,41 @@ fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<
                         });
                         cx.notify();
                     });
+                });
+            }
+            let down_bounds = bounds.clone();
+            let down_drag = dragging.clone();
+            let view = cx.entity().downgrade();
+            let colors = &theme.tokens().colors;
+            let mut preview = div()
+                .id("decoration-preview")
+                .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                    let Some(bounds) = *down_bounds.read(cx) else { return };
+                    let px = f32::from(event.position.x - bounds.origin.x);
+                    let py = f32::from(event.position.y - bounds.origin.y);
+                    let (left, top, side) = (f32::from(left), f32::from(top), f32::from(side));
+                    let inside = px >= left && px <= left + side && py >= top && py <= top + side;
+                    let (gx, gy) = if inside { (px - left, py - top) } else { (side / 2.0, side / 2.0) };
+                    let x = decoration_position(px, f32::from(safe.origin.x), gx, f32::from(safe.size.width) - side);
+                    let y = decoration_position(py, f32::from(safe.origin.y), gy, f32::from(safe.size.height) - side);
+                    down_drag.update(cx, |d, cx| {
+                        *d = Some((gx, gy, x, y));
+                        cx.notify();
+                    });
+                    let _ = view.update(cx, |hub, cx| {
+                        let mut draft = hub
+                            .settings
+                            .decoration_draft
+                            .clone()
+                            .or_else(|| Store::of(cx).config.appearance.decoration.clone());
+                        if let Some(d) = draft.as_mut() {
+                            d.x = x;
+                            d.y = y;
+                        }
+                        hub.settings.decoration_draft = draft;
+                        cx.notify();
+                    });
+                    cx.stop_propagation();
                 })
                 .relative()
                 .w(width)
@@ -589,6 +656,25 @@ fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<
                 .rounded(theme.radius_control())
                 .bg(hsla(colors.card_solid))
                 .shadow(vec![theme.ring(colors.card_stroke)])
+                .child(div().absolute().left_0().top_0().w(width).h(safe.origin.y).bg(hsla(colors.subtle_hover)))
+                .child(
+                    div()
+                        .absolute()
+                        .left(safe.size.width)
+                        .top_0()
+                        .w(width - safe.size.width)
+                        .h(height)
+                        .bg(hsla(colors.subtle_hover)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(safe.origin.y + safe.size.height)
+                        .w(safe.size.width)
+                        .h(height - safe.origin.y - safe.size.height)
+                        .bg(hsla(colors.subtle_hover)),
+                )
                 .child(
                     img(source)
                         .absolute()
@@ -598,6 +684,100 @@ fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<
                         .object_fit(gpui::ObjectFit::Contain)
                         .opacity(f32::from(current.opacity) / 100.0),
                 );
+            {
+                let drag = dragging.clone();
+                let move_bounds = bounds.clone();
+                let view = cx.entity().downgrade();
+                let commit_view = view.clone();
+                preview = preview.child(
+                    canvas(
+                        |_, _, _| {},
+                        move |_, _, window, _| {
+                            let drag_move = drag.clone();
+                            let bounds = move_bounds.clone();
+                            let up_bounds = move_bounds.clone();
+                            window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                                if phase != DispatchPhase::Bubble {
+                                    return;
+                                }
+                                let (Some(b), Some((gx, gy, old_x, old_y))) = (*bounds.read(cx), *drag_move.read(cx))
+                                else {
+                                    return;
+                                };
+                                let x = decoration_position(
+                                    f32::from(e.position.x),
+                                    f32::from(b.origin.x + safe.origin.x),
+                                    gx,
+                                    f32::from(safe.size.width - side),
+                                );
+                                let y = decoration_position(
+                                    f32::from(e.position.y),
+                                    f32::from(b.origin.y + safe.origin.y),
+                                    gy,
+                                    f32::from(safe.size.height - side),
+                                );
+                                if (x, y) == (old_x, old_y) {
+                                    return;
+                                }
+                                drag_move.update(cx, |d, cx| {
+                                    *d = Some((gx, gy, x, y));
+                                    cx.notify();
+                                });
+                                let _ = view.update(cx, |hub, cx| {
+                                    if let Some(d) = hub.settings.decoration_draft.as_mut() {
+                                        d.x = x;
+                                        d.y = y;
+                                    }
+                                    cx.notify();
+                                });
+                            });
+                            window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                                if phase != DispatchPhase::Capture || e.button != MouseButton::Left {
+                                    return;
+                                }
+                                if drag.read(cx).is_none() {
+                                    return;
+                                }
+                                if let Some((gx, gy, last_x, last_y)) = drag.update(cx, |d, cx| {
+                                    cx.notify();
+                                    d.take()
+                                }) {
+                                    let (x, y) = if let Some(b) = *up_bounds.read(cx) {
+                                        (
+                                            decoration_position(
+                                                f32::from(e.position.x),
+                                                f32::from(b.origin.x + safe.origin.x),
+                                                gx,
+                                                f32::from(safe.size.width - side),
+                                            ),
+                                            decoration_position(
+                                                f32::from(e.position.y),
+                                                f32::from(b.origin.y + safe.origin.y),
+                                                gy,
+                                                f32::from(safe.size.height - side),
+                                            ),
+                                        )
+                                    } else {
+                                        (last_x, last_y)
+                                    };
+                                    let _ = commit_view.update(cx, |hub, cx| {
+                                        hub.settings.decoration_draft = None;
+                                        edit(cx, |c| {
+                                            if let Some(d) = c.appearance.decoration.as_mut() {
+                                                d.x = x;
+                                                d.y = y;
+                                            }
+                                        });
+                                        cx.notify();
+                                    });
+                                }
+                            });
+                        },
+                    )
+                    .absolute()
+                    .size_full(),
+                );
+            }
             items.push(
                 div()
                     .flex()
@@ -615,11 +795,11 @@ fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<
                     .into_any_element(),
             );
         }
-        for (field, title, desc, min, max) in [
-            (DecorationField::X, "settings.decoration.x", "settings.decoration.x.desc", 0, 100),
-            (DecorationField::Y, "settings.decoration.y", "settings.decoration.y.desc", 0, 100),
-            (DecorationField::Size, "settings.decoration.size", "settings.decoration.size.desc", 10, 70),
-            (DecorationField::Opacity, "settings.decoration.opacity", "settings.decoration.opacity.desc", 5, 60),
+        for (field, title, min, max) in [
+            (DecorationField::X, "settings.decoration.x", 0, 100),
+            (DecorationField::Y, "settings.decoration.y", 0, 100),
+            (DecorationField::Size, "settings.decoration.size", 10, 70),
+            (DecorationField::Opacity, "settings.decoration.opacity", 5, 60),
         ] {
             let current = hub.settings.decoration_draft.as_ref().unwrap_or(&saved);
             let value = match field {
@@ -675,7 +855,7 @@ fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<
                 .child(summary(text, cx))
                 .child(slider);
             items.push(
-                card(
+                SettingCard::new(
                     match field {
                         DecorationField::X => "decoration-x",
                         DecorationField::Y => "decoration-y",
@@ -683,9 +863,7 @@ fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<
                         DecorationField::Opacity => "decoration-opacity",
                     },
                     "palette",
-                    title,
-                    desc,
-                    cx,
+                    t(cx, title),
                 )
                 .control(control)
                 .into_any_element(),
@@ -708,10 +886,10 @@ fn transparency(hub: &Hub, saved: Option<u8>, cx: &mut Context<Hub>) -> AnyEleme
     let committed = view.clone();
     let slider = Slider::new("settings-transparency-slider", value, t(cx, "settings.transparency"))
         .disabled(solid)
-        .on_input(move |value, _, cx| {
+        .on_input(move |value, window, cx| {
             let _ = view.update(cx, |hub, cx| {
                 hub.settings.transparency_draft = Some(value);
-                cx.notify();
+                hub.try_transparency(value, window, cx);
             });
         })
         .on_commit(move |value, _, cx| {

@@ -1,24 +1,19 @@
 //! Drag-to-reorder of widget wells directly inside the dock: pressing on any well arms a drag,
 //! travelling 5 px lifts the well under the pointer (closing hover overlays and cancelling clicks),
-//! sibling wells reflow smoothly with a spring FLIP offset using a strictly monotonic slot center
-//! rule (zero ping-pong for heterogeneous well widths), and releasing settles the well into its
-//! final slot and saves `dock.widgetOrder`.
+//! sibling wells make room ([`super::strip`]) using a strictly monotonic slot center rule (zero
+//! ping-pong for heterogeneous well widths), and releasing settles the well into its final slot
+//! and saves `dock.widgetOrder`.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use zuno_core::widgets::WidgetKind;
 use zuno_shell::gpui::{Context, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window};
 
-use super::{
-    Dock, Mode, layout,
-    motion::{self, MotionExt as _, Spring},
-};
+use super::{Dock, Mode, layout};
 
 /// Pointer travel (unscaled px) before a press on a dock well becomes a drag.
 pub const DRAG_THRESHOLD: f32 = 5.0;
 
-/// Sibling reflow spring: matches the dock's crisp tactile motion (no overshoot in reduced motion).
-const REORDER_SPRING: Spring = Spring::new(0.08, 0.5);
 /// Distance from the scrollable viewport edges (unscaled px) that triggers edge auto-scroll while dragging.
 const AUTO_SCROLL_ZONE: f32 = 28.0;
 /// Maximum edge auto-scroll speed right at the viewport edge (unscaled px/s).
@@ -125,18 +120,6 @@ impl Dock {
         self.well_drag.as_ref().filter(|d| d.active)
     }
 
-    pub(super) fn well_offset(&self, kind: WidgetKind, now: Instant) -> f32 {
-        self.well_offsets.get(&kind).map_or(0.0, |v| v.at(now))
-    }
-
-    pub(super) fn well_offsets_running(&self, now: Instant) -> bool {
-        self.well_offsets.values().any(|v| v.running(now))
-    }
-
-    pub(super) fn prune_well_offsets(&mut self, now: Instant) {
-        self.well_offsets.retain(|_, v| v.running(now));
-    }
-
     /// Arms a well drag on left mouse-down; stays inactive until pointer travel crosses the threshold.
     pub(super) fn arm_well_drag(
         &mut self,
@@ -160,7 +143,10 @@ impl Dock {
         let strip_hi = content_left + (last.x + last.width) * z;
         let now = Instant::now();
         let scroll_x = self.scroll_x.at(now);
-        let well_x = content_left + part.x * z + self.well_offset(kind, now);
+        let well_x = self
+            .strip
+            .seen(layout::PartKind::from_widget_kind(kind), now)
+            .map_or(content_left + part.x * z, |seen| seen.x);
         let dragged_w = part.width * z;
         let start_x = f32::from(at.x);
         let start_y = f32::from(at.y);
@@ -211,16 +197,13 @@ impl Dock {
             }
         };
         if just_activated {
-            if let Some(kind) = self.well_drag.as_ref().map(|d| d.kind) {
-                self.well_offsets.remove(&kind);
-            }
             self.pressed = None;
             self.pointer_on = None;
             self.hovered = None;
             self.close_drag_overlays(cx);
         }
 
-        self.update_well_drag(now, window, cx);
+        self.update_well_drag(now, cx);
         cx.notify();
     }
 
@@ -235,7 +218,6 @@ impl Dock {
         max_scroll: f32,
         z: f32,
         now: Instant,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let Some((pointer_x, prev_at)) = self.active_well_drag().map(|d| (d.pointer_x, d.auto_scroll_at)) else {
@@ -254,7 +236,7 @@ impl Dock {
             if dt > 0.0 {
                 let next_scroll = (cur_scroll + speed * dt).clamp(0.0, max_scroll);
                 self.scroll_x.set(next_scroll);
-                self.update_well_drag(now, window, cx);
+                self.update_well_drag(now, cx);
             }
         }
         if let Some(drag) = self.well_drag.as_mut() {
@@ -265,7 +247,7 @@ impl Dock {
 
     /// Recomputes `drag.drag_x` in content-space and reflows sibling wells whenever the target slot
     /// changes.
-    fn update_well_drag(&mut self, now: Instant, window: &Window, cx: &mut Context<Self>) {
+    fn update_well_drag(&mut self, now: Instant, cx: &mut Context<Self>) {
         let z = self.zoom(cx);
         let scroll_x = self.scroll_x.at(now);
         let old_row = self.row(cx);
@@ -274,7 +256,7 @@ impl Dock {
             let Some(drag) = self.well_drag.as_mut() else { return };
             if old_wells.len() != drag.order.len() || !old_wells.iter().any(|(k, _)| *k == drag.kind) {
                 // Visible wells changed externally mid-drag (e.g. a timer finished): cancel cleanly.
-                self.cancel_well_drag(window, cx);
+                self.cancel_well_drag(cx);
                 return;
             }
             drag.drag_x =
@@ -285,33 +267,12 @@ impl Dock {
         };
 
         let new_slot = target_slot(drag_x + dragged_w / 2.0, strip_lo, layout::GAP * z, kind, &widths);
-        if new_slot != current_slot {
-            let old_full = self.full_outline(&old_row, window, cx);
-            let old_left = old_full.left + old_full.shoulder;
-            if let Some(drag) = self.well_drag.as_mut() {
-                let item = drag.order.remove(current_slot);
-                let insert_at = new_slot.min(drag.order.len());
-                drag.order.insert(insert_at, item);
-            }
-            let new_row = self.row(cx);
-            let new_full = self.full_outline(&new_row, window, cx);
-            let new_left = new_full.left + new_full.shoulder;
-            let m = self.theme(cx).tokens().motion.clone();
-            let curve = motion::Curve::new(Duration::ZERO, m.duration_fast(), m.spring(REORDER_SPRING));
-            for (k, new_part) in new_row.wells() {
-                if k == kind {
-                    continue;
-                }
-                let Some((_, old_part)) = old_wells.iter().find(|(ok, _)| *ok == k) else { continue };
-                let old_x = old_left + old_part.x * z;
-                let new_x = new_left + new_part.x * z;
-                if (old_x - new_x).abs() > 0.01 {
-                    let prev_offset = self.well_offset(k, now);
-                    let mut value = motion::Value::new(prev_offset + (old_x - new_x));
-                    value.go(0.0, curve, now);
-                    self.well_offsets.insert(k, value);
-                }
-            }
+        if new_slot != current_slot
+            && let Some(drag) = self.well_drag.as_mut()
+        {
+            let item = drag.order.remove(current_slot);
+            let insert_at = new_slot.min(drag.order.len());
+            drag.order.insert(insert_at, item);
         }
     }
 
@@ -337,15 +298,8 @@ impl Dock {
         let full = self.full_outline(&row, window, cx);
         let content_left = full.left + full.shoulder;
         if let Some(part) = row.part(layout::PartKind::from_widget_kind(drag.kind)) {
-            let final_x = content_left + part.x * z;
-            let dx = drag.drag_x - final_x;
-            if dx.abs() > 0.5 {
-                let m = self.theme(cx).tokens().motion.clone();
-                let curve = motion::Curve::new(Duration::ZERO, m.duration_fast(), m.enter);
-                let mut value = motion::Value::new(dx);
-                value.go(0.0, curve, now);
-                self.well_offsets.insert(drag.kind, value);
-            }
+            let m = self.theme(cx).tokens().motion.clone();
+            self.strip.drop_at(part.kind, content_left + part.x * z, &m, now);
         }
         if drag.order != drag.initial_order
             && let Some(final_idx) = drag.order.iter().position(|k| *k == drag.kind)
@@ -358,42 +312,11 @@ impl Dock {
         cx.notify();
     }
 
-    /// Cancels an active well drag, animating all wells smoothly back to their saved order.
-    pub(super) fn cancel_well_drag(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// Cancels an active well drag: all wells slide back to their saved order.
+    pub(super) fn cancel_well_drag(&mut self, cx: &mut Context<Self>) {
         let Some(drag) = self.well_drag.take() else { return };
         if !drag.active {
             return;
-        }
-        let now = Instant::now();
-        let z = self.zoom(cx);
-        let mut prev_content = super::view::content(&self.view, cx);
-        prev_content.well_order = drag.order.clone();
-        let prev_row = layout::row(&prev_content);
-        let prev_full = self.full_outline(&prev_row, window, cx);
-        let prev_left = prev_full.left + prev_full.shoulder;
-        let visual_positions: Vec<(WidgetKind, f32)> = prev_row
-            .wells()
-            .map(|(k, p)| {
-                let x = if k == drag.kind { drag.drag_x } else { prev_left + p.x * z + self.well_offset(k, now) };
-                (k, x)
-            })
-            .collect();
-
-        let restored_row = self.row(cx);
-        let restored_full = self.full_outline(&restored_row, window, cx);
-        let restored_left = restored_full.left + restored_full.shoulder;
-        let m = self.theme(cx).tokens().motion.clone();
-        let curve = motion::Curve::new(Duration::ZERO, m.duration_fast(), m.enter);
-        self.well_offsets.clear();
-        for (k, part) in restored_row.wells() {
-            let Some(&(_, from_x)) = visual_positions.iter().find(|(vk, _)| *vk == k) else { continue };
-            let target_x = restored_left + part.x * z;
-            let dx = from_x - target_x;
-            if dx.abs() > 0.5 {
-                let mut value = motion::Value::new(dx);
-                value.go(0.0, curve, now);
-                self.well_offsets.insert(k, value);
-            }
         }
         self.arm_leave_if_outside(cx);
         cx.notify();

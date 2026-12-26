@@ -24,7 +24,7 @@ use zuno_ui::{
     InputState, Theme,
     components::{Button, ContextMenu, Dropdown, Glyph, MenuEntry, SearchInput, Toggle},
     i18n::{plural, t, t_with},
-    style::{bounds_state, focus_ring, measured},
+    style::{bounds_state, focus_ring, measured, mix},
     theme::hsla,
 };
 
@@ -726,8 +726,11 @@ fn link(
         .gap(s(6.0))
         .px(s(9.0))
         .rounded(theme.radius_control())
-        .bg(if filled { hsla(c.subtle).opacity(1.0) } else { hsla(c.subtle_hover).opacity(i.hover) })
-        .when(filled, |el| el.bg(hsla(if i.hover > 0.0 { c.subtle_hover } else { c.subtle })))
+        .bg(if filled {
+            mix(hsla(c.subtle), hsla(c.subtle_hover), i.hover)
+        } else {
+            hsla(c.subtle_hover).opacity(i.hover)
+        })
         .text_size(s(11.0))
         .font_weight(theme.semibold())
         .text_color(color)
@@ -821,7 +824,7 @@ fn games_column(hub: &mut Hub, data: &GameReminders, window: &mut Window, cx: &m
                 window,
                 cx,
             );
-            let on = selected.as_deref() == Some(game.id.as_str());
+            let on = ui::chosen(&id, selected.as_deref() == Some(game.id.as_str()), window, cx);
             let origin = t(cx, if game.preset.is_some() { "games.settings.preset" } else { "games.settings.custom" });
             let count = plural(cx, "games.settings.reminders", game.reminders.len() as u64, &[]);
             let menu_game = game.id.clone();
@@ -831,8 +834,8 @@ fn games_column(hub: &mut Hub, data: &GameReminders, window: &mut Window, cx: &m
                 .gap(s(10.0))
                 .p(s(7.0))
                 .rounded(s(8.0))
-                .bg(hsla(c.subtle_hover).opacity(i.hover))
-                .when(on, |el| el.bg(hsla(c.control)).shadow(vec![theme.ring(c.accent.with_opacity(0.4))]))
+                .bg(mix(hsla(c.subtle_hover).opacity(i.hover), hsla(c.control), on))
+                .when(on > 0.0, |el| el.shadow(vec![theme.ring(c.accent.with_opacity(0.4 * on))]))
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |hub, e: &MouseDownEvent, _, cx| {
@@ -988,7 +991,7 @@ fn banner(game: &Game, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let color = widget::accent(game, &theme);
-    let art = game.banner.as_ref().map(PathBuf::from).filter(|p| p.is_file());
+    let art = game.banner.as_ref().map(PathBuf::from).filter(|p| picture::is_file(p));
     let has_art = art.is_some();
     let ink = if has_art { c.text_on_accent } else { c.text_primary };
     div()
@@ -1094,7 +1097,7 @@ fn game_column(
     let banner = banner(game, window, cx);
 
     let icon_art = widget::game_icon(&theme, game, 32.0, 8.0, cx);
-    let banner_art = match game.banner.as_ref().map(PathBuf::from).filter(|p| p.is_file()) {
+    let banner_art = match game.banner.as_ref().map(PathBuf::from).filter(|p| picture::is_file(p)) {
         Some(path) => img(picture::file(&path, gpui::size(s(48.0), s(32.0)), Fit::Cover))
             .aspect_ratio(1.5)
             .w(s(48.0))
@@ -1225,7 +1228,7 @@ fn game_column(
                 window,
                 cx,
             );
-            let on = editing.as_deref() == Some(r.id.as_str());
+            let on = ui::chosen(&id, editing.as_deref() == Some(r.id.as_str()), window, cx);
             let summary = summary(game, r, &clock, cx);
             let (menu_id, drag_id, toggle_id) = (r.id.clone(), r.id.clone(), r.id.clone());
             let game_id = game.id.clone();
@@ -1237,8 +1240,8 @@ fn game_column(
                 .gap(s(10.0))
                 .p(s(7.0))
                 .rounded(s(8.0))
-                .bg(hsla(c.subtle_hover).opacity(i.hover))
-                .when(on, |el| el.bg(hsla(c.accent_glow)).shadow(vec![theme.ring(c.accent_glow)]))
+                .bg(mix(hsla(c.subtle_hover).opacity(i.hover), hsla(c.accent_glow), on))
+                .tooltip(zuno_ui::components::Tooltip::text(t(cx, "games.settings.rowHint")))
                 .when(dragged.as_deref() == Some(r.id.as_str()), |el| el.opacity(0.5))
                 .on_mouse_down(
                     MouseButton::Right,
@@ -1317,14 +1320,6 @@ fn game_column(
                 .child(add),
         )
         .child(div().flex().flex_col().gap(s(2.0)).children(rows))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(s(6.0))
-                .child(Glyph::new("mouseLine").size(12.0).color(hsla(c.text_tertiary)))
-                .child(caption(&theme, t(cx, "games.settings.rowHint")).text_size(s(10.0))),
-        )
         .into_any_element()
 }
 
@@ -1387,6 +1382,20 @@ fn segmented<T: Copy + PartialEq + 'static>(
     let theme = Theme::of(cx).clone();
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
+    let options: Vec<_> = options.into_iter().collect();
+    let chosen = options.iter().position(|(value, _)| *value == current);
+    let surface = div().rounded(theme.radius_control()).bg(hsla(c.control)).shadow(vec![theme.ring(c.stroke)]);
+    let group = options.first().map(|(_, key)| *key).unwrap_or_default();
+    let light = ui::segment_light(
+        SharedString::from(format!("games-seg-light:{group}")),
+        chosen,
+        options.len(),
+        s(3.0),
+        s(2.0),
+        surface,
+        window,
+        cx,
+    );
     let segments: Vec<AnyElement> = options
         .into_iter()
         .map(|(value, key)| {
@@ -1414,7 +1423,7 @@ fn segmented<T: Copy + PartialEq + 'static>(
                 .text_size(s(11.0))
                 .map(|el| {
                     if on {
-                        el.bg(hsla(c.control)).shadow(vec![theme.ring(c.stroke)]).font_weight(theme.semibold())
+                        el.font_weight(theme.semibold())
                     } else {
                         el.text_color(hsla(c.text_secondary)).bg(hsla(c.subtle_hover).opacity(i.hover))
                     }
@@ -1425,11 +1434,13 @@ fn segmented<T: Copy + PartialEq + 'static>(
         })
         .collect();
     div()
+        .relative()
         .flex()
         .p(s(3.0))
         .gap(s(2.0))
         .rounded(theme.radius_control())
         .bg(hsla(c.subtle))
+        .children(light)
         .children(segments)
         .into_any_element()
 }
@@ -1458,8 +1469,8 @@ fn type_grid(current: Kind, window: &mut Window, cx: &mut Context<Hub>) -> AnyEl
                     window,
                     cx,
                 );
-                let on = kind == current;
-                let ink = hsla(if on { c.accent_glyph } else { c.text_secondary });
+                let on = ui::chosen(&id, kind == current, window, cx);
+                let ink = mix(hsla(c.text_secondary), hsla(c.accent_glyph), on);
                 let el = el
                     .flex_1()
                     .h(s(50.0))
@@ -1469,9 +1480,8 @@ fn type_grid(current: Kind, window: &mut Window, cx: &mut Context<Hub>) -> AnyEl
                     .justify_center()
                     .gap(s(4.0))
                     .rounded(s(8.0))
-                    .bg(hsla(c.subtle_hover).opacity(i.hover))
-                    .when(on, |el| el.bg(hsla(c.accent_glow)))
-                    .shadow(vec![theme.ring(if on { c.accent } else { c.stroke })])
+                    .bg(mix(hsla(c.subtle_hover).opacity(i.hover), hsla(c.accent_glow), on))
+                    .shadow(vec![theme.ring(c.accent.mix(on, c.stroke))])
                     .text_size(s(10.0))
                     .font_weight(theme.semibold())
                     .text_color(ink)

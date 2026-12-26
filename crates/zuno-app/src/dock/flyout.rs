@@ -28,7 +28,6 @@ use zuno_ui::{Theme, theme::hsla};
 use super::{
     Control, Dock, TIMER_DISCORD, TIMER_USAGE,
     motion::{Curve, MotionExt as _, Value},
-    netflyout::{self, Which},
     tokens::preview as tok,
 };
 
@@ -60,7 +59,7 @@ pub(super) enum Kind {
     Games,
     Agents,
     Subs,
-    Net(Which),
+    Github,
 }
 
 impl Kind {
@@ -70,7 +69,7 @@ impl Kind {
             return Some(Self::Media);
         }
         Some(match control {
-            Control::OpenApps => Self::OpenApps,
+            Control::OpenApps | Control::OpenAppsIcon(_) => Self::OpenApps,
             Control::Focus | Control::FocusToggle | Control::FocusStop => Self::Focus,
             Control::Discord => Self::Discord,
             Control::Usage => Self::Usage,
@@ -78,7 +77,8 @@ impl Kind {
             Control::Games | Control::GamesDone => Self::Games,
             Control::Agents | Control::AgentsAllow | Control::AgentsDeny => Self::Agents,
             Control::Renewal => Self::Subs,
-            _ => return netflyout::owner(control).map(Self::Net),
+            Control::Github | Control::GithubRerun => Self::Github,
+            _ => return None,
         })
     }
 }

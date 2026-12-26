@@ -29,23 +29,43 @@ fn escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
-fn document(title: &str, body: &str) -> String {
+fn document(title: &str, body: &str, silent: bool) -> String {
     format!(
-        "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual></toast>",
+        "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual>{}</toast>",
         escape(title),
-        escape(body)
+        escape(body),
+        if silent { "<audio silent=\"true\"/>" } else { "" }
     )
 }
 
-#[cfg_attr(
-    not(any(feature = "agent-usage", feature = "game-reminders", feature = "github", feature = "service-status")),
-    allow(dead_code)
-)]
+#[cfg_attr(not(any(feature = "agent-usage", feature = "game-reminders", feature = "github")), allow(dead_code))]
 pub fn show(title: &str, body: &str) -> windows::core::Result<()> {
+    send(&document(title, body, false))
+}
+
+/// [`show`] without the notification sound, for a caller that plays its own.
+#[cfg_attr(not(feature = "focus"), allow(dead_code))]
+pub fn show_silent(title: &str, body: &str) -> windows::core::Result<()> {
+    send(&document(title, body, true))
+}
+
+/// [`show_silent`] in place of the last one with this `tag`.
+pub fn replace(tag: &str, title: &str, body: &str) -> windows::core::Result<()> {
+    deliver(&document(title, body, true), Some(tag))
+}
+
+fn send(document: &str) -> windows::core::Result<()> {
+    deliver(document, None)
+}
+
+fn deliver(document: &str, tag: Option<&str>) -> windows::core::Result<()> {
     register();
     let xml = XmlDocument::new()?;
-    xml.LoadXml(&HSTRING::from(document(title, body)))?;
+    xml.LoadXml(&HSTRING::from(document))?;
     let toast = ToastNotification::CreateToastNotification(&xml)?;
+    if let Some(tag) = tag {
+        toast.SetTag(&HSTRING::from(tag))?;
+    }
     ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))?.Show(&toast)
 }
 
@@ -55,6 +75,9 @@ mod tests {
 
     #[test]
     fn text_is_escaped_into_the_toast() {
-        assert!(document("A & B", "<\"x\">").contains("<text>A &amp; B</text><text>&lt;&quot;x&quot;&gt;</text>"));
+        assert!(
+            document("A & B", "<\"x\">", false).contains("<text>A &amp; B</text><text>&lt;&quot;x&quot;&gt;</text>")
+        );
+        assert!(document("A", "B", true).ends_with("<audio silent=\"true\"/></toast>"));
     }
 }

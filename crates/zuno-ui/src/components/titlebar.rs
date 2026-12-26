@@ -1,14 +1,17 @@
 //! The hub title bar (`.titlebar` in `Main.svelte`): the Zuno mark and title on a drag area,
 //! and the Windows 11 caption buttons. The buttons are native caption hit-test areas (Snap
-//! layouts, double-click maximize), drawn like the Svelte ones: 1 px glyphs, subtle hover, and a
+//! layouts, double-click maximize), drawn with theme glyphs, subtle hover, and a
 //! red close button with a white glyph.
 
-use std::rc::Rc;
+use std::{
+    rc::Rc,
+    sync::{Arc, LazyLock},
+};
 
 use zuno_shell::gpui::{
-    self, AccessibleAction, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div,
-    prelude::FluentBuilder as _, svg,
+    self, AccessibleAction, App, ElementId, Image, ImageFormat, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    WindowControlArea, div, img, prelude::FluentBuilder as _, svg,
 };
 
 use super::Handler;
@@ -20,10 +23,13 @@ use crate::{
     theme::{TextSize, Theme, hsla},
 };
 
-const MINIMIZE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M1 5h8" stroke="#000" stroke-width="1" stroke-linecap="round"/></svg>"##;
-const MAXIMIZE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7" rx="0.8" fill="none" stroke="#000" stroke-width="1"/></svg>"##;
-const RESTORE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect x="1.5" y="3" width="5.5" height="5.5" rx="0.8" fill="none" stroke="#000" stroke-width="1"/><path d="M3 3V1.8c0-.44.36-.8.8-.8H8.2c.44 0 .8.36.8.8v4.4c0 .44-.36.8-.8.8H7" fill="none" stroke="#000" stroke-width="1"/></svg>"##;
-const CLOSE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2L2 8" stroke="#000" stroke-width="1.1" stroke-linecap="round"/></svg>"##;
+pub const TITLE_BAR_HEIGHT: f32 = 34.0;
+
+/// The Zuno mark at title bar size, in its own colours in every theme.
+static MARK: LazyLock<Arc<Image>> = LazyLock::new(|| {
+    let svg = include_bytes!("../../../../resources/brand/zuno-small.svg");
+    Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec()))
+});
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Caption {
@@ -73,11 +79,11 @@ fn caption_button(
     let focus = focus_handle(&id, window, cx);
     let ring = focus_visible(&focus, window);
     let hover = animate(child_id(&id, "hover"), f32::from(u8::from(p.hovered)), Transition::hover(cx), window, cx);
-    let (label, glyph, area) = match kind {
-        Caption::Minimize => ("window.minimize", MINIMIZE, WindowControlArea::Min),
-        Caption::Maximize if maximized => ("window.restore", RESTORE, WindowControlArea::Max),
-        Caption::Maximize => ("window.maximize", MAXIMIZE, WindowControlArea::Max),
-        Caption::Close => ("window.close", CLOSE, WindowControlArea::Close),
+    let (label, group, glyph, area) = match kind {
+        Caption::Minimize => ("window.minimize", "actions", "minimize", WindowControlArea::Min),
+        Caption::Maximize if maximized => ("window.restore", "actions", "restore", WindowControlArea::Max),
+        Caption::Maximize => ("window.maximize", "actions", "maximize", WindowControlArea::Max),
+        Caption::Close => ("window.close", "solar", "close", WindowControlArea::Close),
     };
     let label = t(cx, label);
     let theme = Theme::for_window(window, cx);
@@ -113,7 +119,12 @@ fn caption_button(
         .key_context(CONTEXT)
         .role(Role::Button)
         .aria_label(label)
-        .child(svg().data(glyph).size(theme.px(10.0)).text_color(ink))
+        .child(
+            svg()
+                .path(zuno_core::icons::style_path(theme.tokens().icons, group, glyph))
+                .size(theme.px(14.0))
+                .text_color(ink),
+        )
         .when(ring, |el| el.child(focus_ring(theme, gpui::px(0.), -2.0)))
         .on_click(move |_, window, cx| {
             match kind {
@@ -161,7 +172,7 @@ impl RenderOnce for TitleBar {
         let s = |v: f32| theme.px(v);
         div()
             .flex_none()
-            .h(s(34.0))
+            .h(s(TITLE_BAR_HEIGHT))
             .w_full()
             .flex()
             .child(
@@ -174,19 +185,7 @@ impl RenderOnce for TitleBar {
                     .gap(s(8.0))
                     .pl(s(14.0))
                     .window_control_area(WindowControlArea::Drag)
-                    .child(
-                        div()
-                            .size(s(16.0))
-                            .rounded(s(4.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(theme.gradient(&theme.tokens().gradients.mark))
-                            .text_size(s(10.0))
-                            .font_weight(theme.semibold())
-                            .text_color(hsla(c.mark_glyph))
-                            .child("Z"),
-                    )
+                    .child(img(MARK.clone()).flex_none().size(s(16.0)))
                     .child(
                         div()
                             .text_size(theme.text_size(TextSize::Caption))

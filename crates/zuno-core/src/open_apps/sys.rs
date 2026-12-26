@@ -11,8 +11,8 @@ use windows::{
         System::{
             Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW},
             SystemInformation::{
-                GetLogicalProcessorInformationEx, GlobalMemoryStatusEx, MEMORYSTATUSEX, RelationProcessorCore,
-                SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
+                GetLogicalProcessorInformationEx, GetSystemWindowsDirectoryW, GlobalMemoryStatusEx, MEMORYSTATUSEX,
+                RelationProcessorCore, SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
             },
             Threading::{ALL_PROCESSOR_GROUPS, GetActiveProcessorCount},
         },
@@ -66,6 +66,8 @@ pub struct Process {
     pub pid: u32,
     pub parent: u32,
     pub created: u64,
+    /// The session it runs in; services have one of their own, 0.
+    pub session: u32,
     pub name: String,
     /// Kernel + user time, 100 ns ticks.
     pub cpu_time: u64,
@@ -120,6 +122,7 @@ pub fn processes(buffer: &mut Vec<u64>) -> Vec<Process> {
             pid,
             parent: info.inherited_from_unique_process_id as u32,
             created: info.create_time,
+            session: info.session_id,
             name: if pid == 0 { "System Idle Process".into() } else { name },
             cpu_time: info.user_time.wrapping_add(info.kernel_time),
             memory: info.working_set_size as u64,
@@ -184,8 +187,30 @@ pub fn base_mhz() -> u32 {
     if result.is_ok() { value } else { 0 }
 }
 
-/// The program name a file states about itself ("Windows Explorer").
-pub fn description(path: &str) -> Option<String> {
+/// The Windows folder, lower-cased.
+pub fn windows_dir() -> String {
+    let mut path = [0u16; 260];
+    let len = unsafe { GetSystemWindowsDirectoryW(Some(&mut path)) } as usize;
+    let path = path.get(..len).filter(|p| !p.is_empty()).map(String::from_utf16_lossy);
+    path.unwrap_or_else(|| r"C:\Windows".into()).to_lowercase()
+}
+
+/// Characters of the longest description taken for a name.
+const LONGEST_NAME: usize = 40;
+
+/// What a file states about itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Label {
+    /// The program's name ("Windows Explorer").
+    pub description: Option<String>,
+    pub company: Option<String>,
+}
+
+pub fn label(path: &str) -> Label {
+    read_label(path).unwrap_or_default()
+}
+
+fn read_label(path: &str) -> Option<Label> {
     let file = HSTRING::from(path);
     unsafe {
         let size = GetFileVersionInfoSizeW(&file, None);
@@ -207,11 +232,16 @@ pub fn description(path: &str) -> Option<String> {
             return None;
         }
         let language = *translation.cast::<[u16; 2]>();
-        let block = HSTRING::from(format!(r"\StringFileInfo\{:04x}{:04x}\FileDescription", language[0], language[1]));
-        let (text, len) = query(PCWSTR(block.as_ptr()))?;
-        let units = std::slice::from_raw_parts(text.cast::<u16>(), len as usize);
-        let end = units.iter().position(|&c| c == 0).unwrap_or(units.len());
-        let name = String::from_utf16_lossy(&units[..end]).trim().to_string();
-        (!name.is_empty()).then_some(name)
+        let text = |name: &str| {
+            let block = HSTRING::from(format!(r"\StringFileInfo\{:04x}{:04x}\{name}", language[0], language[1]));
+            let (text, len) = query(PCWSTR(block.as_ptr()))?;
+            let units = std::slice::from_raw_parts(text.cast::<u16>(), len as usize);
+            let end = units.iter().position(|&c| c == 0).unwrap_or(units.len());
+            let text = String::from_utf16_lossy(&units[..end]).trim().to_string();
+            (!text.is_empty()).then_some(text)
+        };
+        // Some describe the program in a sentence: that is no name.
+        let description = text("FileDescription").filter(|d| d.chars().count() <= LONGEST_NAME);
+        Some(Label { description, company: text("CompanyName") })
     }
 }

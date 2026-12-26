@@ -6,8 +6,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use zuno_core::widgets::games::engine;
+use zuno_core::widgets::{WidgetKind, games::engine};
 use zuno_shell::gpui::{App, Global, Task};
+
+use crate::widgets::live;
 
 #[derive(Default)]
 struct Ticker {
@@ -17,11 +19,36 @@ struct Ticker {
     held: HashMap<String, usize>,
     /// Game the desktop board is filtered to, per surface.
     filters: HashMap<String, String>,
+    /// A reminder was just completed: the rotation as it was, kept until then.
+    settling: Option<(Vec<Key>, Instant)>,
+}
+
+/// A game's id and its reminder's.
+pub type Key = (String, String);
+
+/// Keeps `rotation` as it is for `hold`, so the reminder just completed is seen done before the
+/// next one takes its place.
+pub fn settle(rotation: Vec<Key>, hold: Duration, cx: &mut App) {
+    cx.default_global::<Ticker>().settling = Some((rotation, Instant::now() + hold));
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(hold).await;
+        cx.update(|cx| live::changed(WidgetKind::GameReminders, cx));
+    })
+    .detach();
+}
+
+/// The rotation being held, if any.
+pub fn settling(cx: &mut App) -> Option<Vec<Key>> {
+    let held = &mut cx.default_global::<Ticker>().settling;
+    if held.as_ref().is_some_and(|(_, until)| *until <= Instant::now()) {
+        *held = None;
+    }
+    held.as_ref().map(|(rotation, _)| rotation.clone())
 }
 
 impl Global for Ticker {}
 
-/// Redraws the windows `seconds` from now.
+/// Redraws the surfaces that show the widget `seconds` from now.
 pub fn wake_in(seconds: i64, cx: &mut App) {
     // A little late rather than early, so the second has turned when the surfaces look.
     let wait = Duration::from_secs(seconds.max(1) as u64) + Duration::from_millis(50);
@@ -35,7 +62,7 @@ pub fn wake_in(seconds: i64, cx: &mut App) {
         cx.background_executor().timer(wait).await;
         cx.update(|cx| {
             cx.default_global::<Ticker>().at = None;
-            cx.refresh_windows();
+            live::changed(WidgetKind::GameReminders, cx);
         });
     });
     cx.default_global::<Ticker>().task = Some(task);
@@ -65,5 +92,5 @@ pub fn set_filter(key: &str, game: Option<String>, cx: &mut App) {
         Some(game) => filters.insert(key.to_string(), game),
         None => filters.remove(key),
     };
-    cx.refresh_windows();
+    live::changed(WidgetKind::GameReminders, cx);
 }

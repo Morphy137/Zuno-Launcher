@@ -12,7 +12,7 @@ use crate::{
 };
 
 /// Bump when a change needs a migration step in [`super::migrate`].
-pub const CURRENT_VERSION: u32 = 11;
+pub const CURRENT_VERSION: u32 = 12;
 
 /// Reading is tolerant (see [`lenient`]): a section or list entry this build cannot use never makes
 /// the file unreadable. The entries it leaves out stay in [`Config::unparsed`] and are written back
@@ -114,11 +114,18 @@ pub struct General {
     pub start_with_windows: bool,
     /// Accelerator such as `ctrl+alt+z` (`zuno_shell::Accelerator` syntax).
     pub hotkey: String,
+    /// Look for a new Zuno when it starts, and install it.
+    pub auto_update: bool,
 }
 
 impl Default for General {
     fn default() -> Self {
-        Self { language: LanguagePref::System, start_with_windows: false, hotkey: "ctrl+alt+z".into() }
+        Self {
+            language: LanguagePref::System,
+            start_with_windows: false,
+            hotkey: "ctrl+alt+z".into(),
+            auto_update: true,
+        }
     }
 }
 
@@ -328,6 +335,8 @@ pub enum MaterialPref {
     Mica,
     MicaAlt,
     Acrylic,
+    LiquidGlass,
+    Aurora,
     Solid,
 }
 
@@ -369,15 +378,14 @@ pub enum Density {
     Comfortable,
 }
 
-/// UI glyphs: Solar Duotone that lights up in Fluent Color (default), always Fluent Color, or
-/// monochrome (a lit glyph only takes the accent).
+/// The bundled UI icon style.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IconStyle {
     #[default]
-    Highlight,
-    Color,
-    Mono,
+    #[serde(alias = "highlight", alias = "color", alias = "mono")]
+    Phosphor,
+    Tabler,
 }
 
 /// `System` follows the Windows "Animation effects" setting.
@@ -482,7 +490,7 @@ impl Default for Appearance {
             tile_size: TileSize::Medium,
             labels: true,
             density: Density::Comfortable,
-            icons: IconStyle::Highlight,
+            icons: IconStyle::Phosphor,
             motion: MotionPref::System,
             decoration: None,
         }

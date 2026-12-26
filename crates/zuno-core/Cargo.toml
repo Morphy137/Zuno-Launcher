@@ -9,7 +9,7 @@ publish.workspace = true
 # Local log reading of the Agent usage widget (enabled by the app's feature of the same name).
 agent-usage = ["dep:ruzstd", "dep:rusqlite"]
 # Hook helper, named pipe and session model of the Agents widget.
-agents = []
+agents = ["dep:rusqlite"]
 
 [dependencies]
 serde.workspace = true
@@ -46,6 +46,7 @@ features = [
   "Win32_Networking_WinHttp",
   "Win32_Security",
   "Win32_Security_Credentials",
+  "Win32_Security_Cryptography",
   "Win32_Storage_EnhancedStorage",
   "Win32_Storage_FileSystem",
   "Win32_Storage_Packaging_Appx",

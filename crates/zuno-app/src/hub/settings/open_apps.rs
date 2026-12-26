@@ -8,7 +8,7 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     InputState, Theme,
-    components::{Dropdown, Glyph, SearchInput, Toggle},
+    components::{Dropdown, Glyph, SearchInput, Tick, Toggle},
     i18n::{plural, t, t_with},
     style::focus_ring,
     theme::hsla,
@@ -91,13 +91,7 @@ fn checkbox(
         window,
         cx,
     );
-    let mark = div().flex_none().size(s(16.0)).flex().items_center().justify_center().rounded(s(4.0)).map(|el| {
-        if checked {
-            el.bg(hsla(c.accent)).child(Glyph::new("check").size(12.0).color(hsla(c.text_on_accent)))
-        } else {
-            el.bg(hsla(c.control)).shadow(vec![theme.ring(c.stroke_strong)])
-        }
-    });
+    let mark = Tick::new(id, checked);
     let el = el
         .role(Role::CheckBox)
         .flex()
@@ -151,9 +145,7 @@ fn segmented<T: Copy + PartialEq + 'static>(
             .text_size(s(11.0))
             .map(|el| {
                 if selected {
-                    el.bg(hsla(c.control))
-                        .shadow(theme.shadows(&theme.tokens().shadows.control))
-                        .font_weight(theme.semibold())
+                    el.font_weight(theme.semibold())
                 } else {
                     el.bg(hsla(c.subtle_hover).opacity(i.hover)).text_color(hsla(c.text_tertiary))
                 }
@@ -162,7 +154,19 @@ fn segmented<T: Copy + PartialEq + 'static>(
             .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 0.0)));
         items.push(div().flex_1().child(ui::measure(&element, el, window, cx).w_full()));
     }
-    div().flex().gap(s(2.0)).p(s(2.0)).rounded(s(6.0)).bg(hsla(c.subtle)).children(items).into_any_element()
+    let chosen = choices.iter().position(|(value, _)| *value == current);
+    let surface = div().rounded(s(4.0)).bg(hsla(c.control)).shadow(theme.shadows(&theme.tokens().shadows.control));
+    let light = ui::segment_light(id, chosen, choices.len(), s(2.0), s(2.0), surface, window, cx);
+    div()
+        .relative()
+        .flex()
+        .gap(s(2.0))
+        .p(s(2.0))
+        .rounded(s(6.0))
+        .bg(hsla(c.subtle))
+        .children(light)
+        .children(items)
+        .into_any_element()
 }
 
 fn dropdown<T: Copy + PartialEq + 'static>(
@@ -306,6 +310,21 @@ fn background_pane(
             Toggle::new("open-apps-background", options.background, label)
                 .on_change(|v, _, cx| set(cx, |o| o.background = v)),
         );
+    let label = t(cx, "settings.openApps.system");
+    let system = div()
+        .flex()
+        .items_center()
+        .gap(s(10.0))
+        .child(div().flex_1().min_w_0().child(div().text_size(s(12.0)).child(label.clone())).child(line(
+            theme,
+            t(cx, "settings.openApps.system.desc"),
+            10.0,
+            true,
+        )))
+        .child(
+            Toggle::new("open-apps-system", options.show_system, label)
+                .on_change(|v, _, cx| set(cx, |o| o.show_system = v)),
+        );
     let counts = [1u32, 2, 3].map(|n| (n, SharedString::from(n.to_string())));
     let mut pane = pane(theme, 360.0)
         .child(title(theme, t(cx, "settings.openApps.background")))
@@ -320,6 +339,8 @@ fn background_pane(
             window,
             cx,
         ))
+        .child(separator(theme))
+        .child(system)
         .child(separator(theme))
         .child(
             div()

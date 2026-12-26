@@ -10,7 +10,7 @@ use std::{
 
 use zuno_core::{
     discord::{
-        Inbox, Thread, capture,
+        Inbox, Place, Thread, capture,
         source::{Sample, Source, SourceError, WindowsNotifications, unix_now},
     },
     focus, launch,
@@ -18,18 +18,10 @@ use zuno_core::{
 };
 use zuno_shell::gpui::{App, AppContext as _, Global, Task};
 
-use crate::{hub, state::Store};
+use crate::{hub, state::Store, widgets::live};
 
 const SHOWING: Duration = Duration::from_secs(3);
 const WAITING: Duration = Duration::from_secs(30);
-
-/// A surface that can show the widget.
-#[derive(Clone, Copy, Debug)]
-pub enum Place {
-    Hub,
-    Desktop,
-    Dock,
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Status {
@@ -45,7 +37,7 @@ type Shared = Arc<Mutex<Box<dyn Source>>>;
 
 #[derive(Default)]
 struct Feed {
-    visible: [bool; 3],
+    visible: bool,
     settings: Option<DiscordSettings>,
     source: Option<Shared>,
     inbox: Inbox,
@@ -116,16 +108,30 @@ pub fn open(cx: &mut App) {
     .detach();
 }
 
-pub fn set_visible(place: Place, visible: bool, cx: &mut App) {
-    let feed = cx.default_global::<Feed>();
-    if feed.visible[place as usize] == visible {
-        return;
+/// Hides a conversation in Zuno until its next message. Windows' notification and Discord are left
+/// alone: Zuno cannot tell Discord that something was read.
+pub fn mark_seen(who: &str, place: &Place, cx: &mut App) {
+    see(cx, |inbox, settings| inbox.mark_seen(who, place, settings));
+}
+
+/// [`mark_seen`] for every conversation shown.
+pub fn mark_all_seen(cx: &mut App) {
+    see(cx, Inbox::mark_all_seen);
+}
+
+fn see(cx: &mut App, mark: impl FnOnce(&mut Inbox, &DiscordSettings) -> bool) {
+    let settings = Store::of(cx).config.discord().cloned().unwrap_or_default();
+    if mark(&mut cx.default_global::<Feed>().inbox, &settings) {
+        live::changed(WidgetKind::Discord, cx);
     }
-    let was = feed.visible.contains(&true);
-    feed.visible[place as usize] = visible;
-    if visible && !was {
+}
+
+/// The first surface showing the widget appeared, or the last one went.
+pub fn shown_changed(shown: bool, cx: &mut App) {
+    cx.default_global::<Feed>().visible = shown;
+    if shown {
         refresh(cx);
-    } else if !visible {
+    } else {
         schedule(cx);
     }
 }
@@ -145,19 +151,19 @@ pub fn sync(cx: &mut App) {
         feed.inbox.clear();
         feed.status = Status::Loading;
         feed.timer = None;
-        cx.refresh_windows();
+        live::changed(WidgetKind::Discord, cx);
         return;
     }
-    cx.refresh_windows();
+    live::changed(WidgetKind::Discord, cx);
     refresh(cx);
 }
 
-/// Debug builds can feed fixed messages instead of Windows' list (`ZUNO_DISCORD_SAMPLE=1`).
+/// Debug builds can feed fixed messages instead of Windows' list (`ZUNO_DISCORD_SAMPLE=1`, or the
+/// path of a script whose lines arrive as messages, see [`Sample`]).
 fn source() -> Box<dyn Source> {
-    if cfg!(debug_assertions) && std::env::var_os("ZUNO_DISCORD_SAMPLE").is_some() {
-        Box::new(Sample::default())
-    } else {
-        Box::new(WindowsNotifications)
+    match std::env::var_os("ZUNO_DISCORD_SAMPLE") {
+        Some(script) if cfg!(debug_assertions) => Box::new(Sample::new(Some(script.into()))),
+        _ => Box::<WindowsNotifications>::default(),
     }
 }
 
@@ -189,7 +195,7 @@ fn finish(notices: Result<Vec<zuno_core::discord::Notice>, SourceError>, sharing
     let Some(settings) = feed.settings.clone() else { return };
     let now = unix_now();
     let (status, mut changed) = match notices {
-        Ok(notices) => (Status::Ready, feed.inbox.ingest(notices)),
+        Ok(notices) => (Status::Ready, feed.inbox.ingest(notices, now, settings.keep.seconds())),
         Err(SourceError::Denied) => (Status::Denied, false),
         Err(SourceError::Failed(e)) => {
             if feed.status != Status::Failed {
@@ -212,7 +218,7 @@ fn finish(notices: Result<Vec<zuno_core::discord::Notice>, SourceError>, sharing
         .collect();
     let again = std::mem::take(&mut feed.again);
     if changed {
-        cx.refresh_windows();
+        live::changed(WidgetKind::Discord, cx);
     }
     if !new_servers.is_empty() {
         hub::edit(cx, |c| {
@@ -231,7 +237,7 @@ fn schedule(cx: &mut App) {
     if feed.reading || feed.settings.is_none() {
         return;
     }
-    let wait = if feed.visible.contains(&true) { SHOWING } else { WAITING };
+    let wait = if feed.visible { SHOWING } else { WAITING };
     let timer = cx.spawn(async move |cx| {
         cx.background_executor().timer(wait).await;
         cx.update(refresh);

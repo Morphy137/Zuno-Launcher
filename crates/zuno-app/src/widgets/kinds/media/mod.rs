@@ -5,7 +5,9 @@
 
 mod art;
 mod desktop;
+mod panel;
 pub mod parts;
+mod volume;
 
 use std::time::Duration;
 use zuno_core::tokens::sizes::RAIL_TILE;
@@ -15,7 +17,7 @@ use zuno_core::{
     catalog::lookup::Lookup,
     config::{Config, Item, Target},
     dock::media::{self, MediaCommand, MediaInfo},
-    tokens::Rgba,
+    tokens::{DurationToken, EasingToken, Rgba},
     widgets::{
         MediaSettings, Widget, WidgetKind, WidgetSize,
         media::{ArtworkLook, Player, Timeline, classify, clock},
@@ -34,7 +36,8 @@ use zuno_ui::{
     Theme,
     components::Glyph,
     i18n::t,
-    theme::{TextSize, hsla},
+    motion::{Transition, animate, child_id},
+    theme::hsla,
 };
 
 pub use self::art::{Artwork, Blob, Cover, glow_pixels, stamp as image_stamp};
@@ -42,7 +45,7 @@ use self::parts::Kit;
 use super::super::{Host, Spec};
 use crate::{
     app::{Input, Inputs},
-    hub::ui::{self, handler, interactive},
+    hub::ui::{handler, interactive},
     state::Store,
 };
 
@@ -138,6 +141,8 @@ pub struct Now {
     /// Never [`ArtworkLook::Match`].
     pub look: ArtworkLook,
     pub accent: Rgba,
+    /// The accent it settles on ([`Now::glide_accent`]): what stands in for a missing cover.
+    pub art_accent: Rgba,
     pub on_accent: Rgba,
     pub cover: Option<Cover>,
     /// The playing app's catalog icon and name.
@@ -162,9 +167,22 @@ impl Now {
             info: info.clone(),
             player,
             accent,
+            art_accent: accent,
             cover,
             settings,
         }
+    }
+
+    /// Moves the accent of the surface `id` from the last track's to this one's, along with the
+    /// cover.
+    pub fn glide_accent(mut self, id: &'static str, window: &mut Window, cx: &mut App) -> Now {
+        let transition = Transition::token(cx, DurationToken::Normal, EasingToken::Standard);
+        let t = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
+        let [r, g, b] = [("r", self.accent.r), ("g", self.accent.g), ("b", self.accent.b)].map(|(channel, v)| {
+            t(animate(child_id(&id.into(), channel), f32::from(v) / 255.0, transition, window, cx))
+        });
+        self.accent = Rgba { r, g, b, a: self.accent.a };
+        self
     }
 
     pub fn artist(&self, cx: &App) -> SharedString {
@@ -204,10 +222,17 @@ impl Now {
         let step = art::spin_step(self.spins(theme), cx);
         if spins {
             parts::tick(id, SPIN_FRAME, hwnd, window, cx);
-        } else if self.info.playing && self.timeline().is_some() && (self.settings.progress || self.settings.times) {
-            parts::tick(id, SECOND, hwnd, window, cx);
+        } else {
+            self.follow(id, hwnd, window, cx);
         }
         if self.settings.spin { step } else { 0 }
+    }
+
+    /// Redraws the surface once a second while the track plays and its position shows.
+    pub fn follow(&self, id: &'static str, hwnd: isize, window: &mut Window, cx: &mut App) {
+        if self.info.playing && self.timeline().is_some() && (self.settings.progress || self.settings.times) {
+            parts::tick(id, SECOND, hwnd, window, cx);
+        }
     }
 }
 
@@ -226,49 +251,57 @@ pub fn is_shown(hwnd: isize) -> bool {
 pub fn card_radius(host: Host, info: Option<&MediaInfo>, cx: &App) -> f32 {
     match (host, info) {
         (Host::Desktop(_), Some(info)) => desktop::radius(settings(cx).look.of(classify(&info.source))),
+        (Host::Desktop(_), None) => 14.0,
         _ => 8.0,
     }
 }
 
-fn idle(size: WidgetSize, desktop: bool, theme: &Theme, cx: &App) -> AnyElement {
-    let c = &theme.tokens().colors;
-    let (pad, side, text) = match size {
-        WidgetSize::Small => (10.0, 24.0, TextSize::Small),
-        WidgetSize::Medium => (12.0, 28.0, TextSize::Small),
-        WidgetSize::Large => (16.0, 36.0, TextSize::Control),
-    };
-    div()
-        .when(desktop, |el| el.w_full().flex_1().h_full().min_h_0().justify_center())
-        .flex()
-        .items_center()
-        .gap(theme.px(10.0))
-        .p(theme.px(pad))
-        .child(idle_ring(side, 2.0, side * 0.5, theme))
-        .child(
-            ui::ellipsis(t(cx, "widgets.media.idle"))
-                .text_size(theme.text_size(text))
-                .text_color(hsla(c.text_secondary)),
-        )
-        .into_any_element()
-}
-
-/// The inside of the card in the panel or on the desktop.
+/// The inside of the card in the panel or on the desktop; `size` is the panel card's.
 pub fn body(
     media: Option<&MediaInfo>,
     host: Host,
     size: WidgetSize,
+    width: f32,
     art: &mut Artwork,
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
-    let desktop = matches!(host, Host::Desktop(_));
     let theme = Theme::for_window(window, cx).clone();
-    let Some(info) = media else { return vec![idle(size, desktop, &theme, cx)] };
-    let now = Now::of(info, &theme, cx);
-    vec![match host {
-        Host::Panel(hwnd) => panel(&now, hwnd, art, theme, window, cx),
-        Host::Desktop(hwnd) => desktop::card(&now, hwnd, size, art, theme, window, cx),
-    }]
+    // Music starting or ending: one state fades out before the other fades in, so the last
+    // session is kept while it leaves.
+    let last = window.use_keyed_state("music-last", cx, |_, _| None::<MediaInfo>);
+    let transition = Transition::token(cx, DurationToken::Normal, EasingToken::Standard);
+    let on = animate("music-stage", f32::from(u8::from(media.is_some())), transition, window, cx);
+    let info = match media {
+        Some(info) => {
+            last.update(cx, |last, _| {
+                if last.as_ref() != Some(info) {
+                    *last = Some(info.clone());
+                }
+            });
+            Some(info.clone())
+        }
+        None if on > 0.5 => last.read(cx).clone(),
+        None => None,
+    };
+    let (content, opacity) = match info.filter(|_| on > 0.5) {
+        Some(info) => {
+            let now = Now::of(&info, &theme, cx).glide_accent("music-accent", window, cx);
+            let content = match host {
+                Host::Panel(hwnd) => panel::card(&now, size, hwnd, art, window, cx).into_any_element(),
+                Host::Desktop(hwnd) => desktop::card(&now, hwnd, width, art, theme, window, cx),
+            };
+            (content, on * 2.0 - 1.0)
+        }
+        None => {
+            let content = match host {
+                Host::Panel(_) => panel::idle(size, &theme, window, cx).into_any_element(),
+                Host::Desktop(_) => desktop::idle(width, theme, cx),
+            };
+            (content, 1.0 - on * 2.0)
+        }
+    };
+    vec![div().size_full().when(opacity < 1.0, |el| el.opacity(opacity.max(0.0))).child(content).into_any_element()]
 }
 
 /// Opens the player on a click, when the setting allows it.
@@ -288,54 +321,8 @@ fn opens_player(
     el.flex_none().dimming().child(child).into_any_element()
 }
 
-fn panel(now: &Now, hwnd: isize, art: &mut Artwork, theme: Theme, window: &mut Window, cx: &mut App) -> AnyElement {
-    let step = now.animate("music-panel", hwnd, true, window, cx);
-    let kit = Kit::new(theme, 1.0);
-    let c = &kit.theme.tokens().colors;
-    let cover = parts::cover(&kit, now, art, ("panel-record", "panel-art"), 42.0, 6.0, true, step, window);
-    let cover = opens_player("music-open", now, cover, window, cx);
-    let row = div()
-        .flex()
-        .items_center()
-        .gap(kit.px(10.0))
-        .child(cover)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(kit.px(1.0))
-                .child(ui::ellipsis(now.info.title.clone()).text_size(kit.px(12.0)).font_weight(kit.theme.semibold()))
-                .child(ui::ellipsis(now.artist(cx)).text_size(kit.px(11.0)).text_color(hsla(c.text_secondary))),
-        )
-        .child(parts::play_button(&kit, now, "music-play", (30.0, 13.0), window, cx));
-    let time =
-        |text: SharedString| div().flex_none().text_size(kit.px(9.0)).text_color(hsla(c.text_tertiary)).child(text);
-    let times = now.times();
-    let progress = now.progress().map(|p| {
-        div()
-            .flex()
-            .items_center()
-            .gap(kit.px(8.0))
-            .children(times.clone().map(|(elapsed, _)| time(elapsed)))
-            .child(parts::bar(kit.px(3.0), p, hsla(now.accent), hsla(c.track)).flex_1())
-            .children(times.map(|(_, total)| time(total)))
-    });
-    div()
-        .flex()
-        .flex_col()
-        .gap(kit.px(8.0))
-        .p(kit.px(10.0))
-        .rounded(kit.px(8.0))
-        .bg(parts::tint(now.accent, 0.10, 1.0))
-        .child(row)
-        .children(progress)
-        .into_any_element()
-}
-
-/// An empty track ring with the music glyph inside: what Music shows with nothing playing (the rail
-/// icon and the panel card's mark), like the designed ring without its progress or cover.
+/// An empty track ring with the music glyph inside: the rail icon with nothing playing, like the
+/// designed ring without its progress or cover.
 fn idle_ring(side: f32, thickness: f32, glyph: f32, theme: &Theme) -> zuno_shell::gpui::Div {
     let color = hsla(theme.tokens().colors.glyph);
     div()

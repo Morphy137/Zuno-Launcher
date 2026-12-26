@@ -71,19 +71,17 @@ impl SetRuntime {
         }
         let displays = native::displays();
         let windows = self.open_windows();
+        let lookup = Lookup::new(apps);
         config
             .sets
             .iter()
             .filter_map(|set| {
-                let open: Vec<isize> = self.open_items(set, apps, &windows).into_iter().flatten().collect();
-                let monitors: HashSet<usize> = open.iter().filter_map(|&w| native::display_of(w, &displays)).collect();
-                (!open.is_empty()).then(|| RunningSetView {
-                    set_id: set.id.clone(),
-                    name: set.name.clone(),
-                    open: open.len(),
-                    total: set.items.len(),
-                    monitors: monitors.len().max(1),
-                })
+                let open = self.open_items(set, apps, &windows);
+                let monitors: HashSet<usize> =
+                    open.iter().flatten().filter_map(|&w| native::display_of(w, &displays)).collect();
+                open.iter()
+                    .any(Option::is_some)
+                    .then(|| RunningSetView::new(set, &open, monitors.len().max(1), &lookup))
             })
             .collect()
     }
@@ -95,7 +93,6 @@ impl SetRuntime {
     /// Launches every item of `set` and places each window at its saved position; items whose
     /// window Zuno opened earlier and that is still open are placed again instead of opened
     /// twice. Progress arrives as [`Input::SetProgress`], the end as [`Input::SetDone`].
-    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
     pub fn launch(&mut self, set: &Set, apps: &[CatalogApp], inputs: Inputs) {
         if !self.busy.insert(set.id.clone()) {
             return;

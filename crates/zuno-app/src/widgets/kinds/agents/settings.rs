@@ -6,22 +6,26 @@ use zuno_core::{
         Agent, gemini_installed,
         install::{self, Command, Status},
     },
-    widgets::agents::{AgentsSettings, Category, DockShows, Requests, Rule, Then},
+    widgets::{
+        WidgetKind,
+        agents::{AgentsSettings, Category, DockShows, Requests, Rule, Then},
+    },
 };
 use zuno_shell::gpui::{
     AnyElement, App, Div, ElementId, Global, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, rgb,
 };
 use zuno_ui::{
-    components::{Button, Dropdown, Toggle},
+    components::{Button, Dropdown, Tick, Toggle},
     i18n::{plural, t, t_with},
+    marker::Lit,
 };
 
 use super::{
     feed,
     ui::{self, Look},
 };
-use crate::{hub, picture::Shape, state::Store};
+use crate::{hub, picture::Shape, state::Store, widgets::live};
 
 fn set(cx: &mut App, f: impl FnOnce(&mut AgentsSettings)) {
     hub::edit(cx, |c| c.edit_agents(f));
@@ -211,7 +215,7 @@ fn install_hooks(cx: &mut App) {
         Err(e) => t_with(cx, "widgets.agents.settings.failed", &[("error", &e)]),
     };
     *cx.default_global::<InstallUi>() = InstallUi { previewing: false, message: Some(message) };
-    cx.refresh_windows();
+    live::changed(WidgetKind::Agents, cx);
 }
 
 fn uninstall_hooks(cx: &mut App) {
@@ -224,7 +228,7 @@ fn uninstall_hooks(cx: &mut App) {
         Err(e) => t_with(cx, "widgets.agents.settings.failed", &[("error", &e)]),
     };
     *cx.default_global::<InstallUi>() = InstallUi { previewing: false, message: Some(message) };
-    cx.refresh_windows();
+    live::changed(WidgetKind::Agents, cx);
 }
 
 fn agent_row(
@@ -279,6 +283,11 @@ fn agents(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
         "widgets.agents.settings.codexReading",
         &[("sessions", &plural(cx, "widgets.agents.sessions", codex_sessions as u64, &[]))],
     );
+    let opencode_detail = t_with(
+        cx,
+        "widgets.agents.settings.codexReading",
+        &[("sessions", &plural(cx, "widgets.agents.sessions", count_of(Agent::OpenCode, cx) as u64, &[]))],
+    );
     let gemini = gemini_installed();
     let gemini_detail = if gemini {
         t(cx, "widgets.agents.settings.geminiDetected")
@@ -303,7 +312,15 @@ fn agents(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
         }))
         .child(agent_row(look, Agent::Gemini, status(look, gemini, gemini_detail), settings.gemini, gemini, |s, v| {
             s.gemini = v
-        }));
+        }))
+        .child(agent_row(
+            look,
+            Agent::OpenCode,
+            status(look, true, opencode_detail),
+            settings.open_code,
+            true,
+            |s, v| s.open_code = v,
+        ));
     if feed::pipe_failed(cx) {
         column = column.child(
             look.text(t(cx, "widgets.agents.settings.pipeFailed"), 11.0, ui::color(ui::DENY)).whitespace_normal(),
@@ -340,7 +357,7 @@ fn agents(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
                         Button::secondary("agents-install-cancel", t(cx, "widgets.agents.settings.cancel")).on_click(
                             |_, cx| {
                                 cx.default_global::<InstallUi>().previewing = false;
-                                cx.refresh_windows();
+                                live::changed(WidgetKind::Agents, cx);
                             },
                         ),
                     ),
@@ -348,7 +365,7 @@ fn agents(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
     } else {
         let open_preview: fn(&mut App) = |cx| {
             *cx.default_global::<InstallUi>() = InstallUi { previewing: true, message: None };
-            cx.refresh_windows();
+            live::changed(WidgetKind::Agents, cx);
         };
         let mut links = div().flex().flex_wrap().gap(look.px(16.0));
         links = match hooks {
@@ -404,37 +421,44 @@ fn segmented(look: &Look, category: Category, current: Rule, cx: &App) -> Div {
         (Rule::Ask, "widgets.agents.rule.ask", look.primary()),
         (Rule::Deny, "widgets.agents.rule.deny", ui::color(ui::DENY)),
     ];
-    div().flex().flex_none().w(look.px(200.0)).p(look.px(2.0)).rounded(look.px(6.0)).bg(look.ink(0.04)).children(
-        options.into_iter().enumerate().map(|(i, (rule, key, tint))| {
-            let selected = rule == current;
-            let mut text = look.text(t(cx, key), 12.0, if selected { tint } else { look.secondary() });
-            if selected {
-                text = text.font_weight(look.semibold());
-            }
-            div()
-                .id((SharedString::from(format!("agents-rule-{}", category.key())), i))
-                .flex_1()
-                .h(look.px(22.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(look.px(4.0))
-                .cursor_pointer()
-                .when(selected, |el| el.bg(look.card()).shadow(vec![look.theme.shadow(&shadow)]))
-                .child(text)
-                .on_click(move |_, _, cx| set(cx, |s| s.rules.set(category, rule)))
-        }),
-    )
+    let group = SharedString::from(format!("agents-rule-{}", category.key()));
+    let chosen = options.iter().position(|(rule, ..)| *rule == current).unwrap_or(0);
+    let card = div().size_full().rounded(look.px(4.0)).bg(look.card()).shadow(vec![look.theme.shadow(&shadow)]);
+    let mut card = Some(Lit::new(group.clone(), chosen, card));
+    // The card glides from one to another behind the labels.
+    let places = (0..options.len())
+        .map(|i| div().relative().flex_1().children(if i == chosen { card.take() } else { None }))
+        .collect::<Vec<_>>();
+    let places = div().absolute().inset(look.px(2.0)).flex().children(places);
+    let track = div().relative().flex().flex_none().w(look.px(200.0)).p(look.px(2.0)).rounded(look.px(6.0));
+    track.bg(look.ink(0.04)).child(places).children(options.into_iter().enumerate().map(|(i, (rule, key, tint))| {
+        let selected = rule == current;
+        let mut text = look.text(t(cx, key), 12.0, if selected { tint } else { look.secondary() });
+        if selected {
+            text = text.font_weight(look.semibold());
+        }
+        div()
+            .id((group.clone(), i))
+            .flex_1()
+            .h(look.px(22.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .child(text)
+            .on_click(move |_, _, cx| set(cx, |s| s.rules.set(category, rule)))
+    }))
 }
 
 fn permissions(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
     let rows = Category::ALL.into_iter().map(|category| {
         let key = category.key();
+        let glyph = if category == Category::EditFiles { "pen" } else { key };
         div()
             .flex()
             .items_center()
             .gap(look.px(10.0))
-            .child(ui::icon(look, key, 15.0, look.secondary()))
+            .child(ui::icon(look, glyph, 15.0, look.secondary()))
             .child(label(
                 look,
                 t(cx, &format!("widgets.agents.category.{key}")),
@@ -490,22 +514,13 @@ fn checkbox(
     on: bool,
     apply: fn(&mut AgentsSettings, bool),
 ) -> AnyElement {
-    let accent = look.theme.tokens().colors.accent;
-    let box_ =
-        div().flex_none().size(look.px(16.0)).rounded(look.px(4.0)).flex().items_center().justify_center().map(|el| {
-            if on {
-                el.bg(zuno_ui::theme::hsla(accent)).child(ui::icon(look, "tick", 12.0, rgb(0xFFFFFF).into()))
-            } else {
-                el.border_1().border_color(look.ink(0.25)).bg(look.card())
-            }
-        });
     div()
         .id(id)
         .flex()
         .items_center()
         .gap(look.px(10.0))
         .cursor_pointer()
-        .child(box_)
+        .child(Tick::new(id, on))
         .child(look.text(title, 12.0, look.primary()))
         .on_click(move |_, _, cx| set(cx, |s| apply(s, !on)))
         .into_any_element()

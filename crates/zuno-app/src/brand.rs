@@ -21,7 +21,7 @@ use crate::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 // Each variant is drawn by some of the widgets' features.
-#[cfg_attr(not(all(feature = "agents", feature = "discord", feature = "service-status")), allow(dead_code))]
+#[cfg_attr(not(all(feature = "agents", feature = "agent-usage", feature = "discord")), allow(dead_code))]
 pub enum Brand {
     /// Claude desktop (Claude Code has no app of its own).
     Claude,
@@ -31,9 +31,6 @@ pub enum Brand {
     Antigravity,
     OpenCode,
     Discord,
-    /// The service's mark: GitHub Desktop is not the service.
-    GitHub,
-    Cloudflare,
 }
 
 impl Brand {
@@ -55,9 +52,6 @@ impl Brand {
                 ("opencode-dark", include_bytes!("../../../resources/icons/brands/opencode-dark.svg"))
             }
             (Self::Discord, _) => ("discord", include_bytes!("../../../resources/icons/brands/discord.svg")),
-            (Self::GitHub, false) => ("github", include_bytes!("../../../resources/icons/brands/github.svg")),
-            (Self::GitHub, true) => ("github-dark", include_bytes!("../../../resources/icons/brands/github-dark.svg")),
-            (Self::Cloudflare, _) => ("cloudflare", include_bytes!("../../../resources/icons/brands/cloudflare.svg")),
         }
     }
 
@@ -82,7 +76,6 @@ impl Brand {
             }
             Self::OpenCode => &[|a| a.name.eq_ignore_ascii_case("OpenCode")],
             Self::Discord => &[|a| a.id.ends_with("\\discord.exe"), |a| a.name.eq_ignore_ascii_case("Discord")],
-            Self::GitHub | Self::Cloudflare => &[],
         }
     }
 
@@ -153,14 +146,12 @@ mod tests {
             app("ChatGPT", AppKind::Store, store("OpenAI.Codex_2p2nqsd0c76g0!App"), Some("gpt")),
             app("Claude", AppKind::Store, store("Claude_pzs8sxrjxfjjc!Claude"), Some("cla")),
             app("Google Antigravity", AppKind::Win32, exe("C:\\Antigravity.exe"), Some("antigravity")),
-            app("GitHub Desktop", AppKind::Win32, exe("C:\\GitHubDesktop.exe"), Some("ghd")),
         ];
         assert_eq!(Brand::Claude.installed(&apps), Some("cla"));
         assert_eq!(Brand::OpenAi.installed(&apps), Some("gpt"));
         assert_eq!(Brand::Discord.installed(&apps), Some("dis"));
         assert_eq!(Brand::Gemini.installed(&apps), None);
         assert_eq!(Brand::Antigravity.installed(&apps), Some("antigravity"));
-        assert_eq!(Brand::GitHub.installed(&apps), None, "GitHub Desktop is not the service");
     }
 
     #[test]
@@ -171,16 +162,7 @@ mod tests {
 
     #[test]
     fn bundled_icons_parse_in_both_schemes() {
-        let all = [
-            Brand::Claude,
-            Brand::OpenAi,
-            Brand::Gemini,
-            Brand::Antigravity,
-            Brand::OpenCode,
-            Brand::Discord,
-            Brand::GitHub,
-            Brand::Cloudflare,
-        ];
+        let all = [Brand::Claude, Brand::OpenAi, Brand::Gemini, Brand::Antigravity, Brand::OpenCode, Brand::Discord];
         for brand in all {
             for dark in [false, true] {
                 let (name, bytes) = brand.bundled(dark);
@@ -189,7 +171,7 @@ mod tests {
             }
         }
         // No white tile behind the glyphs: only Claude and Discord draw their own background.
-        for brand in [Brand::OpenAi, Brand::Gemini, Brand::OpenCode, Brand::GitHub, Brand::Cloudflare] {
+        for brand in [Brand::OpenAi, Brand::Gemini, Brand::OpenCode] {
             assert!(!std::str::from_utf8(brand.bundled(true).1).unwrap().contains("<rect"), "{brand:?}");
         }
     }

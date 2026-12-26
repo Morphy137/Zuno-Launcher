@@ -109,12 +109,15 @@ impl RenderOnce for Slider {
             cx,
         );
         let value = drag.unwrap_or(self.value);
+        // A drag holds the thumb; the keys and a value set elsewhere move it.
+        let moves = if drag.is_some() { Transition::INSTANT } else { Transition::hover(cx) };
+        let shown = animate(child_id(&id, "at"), f32::from(value), moves, window, cx);
 
         let theme = Theme::for_window(window, cx);
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
         let travel = WIDTH - THUMB;
-        let offset = travel * f32::from(value) / 100.0;
+        let offset = travel * shown / 100.0;
         // The thumb: card-coloured with an accent ring that thins on hover (5 → 4 px).
         let thumb = div()
             .absolute()

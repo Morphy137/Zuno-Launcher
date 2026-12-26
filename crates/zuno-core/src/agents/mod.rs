@@ -4,17 +4,23 @@
 //! ([`install`]). That helper ([`helper`]) hands the event to the running Zuno over a named pipe
 //! ([`pipe`]) and, for a permission request, waits for the answer the rules ([`rules`]) or the
 //! user give. When Zuno is not running the helper prints nothing and the agent behaves as usual.
-//! Codex sessions are read from its session files ([`codex`], read-only). The session model
-//! ([`sessions`]) is UI-agnostic; the app draws it.
+//! What each agent writes on disk is read too, never changed: Claude Code's session list and
+//! transcripts ([`claude`], so its sessions show without hooks), Codex's session files ([`codex`])
+//! and OpenCode's database ([`opencode`]). The session model ([`sessions`]) is UI-agnostic; the
+//! app draws it.
 
+pub mod claude;
 pub mod codex;
 pub mod helper;
 pub mod install;
 pub mod native;
+pub mod opencode;
 pub mod pipe;
+pub mod process;
 pub mod protocol;
 pub mod rules;
 pub mod sessions;
+mod tail;
 
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +31,7 @@ pub enum Agent {
     Claude,
     Codex,
     Gemini,
+    OpenCode,
 }
 
 impl Agent {
@@ -33,6 +40,7 @@ impl Agent {
             Agent::Claude => "Claude Code",
             Agent::Codex => "Codex",
             Agent::Gemini => "Gemini CLI",
+            Agent::OpenCode => "OpenCode",
         }
     }
 }

@@ -10,7 +10,6 @@ upstream) so idle windows stop redrawing. With the patch every number beats the 
 Throwaway code. Windows 11 (build 26300), 1920×1080 @ 100 %, 120 Hz display, release build, same machine
 as the Tauri numbers in `docs/mvp.md`.
 
-![Dock, hub and five desktop widgets](screenshots/overview.jpg)
 ![Dock, hover label](screenshots/dock-zoom.png)
 
 ## Run

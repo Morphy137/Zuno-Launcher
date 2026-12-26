@@ -1,4 +1,4 @@
-# Logos and glyphs of the GitHub and Service status widgets
+# Logos and glyphs of the GitHub widget
 
 ## Brand mark
 
@@ -12,5 +12,5 @@ GitHub; the mark only identifies the account the widget shows. Do not use it to 
 
 ## Glyphs
 
-`globe`, `pulse`, `merge`, `branch`, `rerun`, `comment`, `users`, `issue`, `eye`, `edit`, `failed` and
+`merge`, `branch`, `rerun`, `comment`, `users`, `issue`, `eye`, `edit`, `failed` and
 `passed` were drawn for Zuno and are part of the project (same license as the repository).

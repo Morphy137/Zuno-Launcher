@@ -6,11 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use zuno_core::{
-    dock::view::DockView,
-    tokens::sizes::{WELL_HEIGHT, WELL_PAD_X},
-    widgets::WidgetKind,
-};
+use zuno_core::{dock::view::DockView, tokens::sizes::WELL_HEIGHT, widgets::WidgetKind};
 use zuno_shell::gpui::{
     AnyElement, App, Bounds, Context, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder, Pixels, Point, Render, Role,
@@ -19,10 +15,10 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     Theme,
-    components::{AppIcon, Glyph, ItemKind},
+    components::{Glyph, ItemKind},
     i18n::{t, t_with},
-    motion::{Transition, animate},
-    style::{Numeric as _, mix, press_scale},
+    motion::{Transition, animate, animate_from},
+    style::{Numeric as _, mix},
     theme::hsla,
 };
 
@@ -31,29 +27,11 @@ use super::{
     flyout::{self, Card, Kind},
     layout::{self, Content, PartKind},
     motion::MotionExt as _,
-    netflyout::Which,
     shape::{self, Stops},
+    slots, strip,
+    tokens::press,
 };
 use crate::state::Store;
-
-/// Parts that slide to their new place when the section changes (the apps fade in instead).
-pub const FLIP_PARTS: [PartKind; 15] = [
-    PartKind::Left,
-    PartKind::Divider,
-    PartKind::WellsDivider,
-    PartKind::Renewal,
-    PartKind::Running,
-    PartKind::Focus,
-    PartKind::Usage,
-    PartKind::OpenApps,
-    PartKind::Discord,
-    PartKind::Games,
-    PartKind::Agents,
-    PartKind::Github,
-    PartKind::Status,
-    PartKind::Media,
-    PartKind::Actions,
-];
 
 const DOT_ACTIVE_DIAMETER: f32 = 6.0;
 const DOT_INACTIVE_DIAMETER: f32 = 4.5;
@@ -125,8 +103,7 @@ pub fn content(view: &DockView, cx: &App) -> Content {
         agents: super::agents::width(cx),
         #[cfg(not(feature = "agents"))]
         agents: None,
-        github: super::netflyout::github_width(cx),
-        status: super::netflyout::status_width(cx),
+        github: super::github::width(cx),
         open_apps: super::open_apps::well_width(cx),
         discord: super::discord::well_width(cx),
         media: super::media::measure(view.media.as_ref(), cx),
@@ -159,7 +136,7 @@ fn points(pts: &[(f32, f32)], origin: Point<Pixels>) -> Vec<Point<Pixels>> {
 }
 
 /// Bounds in logical px.
-fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+pub(super) fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
     Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
 }
 
@@ -203,18 +180,27 @@ fn part_of_flyout(kind: Kind) -> PartKind {
         Kind::Games => PartKind::Games,
         Kind::Agents => PartKind::Agents,
         Kind::Subs => PartKind::Renewal,
-        Kind::Net(Which::Github) => PartKind::Github,
-        Kind::Net(Which::Status) => PartKind::Status,
+        Kind::Github => PartKind::Github,
     }
 }
 
 impl Dock {
-    pub(super) fn hot(&self, control: Control) -> bool {
-        self.pointer_on == Some(control) || self.hovered == Some(control)
+    pub(super) fn running_shown(&self) -> Option<zuno_core::hub::RunningSetView> {
+        self.view.running_set.clone().or_else(|| self.parting.running_set.clone())
     }
 
-    pub(super) fn active(&self, control: Control) -> bool {
-        self.pressed == Some(control) && self.pointer_on == Some(control)
+    #[cfg(feature = "focus")]
+    fn focus_shown(&self) -> Option<zuno_core::dock::view::FocusWell> {
+        self.view.focus.clone().or_else(|| self.parting.focus.clone())
+    }
+
+    fn media_shown(&self) -> Option<zuno_core::dock::view::MediaView> {
+        self.view.media.clone().or_else(|| self.parting.media.clone())
+    }
+
+    #[cfg_attr(not(any(feature = "media", feature = "focus", feature = "zuno-actions")), allow(dead_code))]
+    pub(super) fn hot(&self, control: Control) -> bool {
+        self.pointer_on == Some(control) || self.hovered == Some(control)
     }
 
     pub(super) fn hit(&self, at: Point<Pixels>) -> Option<Control> {
@@ -243,7 +229,7 @@ impl Dock {
         #[cfg(feature = "agents")]
         self.agents_pointer(at);
         self.subs_pointer(at);
-        self.net_pointer(at);
+        self.github_pointer(at);
         self.holds_pointer(at);
         let hit = self.hit(at);
         self.actions_pointer(hit, at, cx);
@@ -271,28 +257,83 @@ impl Dock {
         }
         cx.notify();
     }
+}
 
-    /// FLIP offset of a part during a section switch.
-    fn flip(&self, kind: PartKind, theme: &Theme, now: Instant) -> f32 {
-        let Some(switch) = &self.switch else { return 0.0 };
-        let Some(&(_, dx)) = switch.offsets.iter().find(|(k, _)| *k == kind) else { return 0.0 };
-        let m = &theme.tokens().motion;
-        let fast = m.duration_fast();
-        if fast.is_zero() {
-            return 0.0;
+impl Dock {
+    /// The dots of the sets, centred in their column: the active one is bigger and lit, and with
+    /// more sets than fit they turn like a wheel, the next one coming in at the end.
+    #[allow(clippy::too_many_arguments)]
+    fn section_dots(
+        &self,
+        left: f32,
+        body_h: f32,
+        parts: &mut Vec<AnyElement>,
+        hits: &mut Vec<(Control, Bounds<Pixels>)>,
+        theme: &Theme,
+        now: Instant,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let tokens = theme.tokens();
+        let c = &tokens.colors;
+        let u = |v: f32| v * tokens.ui_scale;
+        let count = self.view.sections.len();
+        let visible = visible_sections(count, self.view.active);
+        let size = |i: usize| if i == self.view.active { DOT_ACTIVE_DIAMETER } else { DOT_INACTIVE_DIAMETER };
+        let total = visible.iter().map(|&i| size(i)).sum::<f32>() + DOT_GAP * visible.len().saturating_sub(1) as f32;
+        let mut centres = Vec::with_capacity(visible.len());
+        let mut y = -total / 2.0;
+        for &i in &visible {
+            centres.push(y + size(i) / 2.0);
+            y += size(i) + DOT_GAP;
         }
-        let t = (now.saturating_duration_since(switch.at).as_secs_f32() / fast.as_secs_f32()).min(1.0);
-        dx * (1.0 - m.enter.ease(t))
-    }
-
-    fn press_of(&self, control: Control, theme: &Theme, window: &mut Window) -> f32 {
-        let normal = theme.tokens().motion.duration_normal();
-        match self.presses.iter().find(|(c, _)| *c == control) {
-            Some((_, at)) if at.elapsed() < normal => {
-                window.request_animation_frame();
-                press_scale(at.elapsed(), normal, theme)
+        let x = left + u(layout::DOTS_X + layout::DOTS_W / 2.0);
+        let (enter, exit) = (Transition::enter(cx), Transition::exit(cx));
+        for i in 0..count {
+            let place = visible.iter().position(|&v| v == i);
+            let shown = animate(
+                ("dot-shown", i),
+                f32::from(u8::from(place.is_some())),
+                if place.is_some() { enter } else { exit },
+                window,
+                cx,
+            );
+            if place.is_none() && shown <= 0.0 {
+                continue;
             }
-            _ => 1.0,
+            let control = Control::Dot(i);
+            // One that comes in or goes out does it past the end it is next to.
+            let after = (i + count - self.view.active) % count.max(1) <= count / 2;
+            let end = if after { y + DOT_INACTIVE_DIAMETER / 2.0 } else { -y - DOT_INACTIVE_DIAMETER / 2.0 };
+            let centre = place.map_or(end, |at| centres[at]);
+            let centre = body_h / 2.0 + u(animate_from(("dot-y", i), end, centre, enter, window, cx));
+            let d = animate(("dot-d", i), size(i), enter, window, cx);
+            let lit = animate(("dot-lit", i), f32::from(u8::from(i == self.view.active)), enter, window, cx);
+            let hover = self.touch.hover(control, now);
+            let rest = mix(hsla(c.section_dot), hsla(c.text_secondary), hover);
+            let side = u(d) * (1.0 + 0.2 * hover) * self.touch.scale(control, press::GLYPH, now);
+            let name = self.view.sections[i].name.clone();
+            parts.push(
+                div()
+                    .id(("dot", i))
+                    .role(Role::Button)
+                    .aria_label(t_with(cx, "dock.section.switch", &[("name", &name)]))
+                    .absolute()
+                    .left(px(x - side / 2.0))
+                    .top(px(centre - side / 2.0))
+                    .size(px(side))
+                    .rounded(px(side / 2.0))
+                    .bg(mix(rest, hsla(c.accent), lit))
+                    .opacity(shown)
+                    .when_active(lit > 0.5, |d| d.shadow(theme.shadows(&tokens.shadows.indicator)))
+                    .into_any_element(),
+            );
+            if let Some(at) = place {
+                // A bigger hit target than the dot, without changing the layout.
+                let half = size(i) / 2.0 + (DOT_GAP / 2.0).min(2.25);
+                let top = body_h / 2.0 + u(centres[at] - half);
+                hits.push((control, rect(x - u(8.0), top, u(16.0), u(2.0 * half))));
+            }
         }
     }
 }
@@ -300,7 +341,14 @@ impl Dock {
 impl Dock {
     /// Today's usage under the well while its preview shows, with the room it takes.
     #[cfg(feature = "agent-usage")]
-    fn usage_preview(&mut self, anchor: f32, body_h: f32, theme: &Theme, window: &Window, cx: &App) -> Option<Card> {
+    fn usage_preview(
+        &mut self,
+        anchor: f32,
+        body_h: f32,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Card> {
         use crate::widgets::kinds::agent_usage::dock as usage;
         if !self.flyouts.shows(Kind::Usage) {
             return None;
@@ -310,11 +358,11 @@ impl Dock {
         let at = flyout::slot(anchor, width, body_h, self.screen_width(window), z);
         let bounds = Bounds::new(at, size(px(width), px(height)));
         self.usage.set_area(flyout::card_region(bounds, body_h, z));
-        Some(Card::new(usage::preview(theme.clone(), cx).into_any_element(), bounds, theme))
+        Some(Card::new(usage::preview(theme.clone(), window, cx).into_any_element(), bounds, theme))
     }
 
     #[cfg(not(feature = "agent-usage"))]
-    fn usage_preview(&mut self, _: f32, _: f32, _: &Theme, _: &Window, _: &App) -> Option<Card> {
+    fn usage_preview(&mut self, _: f32, _: f32, _: &Theme, _: &mut Window, _: &mut App) -> Option<Card> {
         None
     }
 
@@ -342,7 +390,7 @@ impl Dock {
             #[cfg(not(feature = "agents"))]
             Kind::Agents => {}
             Kind::Subs => self.close_subs(cx),
-            Kind::Net(_) => self.close_net(cx),
+            Kind::Github => self.close_github(cx),
         }
     }
 }
@@ -380,7 +428,9 @@ impl Dock {
             if self.subs.open {
                 open.push(Kind::Subs);
             }
-            open.extend(self.net.open.map(Kind::Net));
+            if self.github.open {
+                open.push(Kind::Github);
+            }
         }
         let pointed = self.pointer_on.and_then(Kind::of).filter(|kind| open.contains(kind));
         pointed.or_else(|| open.first().copied())
@@ -408,15 +458,13 @@ impl Render for Dock {
         let content_left = full.left + full.shoulder;
         let hit_lo = content_left + layout::PINNED_W * z;
         let hit_hi = content_left + (full.width - 2.0 * full.shoulder).max(0.0);
-        let drag_auto_scrolling = self.step_drag_auto_scroll(hit_lo, hit_hi, max_scroll, z, now, window, cx);
+        let drag_auto_scrolling = self.step_drag_auto_scroll(hit_lo, hit_hi, max_scroll, z, now, cx);
         if drag_auto_scrolling {
             row_content = self.row_content(cx);
             row = layout::row(&row_content);
         }
         let scroll_x = self.scroll_x.at(now);
         let scroll_animating = self.scroll_x.running(now);
-        self.prune_well_offsets(now);
-        let wells_animating = self.well_offsets_running(now);
         let dragging_well = self.active_well_drag().map(|d| (d.kind, d.drag_x));
         let drag_kind = dragging_well.map(|(k, _)| k);
         let drag_active = drag_kind.is_some();
@@ -435,8 +483,7 @@ impl Render for Dock {
         let finite = self.show.is_some()
             || self.morph.running(now)
             || self.content.running(now)
-            || self.surface_alpha.running(now)
-            || self.switch.is_some();
+            || self.surface_alpha.running(now);
         if self.gate == Gate::Closed && self.mode == Mode::Expanded && !finite {
             self.gate = Gate::Armed(None);
         }
@@ -454,6 +501,20 @@ impl Render for Dock {
             self.music.well = None;
             self.sync_natives(&full, None, None, true, window, cx);
             return div().id("dock").size_full().into_any_element();
+        }
+
+        let aim = strip::Aim {
+            row: &row,
+            left: content_left,
+            zoom: z,
+            screen: screen_w,
+            held: dragging_well.map(|(kind, x)| (PartKind::from_widget_kind(kind), x)),
+        };
+        self.strip.sync(&aim, &m, now);
+        let row_animating = self.strip.running(now);
+        self.sync_touch(&m, now);
+        if self.touch.running(now) {
+            window.request_animation_frame();
         }
 
         let c = &tokens.colors;
@@ -511,30 +572,19 @@ impl Render for Dock {
         let u = move |v: f32| v * z;
         let mut pinned_parts: Vec<AnyElement> = Vec::new();
         let mut parts: Vec<AnyElement> = Vec::new();
-        let inline = self.inline_index();
-        let hover = Transition::hover(cx);
         let enter_fast = Transition::enter(cx);
-        let faster_enter =
-            Transition::token(cx, zuno_core::tokens::DurationToken::Faster, zuno_core::tokens::EasingToken::Enter);
         let glow_color = c.accent_glow;
         let x_of = |kind: PartKind, this: &Self| -> Option<(f32, f32)> {
-            let p = row.part(kind)?;
-            if let Some((active_kind, drag_x)) = dragging_well
-                && kind.widget_kind() == Some(active_kind)
-            {
-                return Some((drag_x - scroll_x, u(p.width)));
-            }
-            let well_dx = kind.widget_kind().map_or(0.0, |wk| this.well_offset(wk, now));
-            let scroll_dx = if kind.is_pinned() { 0.0 } else { -scroll_x };
-            Some((content_left + u(p.x) + scroll_dx + this.flip(kind, &theme, now) + well_dx, u(p.width)))
+            let part = this.strip.seen(kind, now)?;
+            Some((part.x - if kind.is_pinned() { 0.0 } else { scroll_x }, part.w))
         };
+        let alpha_of = |kind: PartKind, this: &Self| this.strip.seen(kind, now).map_or(1.0, |part| part.alpha);
 
         // Open Zuno + section dots (pinned on the left).
         if let Some((x0, _)) = x_of(PartKind::Left, self) {
-            let hot = self.hot(Control::Open);
-            let t_hover = animate("open-hover", f32::from(u8::from(hot)), hover, window, cx);
-            let g_scale = animate("open-scale", if hot { 1.12 } else { 1.0 }, enter_fast, window, cx);
-            let press = animate("open-press", if self.active(Control::Open) { 0.9 } else { 1.0 }, hover, window, cx);
+            let t_hover = self.touch.hover(Control::Open, now);
+            let g_scale = 1.0 + 0.12 * t_hover;
+            let press = self.touch.scale(Control::Open, press::GLYPH, now);
             let (cx0, cy0) = (x0 + u(16.0), body_h / 2.0);
             let glow_size = u(36.0) * (1.0 + 0.08 * t_hover) * press;
             let glow = self.images.glow(glow_color, (u(36.0) * dpr).round() as u32, (u(36.0) * dpr).round() as u32);
@@ -556,10 +606,8 @@ impl Render for Dock {
                             .top(px((glow_size - side) / 2.0))
                             .size(px(side))
                             .rounded(theme.radius_control())
-                            .bg(hsla(
-                                if self.active(Control::Open) { c.subtle_pressed } else { c.subtle_hover }
-                                    .with_opacity(t_hover),
-                            )),
+                            .bg(mix(hsla(c.subtle_hover), hsla(c.subtle_pressed), self.touch.depth(Control::Open, now)))
+                            .opacity(t_hover),
                     )
                     .child(
                         div().absolute().size_full().flex().items_center().justify_center().child(
@@ -573,50 +621,7 @@ impl Render for Dock {
                     .into_any_element(),
             );
             hits.push((Control::Open, rect(x0, body_h / 2.0 - u(16.0), u(32.0), u(32.0))));
-            // Pagination dots: uniform circles centered horizontally in the 10 px column.
-            let visible = visible_sections(self.view.sections.len(), self.view.active);
-            let n = visible.len();
-            let (active_d, inactive_d, gap) = (DOT_ACTIVE_DIAMETER, DOT_INACTIVE_DIAMETER, DOT_GAP);
-            let diameters: Vec<f32> = visible
-                .iter()
-                .map(|&i| {
-                    let target = if i == self.view.active { active_d } else { inactive_d };
-                    animate(("dot-d", i), target, enter_fast, window, cx)
-                })
-                .collect();
-            let total = diameters.iter().sum::<f32>() + gap * n.saturating_sub(1) as f32;
-            let mut y = body_h / 2.0 - u(total) / 2.0;
-            let dot_x = x0 + u(layout::DOTS_X + layout::DOTS_W / 2.0);
-            let hit_pad = (gap / 2.0).min(2.25);
-            for (&i, &d) in visible.iter().zip(&diameters) {
-                let control = Control::Dot(i);
-                let hot = self.hot(control);
-                let active = i == self.view.active;
-                let hs = animate(("dot-s", i), if hot { 1.20 } else { 1.0 }, enter_fast, window, cx);
-                let ht = animate(("dot-c", i), f32::from(u8::from(hot)), enter_fast, window, cx);
-                let color = if active { hsla(c.accent) } else { mix(hsla(c.section_dot), hsla(c.text_secondary), ht) };
-                let side = u(d) * hs;
-                let center_y = y + u(d) / 2.0;
-                let name = self.view.sections[i].name.clone();
-                pinned_parts.push(
-                    div()
-                        .id(("dot", i))
-                        .role(Role::Button)
-                        .aria_label(t_with(cx, "dock.section.switch", &[("name", &name)]))
-                        .absolute()
-                        .left(px(dot_x - side / 2.0))
-                        .top(px(center_y - side / 2.0))
-                        .w(px(side))
-                        .h(px(side))
-                        .rounded(px(side / 2.0))
-                        .bg(color)
-                        .when_active(active, |d| d.shadow(theme.shadows(&tokens.shadows.indicator)))
-                        .into_any_element(),
-                );
-                // A bigger hit target than the dot, without changing the layout.
-                hits.push((control, rect(dot_x - u(8.0), y - u(hit_pad), u(16.0), u(d + 2.0 * hit_pad))));
-                y += u(d + gap);
-            }
+            self.section_dots(x0, body_h, &mut pinned_parts, &mut hits, &theme, now, window, cx);
         }
 
         // Engraved dividers: the left divider stays pinned, the wells divider scrolls with the strip.
@@ -630,6 +635,7 @@ impl Render for Dock {
                         .top(px(body_h / 2.0 - u(10.0)))
                         .w(px(u(2.0)))
                         .h(px(u(20.0)))
+                        .opacity(alpha_of(kind, self))
                         .flex()
                         .child(div().w(px(u(1.0))).h_full().bg(hsla(look.divider[0])))
                         .child(div().w(px(u(1.0))).h_full().bg(hsla(look.divider[1])))
@@ -640,165 +646,19 @@ impl Render for Dock {
 
         // App slots (or the `+` of an empty section).
         if let Some((ax, _)) = x_of(PartKind::Apps, self) {
-            let (fade, dy) = match &self.switch {
-                Some(s) if !m.duration_fast().is_zero() => {
-                    let t =
-                        (now.saturating_duration_since(s.at).as_secs_f32() / m.duration_fast().as_secs_f32()).min(1.0);
-                    (t, u(5.0) * (1.0 - t))
-                }
-                _ => (1.0, 0.0),
+            let place = slots::Place {
+                left: ax,
+                from: x_of(PartKind::Divider, self).map_or(ax, |(x, w)| x + w),
+                to: x_of(PartKind::WellsDivider, self).map_or(content_left + u(row.width), |(x, _)| x),
+                height: body_h,
             };
-            let items = self.view.section().map(|s| s.items.clone()).unwrap_or_default();
-            let scheme = tokens.scheme;
-            for (i, item) in items.iter().enumerate() {
-                let control = Control::Item(i);
-                let rel = inline.map_or(0, |at| i as isize - at as isize);
-                let push = match rel.unsigned_abs() {
-                    _ if inline.is_none() => 0.0,
-                    1 => 10.0 * rel.signum() as f32,
-                    2 => 4.0 * rel.signum() as f32,
-                    _ => 0.0,
-                };
-                let push = animate(("push", i), push, faster_enter, window, cx);
-                let sx = ax + u(i as f32 * (layout::SLOT_W + layout::SLOT_GAP) + push);
-                let sy = body_h / 2.0 - u(layout::SLOT_H / 2.0) + dy;
-                let hot = self.hot(control);
-                let labelled = inline == Some(i);
-                let near = inline.is_some() && rel.unsigned_abs() == 1;
-                let scale_target = if inline.is_some() {
-                    if near { 0.88 } else { 1.0 }
-                } else if hot {
-                    1.12
-                } else {
-                    1.0
-                };
-                let hover_scale = animate(
-                    ("slot-scale", i),
-                    scale_target,
-                    if inline.is_some() { faster_enter } else { enter_fast },
-                    window,
-                    cx,
-                );
-                let lift = animate(("slot-lift", i), if labelled { -4.0 } else { 0.0 }, faster_enter, window, cx);
-                let dim = animate(("slot-dim", i), if near { 0.75 } else { 1.0 }, hover, window, cx);
-                let glow_t = animate(("slot-glow", i), f32::from(u8::from(hot)), hover, window, cx);
-                let glow_s = animate(("slot-glow-s", i), if hot { 1.1 } else { 1.0 }, enter_fast, window, cx);
-                let k = hover_scale * self.press_of(control, &theme, window);
-                let icon = u(24.0) * k;
-                let (icx, icy) = (sx + u(19.0), sy + u(18.0) + u(lift));
-                let mut slot = div()
-                    .id(("slot", i))
-                    .role(Role::Button)
-                    .aria_label(if item.running {
-                        t_with(cx, "dock.item.running", &[("name", &item.name)])
-                    } else {
-                        item.name.clone().into()
-                    })
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .size_full()
-                    .opacity(fade);
-                // Ambient glow behind a hovered icon.
-                let (gw, gh) = (u(42.0) * glow_s, u(44.0) * glow_s);
-                let glow = self.images.glow(glow_color, (u(42.0) * dpr).round() as u32, (u(44.0) * dpr).round() as u32);
-                slot = slot.child(
-                    img(glow)
-                        .absolute()
-                        .left(px(sx + u(19.0) - gw / 2.0))
-                        .top(px(sy + u(20.0) - gh / 2.0))
-                        .w(px(gw))
-                        .h(px(gh))
-                        .opacity(0.36 * glow_t),
-                );
-                if item.active {
-                    slot = slot.child(
-                        div()
-                            .absolute()
-                            .left(px(sx))
-                            .top(px(sy))
-                            .w(px(u(layout::SLOT_W)))
-                            .h(px(u(layout::SLOT_H)))
-                            .rounded(theme.radius_control())
-                            .bg(hsla(c.subtle_hover)),
-                    );
-                }
-                if let (Some(stem), "app") = (&item.icon, item.kind) {
-                    let device = (u(24.0) * dpr).round() as u32;
-                    let shadows = if hot { look.icon_shadow_hover } else { look.icon_shadow };
-                    if let Some((image, margin)) = self.images.icon_shadow(stem, scheme, device, hot, &shadows, z * dpr)
-                    {
-                        let side = (device + 2 * margin) as f32 / dpr * (icon / u(24.0));
-                        slot = slot.child(
-                            img(image)
-                                .absolute()
-                                .left(px(icx - side / 2.0))
-                                .top(px(icy - side / 2.0))
-                                .size(px(side))
-                                .opacity(dim),
-                        );
-                    }
-                }
-                slot = slot.child(
-                    div()
-                        .absolute()
-                        .left(px(icx - icon / 2.0))
-                        .top(px(icy - icon / 2.0))
-                        .size(px(icon))
-                        .opacity(dim)
-                        .child(AppIcon::new(item_kind(item.kind), item.icon.clone().map(Into::into)).size(24.0 * k)),
-                );
-                let ind_w = animate(("ind", i), if item.active { 14.0 } else { 6.0 }, enter_fast, window, cx);
-                let ind_alpha = animate(("ind-a", i), if labelled || near { 0.0 } else { 1.0 }, hover, window, cx);
-                if item.running || item.active {
-                    let color = if item.active { c.accent } else { c.text_tertiary };
-                    slot = slot.child(
-                        div()
-                            .absolute()
-                            .left(px(sx + u(19.0 - ind_w / 2.0)))
-                            .top(px(sy + u(33.0)))
-                            .w(px(u(ind_w)))
-                            .h(px(u(3.0)))
-                            .rounded(px(u(2.0)))
-                            .bg(hsla(color))
-                            .opacity(ind_alpha)
-                            .when_active(item.active, |d| d.shadow(theme.shadows(&tokens.shadows.indicator))),
-                    );
-                }
-                if inline.is_some() {
-                    let t_label = animate(("inline", i), f32::from(u8::from(labelled)), faster_enter, window, cx);
-                    if t_label > 0.001 {
-                        slot = slot.child(
-                            div()
-                                .absolute()
-                                .left(px(sx + u(19.0) - u(32.0)))
-                                .w(px(u(64.0)))
-                                .top(px(sy + u(27.0) + u(3.0) * (1.0 - t_label)))
-                                .flex()
-                                .justify_center()
-                                .opacity(t_label)
-                                .child(
-                                    div()
-                                        .max_w(px(u(64.0)))
-                                        .truncate()
-                                        .text_size(px(u(10.0)))
-                                        .line_height(px(u(12.0)))
-                                        .font_weight(theme.semibold())
-                                        .text_color(hsla(c.text_primary))
-                                        .child(item.name.clone()),
-                                ),
-                        );
-                    }
-                }
-                parts.push(slot.into_any_element());
-                hits.push((control, rect(sx - u(push), sy - dy, u(layout::SLOT_W), u(layout::SLOT_H))));
-            }
-            if items.is_empty() {
+            parts.extend(self.render_slots(&place, &mut hits, &theme, now, window, cx));
+            if self.view.section().is_none_or(|s| s.items.is_empty()) {
                 let control = Control::Add;
-                let hot = self.hot(control);
-                let t_hover = animate("add-hover", f32::from(u8::from(hot)), hover, window, cx);
-                let g_scale = animate("add-scale", if hot { 1.12 } else { 1.0 }, enter_fast, window, cx);
-                let press = animate("add-press", if self.active(control) { 0.9 } else { 1.0 }, hover, window, cx);
+                let fade = animate_from("add-shown", 0.0, 1.0, enter_fast, window, cx);
+                let t_hover = self.touch.hover(control, now);
+                let g_scale = 1.0 + 0.12 * t_hover;
+                let press = self.touch.scale(control, press::GLYPH, now);
                 let sy = body_h / 2.0 - u(20.0);
                 let glow = self.images.glow(glow_color, (u(42.0) * dpr).round() as u32, (u(44.0) * dpr).round() as u32);
                 let (gw, gh) = (u(42.0) * (1.0 + 0.08 * t_hover), u(44.0) * (1.0 + 0.08 * t_hover));
@@ -828,14 +688,23 @@ impl Render for Dock {
                                 .top(px(sy + u(20.0) * (1.0 - press)))
                                 .w(px(u(38.0) * press))
                                 .h(px(u(40.0) * press))
-                                .rounded(theme.radius_control())
-                                .bg(hsla(
-                                    if self.active(control) { c.subtle_pressed } else { c.subtle_hover }
-                                        .with_opacity(t_hover),
-                                ))
                                 .flex()
                                 .items_center()
                                 .justify_center()
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .left_0()
+                                        .top_0()
+                                        .size_full()
+                                        .rounded(theme.radius_control())
+                                        .bg(mix(
+                                            hsla(c.subtle_hover),
+                                            hsla(c.subtle_pressed),
+                                            self.touch.depth(control, now),
+                                        ))
+                                        .opacity(t_hover),
+                                )
                                 .child(
                                     Glyph::new("plus")
                                         .size(24.0 * g_scale * press)
@@ -874,39 +743,13 @@ impl Render for Dock {
                 .rounded(px(u(look.well_radius)))
                 .shadow(theme.shadows(&look.well_shadows))
         };
-        let mut dragged_el: Option<AnyElement> = None;
-        let lines = |title: SharedString, sub: Div, width: f32| {
-            div()
-                .absolute()
-                .top(px(u(4.0)))
-                .w(px(u(width)))
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .h(px(u(13.0)))
-                        .text_size(px(u(11.0)))
-                        .line_height(px(u(13.0)))
-                        .font_weight(theme.semibold())
-                        .truncate()
-                        .child(title),
-                )
-                .child(
-                    sub.h(px(u(13.0)))
-                        .text_size(px(u(10.0)))
-                        .line_height(px(u(13.0)))
-                        .text_color(hsla(c.text_secondary)),
-                )
-        };
+        let mut wells: Vec<(WidgetKind, AnyElement)> = Vec::new();
         let mut subs_anchor = 0.0;
         if let Some((x, w)) = x_of(PartKind::Renewal, self)
-            && let Some(inner) = self.subs_well(&theme, cx)
+            && let Some(inner) = self.subs_well(&theme, window, cx)
         {
             subs_anchor = x + w / 2.0;
-            push_well(
-                &mut parts,
-                &mut dragged_el,
-                drag_kind,
+            wells.push((
                 WidgetKind::Subscriptions,
                 well(x, w, &theme)
                     .id("renewal")
@@ -915,62 +758,32 @@ impl Render for Dock {
                     .child(inner.content)
                     .child(carve())
                     .into_any_element(),
-            );
+            ));
             hits.push((Control::Renewal, rect(x, well_y, w, u(WELL_HEIGHT))));
         }
-        if let (Some(r), Some((x, w))) = (self.view.running_set.clone(), x_of(PartKind::Running, self)) {
-            let text_w = layout::RUNNING_TEXT;
-            let detail = t_with(cx, "widgets.running.detail", &[("open", &r.open), ("total", &r.total)]);
-            let minis = r.items.iter().enumerate().map(|(i, g)| {
-                let (col, row_i) = ((i % 2) as f32, (i / 2) as f32);
-                div()
-                    .absolute()
-                    .left(px(u(3.0 + col * 11.0)))
-                    .top(px(u(3.0 + row_i * 11.0)))
-                    .child(AppIcon::new(item_kind(g.kind), g.icon.clone().map(Into::into)).size(9.0))
-            });
-            push_well(
-                &mut parts,
-                &mut dragged_el,
-                drag_kind,
+        if let (Some(r), Some((x, w))) = (self.running_shown(), x_of(PartKind::Running, self)) {
+            let inner = super::running::well(&r, &theme, window, cx);
+            wells.push((
                 WidgetKind::RunningSets,
                 well(x, w, &theme)
                     .id("running")
                     .role(Role::Group)
                     .aria_label(SharedString::from(r.name.clone()))
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(u(WELL_PAD_X)))
-                            .top(px(u(6.0)))
-                            .size(px(u(22.0)))
-                            .rounded(px(u(6.0)))
-                            .bg(theme.gradient(&tokens.gradients.card))
-                            .shadow(vec![theme.ring(c.card_stroke)])
-                            .children(minis),
-                    )
-                    .child(
-                        lines(
-                            r.name.clone().into(),
-                            div().flex().items_center().child(live_dot(&theme)).child(div().truncate().child(detail)),
-                            text_w,
-                        )
-                        .left(px(u(layout::RUNNING_TEXT_X))),
-                    )
+                    .child(inner)
                     .child(carve())
                     .into_any_element(),
-            );
+            ));
             hits.push((Control::Running, rect(x, well_y, w, u(WELL_HEIGHT))));
         }
         self.music.well = None;
         #[cfg(feature = "focus")]
-        if let (Some(data), Some((x, w))) = (self.view.focus.clone(), x_of(PartKind::Focus, self)) {
+        if let (Some(data), Some((x, w))) = (self.focus_shown(), x_of(PartKind::Focus, self)) {
             let el = well(x, w, &theme).id("focus").role(Role::Group);
             let (el, targets) = self.focus_well(el, &data, &theme, window, cx);
             for (control, bx, by, bw, bh) in targets {
                 hits.push((control, rect(x + bx, well_y + by, bw, bh)));
             }
-            push_well(&mut parts, &mut dragged_el, drag_kind, WidgetKind::Focus, el.child(carve()).into_any_element());
+            wells.push((WidgetKind::Focus, el.child(carve()).into_any_element()));
         }
         #[cfg(feature = "game-reminders")]
         let mut games_anchor = 0.0;
@@ -984,10 +797,7 @@ impl Render for Dock {
         {
             games_anchor = x + w / 2.0;
             games_animating = self.games.transition_running(now);
-            push_well(
-                &mut parts,
-                &mut dragged_el,
-                drag_kind,
+            wells.push((
                 WidgetKind::GameReminders,
                 well(x, w, &theme)
                     .id("games")
@@ -996,7 +806,7 @@ impl Render for Dock {
                     .child(inner.content)
                     .child(carve())
                     .into_any_element(),
-            );
+            ));
             // The button first: the first hit wins.
             if let Some((cx_, cy_, cw, ch)) = inner.check {
                 hits.push((Control::GamesDone, rect(x + u(cx_), well_y + u(cy_), u(cw), u(ch))));
@@ -1007,11 +817,8 @@ impl Render for Dock {
         }
         #[cfg(feature = "agent-usage")]
         if let Some((x, w)) = x_of(PartKind::Usage, self) {
-            let inside = crate::widgets::kinds::agent_usage::dock::well(theme.clone(), WELL_HEIGHT, cx);
-            push_well(
-                &mut parts,
-                &mut dragged_el,
-                drag_kind,
+            let inside = crate::widgets::kinds::agent_usage::dock::well(theme.clone(), WELL_HEIGHT, window, cx);
+            wells.push((
                 WidgetKind::AgentUsage,
                 well(x, w, &theme)
                     .id("usage")
@@ -1020,20 +827,17 @@ impl Render for Dock {
                     .child(inside)
                     .child(carve())
                     .into_any_element(),
-            );
+            ));
             hits.push((Control::Usage, rect(x, well_y, w, u(WELL_HEIGHT))));
         }
         #[cfg(feature = "agents")]
         let mut agents_anchor = 0.0;
         #[cfg(feature = "agents")]
         if let Some((x, w)) = x_of(PartKind::Agents, self)
-            && let Some((inside, label, buttons)) = self.agents_well(&theme, WELL_HEIGHT, cx)
+            && let Some((inside, label, buttons)) = self.agents_well(&theme, WELL_HEIGHT, window, cx)
         {
             agents_anchor = x + w / 2.0;
-            push_well(
-                &mut parts,
-                &mut dragged_el,
-                drag_kind,
+            wells.push((
                 WidgetKind::Agents,
                 well(x, w, &theme)
                     .id("agents")
@@ -1042,7 +846,7 @@ impl Render for Dock {
                     .child(inside)
                     .child(carve())
                     .into_any_element(),
-            );
+            ));
             // The buttons first: the first hit wins.
             if let Some((allow, deny)) = buttons {
                 let side = crate::widgets::kinds::agents::dock::BUTTON_SIZE + 4.0;
@@ -1054,20 +858,19 @@ impl Render for Dock {
         }
         if let Some((x, w)) = x_of(PartKind::OpenApps, self) {
             let el = well(x, w, &theme).id("open-apps").role(Role::Group).aria_label(t(cx, "widgets.kind.openApps"));
-            push_well(
-                &mut parts,
-                &mut dragged_el,
-                drag_kind,
+            wells.push((
                 WidgetKind::OpenApps,
-                self.open_apps_well(el, &theme, cx).child(carve()).into_any_element(),
-            );
+                self.open_apps_well(el, &theme, window, cx).child(carve()).into_any_element(),
+            ));
+            // The icons first: the first hit wins, so the heaviest one covers the next.
+            for (i, left, side) in super::open_apps::icon_hits(cx) {
+                let y = well_y + u((WELL_HEIGHT - side) / 2.0);
+                hits.push((Control::OpenAppsIcon(i), rect(x + u(left), y, u(side), u(side))));
+            }
             hits.push((Control::OpenApps, rect(x, well_y, w, u(WELL_HEIGHT))));
         }
         if let Some((x, w)) = x_of(PartKind::Discord, self) {
-            push_well(
-                &mut parts,
-                &mut dragged_el,
-                drag_kind,
+            wells.push((
                 WidgetKind::Discord,
                 well(x, w, &theme)
                     .id("discord")
@@ -1076,58 +879,84 @@ impl Render for Dock {
                     .child(self.discord_well(&theme, cx))
                     .child(carve())
                     .into_any_element(),
-            );
+            ));
             hits.push((Control::Discord, rect(x, well_y, w, u(WELL_HEIGHT))));
         }
-        let mut net_anchors = [0.0f32; 2];
-        for (i, which, kind, widget_kind, control) in [
-            (0, Which::Github, PartKind::Github, WidgetKind::Github, Control::Github),
-            (1, Which::Status, PartKind::Status, WidgetKind::ServiceStatus, Control::Status),
-        ] {
-            if let Some((x, w)) = x_of(kind, self)
-                && let Some(inner) = self.net_well(which, &theme, window, cx)
-            {
-                net_anchors[i] = x + w / 2.0;
-                push_well(
-                    &mut parts,
-                    &mut dragged_el,
-                    drag_kind,
-                    widget_kind,
-                    well(x, w, &theme)
-                        .id(("net-well", i))
-                        .role(Role::Group)
-                        .aria_label(inner.label)
-                        .child(inner.content)
-                        .child(carve())
-                        .into_any_element(),
-                );
-                // The button first: the first hit wins.
-                if let Some((bx, by, bw, bh)) = inner.button {
-                    hits.push((Control::GithubRerun, rect(x + u(bx), well_y + u(by), u(bw), u(bh))));
-                }
-                hits.push((control, rect(x, well_y, w, u(WELL_HEIGHT))));
+        let mut github_anchor = 0.0f32;
+        if let Some((x, w)) = x_of(PartKind::Github, self)
+            && let Some(inner) = self.github_well(&theme, cx)
+        {
+            github_anchor = x + w / 2.0;
+            wells.push((
+                WidgetKind::Github,
+                well(x, w, &theme)
+                    .id("github-well")
+                    .role(Role::Group)
+                    .aria_label(inner.label)
+                    .child(inner.content)
+                    .child(carve())
+                    .into_any_element(),
+            ));
+            // The button first: the first hit wins.
+            if let Some((bx, by, bw, bh)) = inner.button {
+                hits.push((Control::GithubRerun, rect(x + u(bx), well_y + u(by), u(bw), u(bh))));
             }
+            hits.push((Control::Github, rect(x, well_y, w, u(WELL_HEIGHT))));
         }
-        if let (Some(media), Some((x, w))) = (self.view.media.clone(), x_of(PartKind::Media, self))
-            && let Some(content_media) = row_content.media
+        if let (Some(media), Some((x, w))) = (self.media_shown(), x_of(PartKind::Media, self))
+            && let Some(content_media) = row_content.media.or_else(|| super::media::measure(Some(&media), cx))
         {
             let el =
                 well(x, w, &theme).id("media").role(Role::Group).aria_label(SharedString::from(media.title.clone()));
             let el = self.media_well(el, &content_media, (x, well_y, w), &theme, &mut hits, window, cx);
-            push_well(&mut parts, &mut dragged_el, drag_kind, WidgetKind::Media, el.child(carve()).into_any_element());
-        }
-        if !drag_active {
-            parts.extend(self.well_feedback(&hits, &theme, look.well, look.well_radius * z));
+            wells.push((WidgetKind::Media, el.child(carve()).into_any_element()));
         }
         if let Some((x, w)) = x_of(PartKind::Actions, self)
             && let Some(el) =
                 self.actions_well(well(x, w, &theme), carve(), x, well_y, w, &theme, &mut hits, window, cx)
         {
-            push_well(&mut parts, &mut dragged_el, drag_kind, WidgetKind::ZunoActions, el);
+            wells.push((WidgetKind::ZunoActions, el));
         }
-        if let Some(el) = dragged_el {
-            parts.push(el);
+        // A well on its way out takes no input, and the others pass over it.
+        hits.retain(|(control, _)| {
+            super::menu::widget_of(*control).is_none_or(|kind| !self.strip.leaving(PartKind::from_widget_kind(kind)))
+        });
+        let lifted = self.strip.lifted(now);
+        let order = |kind: WidgetKind| {
+            let part = PartKind::from_widget_kind(kind);
+            u8::from(!self.strip.leaving(part)) + u8::from(lifted.is_some_and(|(on, ..)| on == part))
+        };
+        wells.sort_by_key(|(kind, _)| order(*kind));
+        let hollow = |x: f32, w: f32| well(x, w, &theme).bg(zuno_shell::gpui::transparent_black());
+        // The slot the lifted well falls into, under the others.
+        if let Some((part, height, slot)) = lifted
+            && let Some((_, w)) = x_of(part, self)
+        {
+            parts.push(
+                hollow(slot - scroll_x, w)
+                    .bg(hsla(c.accent).opacity(0.10))
+                    .border(px(u(1.0)))
+                    .border_color(hsla(c.accent).opacity(0.45))
+                    .opacity(height)
+                    .into_any_element(),
+            );
         }
+        for (kind, el) in wells {
+            let part = PartKind::from_widget_kind(kind);
+            if let (Some((_, height, _)), Some((x, w))) = (lifted.filter(|(on, ..)| *on == part), x_of(part, self)) {
+                let shadow = theme.elevation(super::tokens::strip::LIFT, c.shadow_popup);
+                // Light wells are see-through: the ones under it must not show.
+                let base = hollow(x, w).bg(hsla(c.surface_solid)).shadow(vec![shadow]);
+                parts.push(base.opacity(height).into_any_element());
+            }
+            let alpha = alpha_of(part, self);
+            parts.push(if alpha < 1.0 {
+                div().absolute().size_full().opacity(alpha).child(el).into_any_element()
+            } else {
+                el
+            });
+        }
+        parts.extend(self.well_feedback(&hits, &theme, look.well, look.well_radius * z, now));
 
         let content_alpha = self.content.at(now);
         // The clip is a rectangle: while the shape is narrower than the dock it keeps clear of the
@@ -1176,7 +1005,7 @@ impl Render for Dock {
 
         // ---- Previews under the wells, card or label ----
         let is_visible_part = |kind: PartKind, this: &Self| -> bool {
-            let Some((x, w)) = x_of(kind, this) else { return false };
+            let Some((x, w)) = x_of(kind, this).filter(|_| !this.strip.leaving(kind)) else { return false };
             (x + w).min(hit_hi) - x.max(hit_lo) > 0.5
         };
         if let Some(kind) = self.well_menu.as_ref().map(|m| m.kind)
@@ -1228,10 +1057,7 @@ impl Render for Dock {
                 #[cfg(feature = "agents")]
                 Kind::Agents => self.render_agents(agents_anchor, bottom, &theme, window, cx),
                 Kind::Subs => self.render_subs(subs_anchor, bottom, &theme, window, cx),
-                Kind::Net(which) => {
-                    let anchor = net_anchors[usize::from(which == Which::Status)];
-                    self.render_net(which, anchor, bottom, &theme, window, cx)
-                }
+                Kind::Github => self.render_github(github_anchor, bottom, &theme, window, cx),
                 #[allow(unreachable_patterns)]
                 _ => None,
             };
@@ -1255,39 +1081,40 @@ impl Render for Dock {
         overlay_animating |= self.flyouts.running(now);
         self.flyouts.prune(now);
         let suppress_overlays = self.well_menu.is_some() || drag_active;
-        if let Some((el, bounds)) = self.render_well_menu(bottom, &theme, window, cx) {
-            children.push(el);
-            extra = Some(flyout::union(extra, bounds));
-            reach = Some(flyout::union(reach, bounds));
-        }
-        // A wanted preview takes over from the label, which slides away under it instead of
-        // vanishing; the app card only shows without a preview.
+        // A wanted preview, a menu or a drag takes over from the label, which slides away under them
+        // instead of vanishing; the app card only shows without a preview.
         let preview = self.flyouts.wanted().is_some();
-        if !suppress_overlays && !preview && self.mode == Mode::Expanded && self.card.is_some() {
-            let card_visible = self.card_item().is_none_or(|i| {
-                let sx = content_left + u(row.slot_center(i) - layout::SLOT_W / 2.0) - scroll_x;
-                (sx + u(layout::SLOT_W)).min(hit_hi) - sx.max(hit_lo) > 0.5
-            });
-            if !card_visible {
-                self.close_card(cx);
-            } else {
-                let anchor = match self.card_item() {
-                    Some(i) => content_left + u(row.slot_center(i)) - scroll_x,
-                    None => content_left,
-                };
-                if let Some((el, bounds, animating)) = self.render_card(anchor, bottom, &theme, window, cx) {
-                    children.push(el);
-                    extra = Some(flyout::union(extra, bounds));
-                    overlay_animating |= animating;
-                }
-            }
-        } else if !suppress_overlays
-            && let Some((el, bounds, animating)) = self.render_tip(&full, &theme, !preview, now, window, cx)
+        if let Some((el, bounds, animating)) =
+            self.render_tip(&full, &theme, !preview && !suppress_overlays, now, window, cx)
         {
             children.push(el);
             // Also while the dock collapses, so the label's own exit is not cut by the region.
             if visible {
                 extra = Some(flyout::union(extra, bounds));
+            }
+            overlay_animating |= animating;
+        }
+        if self.card.is_some() && (suppress_overlays || preview || self.mode != Mode::Expanded) {
+            self.close_card(cx);
+        }
+        let mut anchor = None;
+        if let Some(i) = self.card_item() {
+            let sx = content_left + u(row.slot_center(i) - layout::SLOT_W / 2.0) - scroll_x;
+            if (sx + u(layout::SLOT_W)).min(hit_hi) - sx.max(hit_lo) > 0.5 {
+                anchor = Some(content_left + u(row.slot_center(i)) - scroll_x);
+            } else {
+                self.close_card(cx);
+            }
+        }
+        let popups = [
+            self.render_card(anchor, bottom, &theme, now, window, cx),
+            self.render_well_menu(bottom, &theme, now, window, cx),
+        ];
+        for (el, bounds, animating) in popups.into_iter().flatten() {
+            children.push(el);
+            if visible {
+                extra = Some(flyout::union(extra, bounds));
+                reach = Some(flyout::union(reach, bounds));
             }
             overlay_animating |= animating;
         }
@@ -1328,11 +1155,10 @@ impl Render for Dock {
             (Some(reach), Some(extra)) => Some(reach.union(&extra)),
             (reach, extra) => reach.or(extra),
         };
-        self.sync_natives(&full, extra, reach, !(finite || overlay_animating || wells_animating), window, cx);
+        self.sync_natives(&full, extra, reach, !(finite || overlay_animating || row_animating), window, cx);
         // After `sync_natives`, which asks the window to grow for a card that just opened.
         self.flyouts.room(self.window_fits(window), &m, now);
-        if finite || overlay_animating || games_animating || wells_animating || scroll_animating || drag_auto_scrolling
-        {
+        if finite || overlay_animating || games_animating || row_animating || scroll_animating || drag_auto_scrolling {
             window.request_animation_frame();
         }
 
@@ -1393,10 +1219,10 @@ impl Render for Dock {
             )
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                cx.listener(|this, e: &MouseDownEvent, _, cx| {
                     this.cancel_preview_intent();
                     if this.well_drag_active() {
-                        this.cancel_well_drag(window, cx);
+                        this.cancel_well_drag(cx);
                         return;
                     }
                     if this.gate != Gate::Closed {
@@ -1414,21 +1240,6 @@ impl Render for Dock {
                 ))
             })
             .into_any_element()
-    }
-}
-
-/// Places a well element into `parts`, or reserves it in `dragged` so it paints last (on top).
-fn push_well(
-    parts: &mut Vec<AnyElement>,
-    dragged: &mut Option<AnyElement>,
-    dragging: Option<WidgetKind>,
-    kind: WidgetKind,
-    el: AnyElement,
-) {
-    if dragging == Some(kind) {
-        *dragged = Some(el);
-    } else {
-        parts.push(el);
     }
 }
 

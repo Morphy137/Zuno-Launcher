@@ -24,7 +24,8 @@ use zuno_ui::{
     InputState, Theme,
     components::{Button, ContextMenu, Dropdown, Glyph, MenuEntry, SearchInput, Toggle},
     i18n::{plural, t, t_with},
-    style::focus_ring,
+    motion::{Transition, animate, swap},
+    style::{focus_ring, mix},
     theme::hsla,
 };
 
@@ -35,7 +36,10 @@ use crate::{
         ui::{self, handler, interactive},
     },
     state::Store,
-    widgets::kinds::subscriptions::{logo, month_short},
+    widgets::{
+        exchange,
+        kinds::subscriptions::{approximate, logo, month_short, rates},
+    },
 };
 
 /// Services the catalog shows before a search (with "Custom" they fill the designed grid).
@@ -150,23 +154,28 @@ fn parse_price(text: &str) -> Option<f64> {
     if text.is_empty() {
         return Some(0.0);
     }
-    text.replace(',', ".").parse::<f64>().ok().filter(|p| p.is_finite() && *p >= 0.0)
+    money::parse(text)
 }
 
-fn price_text(price: f64) -> String {
-    if price == 0.0 { String::new() } else { format!("{price:.2}") }
+fn price_text(price: f64, currency: &str) -> String {
+    if price == 0.0 { String::new() } else { format!("{price:.*}", money::decimals(currency)) }
+}
+
+fn currencies(current: &str) -> Vec<(String, SharedString)> {
+    money::choices(current).into_iter().map(|code| (code.clone(), money::label(&code).into())).collect()
 }
 
 /// A row as the widget would draw it, for the logo tile and the dates.
 fn row_of(entry: &Subscription, cx: &App) -> Row {
     let shown = Subscription { paused: false, show: true, ..entry.clone() };
-    let data = Data::build(&[shown], &Options::default(), &Store::of(cx).apps, widgets::today());
+    let data = Data::build(&[shown], &Options::default(), &Store::of(cx).apps, widgets::today(), None);
     data.rows.into_iter().next().expect("an active, shown entry has a row")
 }
 
 impl Hub {
     /// Opens Settings › Subscriptions on the first subscription (when the page is shown).
     pub(super) fn open_subs_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        rates::look(cx);
         let first = Store::of(cx).config.subscriptions().and_then(|(entries, _)| entries.first().map(|e| e.id.clone()));
         self.edit_subscription(first, window, cx);
     }
@@ -178,7 +187,13 @@ impl Hub {
         });
         match stored {
             Some(entry) => self.load_draft(Some(entry.clone()), entry, window, cx),
-            None => self.load_draft(None, Subscription::blank(widgets::today()), window, cx),
+            None => {
+                let mut entry = Subscription::blank(widgets::today());
+                if let Some((_, options)) = Store::of(cx).config.subscriptions() {
+                    entry.currency = options.currency.clone();
+                }
+                self.load_draft(None, entry, window, cx)
+            }
         }
         self.settings.subs.name.update(cx, |s, cx| s.focus(window, cx));
     }
@@ -196,7 +211,7 @@ impl Hub {
         let ui = &mut self.settings.subs;
         ui.name.update(cx, |s, cx| s.set_value(entry.name.clone(), window, cx));
         ui.plan.update(cx, |s, cx| s.set_value(entry.plan.clone(), window, cx));
-        ui.price.update(cx, |s, cx| s.set_value(price_text(entry.price), window, cx));
+        ui.price.update(cx, |s, cx| s.set_value(price_text(entry.price, &entry.currency), window, cx));
         ui.date.update(cx, |s, cx| s.set_value(next.to_string(), window, cx));
         ui.every.update(cx, |s, cx| s.set_value(entry.every.to_string(), window, cx));
         ui.failed = false;
@@ -270,6 +285,7 @@ impl Hub {
         let (old_logo, new_logo) = (draft.original.as_ref().and_then(|o| o.logo.clone()), entry.logo.clone());
         match edit(cx, |c| c.save_subscription(entry)) {
             Some(id) => {
+                rates::look(cx);
                 if old_logo != new_logo
                     && let Some(old) = old_logo.map(PathBuf::from).filter(|p| p.starts_with(logos_dir(cx)))
                 {
@@ -446,10 +462,7 @@ fn options_card(options: &Options, theme: &Theme, cx: &mut Context<Hub>) -> AnyE
     let mut shadows = vec![theme.ring(c.card_stroke)];
     shadows.extend(theme.shadows(&theme.tokens().shadows.card_raised));
     let highlight = HIGHLIGHTS.iter().map(|&n| (n, plural(cx, "subs.days", u64::from(n), &[]))).collect::<Vec<_>>();
-    let currencies = money::CURRENCIES
-        .iter()
-        .map(|&code| (code.to_string(), SharedString::from(format!("{code} ({})", money::symbol(code).trim()))))
-        .collect::<Vec<_>>();
+    let currencies = currencies(&options.currency);
     let selected = options.currency.clone();
     let currency = choose(
         "subs-opt-currency",
@@ -458,6 +471,7 @@ fn options_card(options: &Options, theme: &Theme, cx: &mut Context<Hub>) -> AnyE
         (selected, 120.0),
         |_, code, cx| {
             edit(cx, |c| c.edit_subscription_options(|o| o.currency = code.clone()));
+            rates::look(cx);
         },
         cx,
     );
@@ -509,14 +523,20 @@ fn options_card(options: &Options, theme: &Theme, cx: &mut Context<Hub>) -> AnyE
         .into_any_element()
 }
 
-fn sorted(entries: &[Subscription], sort: Sort, query: &str, today: Date) -> Vec<Subscription> {
+fn sorted(
+    entries: &[Subscription],
+    sort: Sort,
+    query: &str,
+    today: Date,
+    worth: impl Fn(&Subscription) -> f64,
+) -> Vec<Subscription> {
     let needle = query.trim().to_lowercase();
     let mut list: Vec<Subscription> =
         entries.iter().filter(|e| needle.is_empty() || e.name.to_lowercase().contains(&needle)).cloned().collect();
     match sort {
         Sort::Next => list.sort_by_key(|e| (e.paused, e.next_renewal(today), e.name.to_lowercase())),
         Sort::Name => list.sort_by_key(|e| e.name.to_lowercase()),
-        Sort::Price => list.sort_by(|a, b| b.price.total_cmp(&a.price).then_with(|| a.name.cmp(&b.name))),
+        Sort::Price => list.sort_by(|a, b| worth(b).total_cmp(&worth(a)).then_with(|| a.name.cmp(&b.name))),
     }
     list
 }
@@ -552,6 +572,7 @@ fn list_row(
     };
     let tile = row_of(entry, cx);
     let dim = entry.paused;
+    let on = ui::chosen(&id, selected, window, cx);
     let toggle = Toggle::new(
         SharedString::from(format!("subs-pause:{}", entry.id)),
         !entry.paused,
@@ -559,6 +580,7 @@ fn list_row(
     )
     .on_change(move |on, _, cx| {
         edit(cx, |c| c.pause_subscription(&pause_id, !on));
+        rates::look(cx);
     });
     let el = el
         .flex()
@@ -567,13 +589,9 @@ fn list_row(
         .px(s(10.0))
         .py(s(7.0))
         .rounded(theme.radius_control())
-        .map(|el| {
-            if selected {
-                el.bg(hsla(c.accent_glow)).shadow(vec![theme.ring(c.accent.with_opacity(0.4))])
-            } else {
-                el.bg(hsla(c.subtle_hover).opacity(i.hover))
-            }
-        })
+        .tooltip(zuno_ui::components::Tooltip::text(t(cx, "subs.rightClick")))
+        .bg(mix(hsla(c.subtle_hover).opacity(i.hover), hsla(c.accent_glow), on))
+        .when(on > 0.0, |el| el.shadow(vec![theme.ring(c.accent.with_opacity(0.4 * on))]))
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |hub, e: &MouseDownEvent, _, cx| hub.open_subs_menu(menu_target.clone(), e.position, cx)),
@@ -625,8 +643,13 @@ fn list_pane(
     } else {
         t_with(cx, "subs.counts", &[("active", &active)])
     };
-    let monthly: f64 =
-        entries.iter().filter(|e| !e.paused && e.currency == options.currency).map(Subscription::monthly_cost).sum();
+    let note = rates::note(entries, options, cx);
+    let day = exchange::rates(cx);
+    let monthly = options.monthly_total(entries, day);
+    let converted = options.foreign(entries).iter().any(|code| options.in_totals(1.0, code, day).is_some());
+    let monthly = approximate(money::format(monthly, &options.currency), converted);
+    let worth = |e: &Subscription| options.in_totals(e.price, &e.currency, day).unwrap_or(e.price);
+    let sorted = sorted(entries, sort, &query, today, worth);
     let add = Button::secondary("subs-add", t(cx, "subs.add"))
         .glyph("plus")
         .on_click(on_hub(cx, |hub, window, cx| hub.edit_subscription(None, window, cx)));
@@ -643,10 +666,8 @@ fn list_pane(
                 .child(hint(theme, count)),
         )
         .child(add);
-    let rows: Vec<AnyElement> = sorted(entries, sort, &query, today)
-        .iter()
-        .map(|e| list_row(e, selected.as_deref() == Some(e.id.as_str()), theme, window, cx))
-        .collect();
+    let rows: Vec<AnyElement> =
+        sorted.iter().map(|e| list_row(e, selected.as_deref() == Some(e.id.as_str()), theme, window, cx)).collect();
     let empty = rows.is_empty();
     card_pane(theme)
         .child(head)
@@ -662,28 +683,38 @@ fn list_pane(
         .when(empty, |el| el.child(hint(theme, t(cx, "subs.list.empty"))))
         .child(
             div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .pt(s(8.0))
-                .border_t_1()
-                .border_color(hsla(c.stroke))
-                .child(div().text_size(s(11.0)).text_color(hsla(c.text_secondary)).child(t(cx, "subs.monthlyTotal")))
                 .child(
                     div()
-                        .text_size(s(13.0))
-                        .font_weight(FontWeight::BOLD)
-                        .child(SharedString::from(money::format(monthly, &options.currency))),
-                ),
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .pt(s(8.0))
+                        .border_t_1()
+                        .border_color(hsla(c.stroke))
+                        .child(
+                            div()
+                                .text_size(s(11.0))
+                                .text_color(hsla(c.text_secondary))
+                                .child(t(cx, "subs.monthlyTotal")),
+                        )
+                        .child(
+                            div().text_size(s(13.0)).font_weight(FontWeight::BOLD).child(SharedString::from(monthly)),
+                        ),
+                )
+                .child(rates_line(note, theme, window, cx)),
         )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(s(6.0))
-                .child(Glyph::new("mouseLine").size(13.0).color(hsla(c.text_tertiary)))
-                .child(hint(theme, t(cx, "subs.rightClick"))),
-        )
+}
+
+/// The exchange rates the total was converted with, or why there are none.
+fn rates_line(note: Option<(SharedString, bool)>, theme: &Theme, window: &mut Window, cx: &mut App) -> Div {
+    let c = &theme.tokens().colors;
+    let height =
+        animate("subs-rates-height", if note.is_some() { 14.0 } else { 0.0 }, Transition::data(cx), window, cx);
+    let line = swap("subs-rates", note.clone(), note, window, cx);
+    div().h(theme.px(height)).overflow_hidden().children(line.value.map(|(text, bad)| {
+        let color = if bad { c.text_primary } else { c.text_tertiary };
+        ui::ellipsis(text).text_size(theme.px(10.0)).text_color(hsla(color)).opacity(line.opacity)
+    }))
 }
 
 fn segments(draft: &Subscription, theme: &Theme, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
@@ -696,6 +727,9 @@ fn segments(draft: &Subscription, theme: &Theme, window: &mut Window, cx: &mut C
         ("subs-cycle-yearly", "subs.repeat.yearly", !custom && draft.repeat == Repeat::Yearly),
         ("subs-cycle-custom", "subs.repeat.custom", custom),
     ];
+    let chosen = choices.iter().position(|(_, _, on)| *on);
+    let surface = div().rounded(s(4.0)).bg(hsla(c.control)).shadow(theme.shadows(&theme.tokens().shadows.control));
+    let light = ui::segment_light("subs-cycle", chosen, choices.len(), s(2.0), s(2.0), surface, window, cx);
     let mut items = Vec::new();
     for (index, (id, key, on)) in choices.into_iter().enumerate() {
         let label = t(cx, key);
@@ -737,18 +771,25 @@ fn segments(draft: &Subscription, theme: &Theme, window: &mut Window, cx: &mut C
             .text_size(s(11.0))
             .map(|el| {
                 if on {
-                    el.bg(hsla(c.control))
-                        .shadow(theme.shadows(&theme.tokens().shadows.control))
-                        .font_weight(theme.semibold())
+                    el.font_weight(theme.semibold())
                 } else {
                     el.bg(hsla(c.subtle_hover).opacity(i.hover)).text_color(hsla(c.text_tertiary))
                 }
             })
             .child(label)
             .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 0.0)));
-        items.push(div().flex_1().flex().child(ui::measure(&element, el, window, cx)).into_any_element());
+        items.push(div().flex_1().child(ui::measure(&element, el, window, cx).w_full()).into_any_element());
     }
-    div().flex().gap(s(2.0)).p(s(2.0)).rounded(s(6.0)).bg(hsla(c.subtle)).children(items).into_any_element()
+    div()
+        .relative()
+        .flex()
+        .gap(s(2.0))
+        .p(s(2.0))
+        .rounded(s(6.0))
+        .bg(hsla(c.subtle))
+        .children(light)
+        .children(items)
+        .into_any_element()
 }
 
 /// The editor's "Delete": danger text without a surface.
@@ -826,10 +867,7 @@ fn editor_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Context
     let text_field = |state: &Entity<InputState>, key: &str, window: &mut Window, cx: &mut Context<Hub>| {
         ui::field(state, t(cx, key), 32.0, window, cx).into_any_element()
     };
-    let currencies = money::CURRENCIES
-        .iter()
-        .map(|&code| (code.to_string(), SharedString::from(format!("{code} ({})", money::symbol(code).trim()))))
-        .collect::<Vec<_>>();
+    let currencies = currencies(&entry.currency);
     let currency = choose(
         "subs-currency",
         t(cx, "subs.currency"),
@@ -1028,6 +1066,7 @@ fn catalog_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Contex
             icon: None,
             price: 0.0,
             currency: "USD".into(),
+            worth: None,
             next: widgets::today(),
             days: 0,
             progress: 0.0,

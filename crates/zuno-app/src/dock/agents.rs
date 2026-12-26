@@ -35,7 +35,7 @@ pub(super) fn width(cx: &App) -> Option<f32> {
 
 impl Dock {
     /// The well's content, its label and its Allow / Deny hit boxes (`x` from the well, unscaled).
-    pub(super) fn agents_well(&self, theme: &Theme, height: f32, cx: &App) -> Option<Well> {
+    pub(super) fn agents_well(&self, theme: &Theme, height: f32, window: &mut Window, cx: &mut App) -> Option<Well> {
         let session = look::followed(cx)?;
         let total = feed::sessions(cx).map_or(0, |s| s.all().len());
         let hot = match self.pointer_on {
@@ -43,7 +43,7 @@ impl Dock {
             Some(Control::AgentsDeny) => Some(1),
             _ => None,
         };
-        let well = look::well(theme.clone(), &session, total, height, hot, cx);
+        let well = look::well(theme.clone(), &session, total, height, hot, window, cx);
         Some((well, look::label(&session, cx), look::buttons(&session, cx)))
     }
 
@@ -106,7 +106,7 @@ impl Dock {
         if !self.flyouts.shows(Kind::Agents) {
             return None;
         }
-        let card = look::preview(theme.clone(), cx)?;
+        let card = look::preview(theme.clone(), window, cx)?;
         let request = feed::sessions(cx).is_some_and(|s| s.first_request().is_some());
         let z = theme.tokens().ui_scale;
         let width = z * if request { look::REQUEST_WIDTH } else { look::LIST_WIDTH };

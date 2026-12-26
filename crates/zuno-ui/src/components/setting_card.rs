@@ -1,4 +1,4 @@
-//! Windows 11 settings card (`SettingCard.svelte`, 60 px): glyph, title and description, and a
+//! Windows 11 settings card (`SettingCard.svelte`, 48 or 60 px): glyph, title and description, and a
 //! trailing control. With `on_click` the whole card is a button (drill-in cards).
 
 use std::rc::Rc;
@@ -22,6 +22,7 @@ pub struct SettingCard {
     glyph: SharedString,
     title: SharedString,
     description: Option<SharedString>,
+    description_opacity: f32,
     error: bool,
     attached: bool,
     control: Option<AnyElement>,
@@ -35,6 +36,7 @@ impl SettingCard {
             glyph: glyph.into(),
             title: title.into(),
             description: None,
+            description_opacity: 1.0,
             error: false,
             attached: false,
             control: None,
@@ -44,6 +46,12 @@ impl SettingCard {
 
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
+        self
+    }
+
+    /// For a description that is being replaced (`motion::swap`).
+    pub fn description_opacity(mut self, opacity: f32) -> Self {
+        self.description_opacity = opacity;
         self
     }
 
@@ -116,6 +124,7 @@ impl RenderOnce for SettingCard {
                         .text_size(theme.text_size(TextSize::Small))
                         .line_height(s(15.0))
                         .text_color(hsla(if self.error { c.danger } else { c.text_secondary }))
+                        .opacity(self.description_opacity)
                         .whitespace_nowrap()
                         .overflow_hidden()
                         .text_ellipsis()
@@ -128,7 +137,7 @@ impl RenderOnce for SettingCard {
             .id(id.clone())
             .relative()
             .w_full()
-            .h(s(60.0))
+            .h(s(if self.description.is_some() { 60.0 } else { 48.0 }))
             .flex_none()
             .flex()
             .items_center()

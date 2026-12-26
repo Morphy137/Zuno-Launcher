@@ -16,11 +16,16 @@ use zuno_ui::{
     Theme,
     components::Glyph,
     i18n::{t, t_with},
+    motion::swap,
     style::{Feedback as _, Numeric as _},
     theme::hsla,
 };
 
-use super::{amber, date_text, logo, month_long, month_short, paid_bar, price, renewal, total};
+use super::{
+    super::gauge::{self, Run},
+    amber, counting, date_text, has_long_amounts, logo, month_bar, month_long, month_short, price, renewal, rising,
+    total,
+};
 
 const PAD_LEFT: f32 = sizes::WELL_PAD_COMPACT;
 const PAD_RIGHT: f32 = sizes::WELL_PAD_X;
@@ -31,13 +36,25 @@ const RIGHT_GAP: f32 = sizes::WELL_GAP_TIGHT;
 /// The name and "in 3 days · $15.49" column, and the month total column.
 const TEXT: f32 = 88.0;
 const TOTALS: f32 = 48.0;
-/// The well's one width: both columns, whatever they say (they truncate).
-pub const WIDTH: f32 = TEXT_X + TEXT + RIGHT_GAP + 1.0 + RIGHT_GAP + TOTALS + PAD_RIGHT;
+/// The same two for amounts such as `CL$12,990`.
+const LONG: (f32, f32) = (112.0, 72.0);
+
+fn text_columns(data: &Data) -> (f32, f32) {
+    if has_long_amounts(data) { LONG } else { (TEXT, TOTALS) }
+}
+
+/// The well's width: both columns, whatever the days say (they truncate).
+pub fn width(data: &Data) -> f32 {
+    let (text, totals) = text_columns(data);
+    TEXT_X + text + RIGHT_GAP + 1.0 + RIGHT_GAP + totals + PAD_RIGHT
+}
 /// Preview width and inside padding of the preview card (set by the dock).
 pub const PREVIEW_W: f32 = sizes::preview::REGULAR;
 pub const PREVIEW_PAD: f32 = sizes::preview::PAD;
 const CELL: f32 = 34.0;
 const ROW: f32 = 40.0;
+/// Height of the month bar under the calendar.
+const BAR: f32 = 16.0;
 
 /// What the well says on its second line: "in 3 days · $15.49", split to colour the first part.
 fn when(row: &Row, cx: &App) -> (SharedString, String) {
@@ -54,10 +71,10 @@ pub struct Well {
 }
 
 /// What the well holds.
-pub fn well(theme: &Theme, data: &Data, cx: &App) -> Well {
+pub fn well(theme: &Theme, data: &Data, window: &mut Window, cx: &mut App) -> Well {
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
-    let (text, right) = (TEXT, TOTALS);
+    let (text, right) = text_columns(data);
     let Some(next) = data.next() else {
         let name = t(cx, "widgets.subscriptions.none");
         let content = div()
@@ -71,7 +88,7 @@ pub fn well(theme: &Theme, data: &Data, cx: &App) -> Well {
             .child(Glyph::new("calendar").size(18.0).color(hsla(c.glyph)))
             .child(
                 div()
-                    .w(s(WIDTH - PAD_LEFT - 18.0 - sizes::WELL_GAP - PAD_RIGHT))
+                    .w(s(width(data) - PAD_LEFT - 18.0 - sizes::WELL_GAP - PAD_RIGHT))
                     .text_size(s(11.0))
                     .font_weight(theme.semibold())
                     .truncate()
@@ -80,44 +97,45 @@ pub fn well(theme: &Theme, data: &Data, cx: &App) -> Well {
             .into_any_element();
         return Well { content, label: name };
     };
-    let (soon_text, rest) = when(next, cx);
-    let soon = data.soon(next.days);
+    let left = counting("subs-well-left", data.left, |v| total(data, v), window, cx);
+    let label = format!("{} · {}", next.name, renewal(next.days, cx)).into();
+    let next = swap("subs-well-next", next.id.clone(), next.clone(), window, cx);
+    let shown = &next.value;
+    let (soon_text, rest) = when(shown, cx);
+    let soon = data.soon(shown.days);
     let line = |size: f32, height: f32| div().h(s(height)).line_height(s(height)).text_size(s(size));
+    let charge = div().child(div().absolute().left(s(PAD_LEFT)).top(s(5.0)).child(logo(theme, shown, LOGO))).child(
+        div()
+            .absolute()
+            .left(s(TEXT_X))
+            .top(s(4.0))
+            .w(s(text))
+            .flex()
+            .flex_col()
+            .child(
+                line(11.0, 13.0).truncate().font_weight(theme.semibold()).child(SharedString::from(shown.name.clone())),
+            )
+            .child(
+                line(10.0, 13.0)
+                    .flex()
+                    .overflow_hidden()
+                    .text_color(hsla(c.text_secondary))
+                    .child(
+                        div()
+                            .flex_none()
+                            .numeric()
+                            .when(soon, |el| el.text_color(amber(theme)).font_weight(FontWeight::BOLD))
+                            .child(soon_text),
+                    )
+                    .child(div().min_w_0().truncate().numeric().child(rest)),
+            ),
+    );
     let content = div()
         .absolute()
         .left_0()
         .top_0()
         .size_full()
-        .child(div().absolute().left(s(PAD_LEFT)).top(s(5.0)).child(logo(theme, next, LOGO)))
-        .child(
-            div()
-                .absolute()
-                .left(s(TEXT_X))
-                .top(s(4.0))
-                .w(s(text))
-                .flex()
-                .flex_col()
-                .child(
-                    line(11.0, 13.0)
-                        .truncate()
-                        .font_weight(theme.semibold())
-                        .child(SharedString::from(next.name.clone())),
-                )
-                .child(
-                    line(10.0, 13.0)
-                        .flex()
-                        .overflow_hidden()
-                        .text_color(hsla(c.text_secondary))
-                        .child(
-                            div()
-                                .flex_none()
-                                .numeric()
-                                .when(soon, |el| el.text_color(amber(theme)).font_weight(FontWeight::BOLD))
-                                .child(soon_text),
-                        )
-                        .child(div().min_w_0().truncate().numeric().child(rest)),
-                ),
-        )
+        .child(rising(&next, theme, charge.into_any_element()))
         .child(div().absolute().left(s(TEXT_X + text + RIGHT_GAP)).top(s(8.0)).w(s(1.0)).h(s(18.0)).bg(hsla(c.stroke)))
         .child(
             div()
@@ -127,17 +145,11 @@ pub fn well(theme: &Theme, data: &Data, cx: &App) -> Well {
                 .w(s(right))
                 .flex()
                 .flex_col()
-                .child(
-                    line(12.0, 13.0)
-                        .truncate()
-                        .numeric()
-                        .font_weight(FontWeight::BOLD)
-                        .child(SharedString::from(total(data, data.left))),
-                )
+                .child(line(12.0, 13.0).truncate().numeric().font_weight(FontWeight::BOLD).child(left))
                 .child(line(9.0, 13.0).truncate().text_color(hsla(c.text_tertiary)).child(left_text(data, cx))),
         )
         .into_any_element();
-    Well { content, label: format!("{} · {}", next.name, renewal(next.days, cx)).into() }
+    Well { content, label }
 }
 
 /// The hover card of a charge day: every subscription charged on it.
@@ -277,40 +289,30 @@ fn relative_cell() -> zuno_shell::gpui::DefiniteLength {
 }
 
 /// The card under the well: the month as a calendar, then paid and left.
-pub fn preview(theme: &Theme, data: &Data, hovered: Option<u32>, on_hover: &DayHover, cx: &App) -> AnyElement {
+pub fn preview(
+    theme: &Theme,
+    data: &Data,
+    hovered: Option<u32>,
+    on_hover: &DayHover,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let bar = month_bar(theme, "dock", data, (PREVIEW_W - 2.0 * PREVIEW_PAD, BAR), 12.0, window, cx);
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let month = month_long(cx, data.today.month);
+    let pair = |big: SharedString, small: SharedString| {
+        let runs = vec![
+            Run { text: big, size: 15.0, weight: FontWeight::BOLD, color: hsla(c.text_primary) },
+            Run { text: small, size: 11.0, weight: FontWeight::NORMAL, color: hsla(c.text_tertiary) },
+        ];
+        gauge::on_baseline(theme, 5.0, runs, window).numeric()
+    };
     let head = div()
         .flex()
-        .items_baseline()
         .justify_between()
-        .child(
-            div()
-                .flex()
-                .items_baseline()
-                .gap(s(6.0))
-                .child(div().text_size(s(15.0)).font_weight(FontWeight::BOLD).child(month))
-                .child(
-                    div()
-                        .text_size(s(11.0))
-                        .text_color(hsla(c.text_tertiary))
-                        .child(SharedString::from(data.today.year.to_string())),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .items_baseline()
-                .gap(s(4.0))
-                .child(
-                    div()
-                        .text_size(s(15.0))
-                        .font_weight(FontWeight::BOLD)
-                        .child(SharedString::from(total(data, data.monthly))),
-                )
-                .child(div().text_size(s(10.0)).text_color(hsla(c.text_tertiary)).child(t(cx, "subs.perMonthShort"))),
-        );
+        .child(pair(month, data.today.year.to_string().into()))
+        .child(pair(super::monthly(data, data.monthly).into(), t(cx, "subs.perMonthShort")));
     let letters = t(cx, "subs.weekdays");
     let weekdays = div().flex().children(letters.split(' ').map(|l| {
         div()
@@ -349,7 +351,7 @@ pub fn preview(theme: &Theme, data: &Data, hovered: Option<u32>, on_hover: &DayH
                 .justify_between()
                 .text_size(s(11.0))
                 .child(div().flex().items_center().gap(s(5.0)).when(data.options.show_paid, |el| {
-                    el.child(Glyph::new("checkCircleLine").size(13.0).color(hsla(c.text_tertiary)))
+                    el.child(Glyph::new("checkCircleFilled").size(13.0).color(hsla(c.success)))
                         .child(div().text_color(hsla(c.text_tertiary)).child(t(cx, "subs.paid")))
                         .child(div().font_weight(FontWeight::BOLD).child(SharedString::from(total(data, data.paid))))
                 }))
@@ -367,7 +369,7 @@ pub fn preview(theme: &Theme, data: &Data, hovered: Option<u32>, on_hover: &DayH
                         ),
                 ),
         )
-        .child(paid_bar(theme, data, 2.0));
+        .child(bar);
     div()
         .flex()
         .flex_col()
@@ -381,16 +383,24 @@ pub fn preview(theme: &Theme, data: &Data, hovered: Option<u32>, on_hover: &DayH
 /// Rows of the calendar this month needs (5 or 6), for the dock window's height.
 pub fn preview_height(data: &Data) -> f32 {
     let rows = (data.month_offset() + data.month_days() as usize).div_ceil(7) as f32;
-    2.0 * PREVIEW_PAD + 22.0 + 6.0 + 20.0 + rows * ROW + 6.0 + 8.0 + 15.0 + 6.0 + 2.0
+    2.0 * PREVIEW_PAD + 22.0 + 6.0 + 20.0 + rows * ROW + 6.0 + 8.0 + 15.0 + 6.0 + BAR
 }
 
 #[cfg(test)]
 mod tests {
+    use zuno_core::widgets::subs::{Options, Subscription};
+
     use super::*;
 
     #[test]
-    fn compact_well_width() {
+    fn the_well_is_compact_and_widens_only_for_long_amounts() {
+        let today = Date::parse("2026-12-25").unwrap();
+        let with = |price: f64, currency: &str| {
+            let entry = Subscription { price, currency: currency.into(), ..Subscription::blank(today) };
+            Data::build(&[entry], &Options { currency: currency.into(), ..Options::default() }, &[], today, None)
+        };
         assert_eq!(TEXT_X, 38.0);
-        assert_eq!(WIDTH, 195.0);
+        assert_eq!(width(&with(15.49, "USD")), 195.0);
+        assert_eq!(width(&with(12_990.0, "CLP")), 243.0);
     }
 }

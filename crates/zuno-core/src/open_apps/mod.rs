@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::widgets::Widget;
 
 pub mod group;
+pub mod saved;
+mod system;
 
 #[cfg(windows)]
 pub mod end;
@@ -112,6 +114,8 @@ pub struct Options {
     pub memory_as: MemoryAs,
     pub background: bool,
     pub background_count: u32,
+    /// Also lists Windows' own processes and the ones Zuno may not end.
+    pub show_system: bool,
     /// Process names (or display names) never listed as background load.
     pub never: Vec<String>,
     pub ask_before_ending: bool,
@@ -132,6 +136,7 @@ impl Default for Options {
             memory_as: MemoryAs::Gigabytes,
             background: true,
             background_count: 2,
+            show_system: false,
             never: DEFAULT_NEVER.map(String::from).to_vec(),
             ask_before_ending: true,
             close_politely: true,
@@ -187,7 +192,7 @@ impl crate::config::Config {
 }
 
 /// One process, safe against PID reuse.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ProcessRef {
     pub pid: u32,
     /// Creation time (FILETIME ticks).
@@ -195,7 +200,7 @@ pub struct ProcessRef {
 }
 
 /// What an app (or a background program) uses, summed over its processes.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Usage {
     /// Stable between samples: catalog id or image path.
     pub key: String,
@@ -206,6 +211,8 @@ pub struct Usage {
     pub icon: Option<String>,
     /// Extracted 64 px process icon PNG, used when no catalog icon matched.
     pub icon_path: Option<PathBuf>,
+    /// Its topmost window; `None` for a background program.
+    pub window: Option<isize>,
     pub processes: Vec<ProcessRef>,
     /// Share of all cores, percent.
     pub cpu: f32,
@@ -219,11 +226,14 @@ pub struct Usage {
     pub history: Vec<f32>,
     /// Smoothed overall cost, what "Overall usage" orders by.
     pub score: f32,
+    /// End task is not offered: Windows or Zuno needs it, or it is out of Zuno's reach.
     pub protected: bool,
+    /// Part of Windows, or nothing the user could close: listed only when they ask for it.
+    pub system: bool,
 }
 
 /// The whole machine.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct System {
     /// `None` on the initial prime sample before a CPU delta exists.
     pub cpu: Option<f32>,
@@ -245,13 +255,31 @@ impl System {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
+    /// Counts the readings with rates, so a chart knows when to move on.
+    pub reading: u64,
+    /// From an earlier run of Zuno ([`saved`]): something to look at while the first reading is
+    /// taken, never shown as current.
+    pub restored: bool,
     pub system: System,
     /// Programs with a window, unordered.
     pub apps: Vec<Usage>,
     /// Everything else, unordered.
     pub background: Vec<Usage>,
+}
+
+impl Snapshot {
+    /// The programs with a window the settings let show, unordered.
+    pub fn open<'a>(&'a self, options: &Options) -> impl Iterator<Item = &'a Usage> + use<'a> {
+        let system = options.show_system;
+        self.apps.iter().filter(move |u| system || !u.system)
+    }
+
+    /// The background programs the settings let show, unordered.
+    fn behind<'a>(&'a self, options: &Options) -> impl Iterator<Item = &'a Usage> {
+        self.background.iter().filter(|u| (options.show_system || !u.system) && !excluded(u, &options.never))
+    }
 }
 
 pub fn percent(part: u64, total: u64) -> f32 {
@@ -263,10 +291,11 @@ pub fn score(cpu: f32, memory: u64, gpu: f32, memory_total: u64) -> f32 {
     cpu + percent(memory, memory_total) + gpu / 4.0
 }
 
-/// Heaviest first by `sort`; ties by name so equal rows keep their places.
+/// Heaviest first by `sort`; ties by name so equal rows keep their places. The overall score counts
+/// in whole points: idle programs would otherwise trade places on every reading.
 pub fn order(list: &mut [&Usage], sort: Sort) {
     let value = |u: &Usage| match sort {
-        Sort::Usage => f64::from(u.score),
+        Sort::Usage => f64::from(u.score.round()),
         Sort::Cpu => f64::from(u.cpu),
         Sort::Memory => u.memory as f64,
         Sort::Gpu => f64::from(u.gpu),
@@ -284,14 +313,14 @@ pub struct Selection<'a> {
 }
 
 pub fn select<'a>(snapshot: &'a Snapshot, options: &Options, sort: Sort) -> Selection<'a> {
-    let mut apps: Vec<&Usage> = snapshot.apps.iter().collect();
+    let mut apps: Vec<&Usage> = snapshot.open(options).collect();
     order(&mut apps, sort);
     let shown = options.shown.max(1) as usize;
     let more = apps.len().saturating_sub(shown);
     apps.truncate(shown);
     let mut background: Vec<&Usage> = Vec::new();
     if options.background {
-        background = snapshot.background.iter().filter(|u| !excluded(u, &options.never)).collect();
+        background = snapshot.behind(options).collect();
         // The heaviest are picked by overall cost, whatever the apps are sorted by.
         order(&mut background, Sort::Usage);
         background.truncate(options.background_count.clamp(1, 3) as usize);
@@ -302,7 +331,7 @@ pub fn select<'a>(snapshot: &'a Snapshot, options: &Options, sort: Sort) -> Sele
 /// Highest-cost visible and background programs in one list.
 pub fn top_usage<'a>(snapshot: &'a Snapshot, options: &Options, limit: usize) -> Vec<&'a Usage> {
     let mut rows: Vec<_> =
-        snapshot.apps.iter().chain(&snapshot.background).filter(|u| !excluded(u, &options.never)).collect();
+        snapshot.open(options).filter(|u| !excluded(u, &options.never)).chain(snapshot.behind(options)).collect();
     order(&mut rows, options.sort);
     rows.truncate(limit);
     rows
@@ -368,6 +397,17 @@ mod tests {
     }
 
     #[test]
+    fn idle_programs_keep_their_places_while_their_scores_wobble() {
+        let (mut a, mut b) = (usage("A", "a.exe", 0.0, 1), usage("B", "b.exe", 0.0, 1));
+        for (first, second) in [(0.6, 0.9), (0.9, 0.6)] {
+            (a.score, b.score) = (first, second);
+            let mut list = [&b, &a];
+            order(&mut list, Sort::Usage);
+            assert_eq!(list.map(|u| u.name.as_str()), ["A", "B"]);
+        }
+    }
+
+    #[test]
     fn top_usage_includes_background_apps_by_memory() {
         let snapshot = Snapshot {
             apps: vec![usage("Foreground", "foreground.exe", 0.0, 1)],
@@ -377,6 +417,31 @@ mod tests {
         let options = Options { sort: Sort::Memory, background: false, ..Options::default() };
         let rows = top_usage(&snapshot, &options, 1);
         assert_eq!(rows[0].name, "Antigravity");
+    }
+
+    #[test]
+    fn system_processes_show_only_when_asked_for() {
+        let system = |mut usage: Usage| {
+            usage.system = true;
+            usage
+        };
+        let snapshot = Snapshot {
+            apps: vec![usage("Files", "explorer.exe", 1.0, 1), system(usage("Start", "startmenu.exe", 9.0, 1))],
+            background: vec![system(usage("svchost", "svchost.exe", 30.0, 4)), usage("Sync", "sync.exe", 1.0, 1)],
+            ..Snapshot::default()
+        };
+        let mut options = Options::default();
+        let names = |options: &Options| {
+            let selection = select(&snapshot, options, Sort::Cpu);
+            let all = selection.apps.iter().chain(&selection.background).map(|u| u.name.clone()).collect::<Vec<_>>();
+            (all, top_usage(&snapshot, options, 9).len(), snapshot.open(options).count())
+        };
+        assert_eq!(names(&options), (vec!["Files".into(), "Sync".into()], 2, 1));
+        options.show_system = true;
+        assert_eq!(names(&options), (["Start", "Files", "svchost", "Sync"].map(String::from).to_vec(), 4, 2));
+        // The never list goes on counting.
+        options.never_show("svchost");
+        assert_eq!(names(&options).1, 3);
     }
 
     #[test]
@@ -396,6 +461,7 @@ mod tests {
         let options: Options = serde_json::from_str("{\"shown\":8}").unwrap();
         assert_eq!((options.interval, options.shown, options.background_count), (2, 8, 2));
         assert!(options.cpu && options.memory && options.gpu && options.process_count && !options.disk);
+        assert!(!options.show_system);
         assert_eq!(options.history_len(), 15);
         assert_eq!(format_bytes(3 << 29), "1.5 GB");
         assert_eq!(format_bytes(50 << 20), "50 MB");

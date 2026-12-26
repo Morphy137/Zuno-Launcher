@@ -559,8 +559,16 @@ mod tests {
             let bubble = bubble_bitmap(scale, 468.0, [40, 100, 200, 220]);
             let plain = marker_bitmap(scale, 468.0, [40, 100, 200, 220], 14.0, 14.0, 1.0);
             assert_ne!(bubble.pixels, plain.pixels);
-            assert!(bubble.pixels.chunks_exact(4).all(|p| p[..3].iter().all(|&c| c <= p[3])));
-            assert!(bubble.pixels.chunks_exact(4).zip(plain.pixels.chunks_exact(4)).all(|(a, b)| a[3] == b[3]));
+            assert!(bubble.pixels.as_chunks::<4>().0.iter().all(|p| p[..3].iter().all(|&c| c <= p[3])));
+            assert!(
+                bubble
+                    .pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(plain.pixels.as_chunks::<4>().0.iter())
+                    .all(|(a, b)| a[3] == b[3])
+            );
         }
     }
 
@@ -574,7 +582,13 @@ mod tests {
                 assert_eq!(pixel(bmp.width / 2, phys(top + height / 2.0, scale))[3], 220);
                 let faded = faded(&bmp, 0.3);
                 assert!(
-                    faded.pixels.chunks_exact(4).zip(bmp.pixels.chunks_exact(4)).all(|(a, b)| b[3] == 0 || a[3] > 0)
+                    faded
+                        .pixels
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .zip(bmp.pixels.as_chunks::<4>().0.iter())
+                        .all(|(a, b)| b[3] == 0 || a[3] > 0)
                 );
             }
         }

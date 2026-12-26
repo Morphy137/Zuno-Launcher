@@ -33,16 +33,16 @@ pub(super) struct State {
     area: Option<Bounds<Pixels>>,
 }
 
-/// The well's width in unscaled px, for the row layout: fixed, whatever the next charge says.
+/// The well's width in unscaled px, for the row layout: the same whatever the next charge says.
 pub(super) fn width(dock: &DockView) -> Option<f32> {
-    dock.subscriptions.as_ref().map(|_| calendar::WIDTH)
+    dock.subscriptions.as_ref().map(|data| calendar::width(data))
 }
 
 impl Dock {
     /// The well's content.
-    pub(super) fn subs_well(&mut self, theme: &Theme, cx: &mut App) -> Option<calendar::Well> {
-        let data = self.view.subscriptions.as_deref()?;
-        Some(calendar::well(theme, data, cx))
+    pub(super) fn subs_well(&mut self, theme: &Theme, window: &mut Window, cx: &mut App) -> Option<calendar::Well> {
+        let data = self.view.subscriptions.as_deref().or(self.parting.subscriptions.as_deref())?;
+        Some(calendar::well(theme, data, window, cx))
     }
 
     pub(super) fn open_subs(&mut self, cx: &mut Context<Self>) {
@@ -110,7 +110,7 @@ impl Dock {
                 cx.notify();
             });
         });
-        let body = calendar::preview(theme, data, self.subs.day, &on_day, cx);
+        let body = calendar::preview(theme, data, self.subs.day, &on_day, window, cx);
         let c = &theme.tokens().colors;
         let z = theme.tokens().ui_scale;
         let width = calendar::PREVIEW_W * z;

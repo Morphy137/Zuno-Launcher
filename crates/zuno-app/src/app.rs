@@ -63,10 +63,12 @@ pub enum Input {
     /// A Zuno actions key was pressed or edited.
     #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
     ZunoActions(zuno_actions::Command),
-    /// Progress of `Hub::launch_set`, whose only caller is the Zuno actions widget.
-    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
+    /// The look for a new Zuno moved on, or it is time to see if it can be installed.
+    Update,
+    /// The user asked to install the new Zuno.
+    InstallUpdate,
+    /// Progress of `Hub::launch_set`.
     SetProgress(String, Progress),
-    #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
     SetDone(String, Vec<Report>),
 }
 
@@ -77,6 +79,8 @@ pub enum HubRequest {
     Show,
     /// Show the hub with a set open (a desktop Running sets widget).
     OpenSet(String),
+    /// Open every app of a set (a Running sets menu); the hub stays as it is.
+    LaunchSet(String),
     /// Show Settings › Widgets › Subscriptions on a subscription (by id), or on a new one.
     EditSubscription(Option<String>),
     /// Show Settings › Widgets on this kind's page (a desktop widget's menu).
@@ -117,6 +121,12 @@ impl Modules {
         if let Some(hub) = &self.hub {
             let _ = hub.update(cx, f);
         }
+    }
+
+    fn hub_shown(&self, cx: &mut App) -> bool {
+        let mut shown = false;
+        self.hub(cx, |h, _, _| shown = h.is_shown());
+        shown
     }
 
     pub(crate) fn desktop(&self, cx: &mut App, f: impl FnOnce(&mut Desktop, &mut Context<Desktop>)) {
@@ -169,7 +179,8 @@ pub fn run(
             forward(cx, dev_rx, tx.clone(), |()| Input::DevResourcesChanged);
         }
     }
-    media::sync_source(cx);
+    // Before the windows: what the widgets read arrives while those are being made.
+    sync_feeds(cx);
     let dock_task = dock::open(cx);
     let hub_task = hub::open(cx);
     cx.spawn(async move |cx: &mut AsyncApp| {
@@ -187,11 +198,14 @@ pub fn run(
         }
         modules.desktop = Some(cx.update(Desktop::start));
         cx.update(|cx| {
-            sync_widget_services(cx);
+            sync_alerts(cx);
             catalog::start(cx);
             if Store::of(cx).first_run {
                 // Saved once, so the hub opens by itself only on the very first start.
                 cx.update_global(|store: &mut Store, _| store.edit(|_| ()));
+                modules.hub(cx, |h, w, cx| h.show(w, cx));
+            }
+            if crate::update::start(cx) {
                 modules.hub(cx, |h, w, cx| h.show(w, cx));
             }
         });
@@ -290,6 +304,7 @@ fn handle(
         Input::Shell(ShellEvent::TrayActivated | ShellEvent::TrayMenu(MENU_HUB) | ShellEvent::SecondInstance(_))
         | Input::Hub(HubRequest::Show) => modules.hub(cx, |h, w, cx| h.show(w, cx)),
         Input::Hub(HubRequest::OpenSet(set_id)) => modules.hub(cx, |h, w, cx| h.show_set(&set_id, w, cx)),
+        Input::Hub(HubRequest::LaunchSet(set_id)) => modules.hub(cx, |h, _, cx| h.launch_set(&set_id, cx)),
         Input::Hub(HubRequest::EditSubscription(entry)) => {
             modules.hub(cx, |h, w, cx| h.show_subscription(entry, w, cx))
         }
@@ -357,6 +372,11 @@ fn handle(
         Input::StoreEdited(changes) => apply(modules, service, changes, cx),
         Input::CatalogChanged => catalog::changed(cx),
         Input::CatalogBusy => modules.hub(cx, |h, w, cx| h.catalog_busy_changed(w, cx)),
+        Input::Update => {
+            modules.hub(cx, |h, _, cx| h.update_changed(cx));
+            crate::update::settle(modules.hub_shown(cx), cx);
+        }
+        Input::InstallUpdate => crate::update::install(modules.hub_shown(cx), cx),
         Input::SetProgress(set_id, progress) => modules.hub(cx, |h, w, cx| h.on_set_progress(&set_id, progress, w, cx)),
         Input::SetDone(set_id, reports) => modules.hub(cx, |h, w, cx| h.on_set_done(&set_id, &reports, w, cx)),
     }
@@ -392,24 +412,33 @@ fn apply(modules: &Modules, service: &Option<ShellService>, changes: Changes, cx
 /// Syncs every widget background service with the current config. Services stop completely when
 /// their widget has no active surface (`!config.widget_active(kind)`).
 fn sync_widget_services(cx: &mut App) {
+    sync_feeds(cx);
+    sync_alerts(cx);
+}
+
+/// What the widgets show.
+fn sync_feeds(cx: &mut App) {
     media::sync_source(cx);
+    crate::widgets::kinds::subscriptions::rates::sync(cx);
     #[cfg(feature = "focus")]
     crate::widgets::kinds::focus::sync(cx);
-    #[cfg(feature = "game-reminders")]
-    crate::widgets::kinds::game_reminders::alerts::sync(cx);
-    crate::widgets::kinds::subscriptions::alerts::sync(cx);
-    #[cfg(feature = "agent-usage")]
-    crate::widgets::kinds::agent_usage::feed::sync(cx);
+    #[cfg(feature = "open-apps")]
+    crate::widgets::kinds::open_apps::sync(cx);
     #[cfg(feature = "agents")]
     crate::widgets::kinds::agents::feed::sync(cx);
+    #[cfg(feature = "agent-usage")]
+    crate::widgets::kinds::agent_usage::feed::sync(cx);
     #[cfg(feature = "discord")]
     crate::widgets::kinds::discord::feed::sync(cx);
     #[cfg(feature = "github")]
     crate::widgets::kinds::github::feed::sync(cx);
-    #[cfg(feature = "service-status")]
-    crate::widgets::kinds::service_status::feed::sync(cx);
-    #[cfg(feature = "open-apps")]
-    crate::widgets::kinds::open_apps::sync(cx);
+}
+
+/// The notifications of the widgets that remind.
+fn sync_alerts(cx: &mut App) {
+    #[cfg(feature = "game-reminders")]
+    crate::widgets::kinds::game_reminders::alerts::sync(cx);
+    crate::widgets::kinds::subscriptions::alerts::sync(cx);
 }
 
 /// Re-resolves both themes (theme, personalization, Windows light/dark mode and animation
@@ -420,11 +449,8 @@ fn apply_themes(modules: &Modules, cx: &mut App) -> (bool, bool) {
     if hub_changed {
         Theme::set(themes.window, cx);
     }
-    let percent = Store::of(cx).config.appearance.widget_scale;
-    let widget_scale = if zuno_core::config::UI_SCALES.contains(&percent) { percent as f32 / 100.0 } else { 1.0 };
-    let widget_changed = hub_changed || (Theme::widget(cx).tokens().ui_scale - widget_scale).abs() > f32::EPSILON;
-    if widget_changed {
-        Theme::set_widget_scale(widget_scale, cx);
+    if Theme::widget(cx).tokens() != &themes.widget {
+        Theme::set_widget(themes.widget, cx);
         cx.refresh_windows();
     }
     let dock_changed = DockTheme::of(cx).tokens() != &themes.dock;

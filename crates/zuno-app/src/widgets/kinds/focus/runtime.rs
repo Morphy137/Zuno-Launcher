@@ -8,15 +8,18 @@ use zuno_core::{
     focus::{
         self, Dot, FocusSettings, Phase, Quiet, Ranges, Scene, SceneChoice, Timer,
         native::{self, Ducker},
+        saved::{self, Session, Today},
         sun,
     },
     widgets::{self, Date, WidgetKind},
 };
 use zuno_shell::gpui::{App, BorrowAppContext as _, Global, Task};
+use zuno_ui::i18n::t;
 
 use crate::{
     app::{Input, Inputs},
     state::Store,
+    toast,
 };
 
 struct Runtime {
@@ -28,6 +31,9 @@ struct Runtime {
     /// This PC's position, asked once while "use sunrise and sunset" is on.
     location: Location,
     ducker: Option<Ducker>,
+    /// Counts the jumps of the countdown (another phase, stop, added time).
+    jumps: u32,
+    today: Today,
 }
 
 impl Global for Runtime {}
@@ -62,6 +68,9 @@ pub struct Snapshot {
     pub dots: Vec<Dot>,
     pub next: Phase,
     pub scene: Scene,
+    /// Changes when the time jumps instead of counting down, so a surface can animate it.
+    pub jumps: u32,
+    pub today: Today,
 }
 
 impl Snapshot {
@@ -83,23 +92,39 @@ pub fn sync(cx: &mut App) {
         .then(|| config.focus_settings().cloned().map(FocusSettings::normalized))
         .flatten()
     else {
-        shutdown(cx);
+        if cx.has_global::<Runtime>() {
+            // The widget was removed: its session ends with it.
+            shutdown(cx);
+            saved::store(None);
+        }
         return;
     };
     match cx.try_global::<Runtime>() {
         Some(runtime) if runtime.settings == settings => return,
         Some(_) => cx.update_global(|runtime: &mut Runtime, _| {
+            let before = runtime.timer.total();
             runtime.timer.apply(&settings);
+            runtime.jumps += u32::from(runtime.timer.total() != before);
             runtime.settings = settings;
         }),
-        None => cx.set_global(Runtime {
-            timer: Timer::new(&settings),
-            settings,
-            tick: None,
-            scene_clock: None,
-            location: Location::Unknown,
-            ducker: None,
-        }),
+        None => {
+            // The session a previous run left under way.
+            let timer = Session::load().map_or_else(
+                || Timer::new(&settings),
+                |session| session.restore(&settings, Instant::now(), saved::unix_ms()),
+            );
+            cx.set_global(Runtime {
+                timer,
+                settings,
+                tick: None,
+                scene_clock: None,
+                location: Location::Unknown,
+                ducker: None,
+                jumps: 0,
+                today: Today::load(),
+            });
+            arm_tick(cx);
+        }
     }
     locate(cx);
     arm_scene_clock(cx);
@@ -123,10 +148,11 @@ pub fn command(command: Command, cx: &mut App) {
     cx.update_global(|runtime: &mut Runtime, _| {
         let now = Instant::now();
         match command {
-            Command::Toggle => runtime.timer.toggle(now),
+            Command::Toggle => return runtime.timer.toggle(now),
             Command::Stop => runtime.timer.stop(&runtime.settings),
             Command::Extend => runtime.timer.extend(Duration::from_secs(u64::from(runtime.settings.extend_secs))),
         }
+        runtime.jumps += 1;
     });
     arm_tick(cx);
     changed(cx);
@@ -134,13 +160,13 @@ pub fn command(command: Command, cx: &mut App) {
 
 pub fn snapshot(cx: &App) -> Snapshot {
     let now = Instant::now();
-    let (settings, timer) = match cx.try_global::<Runtime>() {
-        Some(runtime) => (runtime.settings.clone(), runtime.timer.clone()),
+    let (settings, timer, jumps, today) = match cx.try_global::<Runtime>() {
+        Some(runtime) => (runtime.settings.clone(), runtime.timer.clone(), runtime.jumps, runtime.today),
         // A card drawn before the first sync (or in a settings preview) shows the resting timer.
         None => {
             let settings = Store::of(cx).config.focus_settings().cloned().unwrap_or_default().normalized();
             let timer = Timer::new(&settings);
-            (settings, timer)
+            (settings, timer, 0, Today::default())
         }
     };
     let scene = settings.scene(ranges(cx), native::now());
@@ -155,6 +181,8 @@ pub fn snapshot(cx: &App) -> Snapshot {
         next: timer.next_phase(&settings),
         scene,
         settings,
+        jumps,
+        today: today.on(widgets::today().ordinal()),
     }
 }
 
@@ -263,24 +291,44 @@ fn tick(cx: &mut App) {
         return;
     }
     let ended = cx.update_global(|runtime: &mut Runtime, _| {
+        let length = runtime.timer.total();
         let ended = runtime.timer.tick(Instant::now(), &runtime.settings);
-        ended.map(|_| runtime.settings.end_sound)
+        if ended == Some(Phase::Focus) {
+            runtime.today = runtime.today.with(widgets::today().ordinal(), length);
+            runtime.today.store();
+        }
+        runtime.jumps += u32::from(ended.is_some());
+        ended.map(|phase| (phase, runtime.settings.end_sound, runtime.settings.end_notice))
     });
     match ended {
-        Some(sound) => {
+        Some((phase, sound, notice)) => {
             native::play(sound);
+            if notice {
+                announce(phase, cx);
+            }
             changed(cx);
         }
         None => signal(cx),
     }
 }
 
-/// The timer or the settings changed: update what goes quiet, then redraw.
+/// A Windows notification that `ended` is over and what comes now. Silent: the end sound is a
+/// setting of its own.
+fn announce(ended: Phase, cx: &App) {
+    let now = snapshot(cx);
+    let title = t(cx, if ended == Phase::Focus { "widgets.focus.toast.focus" } else { "widgets.focus.toast.break" });
+    if let Err(e) = toast::show_silent(&title, &super::card::phase_line(now.phase, &now.settings, cx)) {
+        eprintln!("notification not shown: {e}");
+    }
+}
+
+/// The timer or the settings changed: keep the session, update what goes quiet, then redraw.
 fn changed(cx: &mut App) {
     cx.update_global(|runtime: &mut Runtime, _| {
         let focusing = runtime.timer.focusing();
         let quiet = Quiet { focusing, hide_discord_previews: focusing && runtime.settings.hide_discord_previews };
         focus::set_quiet(quiet);
+        saved::store(Session::of(&runtime.timer, Instant::now(), saved::unix_ms()).as_ref());
         if !runtime.settings.lower_music {
             // Dropping it restores whatever it lowered.
             runtime.ducker = None;

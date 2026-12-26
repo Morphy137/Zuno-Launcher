@@ -1,29 +1,46 @@
-//! The panel card and the folded panel's icon.
+//! The panel card at its three heights, the small desktop card and the folded panel's icon.
+//!
+//! Small is the state of the latest run over the counters. Medium adds its pipeline, what broke and
+//! who waits, and Large the pull requests and the contribution graph.
 
-use zuno_core::{github::model::CheckState, net::time::unix_now};
+use std::{rc::Rc, sync::Arc};
+
+use zuno_core::{
+    github::{
+        api::{self, pages},
+        model::{CheckState, Contributions, Pr, Run},
+        streak,
+    },
+    net::time::unix_now,
+    tokens::sizes::RAIL_TILE,
+    widgets::{GithubSettings, WidgetSize},
+};
 use zuno_shell::gpui::{
-    AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use zuno_ui::{
+    components::{Glyph, Tooltip},
     i18n::{plural, t, t_with},
-    style::Feedback as _,
+    motion::{Transition, animate, swap},
+    theme::hsla,
 };
 
 use super::{
-    feed::{self, Problem, Target},
-    parts,
+    card::contributions,
+    feed::{self, Data},
+    parts::{self, Tiles},
 };
-use crate::widgets::kinds::netui::{self, Look, OnMenu, avatar_stack, icon};
+use crate::{
+    state::Store,
+    widgets::kinds::netui::{self, Figure, Look, OnMenu, Stack, avatar, avatar_stack, icon},
+};
 
-/// The latest run's header, else a one-line summary.
-fn header(look: &Look, cx: &App) -> Div {
-    let data = feed::data(cx);
+/// The latest run's title (or the widget's), what it is of and the refresh button.
+fn header(look: &Look, data: &Data, run: Option<&Run>, window: &mut Window, cx: &mut App) -> Div {
     let now = unix_now();
-    let run = data.as_ref().and_then(|d| d.run.as_ref());
-    let (mark, title, sub) = match run {
+    let (title, sub) = match run {
         Some(run) => (
-            parts::mark(look, run.state, 18.0),
             run.title.clone(),
             format!(
                 "{} · {} · {}",
@@ -33,166 +50,416 @@ fn header(look: &Look, cx: &App) -> Div {
             ),
         ),
         None => {
-            let reviews = data.as_ref().map_or(0, |d| d.snapshot.reviews.len());
-            let mine = data.as_ref().map_or(0, |d| d.snapshot.mine.len());
-            (
-                icon(look, "github", 18.0, look.primary()),
-                t(cx, "widgets.kind.github").to_string(),
-                t_with(cx, "widgets.github.summary", &[("reviews", &reviews), ("mine", &mine)]).to_string(),
-            )
+            let (reviews, mine) = (data.snapshot.reviews.len(), data.snapshot.mine.len());
+            let sub = t_with(cx, "widgets.github.summary", &[("reviews", &reviews), ("mine", &mine)]);
+            (t(cx, "widgets.kind.github").to_string(), sub.to_string())
         }
     };
-    let failed = run.is_some_and(|r| r.state == CheckState::Failed);
-    let refresh = div()
-        .id("github-refresh")
-        .m(look.px(-3.0))
-        .p(look.px(3.0))
-        .rounded(look.theme.radius_control())
-        .pressable(&look.theme)
-        .child(icon(look, "rerun", 15.0, if failed { look.bad_text() } else { look.secondary() }))
-        .on_click(move |_, _, cx| {
-            if failed {
-                feed::rerun(Target::Latest, cx);
-            } else {
-                feed::refresh_now(cx);
-            }
-        });
+    let title = swap("github-title", run.map(|r| r.id), title, window, cx);
+    let mark = match run {
+        Some(run) => parts::LiveMark { id: "github-run-mark".into(), look: look.clone(), state: run.state, size: 20.0 }
+            .into_any_element(),
+        None => icon(look, "github", 20.0, look.primary()),
+    };
     div()
         .flex_none()
         .flex()
-        .items_start()
+        .items_center()
         .gap(look.px(10.0))
-        .child(div().pt(look.px(2.0)).child(mark))
+        .child(mark)
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(look.clipped(title, 13.0, look.primary()).font_weight(look.semibold()))
-                .child(look.clipped(sub, 10.0, look.tertiary())),
+                .child(
+                    look.clipped(title.value, 13.0, look.primary()).font_weight(look.semibold()).opacity(title.opacity),
+                )
+                .child(parts::Subtitle { id: "github-panel-subtitle", look: look.clone(), usual: sub.into() }),
         )
-        .child(refresh)
+        .child(div().flex_none().mr(look.px(-4.0)).child(parts::Refresh {
+            id: "github-refresh",
+            look: look.clone(),
+            named: false,
+        }))
 }
 
-fn problem_text(problem: &Problem, cx: &App) -> SharedString {
-    t(
-        cx,
-        match problem {
-            Problem::NoToken => "widgets.github.problem.noToken",
-            Problem::Unauthorized => "widgets.github.problem.unauthorized",
-            Problem::Forbidden => "widgets.github.problem.forbidden",
-            Problem::Limited => "widgets.github.problem.limited",
-            Problem::Offline => "widgets.github.problem.offline",
-            Problem::Other(_) => "widgets.github.problem.other",
-        },
+/// Nothing to show yet, and why: the mark (`disc` wide) with a warning, the reason and what to do
+/// about it, one under another or (`column` off) beside it.
+pub fn blank(look: &Look, disc: f32, column: bool, window: &mut Window, cx: &mut App) -> Div {
+    let problem = feed::problem(cx);
+    let text_size = match disc {
+        84.0.. => 13.0,
+        52.0.. => 12.0,
+        _ => 11.0,
+    };
+    let text = problem.as_ref().map_or_else(|| t(cx, "widgets.github.loading"), |p| parts::problem_text(p, cx));
+    let mark = div()
+        .relative()
+        .flex_none()
+        .size(look.px(disc))
+        .rounded_full()
+        .bg(look.ink(0.06))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon(look, "github", disc * 0.56, look.secondary()))
+        .when(problem.is_some(), |el| {
+            let badge = disc * 0.36;
+            el.child(
+                div()
+                    .absolute()
+                    .right(look.px(-1.0))
+                    .bottom(look.px(-1.0))
+                    .size(look.px(badge))
+                    .rounded_full()
+                    .bg(look.warn())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(look.text("!", (badge * 0.65).round(), netui::text_on_color()).font_weight(look.bold())),
+            )
+        });
+    let words = look
+        .text(text, text_size, look.secondary())
+        .whitespace_normal()
+        .line_clamp(if column { 3 } else { 2 })
+        .when(column, |el| el.text_center());
+    let button = problem.map(|problem| {
+        let label = parts::retry_label(&problem, cx);
+        let face = div()
+            .flex_none()
+            .h(look.px(26.0))
+            .px(look.px(14.0))
+            .flex()
+            .items_center()
+            .bg(look.ink(0.07))
+            .child(look.text(label.clone(), 11.0, look.primary()).font_weight(look.semibold()));
+        netui::control(
+            face,
+            "github-blank-retry",
+            look,
+            look.px(13.0),
+            label,
+            move |cx| parts::retry(&problem, cx),
+            window,
+            cx,
+        )
+    });
+    let base = div().w_full().flex().items_center().justify_center();
+    if column {
+        base.flex_col().gap(look.px(disc * 0.19)).px(look.px(disc * 0.28)).child(mark).child(words).children(button)
+    } else {
+        base.gap(look.px(12.0)).child(mark).child(
+            div().flex_1().min_w_0().flex().flex_col().items_start().gap(look.px(6.0)).child(words).children(button),
+        )
+    }
+}
+
+const PAD: f32 = 12.0;
+/// What is left of the card's 239 px between its margins.
+const INNER: f32 = 215.0;
+
+pub fn panel_card(size: WidgetSize, on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
+    let look = Look::of(zuno_ui::Theme::for_window(window, cx).clone());
+    let data = feed::data(cx);
+    let shown = swap("github-panel-shows", data.is_some(), data, window, cx);
+    let content = match (&shown.value, size) {
+        (Some(data), WidgetSize::Small) => small(&look, data, window, cx),
+        (Some(data), WidgetSize::Medium) => medium(&look, data, window, cx),
+        (Some(data), WidgetSize::Large) => large(&look, data, window, cx),
+        (None, WidgetSize::Small) => blank(&look, 44.0, false, window, cx),
+        (None, WidgetSize::Medium) => blank(&look, 52.0, true, window, cx),
+        (None, WidgetSize::Large) => blank(&look, 84.0, true, window, cx),
+    };
+    let body = content.size_full().opacity(shown.opacity);
+    netui::surface(&look, "github-panel-card", 8.0, PAD, true, on_menu, body, window, cx)
+}
+
+fn settings(cx: &App) -> GithubSettings {
+    Store::of(cx).config.github().cloned().unwrap_or_default()
+}
+
+/// The latest run, unless the widget hides it.
+fn run_of(data: &Data, settings: &GithubSettings) -> Option<Run> {
+    data.run.clone().filter(|r| settings.show_run && !r.jobs.is_empty())
+}
+
+fn small(look: &Look, data: &Arc<Data>, window: &mut Window, cx: &mut App) -> Div {
+    let settings = settings(cx);
+    let ring = parts::CiRing {
+        id: "github-panel-ring",
+        look: look.clone(),
+        counts: data.snapshot.ci_counts(),
+        size: 50.0,
+        width: 4.5,
+        mark: 28.0,
+    };
+    let stale = feed::stale(cx).map(|(problem, _)| parts::problem_text(&problem, cx));
+    let ring = div()
+        .id("github-panel-state")
+        .relative()
+        .flex_none()
+        .child(ring)
+        .when(stale.is_some(), |el| {
+            let card = hsla(look.theme.tokens().colors.card_solid);
+            el.child(parts::warning_dot(look, 12.0, card).absolute().right_0().top_0())
+        })
+        .tooltip(Tooltip::text(stale.unwrap_or_else(|| hint(cx))));
+    let run = run_of(data, &settings);
+    let key = run.as_ref().map(|r| r.id);
+    let shown = swap("github-panel-run", key, run, window, cx);
+    let line = div().h(look.px(18.0)).flex().items_center().gap(look.px(6.0)).opacity(shown.opacity);
+    let line = match shown.value {
+        Some(run) => {
+            let age = parts::age(cx, unix_now(), run.created);
+            line.child(parts::LiveMark {
+                id: "github-panel-run-mark".into(),
+                look: look.clone(),
+                state: run.state,
+                size: 14.0,
+            })
+            .child(look.clipped(run.title, 12.0, look.primary()).flex_1().font_weight(look.semibold()))
+            .child(look.text(age, 10.0, look.tertiary()).flex_none())
+        }
+        None => {
+            let text = parts::waiting_text(cx, data.snapshot.reviews.len());
+            line.child(look.clipped(text, 12.0, look.primary()).font_weight(look.semibold()))
+        }
+    };
+    let counters = parts::Counters {
+        id: "github-panel-pills",
+        look: look.clone(),
+        data: data.clone(),
+        settings,
+        tiles: Tiles::Pill,
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(look.px(12.0))
+        .child(ring)
+        .child(div().flex_1().min_w_0().flex().flex_col().gap(look.px(8.0)).child(line).child(counters))
+}
+
+/// The latest run's steps and what broke in it, or the counters.
+fn top(look: &Look, data: &Arc<Data>, settings: &GithubSettings, window: &mut Window, cx: &mut App) -> Div {
+    let run = run_of(data, settings);
+    let shown = swap("github-panel-top", run.is_some(), run, window, cx);
+    let run = shown.value;
+    let failure = parts::Failure { id: "github-failure", look: look.clone(), run: run.clone(), inline: false };
+    let top = match run {
+        Some(run) => parts::Pipeline { id: "github-pipeline", look: look.clone(), run, big: false }.into_any_element(),
+        // No run to draw: what waits, in numbers.
+        None => parts::Counters {
+            id: "github-panel-counters",
+            look: look.clone(),
+            data: data.clone(),
+            settings: settings.clone(),
+            tiles: Tiles::Bare,
+        }
+        .into_any_element(),
+    };
+    div().flex_none().w_full().flex().flex_col().opacity(shown.opacity).child(top).child(failure)
+}
+
+fn medium(look: &Look, data: &Arc<Data>, window: &mut Window, cx: &mut App) -> Div {
+    let settings = settings(cx);
+    // The counters leave room for a pull request.
+    let run = run_of(data, &settings);
+    let rows = usize::from(run.is_none());
+    div()
+        .flex()
+        .flex_col()
+        .justify_between()
+        .child(header(look, data, run.as_ref(), window, cx))
+        .child(top(look, data, &settings, window, cx))
+        .children((rows > 0).then(|| pulls(look, data, &settings, rows)))
+        .child(waiting(look, &data.snapshot.reviews, window, cx))
+}
+
+fn large(look: &Look, data: &Arc<Data>, window: &mut Window, cx: &mut App) -> Div {
+    const ROOM: f32 = 248.0;
+    const HEADER: f32 = 34.0;
+    const LEAST_GAP: f32 = 9.0;
+    let settings = settings(cx);
+    let run = run_of(data, &settings);
+    let failing = run.as_ref().is_some_and(|r| r.jobs.iter().any(|j| j.state == CheckState::Failed));
+    let above = HEADER + if run.is_some() { 54.0 } else { 37.0 } + if failing { 32.0 } else { 0.0 };
+    let graph = data.extras.graph.as_ref().filter(|_| settings.show_graph);
+    let left = ROOM - above - 2.0 * LEAST_GAP;
+    let with_graph = if graph.is_some() { left - 7.0 * STEP - LEAST_GAP } else { left };
+    let slots = (with_graph / PULL).floor().max(1.0) as usize;
+    let pulls_shown = chosen(data, &settings, slots).len();
+    let used = if pulls_shown == 0 { 20.0 } else { pulls_shown as f32 * PULL };
+    // What the pull requests leave free makes the squares larger.
+    let step = ((left - used - LEAST_GAP) / 7.0).clamp(STEP, 11.0);
+    let step = animate("github-panel-step", step, Transition::data(cx), window, cx);
+    div()
+        .flex()
+        .flex_col()
+        .justify_between()
+        .child(header(look, data, run.as_ref(), window, cx))
+        .child(top(look, data, &settings, window, cx))
+        .children((pulls_shown > 0).then(|| pulls(look, data, &settings, slots)))
+        .children((pulls_shown == 0).then(|| waiting(look, &data.snapshot.reviews, window, cx)))
+        .children(graph.map(|graph| activity(look, graph, &settings, step, cx)))
+}
+
+/// Height of a pull request of the panel (design px).
+const PULL: f32 = 28.0;
+/// The least distance between two squares of the graph.
+const STEP: f32 = 6.2;
+
+/// The pull requests that fit: who waits for me first, then mine, each list with its share.
+fn chosen(data: &Data, settings: &GithubSettings, slots: usize) -> Vec<(bool, Pr)> {
+    let list = |on: bool, prs: &[Pr]| if on { prs.to_vec() } else { Vec::new() };
+    let reviews = list(settings.show_reviews, &data.snapshot.reviews);
+    let mine = list(settings.show_mine, &data.snapshot.mine);
+    let (first, second) = share(reviews.len(), mine.len(), slots);
+    let reviews = reviews.into_iter().take(first).map(|pr| (true, pr));
+    reviews.chain(mine.into_iter().take(second).map(|pr| (false, pr))).collect()
+}
+
+/// How many of two lists fit in `slots`: half each, and what one leaves goes to the other.
+fn share(first: usize, second: usize, slots: usize) -> (usize, usize) {
+    let half = slots.div_ceil(2);
+    let a = first.min(half.max(slots.saturating_sub(second)));
+    (a, second.min(slots - a))
+}
+
+fn pulls(look: &Look, data: &Data, settings: &GithubSettings, slots: usize) -> impl IntoElement + use<> {
+    let row_look = look.clone();
+    Stack {
+        id: "github-panel-pulls".into(),
+        look: look.clone(),
+        items: chosen(data, settings, slots).into_iter().map(|pr| (pr.1.id.clone(), pr)).collect(),
+        height: PULL,
+        draw: Rc::new(move |(review, pr): &(bool, Pr), window, cx| {
+            pull(&row_look, *review, pr, window, cx).into_any_element()
+        }),
+    }
+}
+
+/// One line: who wrote it and its diff, or how the checks of mine go.
+fn pull(look: &Look, review: bool, pr: &Pr, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    let lead = if review {
+        avatar(look, &pr.author, 20.0).into_any_element()
+    } else {
+        parts::LiveMark {
+            id: SharedString::from(format!("github-panel-mark:{}", pr.id)).into(),
+            look: look.clone(),
+            state: parts::state_of(pr.ci),
+            size: 18.0,
+        }
+        .into_any_element()
+    };
+    let end = if review {
+        parts::squares(look, pr.additions, pr.deletions, 6.0)
+    } else {
+        parts::dashes(look, &pr.checks, 34.0)
+    };
+    let (state, _, _) = parts::review_text(cx, look, pr);
+    let tip = if review { pr.author.clone() } else { state.to_string() };
+    let tip = format!("{} · {tip} · {}", pr.reference(), parts::age(cx, unix_now(), pr.updated));
+    let row = div()
+        .h(look.px(PULL - 2.0))
+        .mx(look.px(-4.0))
+        .px(look.px(4.0))
+        .flex()
+        .items_center()
+        .gap(look.px(8.0))
+        .child(div().flex_none().w(look.px(20.0)).flex().justify_center().child(lead))
+        .child(look.clipped(pr.title.clone(), 11.0, look.primary()).flex_1())
+        .child(end);
+    let (url, radius) = (pr.url.clone(), look.theme.radius_control());
+    let id = SharedString::from(format!("github-panel-pull:{}", pr.id));
+    let label = format!("{} {}", pr.reference(), pr.title);
+    netui::control(row, id, look, radius, label, move |_| netui::open(url.clone()), window, cx)
+        .tooltip(Tooltip::text(tip))
+}
+
+/// The last weeks of contributions with the days in a row.
+fn activity(look: &Look, graph: &Contributions, settings: &GithubSettings, step: f32, cx: &App) -> Div {
+    const FIGURES: f32 = 54.0;
+    let weeks = (((INNER - FIGURES - 10.0) / step) as usize).min(settings.graph.weeks());
+    let days = streak::current(graph, api::today());
+    let color = if days > 0 { look.ok_text() } else { look.primary() };
+    div().flex_none().flex().items_center().justify_between().child(contributions(look, graph, weeks, step)).child(
+        div()
+            .flex_none()
+            .w(look.px(FIGURES))
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(Figure {
+                id: "github-panel-streak".into(),
+                look: look.clone(),
+                text: days.to_string().into(),
+                size: 20.0,
+                color,
+                weight: look.bold(),
+            })
+            .child(look.text(t(cx, "widgets.github.streak"), 9.0, look.tertiary()).whitespace_normal().text_center()),
     )
 }
 
-/// The card of the panel: the latest run's pipeline, its error and who is waiting for a review.
-pub fn panel_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
-    card(false, on_menu, window, cx)
-}
-
-/// The Small desktop card: same compact layout inside a fixed desktop height.
+/// The Small desktop card.
 pub fn desktop_small_card(on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
-    card(true, on_menu, window, cx)
+    let look = Look::of(zuno_ui::Theme::for_window(window, cx).clone());
+    let body = match feed::data(cx) {
+        None => blank(&look, 52.0, true, window, cx),
+        Some(data) => medium(&look, &data, window, cx),
+    };
+    netui::surface(&look, "github-desktop-small-card", 8.0, PAD, true, on_menu, body.size_full(), window, cx)
 }
 
-fn card(desktop: bool, on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
-    let look = Look::of(zuno_ui::Theme::for_window(window, cx).clone());
-    let data = feed::data(cx);
-    let problem = feed::problem(cx).filter(|_| data.is_none());
-    let id = if desktop { "github-desktop-small-card" } else { "github-panel-card" };
-    let mut middle: Vec<AnyElement> = Vec::new();
-    let mut center_middle = false;
-    if let Some(problem) = problem {
-        center_middle = desktop;
-        middle.push(
-            look.text(problem_text(&problem, cx), 11.0, look.warn_text())
-                .whitespace_normal()
-                .when(desktop, |el| el.text_center())
-                .into_any_element(),
-        );
-    }
-    let mut bottom: Option<Div> = None;
-    if let Some(data) = &data {
-        if let Some(run) = &data.run {
-            middle.push(parts::pipeline(&look, &run.jobs, false).into_any_element());
-            if let Some(failure) = run.jobs.iter().find(|j| j.state == CheckState::Failed) {
-                let detail =
-                    if failure.detail.is_empty() { format!("{} failed", failure.name) } else { failure.detail.clone() };
-                middle.push(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(look.px(6.0))
-                        .child(
-                            zuno_ui::components::Glyph::new("warningLine")
-                                .size(13.0 * look.scale())
-                                .color(look.bad_text()),
-                        )
-                        .child(look.clipped(detail, 11.0, look.bad_text()).flex_1())
-                        .into_any_element(),
-                );
-            }
-        }
-        let waiting = &data.snapshot.reviews;
-        if !waiting.is_empty() {
-            let names: Vec<String> = waiting.iter().map(|p| p.author.clone()).take(3).collect();
-            bottom = Some(
-                div().flex_none().flex().flex_col().gap(look.px(10.0)).child(netui::rule(&look)).child(
-                    div()
-                        .id("github-waiting")
-                        .flex()
-                        .items_center()
-                        .gap(look.px(10.0))
-                        .m(look.px(-4.0))
-                        .p(look.px(4.0))
-                        .rounded(look.theme.radius_control())
-                        .pressable(&look.theme)
-                        .child(avatar_stack(&look, &names, 20.0, 12.0, look.ink(0.0)))
-                        .child(look.text(parts::waiting_text(cx, waiting.len()), 12.0, look.primary()).flex_1())
-                        .child(
-                            zuno_ui::components::Glyph::new("chevronRight")
-                                .size(13.0 * look.scale())
-                                .color(look.tertiary()),
-                        )
-                        .on_click(|_, _, _| netui::open("https://github.com/pulls/review-requested")),
-                ),
-            );
+/// Who waits for my review, or that nobody does; it opens the list.
+fn waiting(look: &Look, prs: &[Pr], window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    let mut names: Vec<String> = Vec::new();
+    for pr in prs {
+        if !names.contains(&pr.author) {
+            names.push(pr.author.clone());
         }
     }
-    let mut body = div()
-        .when(desktop, |el| el.w_full().flex_1().h_full().min_h_0().overflow_hidden())
-        .flex()
-        .flex_col()
-        .gap(look.px(10.0))
-        .child(header(&look, cx));
-    if desktop {
-        body = body.child(
-            div()
-                .w_full()
-                .flex_1()
-                .min_h_0()
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .when(center_middle, |el| el.justify_center())
-                .gap(look.px(10.0))
-                .children(middle),
-        );
+    names.truncate(3);
+    let page = pages(&settings(cx)).reviews;
+    let (count, label) = (prs.len(), parts::waiting_text(cx, prs.len()));
+    let shown = swap("github-waiting-people", names.clone(), (names, label.clone()), window, cx);
+    let (names, text) = shown.value;
+    let lead = if names.is_empty() {
+        icon(look, "passed", 18.0, look.ok())
     } else {
-        body = body.children(middle);
-    }
-    body = body.children(bottom);
-    netui::surface(&look, id, 8.0, 12.0, desktop, on_menu, body, window, cx)
+        avatar_stack(look, &names, 20.0, 14.0, hsla(look.theme.tokens().colors.card_solid)).into_any_element()
+    };
+    let row = div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .m(look.px(-4.0))
+        .p(look.px(4.0))
+        .h(look.px(28.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(look.px(10.0))
+                .opacity(shown.opacity)
+                .child(lead)
+                .child(look.clipped(text, 12.0, if count > 0 { look.primary() } else { look.tertiary() }).flex_1()),
+        )
+        .child(Glyph::new("chevronRight").size(13.0 * look.scale()).color(look.tertiary()));
+    let radius = look.theme.radius_control();
+    netui::control(row, "github-waiting", look, radius, label, move |_| netui::open(page.clone()), window, cx)
 }
 
 /// The rail's tooltip.
 pub fn hint(cx: &App) -> SharedString {
-    if let Some(problem) = feed::problem(cx).filter(|_| feed::data(cx).is_none()) {
-        return problem_text(&problem, cx);
+    if let Some(problem) = feed::problem(cx) {
+        return parts::problem_text(&problem, cx);
     }
     let Some(data) = feed::data(cx) else { return t(cx, "widgets.kind.github") };
     let (_, running, failing) = data.snapshot.ci_counts();
@@ -211,36 +478,61 @@ pub fn rail(cx: &mut App) -> Vec<AnyElement> {
     let look = Look::new(cx);
     let data = feed::data(cx);
     let snapshot = data.as_ref().map(|d| &d.snapshot);
-    let (pass, run, fail) = snapshot.map_or((0, 0, 0), |s| s.ci_counts());
-    let total = (pass + run + fail).max(1) as f32;
-    let parts =
-        vec![(fail as f32 / total, look.bad()), (run as f32 / total, look.warn()), (pass as f32 / total, look.ok())];
     let reviews = snapshot.map_or(0, |s| s.reviews.len());
-    let mut icon_stack = div()
+    let count = Figure {
+        id: "github-rail-reviews".into(),
+        look: look.clone(),
+        text: reviews.to_string().into(),
+        size: 10.0,
+        color: netui::text_on_color(),
+        weight: look.bold(),
+    };
+    let tile = div()
         .relative()
         .flex_none()
-        .size(look.px(zuno_core::tokens::sizes::RAIL_TILE))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(netui::ring(&look, zuno_core::tokens::sizes::RAIL_TILE, 3.4, parts, look.ink(0.08)))
-        .child(icon(&look, "github", 24.0, look.primary()));
-    if reviews > 0 {
-        icon_stack = icon_stack.child(
-            div()
-                .absolute()
-                .right(look.px(0.0))
-                .bottom(look.px(0.0))
-                .min_w(look.px(16.0))
-                .h(look.px(16.0))
-                .px(look.px(3.0))
-                .rounded_full()
-                .bg(look.info())
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(look.text(reviews.to_string(), 10.0, netui::text_on_color()).font_weight(look.bold())),
-        );
+        .child(parts::CiRing {
+            id: "github-rail-ring",
+            counts: snapshot.map_or((0, 0, 0), |s| s.ci_counts()),
+            size: RAIL_TILE,
+            width: 3.4,
+            mark: 24.0,
+            look: look.clone(),
+        })
+        .when(reviews > 0, |el| {
+            el.child(
+                div()
+                    .absolute()
+                    .right_0()
+                    .bottom_0()
+                    .min_w(look.px(16.0))
+                    .h(look.px(16.0))
+                    .px(look.px(3.0))
+                    .rounded_full()
+                    .bg(look.info())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(count),
+            )
+        })
+        // Old data: an amber dot; the tooltip says why.
+        .when(feed::stale(cx).is_some(), |el| {
+            el.child(
+                parts::warning_dot(&look, 11.0, hsla(look.theme.tokens().colors.panel)).absolute().right_0().top_0(),
+            )
+        });
+    vec![tile.into_any_element()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::share;
+
+    #[test]
+    fn a_short_list_leaves_its_rows_to_the_other() {
+        assert_eq!(share(5, 5, 3), (2, 1));
+        assert_eq!(share(1, 5, 3), (1, 2));
+        assert_eq!(share(5, 0, 3), (3, 0));
+        assert_eq!(share(0, 1, 3), (0, 1));
     }
-    vec![icon_stack.into_any_element()]
 }

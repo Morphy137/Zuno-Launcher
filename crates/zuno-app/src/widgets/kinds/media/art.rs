@@ -3,7 +3,12 @@
 //! glows). Each surface keeps its images in an [`Artwork`]; one is rebuilt only when its inputs
 //! change, so a still widget costs nothing.
 
-use std::{collections::HashMap, rc::Rc, sync::Arc, time::Instant};
+use std::{
+    collections::HashMap,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use image::{Frame, RgbaImage, imageops};
 use zuno_core::{dock::media, tokens::Rgba, widgets::media::dominant_color};
@@ -25,6 +30,8 @@ pub struct Cover {
 #[derive(Default)]
 struct State {
     cover: Option<Cover>,
+    /// The generation whose bytes could not be decoded, so they are not tried on every frame.
+    broken: u32,
     /// Turns made so far and when the cover last advanced while playing.
     turn: f32,
     turned_at: Option<Instant>,
@@ -41,7 +48,15 @@ pub fn cover(generation: u32, cx: &mut App) -> Option<Cover> {
     if let Some(cover) = state.cover.as_ref().filter(|c| c.generation == generation) {
         return Some(cover.clone());
     }
-    let image = image::load_from_memory(&media::artwork()?.bytes).ok()?.into_rgba8();
+    if state.broken == generation {
+        return None;
+    }
+    let bytes = media::artwork()?.bytes;
+    let Ok(image) = image::load_from_memory(&bytes) else {
+        state.broken = generation;
+        return None;
+    };
+    let image = image.into_rgba8();
     let dominant = dominant_color(image.as_raw());
     let cover = Cover { generation, image: Rc::new(image), dominant };
     state.cover = Some(cover.clone());
@@ -71,17 +86,30 @@ pub struct Blob {
     pub opacity: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct Slot {
-    name: &'static str,
-    width: u32,
-    height: u32,
+struct Kept {
+    size: (u32, u32),
+    stamp: u64,
+    image: Arc<RenderImage>,
+}
+
+/// A cover cropped and scaled to its slot, before turning it.
+struct Still {
+    size: (u32, u32),
+    stamp: u64,
+    pixels: RgbaImage,
 }
 
 /// The images of one surface, one per named slot.
 #[derive(Default)]
 pub struct Artwork {
-    images: HashMap<Slot, (u64, Arc<RenderImage>)>,
+    images: HashMap<&'static str, Kept>,
+    /// The unturned pixels of the slots that spin: scaling the cover again on every frame costs
+    /// far more than turning it.
+    stills: HashMap<&'static str, Still>,
+    /// What each cover slot shows ([`Artwork::turning`]'s source).
+    sources: HashMap<&'static str, u64>,
+    /// Covers just replaced, fading out over the new ones.
+    leaving: HashMap<&'static str, (Arc<RenderImage>, Instant)>,
 }
 
 impl Artwork {
@@ -95,27 +123,91 @@ impl Artwork {
         window: &mut Window,
         build: impl FnOnce(u32, u32) -> RgbaImage,
     ) -> Arc<RenderImage> {
-        let slot = Slot { name, width: width.max(1), height: height.max(1) };
-        if let Some((kept, image)) = self.images.get(&slot)
-            && *kept == stamp
+        let size = (width.max(1), height.max(1));
+        if let Some(kept) = self.images.get(name)
+            && kept.size == size
+            && kept.stamp == stamp
         {
-            return image.clone();
+            return kept.image.clone();
         }
-        let mut pixels = build(slot.width, slot.height);
+        let mut pixels = build(size.0, size.1);
         for p in pixels.pixels_mut() {
             // GPUI images are BGRA.
             p.0.swap(0, 2);
         }
         let image = Arc::new(RenderImage::new([Frame::new(pixels)]));
-        if let Some((_, old)) = self.images.insert(slot, (stamp, image.clone())) {
-            let _ = window.drop_image(old);
+        if let Some(old) = self.images.insert(name, Kept { size, stamp, image: image.clone() }) {
+            let _ = window.drop_image(old.image);
         }
         image
     }
 
-    /// Drops the images (the surface is hidden).
-    pub fn clear(&mut self) {
-        self.images.clear();
+    /// The cover (or its stand-in) in slot `name`, turned `step` steps.
+    pub fn turning(
+        &mut self,
+        name: &'static str,
+        (width, height): (u32, u32),
+        (cover, accent): (Option<&Cover>, Rgba),
+        step: u16,
+        window: &mut Window,
+    ) -> Arc<RenderImage> {
+        let size = (width.max(1), height.max(1));
+        let source = stamp(&[
+            u64::from(cover.map_or(0, |c| c.generation)),
+            if cover.is_none() { color_stamp(accent) } else { 0 },
+        ]);
+        if self.sources.insert(name, source).is_some_and(|old| old != source)
+            && let Some(old) = self.images.remove(name)
+            && let Some((older, _)) = self.leaving.insert(name, (old.image, Instant::now()))
+        {
+            let _ = window.drop_image(older);
+        }
+        let mut used = self.stills.remove(name).filter(|s| s.size == size && s.stamp == source);
+        let image = self.image(name, size, stamp(&[source, u64::from(step)]), window, |w, h| {
+            let still =
+                used.get_or_insert_with(|| Still { size, stamp: source, pixels: art_pixels(cover, accent, w, h) });
+            if step == 0 {
+                still.pixels.clone()
+            } else {
+                turned(&still.pixels, f32::from(step) / f32::from(STEPS) * std::f32::consts::TAU)
+            }
+        });
+        // A cover that stands still needs no second copy.
+        if let Some(still) = used.filter(|_| step != 0) {
+            self.stills.insert(name, still);
+        }
+        image
+    }
+
+    /// The cover `name` showed before and its opacity, while it fades out over `fade`.
+    pub fn leaving(
+        &mut self,
+        name: &'static str,
+        fade: Duration,
+        window: &mut Window,
+    ) -> Option<(Arc<RenderImage>, f32)> {
+        let (image, since) = self.leaving.get(name)?;
+        let gone = since.elapsed().as_secs_f32() / fade.as_secs_f32().max(f32::EPSILON);
+        if gone < 1.0 {
+            window.request_animation_frame();
+            return Some((image.clone(), 1.0 - gone));
+        }
+        if let Some((image, _)) = self.leaving.remove(name) {
+            let _ = window.drop_image(image);
+        }
+        None
+    }
+
+    /// Drops the images, also from the window's texture atlas (the surface is hidden).
+    pub fn clear(&mut self, window: &mut Window) {
+        for (_, kept) in self.images.drain() {
+            let _ = window.drop_image(kept.image);
+        }
+        for (_, (image, _)) in self.leaving.drain() {
+            let _ = window.drop_image(image);
+        }
+        self.stills.clear();
+        self.sources.clear();
     }
 }
 
@@ -132,10 +224,10 @@ fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
     std::array::from_fn(|i| (f32::from(a[i]) + (f32::from(b[i]) - f32::from(a[i])) * t).round() as u8)
 }
 
-/// The cover cropped to `width` × `height` and turned `step` steps. Without a cover, a diagonal
-/// gradient of the accent stands in.
-pub fn art_pixels(cover: Option<&Cover>, accent: Rgba, width: u32, height: u32, step: u16) -> RgbaImage {
-    let base = match cover {
+/// The cover cropped to `width` × `height`. Without a cover, a diagonal gradient of the accent
+/// stands in.
+fn art_pixels(cover: Option<&Cover>, accent: Rgba, width: u32, height: u32) -> RgbaImage {
+    match cover {
         Some(cover) => {
             let (w, h) = (cover.image.width().max(1), cover.image.height().max(1));
             let k = (width as f32 / w as f32).max(height as f32 / h as f32);
@@ -152,8 +244,7 @@ pub fn art_pixels(cover: Option<&Cover>, accent: Rgba, width: u32, height: u32, 
                 image::Rgba([r, g, b, 255])
             })
         }
-    };
-    if step == 0 { base } else { turned(&base, f32::from(step) / f32::from(STEPS) * std::f32::consts::TAU) }
+    }
 }
 
 /// `image` rotated clockwise about its centre (bilinear, edges repeated: callers clip to the

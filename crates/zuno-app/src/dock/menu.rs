@@ -2,6 +2,8 @@
 //! and Remove from dock. Drawn in the dock's overlay layer so `fit_window`, `SetWindowRgn`, and
 //! `pointer_over_dock` include it just like the hover previews and app card.
 
+use std::time::Instant;
+
 use zuno_core::widgets::WidgetKind;
 use zuno_shell::gpui::{
     AnyElement, Bounds, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point,
@@ -13,7 +15,10 @@ use zuno_ui::{
     theme::{TextSize, hsla},
 };
 
-use super::{Control, Dock, Mode, flyout};
+use super::{
+    Control, Dock, Mode, flyout,
+    motion::{MotionExt as _, Presence},
+};
 use crate::{
     app::{HubRequest, Input, Inputs},
     state::Store,
@@ -30,6 +35,13 @@ pub struct WellMenu {
     pub target: Option<crate::widgets::MenuTarget>,
     /// Anchor x on the dock canvas, logical px.
     pub anchor_x: f32,
+}
+
+/// The menu as drawn: it stays while it fades out after closing.
+#[derive(Default)]
+pub struct Drawn {
+    menu: Option<WellMenu>,
+    presence: Presence,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,7 +88,7 @@ pub fn widget_of(control: Control) -> Option<WidgetKind> {
     }
     match control {
         Control::Media => Some(WidgetKind::Media),
-        Control::OpenApps => Some(WidgetKind::OpenApps),
+        Control::OpenApps | Control::OpenAppsIcon(_) => Some(WidgetKind::OpenApps),
         Control::Renewal => Some(WidgetKind::Subscriptions),
         Control::Running => Some(WidgetKind::RunningSets),
         Control::Focus | Control::FocusToggle | Control::FocusStop => Some(WidgetKind::Focus),
@@ -85,7 +97,6 @@ pub fn widget_of(control: Control) -> Option<WidgetKind> {
         Control::Agents | Control::AgentsAllow | Control::AgentsDeny => Some(WidgetKind::Agents),
         Control::Games | Control::GamesDone => Some(WidgetKind::GameReminders),
         Control::Github | Control::GithubRerun => Some(WidgetKind::Github),
-        Control::Status => Some(WidgetKind::ServiceStatus),
         Control::Actions | Control::Action(_) => Some(WidgetKind::ZunoActions),
         _ => None,
     }
@@ -100,6 +111,9 @@ impl Dock {
         };
         let target = match hit {
             Some(Control::Action(i)) => self.action_key_id(i).map(crate::widgets::MenuTarget::ActionKey),
+            Some(Control::Running) => {
+                self.view.running_set.as_ref().map(|r| crate::widgets::MenuTarget::Set(r.set_id.clone()))
+            }
             _ => None,
         };
         self.open_well_menu(kind, target, f32::from(at.x), cx);
@@ -115,6 +129,9 @@ impl Dock {
         self.close_card(cx);
         self.close_all_previews(cx);
         self.hide_tooltip(cx);
+        if self.drawn_menu.menu.as_ref().is_some_and(|menu| menu.anchor_x != anchor_x) {
+            self.drawn_menu = Drawn::default();
+        }
         self.well_menu = Some(WellMenu { kind, target, anchor_x });
         cx.notify();
     }
@@ -125,25 +142,35 @@ impl Dock {
         }
     }
 
-    /// Renders the well context menu and returns `(element, hit_region)`.
+    /// Renders the well context menu, also while it closes, and returns `(element, hit_region,
+    /// animating)`.
     pub(super) fn render_well_menu(
         &mut self,
         bottom: f32,
         theme: &Theme,
+        now: Instant,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<(AnyElement, Bounds<Pixels>)> {
-        if self.mode != Mode::Expanded {
-            return None;
-        }
-        let menu = self.well_menu.clone()?;
-        let kind = menu.kind;
-        let config = &Store::of(cx).config;
-        let present = config.widget_in_dock(kind);
-        if !present {
+    ) -> Option<(AnyElement, Bounds<Pixels>, bool)> {
+        let here = |menu: &WellMenu| Store::of(cx).config.widget_in_dock(menu.kind);
+        if self.mode != Mode::Expanded || !self.well_menu.as_ref().is_some_and(here) {
             self.well_menu = None;
-            return None;
         }
+        let m = &theme.tokens().motion;
+        let open = self.well_menu.is_some();
+        let drawn = &mut self.drawn_menu;
+        if open {
+            drawn.menu.clone_from(&self.well_menu);
+            drawn.presence.show(m.duration_fast(), m, now);
+        } else {
+            drawn.presence.hide(m, now);
+            if !drawn.presence.running(now) {
+                drawn.menu = None;
+            }
+        }
+        let menu = drawn.menu.clone()?;
+        let presence = drawn.presence;
+        let kind = menu.kind;
         let entries =
             build_entries(menu.target.as_ref().map(|target| target.label_key()), crate::hub::has_settings(kind));
 
@@ -180,24 +207,26 @@ impl Dock {
                     .overflow_hidden()
                     .text_ellipsis()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click({
-                        let target = menu.target.clone();
-                        cx.listener(move |this, _, _, cx| {
-                            this.well_menu = None;
-                            match action {
-                                Action::EditTarget => {
-                                    if let Some(target) = target.clone() {
-                                        target.open(cx);
+                    .when(open, |row| {
+                        row.on_click({
+                            let target = menu.target.clone();
+                            cx.listener(move |this, _, _, cx| {
+                                this.well_menu = None;
+                                match action {
+                                    Action::EditTarget => {
+                                        if let Some(target) = target.clone() {
+                                            target.open(cx);
+                                        }
+                                    }
+                                    Action::Settings => {
+                                        cx.global::<Inputs>().send(Input::Hub(HubRequest::WidgetSettings(kind)));
+                                    }
+                                    Action::RemoveFromDock => {
+                                        crate::hub::edit(cx, |c| c.set_widget_dock(kind, false));
                                     }
                                 }
-                                Action::Settings => {
-                                    cx.global::<Inputs>().send(Input::Hub(HubRequest::WidgetSettings(kind)));
-                                }
-                                Action::RemoveFromDock => {
-                                    crate::hub::edit(cx, |c| c.set_widget_dock(kind, false));
-                                }
-                            }
-                            cx.notify();
+                                cx.notify();
+                            })
                         })
                     })
                     .child(label)
@@ -212,7 +241,8 @@ impl Dock {
             .role(Role::Menu)
             .absolute()
             .left(at.x)
-            .top(at.y)
+            .top(at.y - s(presence.rise(now)))
+            .opacity(presence.at(now))
             .w(px(WIDTH * z))
             .flex()
             .flex_col()
@@ -223,9 +253,9 @@ impl Dock {
             .font_family(theme.font_family())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .when(true, |el| el.children(items));
+            .children(items);
 
-        Some((panel.into_any_element(), flyout::card_region(bounds, bottom, z)))
+        Some((panel.into_any_element(), flyout::card_region(bounds, bottom, z), presence.running(now)))
     }
 }
 
@@ -245,7 +275,6 @@ mod tests {
         assert_eq!(widget_of(Control::Agents), Some(WidgetKind::Agents));
         assert_eq!(widget_of(Control::Games), Some(WidgetKind::GameReminders));
         assert_eq!(widget_of(Control::Github), Some(WidgetKind::Github));
-        assert_eq!(widget_of(Control::Status), Some(WidgetKind::ServiceStatus));
         assert_eq!(widget_of(Control::Actions), Some(WidgetKind::ZunoActions));
         assert_eq!(widget_of(Control::Action(0)), Some(WidgetKind::ZunoActions));
         assert_eq!(widget_of(Control::Open), None);

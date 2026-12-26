@@ -24,6 +24,14 @@ macro_rules! colors {
                 Self { $($field: src.color($key),)* well_glow: src.opacity("wellGlow") }
             }
 
+            /// The colors on the way from `from` to these, at `t` (0..=1).
+            pub(super) fn blended(&self, from: &Self, t: f32) -> Self {
+                Self {
+                    $($field: self.$field.mix(t, from.$field),)*
+                    well_glow: from.well_glow + (self.well_glow - from.well_glow) * t,
+                }
+            }
+
             #[cfg(test)]
             pub(super) fn write(&self, out: &mut BTreeMap<&'static str, String>) {
                 $(out.insert($key, self.$field.css());)*

@@ -58,7 +58,6 @@ pub enum PartKind {
     Games,
     Agents,
     Github,
-    Status,
     Media,
     Actions,
 }
@@ -81,7 +80,6 @@ impl PartKind {
             Self::Games => Some(WidgetKind::GameReminders),
             Self::Agents => Some(WidgetKind::Agents),
             Self::Github => Some(WidgetKind::Github),
-            Self::Status => Some(WidgetKind::ServiceStatus),
             Self::Media => Some(WidgetKind::Media),
             Self::Actions => Some(WidgetKind::ZunoActions),
             Self::Left | Self::Divider | Self::Apps | Self::WellsDivider => None,
@@ -99,7 +97,6 @@ impl PartKind {
             WidgetKind::GameReminders => Self::Games,
             WidgetKind::Agents => Self::Agents,
             WidgetKind::Github => Self::Github,
-            WidgetKind::ServiceStatus => Self::Status,
             WidgetKind::Media => Self::Media,
             WidgetKind::ZunoActions => Self::Actions,
         }
@@ -127,8 +124,6 @@ pub struct Content {
     pub agents: Option<f32>,
     /// Width of the GitHub well.
     pub github: Option<f32>,
-    /// Width of the Service status well.
-    pub status: Option<f32>,
     pub media: Option<Media>,
     /// Keys in the Zuno actions well.
     pub actions: Option<usize>,
@@ -149,7 +144,6 @@ impl Content {
             WidgetKind::GameReminders => self.games,
             WidgetKind::Agents => self.agents,
             WidgetKind::Github => self.github,
-            WidgetKind::ServiceStatus => self.status,
             WidgetKind::Media => self.media.as_ref().map(media_width),
             WidgetKind::ZunoActions => self.actions.map(actions_width),
         }

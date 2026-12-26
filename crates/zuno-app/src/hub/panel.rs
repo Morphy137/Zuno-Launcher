@@ -1,27 +1,28 @@
 //! The widgets panel (`WidgetsPanel.svelte` and `widgets/*`): a header with the add-widget
 //! picker and the fold chevron, then the widget cards (Media, Running sets, Subscriptions) or,
 //! folded, a rail of round live icons. Cards and rail icons reorder by dragging (5 px threshold,
-//! accent drop slot, spring reflow, saved on drop); Alt+Up / Alt+Down move the focused one.
+//! accent drop slot, spring reflow, saved on drop); Alt+Up / Alt+Down move the focused one. A card's
+//! bottom edge drags it to another size, as Alt+Shift+Up / Alt+Shift+Down do.
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Instant};
 
 use zuno_core::{
     hub::WidgetView,
     tokens::{DurationToken, EasingToken},
-    widgets::{WidgetKind, WidgetSize, zuno_actions::Command},
+    widgets::{PANEL_GAP, WidgetKind, WidgetSize, zuno_actions::Command},
 };
 use zuno_shell::gpui::{
-    AnyElement, App, Context, ElementId, FocusHandle, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, Point, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    deferred, div, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, CursorStyle, ElementId, FocusHandle, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Pixels, Point, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement,
+    Styled as _, Window, deferred, div, prelude::FluentBuilder as _, px,
 };
 use zuno_ui::{
     Theme,
     actions::ShowContextMenu,
-    components::{Badge, Glyph, ScrollArea, Tooltip, WidgetCard},
+    components::{Glyph, ScrollArea, Tooltip, WidgetCard},
     i18n::{t, t_with},
-    motion::{Transition, animate, child_id},
-    style::{Numeric as _, bounds_state, focus_ring, measured, mix, presence},
+    motion::{self, Transition, animate, child_id},
+    style::{Numeric as _, bounds_state, focus_ring, focus_visible, measured, mix, pointer, presence, track_pointer},
     theme::{TextSize, hsla},
 };
 
@@ -32,8 +33,10 @@ use crate::widgets::{
 };
 
 use super::{
-    Hub, MenuSpec, edit,
+    Hub, MenuSpec, PANEL_WIDTH, RAIL_WIDTH, edit,
     home::on_hub,
+    part::Part,
+    shelf::{Placed, Resize},
     sort::{Drag, list_slot},
     ui::{self, handler, interactive},
 };
@@ -141,6 +144,29 @@ pub fn render(hub: &mut Hub, collapsed: bool, window: &mut Window, cx: &mut Cont
         .child(toggle);
 
     let list = if collapsed { rail(hub, window, cx) } else { cards(hub, window, cx) };
+    // The rail and the cards take each other's place: the one that comes fades in from its side.
+    let form = window.use_keyed_state("widgets-form", cx, |_, _| (collapsed, None::<Instant>));
+    if form.read(cx).0 != collapsed {
+        form.update(cx, |form, _| *form = (collapsed, Some(Instant::now())));
+    }
+    let enter = Transition::enter(cx);
+    let come = form.read(cx).1.map_or(1.0, |since| enter.progress(since.elapsed()));
+    if come < 1.0 {
+        motion::frame(window, cx);
+    }
+    let side = if collapsed { 14.0 } else { -14.0 };
+    // At its final width from the start: the moving edge of the window uncovers it.
+    let width = if collapsed { RAIL_WIDTH } else { PANEL_WIDTH - 18.0 - (23.0 - CARD_GUTTER) };
+    let list = div()
+        .relative()
+        .w(s(width))
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .left(s(side * (1.0 - come)))
+        .opacity(come)
+        .child(list);
     let picker = (!collapsed).then(|| picker(hub, window, cx)).flatten();
     div()
         .id("widgets-panel")
@@ -160,17 +186,6 @@ pub fn render(hub: &mut Hub, collapsed: bool, window: &mut Window, cx: &mut Cont
         // Live numbers in every card and tile keep their width while they tick.
         .numeric()
         .child(header)
-        .when(!collapsed && !hub.widgets.is_empty(), |el| {
-            el.child(
-                div()
-                    .flex_none()
-                    .pr(s(CARD_GUTTER))
-                    .text_size(theme.text_size(TextSize::Caption))
-                    .line_height(s(16.0))
-                    .text_color(hsla(c.text_secondary))
-                    .child(t(cx, "widgets.panelHint")),
-            )
-        })
         .child(list)
         .children(picker)
         .into_any_element()
@@ -188,22 +203,66 @@ fn shown(hub: &Hub) -> Vec<WidgetView> {
     }
 }
 
-/// Slot offsets (FLIP) and the lifted entry's position, for the panel and the rail.
-fn layout_slots(hub: &mut Hub, items: &[WidgetView], window: &mut Window, cx: &mut Context<Hub>) -> Vec<Point<Pixels>> {
-    let keys: Vec<(String, (f32, f32))> = items
-        .iter()
-        .map(|w| {
-            let y = bounds_state(&slot_id(w.kind()), window, cx).read(cx).map_or(0.0, |b| f32::from(b.origin.y));
-            (kind_key(w.kind()), (0.0, y))
-        })
-        .collect();
+/// Between the rail's icons, logical px.
+const RAIL_GAP: f32 = 12.0;
+
+/// A widget of the list where it is now.
+struct Slot {
+    placed: Placed,
+    /// Its place among the widgets that stay; one on its way out has none.
+    index: usize,
+    /// The room it takes and the gap under it, logical px.
+    height: f32,
+    gap: f32,
+    /// How far it still is from its slot after a change of order.
+    offset: Pixels,
+}
+
+/// The widgets to draw, with the ones coming, going or changing place on their way.
+fn slots(
+    hub: &mut Hub,
+    gap: f32,
+    height: impl Fn(&Hub, WidgetKind, &mut Window, &mut App) -> f32,
+    window: &mut Window,
+    cx: &mut Context<Hub>,
+) -> Vec<Slot> {
+    let views = shown(hub);
+    let (placed, moving) = hub.widget_shelf.step(views, Transition::data(cx), Instant::now());
+    let unit = f32::from(Theme::of(cx).px(1.0));
+    let (mut top, mut index) = (0.0, 0);
+    let mut keys = Vec::new();
+    let mut slots: Vec<Slot> = Vec::new();
+    for placed in placed {
+        let kind = placed.view.kind();
+        let height = height(hub, kind, window, cx) * placed.grow;
+        let gap = gap * placed.grow;
+        if !placed.leaving {
+            keys.push((kind_key(kind), (0.0, top * unit)));
+        }
+        top += height + gap;
+        slots.push(Slot { index, height, gap, offset: px(0.0), placed });
+        index += usize::from(!slots[slots.len() - 1].placed.leaving);
+    }
     let hold = hub.widget_drag.as_ref().filter(|d| d.active).map(|d| d.key.clone());
     let spring = Transition::token(cx, DurationToken::Normal, EasingToken::Spring);
-    let (offsets, running) = hub.widget_flip.offsets(&keys, hold.as_deref(), spring);
-    if running {
-        window.request_animation_frame();
+    let (offsets, sliding) = hub.widget_flip.offsets(&keys, hold.as_deref(), spring);
+    if moving || sliding {
+        zuno_ui::motion::frame(window, cx);
     }
-    keys.iter().map(|(k, _)| offsets.get(k).copied().unwrap_or(point(px(0.), px(0.)))).collect()
+    for slot in &mut slots {
+        slot.offset = offsets.get(&kind_key(slot.placed.view.kind())).map_or(px(0.0), |o| o.y);
+    }
+    slots
+}
+
+/// The dragged entry was let go: it slides from under the pointer into its slot.
+pub fn release_card(hub: &mut Hub, cx: &App) {
+    let Some(drag) = hub.widget_drag.as_ref().filter(|d| d.active && !hub.widget_out) else { return };
+    let kind = hub.widgets.iter().map(|w| w.kind()).find(|k| kind_key(*k) == drag.key);
+    if let Some(slot) = kind.and_then(|k| ui::anchor(&slot_id(k), cx)) {
+        let away = f32::from(drag.pointer.y - drag.grab.y - slot.origin.y);
+        hub.widget_flip.release(drag.key.clone(), (0.0, away));
+    }
 }
 
 fn start_drag(
@@ -229,45 +288,74 @@ fn lifted_top(hub: &Hub, window: &mut Window, cx: &mut App) -> Option<(String, P
     Some((drag.key.clone(), drag.pointer.y - drag.grab.y - list.origin.y))
 }
 
+/// The height of a card: its size's, gliding to another one, and how far its held edge gives in to
+/// the pointer.
+fn card_height(hub: &Hub, kind: WidgetKind, window: &mut Window, cx: &mut App) -> f32 {
+    let held = hub.widget_resize.as_ref().filter(|r| r.kind == kind);
+    let id = size_id(kind);
+    let spring = Transition::token(cx, DurationToken::Normal, EasingToken::Spring);
+    let pull = if held.is_some() { Transition::hover(cx) } else { spring };
+    let height = animate(child_id(&id, "height"), size_of(hub, kind, cx).panel_height(), spring, window, cx);
+    height + animate(child_id(&id, "pull"), held.map_or(0.0, |r| r.pull), pull, window, cx)
+}
+
+/// The size a card has now; while its edge is held, the one the pointer is at.
+fn size_of(hub: &Hub, kind: WidgetKind, cx: &App) -> WidgetSize {
+    match &hub.widget_resize {
+        Some(resize) if resize.kind == kind => resize.size,
+        _ => crate::state::Store::of(cx).config.widget_surfaces(kind).size,
+    }
+}
+
+fn size_id(kind: WidgetKind) -> ElementId {
+    SharedString::from(format!("widget-size:{}", kind_key(kind))).into()
+}
+
 fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
     let theme = Theme::of(cx).clone();
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
-    let items = shown(hub);
-    if items.is_empty() {
+    let slots = slots(hub, PANEL_GAP, card_height, window, cx);
+    if slots.is_empty() {
         return div().flex_1().into_any_element();
     }
-    let offsets = layout_slots(hub, &items, window, cx);
+    hub.cards.retain(|kind, _| slots.iter().any(|slot| slot.placed.view.kind() == *kind));
     let lifted = lifted_top(hub, window, cx);
-    let mut slots: Vec<AnyElement> = Vec::new();
+    let mut list: Vec<AnyElement> = Vec::new();
     let mut top_layer: Option<AnyElement> = None;
-    for (index, widget) in items.iter().enumerate() {
+    for slot in slots {
+        let Slot { placed: Placed { view: widget, grow, leaving }, index, height, gap, offset } = slot;
         let kind = widget.kind();
-        let card = panel_card(hub, widget, window, cx);
-        let is_lifted = lifted.as_ref().is_some_and(|(k, _)| *k == kind_key(kind));
+        let full = if grow > 0.0 { height / grow } else { 0.0 };
+        let card = card_part(hub, widget.clone(), full, cx);
         let slot_bounds = ui::bounds(&slot_id(kind), window, cx);
-        let height = slot_bounds.read(cx).map(|b| b.size.height);
+        // One that comes or goes shows as much of itself as it has room for.
+        let card = div().w_full().h(s(height)).opacity(grow).when(grow < 1.0, |el| el.overflow_hidden()).child(card);
+        if leaving {
+            list.push(div().w_full().mb(s(gap)).child(card).into_any_element());
+            continue;
+        }
+        let is_lifted = lifted.as_ref().is_some_and(|(k, _)| *k == kind_key(kind));
         if is_lifted {
-            // The slot stays in the list as the accent drop indicator.
-            slots.push(
-                measured(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .h(height.unwrap_or(s(80.0)))
-                        .rounded(s(theme.card_radius()))
-                        .bg(hsla(c.accent_glow))
-                        .shadow(vec![theme.ring(c.accent)])
-                        .opacity(0.7),
-                    &slot_bounds,
-                )
-                .w_full()
-                .min_w_0()
-                .into_any_element(),
+            // The slot stays in the list as the accent drop indicator, which glides to the next one.
+            let drop = div()
+                .size_full()
+                .rounded(s(theme.card_radius()))
+                .bg(hsla(c.accent_glow))
+                .shadow(vec![theme.ring(c.accent)])
+                .opacity(0.7);
+            let drop = zuno_ui::marker::marker("widget-drop", index as u64, drop, window, cx);
+            list.push(
+                measured(div().relative().w_full().min_w_0().h(s(height)).child(drop), &slot_bounds)
+                    .w_full()
+                    .min_w_0()
+                    .mb(s(gap))
+                    .into_any_element(),
             );
             let top = lifted.as_ref().map(|(_, y)| *y).unwrap_or_default();
             let elevation = zuno_core::tokens::sizes::Elevation::LIFTED;
-            let mut shadows = theme.popup_shadows(elevation.y, elevation.blur, c.shadow_popup);
+            let rise = motion::animate_from("widget-lift", 0.0, 1.0, Transition::enter(cx), window, cx);
+            let mut shadows = theme.popup_shadows(elevation.y * rise, elevation.blur * rise, c.shadow_popup);
             shadows.truncate(1);
             top_layer = Some(
                 div()
@@ -288,30 +376,27 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
         }
         let focus = widget_focus(kind, window, cx);
         let slot_menu = cx.entity().downgrade();
-        slots.push(
-            measured(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .relative()
-                    .top(offsets[index].y)
-                    .track_focus(&focus)
-                    .id(SharedString::from(format!("widget-slot:{}", kind_key(kind))))
-                    .role(Role::ListItem)
-                    .on_mouse_down(MouseButton::Left, start_drag(kind, index, cx))
-                    .on_mouse_down(MouseButton::Right, move |e, _, cx| {
-                        cx.stop_propagation();
-                        let _ = slot_menu.update(cx, |hub, cx| {
-                            hub.open_menu(e.position, MenuSpec::Widget { kind, target: None }, cx)
-                        });
-                    })
-                    .child(card),
-                &slot_bounds,
-            )
+        let id: ElementId = SharedString::from(format!("widget-slot:{}", kind_key(kind))).into();
+        let pointer_state = pointer(&id, window, cx);
+        let ring = focus_visible(&focus, window);
+        let grip = grip(hub, kind, pointer_state.read(cx).hovered, window, cx);
+        let el = track_pointer(div().id(id), &pointer_state)
             .w_full()
             .min_w_0()
-            .into_any_element(),
-        );
+            .relative()
+            .top(offset)
+            .track_focus(&focus)
+            .role(Role::ListItem)
+            .on_mouse_down(MouseButton::Left, start_drag(kind, index, cx))
+            .on_mouse_down(MouseButton::Right, move |e, _, cx| {
+                cx.stop_propagation();
+                let _ = slot_menu
+                    .update(cx, |hub, cx| hub.open_menu(e.position, MenuSpec::Widget { kind, target: None }, cx));
+            })
+            .child(card)
+            .when(ring, |el| el.child(focus_ring(&theme, s(theme.card_radius()), -2.0)))
+            .child(grip);
+        list.push(measured(el, &slot_bounds).w_full().min_w_0().mb(s(gap)).into_any_element());
     }
     let list = measured(
         div()
@@ -320,10 +405,9 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
             .relative()
             .flex()
             .flex_col()
-            .gap(s(10.0))
             .id("widget-list")
             .role(Role::List)
-            .children(slots)
+            .children(list)
             .children(top_layer),
         &ui::bounds(&"widgets-list".into(), window, cx),
     )
@@ -332,98 +416,130 @@ fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElemen
     ScrollArea::new("widgets-scroll")
         .flex_1()
         .min_h_0()
-        .child(div().w_full().min_w_0().pb(s(16.0)).pr(s(CARD_GUTTER)).child(list))
+        .child(div().w_full().min_w_0().pb(s(16.0 - PANEL_GAP)).pr(s(CARD_GUTTER)).child(list))
+        .into_any_element()
+}
+
+/// The bottom edge of a card: a short bar shows on it while the pointer is over the card, and
+/// dragging it takes the card from size to size.
+fn grip(hub: &Hub, kind: WidgetKind, near: bool, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
+    let id: ElementId = SharedString::from(format!("widget-grip:{}", kind_key(kind))).into();
+    let state = pointer(&id, window, cx);
+    let held = hub.widget_resize.as_ref().is_some_and(|r| r.kind == kind);
+    // While another card is dragged or resized the rest stay quiet.
+    let busy = hub.widget_drag.as_ref().is_some_and(|d| d.active) || (hub.widget_resize.is_some() && !held);
+    let over = held || (state.read(cx).hovered && !busy);
+    let hint = if over {
+        1.0
+    } else if near && !busy {
+        0.55
+    } else {
+        0.0
+    };
+    let hint = animate(child_id(&id, "hint"), hint, Transition::hover(cx), window, cx);
+    let lit = animate(child_id(&id, "lit"), f32::from(u8::from(over)), Transition::enter(cx), window, cx);
+    let theme = Theme::of(cx);
+    let c = &theme.tokens().colors;
+    let s = |v: f32| theme.px(v);
+    let view = cx.entity().downgrade();
+    let thick = 5.0;
+    // Half over the card's padding, half over the gap under it.
+    let reach = PANEL_GAP + 4.0;
+    track_pointer(div().id(id), &state)
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom(s(-reach / 2.0 - 1.0))
+        .h(s(reach))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor(CursorStyle::ResizeUpDown)
+        .on_mouse_down(MouseButton::Left, move |e, _, cx| {
+            // Neither a drag of the card nor a press on what is under its edge.
+            cx.stop_propagation();
+            let _ = view.update(cx, |hub, cx| {
+                let size = size_of(hub, kind, cx);
+                hub.menu = None;
+                hub.picker_open = false;
+                hub.widget_resize = Some(Resize::new(kind, size, e.position.y));
+                cx.notify();
+            });
+        })
+        .child(
+            div()
+                .w(s(26.0 + 16.0 * lit))
+                .h(s(thick))
+                .rounded(s(thick / 2.0))
+                .bg(mix(hsla(c.text_tertiary), hsla(c.accent), lit))
+                .shadow(vec![theme.ring(c.card_solid)])
+                .opacity(hint),
+        )
         .into_any_element()
 }
 
 /// The hub's widget bodies act in place.
 fn actions(cx: &Context<Hub>) -> widgets::Actions {
-    let sets = cx.entity().downgrade();
+    let (sets, clicks) = (cx.entity().downgrade(), cx.entity().downgrade());
     widgets::Actions {
         open_set: Rc::new(move |set_id, window, cx| {
             let _ = sets.update(cx, |hub, cx| hub.open_set(&set_id, None, false, window, cx));
         }),
+        clicked: Rc::new(move |cx| {
+            !clicks.update(cx, |hub, _| std::mem::take(&mut hub.swallow_click)).unwrap_or(false)
+        }),
     }
 }
 
-fn panel_card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
+/// The card of `widget`, `height` logical px tall, drawing on its own.
+fn card_part(hub: &mut Hub, widget: WidgetView, height: f32, cx: &mut Context<Hub>) -> AnyElement {
+    let part = hub.cards.entry(widget.kind()).or_insert_with(|| Part::new(cx)).clone();
+    let size = StyleRefinement::default().w_full().h(Theme::of(cx).px(height));
+    Part::element(&part, size, move |hub, window, cx| panel_card(hub, &widget, height, window, cx), cx)
+}
+
+/// A widget's card, `height` logical px tall. With another size its old content gives way to the new
+/// one over a plain card, so the panel never shows through.
+fn panel_card(
+    hub: &mut Hub,
+    widget: &WidgetView,
+    height: f32,
+    window: &mut Window,
+    cx: &mut Context<Hub>,
+) -> AnyElement {
     let kind = widget.kind();
-    let compact = crate::state::Store::of(cx).config.widget_surfaces(kind).compact;
-    let theme = Theme::of(cx).clone();
-    let c = &theme.tokens().colors;
-    let s = |n| theme.px(n);
-    let title = t(cx, label_key(kind));
-    let action = t_with(cx, if compact { "widgets.expandOne" } else { "widgets.compactOne" }, &[("name", &title)]);
-    let id: ElementId = SharedString::from(format!("widget-toggle:{}", kind_key(kind))).into();
-    let (button, i) = interactive(
-        id.clone(),
-        action.clone(),
-        Some(handler(move |_, cx| {
-            edit(cx, |config| config.toggle_widget_compact(kind));
-        })),
-        window,
-        cx,
-    );
-    let button = button
-        .flex_none()
-        .size(s(32.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(theme.radius_control())
-        .bg(hsla(c.subtle_hover).opacity(i.hover))
-        .cursor_pointer()
-        .tooltip(Tooltip::text(action))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(
-            Glyph::new("chevronDown")
-                .size(if i.pressed { 15.0 } else { 16.0 })
-                .rotated(if compact { 0.0 } else { 180.0 })
-                .color(hsla(c.glyph)),
-        )
-        .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 1.0)));
-    let mut text = div().flex_1().min_w_0().child(
+    let size = size_of(hub, kind, cx);
+    let shown = motion::swap(size_id(kind), size, size, window, cx);
+    let card = card(hub, widget, shown.value, window, cx);
+    let theme = Theme::of(cx);
+    let plain = (shown.opacity < 1.0).then(|| {
+        let mut shadows = vec![theme.ring(theme.tokens().colors.card_stroke)];
+        shadows.extend(theme.shadows(&theme.tokens().shadows.card_raised));
         div()
-            .truncate()
-            .text_size(theme.text_size(TextSize::Body))
-            .font_weight(theme.semibold())
-            .text_color(hsla(c.text_primary))
-            .child(title),
-    );
-    if compact {
-        let summary = match widget {
-            #[cfg(feature = "game-reminders")]
-            WidgetView::GameReminders { data } => crate::widgets::kinds::game_reminders::rail::content(data, 1.0, cx).1,
-            _ => rail_hint(hub, widget, cx),
-        };
-        text = text.child(
-            div()
-                .truncate()
-                .text_size(theme.text_size(TextSize::Caption))
-                .text_color(hsla(c.text_secondary))
-                .child(summary.replace('\n', " · ")),
-        );
-    }
+            .absolute()
+            .inset_0()
+            .rounded(theme.px(theme.card_radius()))
+            .bg(theme.gradient(&theme.tokens().gradients.card))
+            .shadow(shadows)
+            .opacity(1.0 - shown.opacity)
+    });
     div()
+        .relative()
         .w_full()
         .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(s(4.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(s(4.0))
-                .pl(s(4.0))
-                .child(text)
-                .child(ui::measure(&id, button, window, cx).flex_none()),
-        )
-        .when(!compact, |el| el.child(card(hub, widget, window, cx)))
+        .h(theme.px(height))
+        .children(plain)
+        .child(div().size_full().min_h_0().opacity(shown.opacity).child(card))
         .into_any_element()
 }
 
-fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
+fn card(
+    hub: &mut Hub,
+    widget: &WidgetView,
+    size: WidgetSize,
+    window: &mut Window,
+    cx: &mut Context<Hub>,
+) -> AnyElement {
     let kind = widget.kind();
     let view = cx.entity().downgrade();
     let on_menu: widgets::TargetMenuAction = Rc::new(move |at, target, _, cx| {
@@ -435,7 +551,7 @@ fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Contex
         return zuno_actions::card(
             "panel-actions",
             view,
-            WidgetSize::Medium,
+            size,
             false,
             Rc::new(move |id, _, cx| {
                 // The click that ends a card drag is not a key press.
@@ -450,16 +566,23 @@ fn card(hub: &mut Hub, widget: &WidgetView, window: &mut Window, cx: &mut Contex
         );
     }
     let label = t(cx, label_key(kind));
-    if let Some(card) = widgets::own_card(widget, widgets::CardPlace::Panel, on_menu.clone(), window, cx) {
+    if let Some(card) = widgets::own_card(widget, widgets::CardPlace::Panel(size), on_menu.clone(), window, cx) {
         return card;
     }
     let actions = actions(cx);
     let host = widgets::Host::Panel(hub.surface.raw_handle());
-    let live = widgets::Live { media: hub.media.as_ref(), art: &mut hub.art, host, actions: &actions, on_menu: &on_menu };
-    let size = WidgetSize::Medium;
+    let live = widgets::Live {
+        media: hub.media.as_ref(),
+        art: &mut hub.art,
+        host,
+        actions: &actions,
+        on_menu: &on_menu,
+        width: 0.0,
+    };
     let body = widgets::body(widget, size, live, window, cx);
     let mut card = WidgetCard::new(SharedString::from(format!("wcard:{}", kind_key(kind))), label)
         .size(size)
+        .fill_height()
         .on_menu(move |at, window, cx| on_menu(at, None, window, cx));
     card = widgets::dress(card, kind, Theme::of(cx).card_radius());
     for child in body {
@@ -482,18 +605,9 @@ fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
             None => t(cx, "widgets.media.idle"),
         },
         WidgetView::RunningSets { sets } if sets.is_empty() => t(cx, "widgets.running.none"),
-        WidgetView::RunningSets { sets } => sets
-            .iter()
-            .map(|s| {
-                format!(
-                    "{} · {}",
-                    t_with(cx, "widgets.running.name", &[("name", &s.name)]),
-                    t_with(cx, "widgets.running.detail", &[("open", &s.open), ("total", &s.total)])
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-            .into(),
+        WidgetView::RunningSets { sets } => {
+            sets.iter().map(|s| format!("{} · {}", s.name, s.open_names(4))).collect::<Vec<_>>().join("\n").into()
+        }
         WidgetView::Subscriptions { data } => match data.next() {
             Some(next) => format!("{} · {}", next.name, subscriptions::renewal(next.days, cx)).into(),
             None => t(cx, "widgets.subscriptions.none"),
@@ -506,10 +620,6 @@ fn rail_hint(hub: &Hub, widget: &WidgetView, cx: &App) -> SharedString {
         WidgetView::Agents { .. } => crate::widgets::kinds::agents::hint(cx),
         #[cfg(not(feature = "agents"))]
         WidgetView::Agents { .. } => SharedString::default(),
-        #[cfg(feature = "service-status")]
-        WidgetView::ServiceStatus { .. } => crate::widgets::kinds::service_status::hint(cx),
-        #[cfg(not(feature = "service-status"))]
-        WidgetView::ServiceStatus { .. } => SharedString::default(),
         #[cfg(feature = "github")]
         WidgetView::Github { .. } => crate::widgets::kinds::github::hint(cx),
         #[cfg(not(feature = "github"))]
@@ -533,20 +643,20 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
     let theme = Theme::of(cx).clone();
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
-    let items = shown(hub);
-    let offsets = layout_slots(hub, &items, window, cx);
+    hub.cards.clear();
+    let slots = slots(hub, RAIL_GAP, |_, _, _, _| RAIL_TILE, window, cx);
     let lifted = lifted_top(hub, window, cx);
-    let badge = |count: usize| div().absolute().right(theme.px(-6.0)).bottom(theme.px(-4.0)).child(Badge::count(count));
-    let mut slots: Vec<AnyElement> = Vec::new();
+    let mut list: Vec<AnyElement> = Vec::new();
     let mut top_layer: Option<AnyElement> = None;
-    for (index, widget) in items.iter().enumerate() {
+    for Slot { placed, index, height, gap, offset } in slots {
+        let Placed { view: widget, grow: room, leaving } = placed;
         let kind = widget.kind();
         let id: ElementId = SharedString::from(format!("rail:{}", kind_key(kind))).into();
         #[cfg_attr(not(feature = "game-reminders"), allow(unused_mut))]
-        let mut hint = rail_hint(hub, widget, cx);
+        let mut hint = rail_hint(hub, &widget, cx);
         // A live ring as designed: 48 px and its own surface instead of the round card.
         #[cfg(feature = "game-reminders")]
-        let mut ring = match widget {
+        let mut ring = match &widget {
             WidgetView::GameReminders { data } => {
                 let (content, text) = crate::widgets::kinds::game_reminders::rail::content(data, 1.0, cx);
                 hint = text;
@@ -566,20 +676,14 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             cx,
         );
         let mut live_icon = false;
-        let content: Vec<AnyElement> = match widget {
+        let content: Vec<AnyElement> = match &widget {
             // The live cover (or, with nothing playing, an empty ring) replaces the round button.
             WidgetView::Media => {
                 let hwnd = hub.surface.raw_handle();
                 live_icon = true;
                 vec![media::rail(hub.media.as_ref(), hwnd, &mut hub.art, window, cx)]
             }
-            WidgetView::RunningSets { sets } => {
-                let mut parts = vec![running_sets::dot(!sets.is_empty(), 10.0, cx)];
-                if sets.len() > 1 {
-                    parts.push(badge(sets.len()).into_any_element());
-                }
-                parts
-            }
+            WidgetView::RunningSets { sets } => running_sets::rail(sets, window, cx),
             // The ring is laid out at the tile's own size, so it does not grow with the hover.
             WidgetView::Subscriptions { data } => {
                 live_icon = true;
@@ -605,21 +709,14 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             #[cfg(feature = "agents")]
             WidgetView::Agents { .. } => {
                 live_icon = true;
-                vec![crate::widgets::kinds::agents::rail(cx)]
+                vec![crate::widgets::kinds::agents::rail(window, cx)]
             }
             #[cfg(not(feature = "agents"))]
             WidgetView::Agents { .. } => Vec::new(),
             WidgetView::OpenApps => {
                 live_icon = true;
-                open_apps::rail(cx)
+                open_apps::rail(window, cx)
             }
-            #[cfg(feature = "service-status")]
-            WidgetView::ServiceStatus { .. } => {
-                live_icon = true;
-                crate::widgets::kinds::service_status::rail(cx)
-            }
-            #[cfg(not(feature = "service-status"))]
-            WidgetView::ServiceStatus { .. } => Vec::new(),
             #[cfg(feature = "github")]
             WidgetView::Github { .. } => {
                 live_icon = true;
@@ -631,7 +728,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             WidgetView::Focus => {
                 use crate::widgets::kinds::focus;
                 live_icon = true;
-                vec![focus::rail_icon(&focus::snapshot(cx), &theme).into_any_element()]
+                vec![focus::rail_icon(&focus::snapshot(cx), window, cx).into_any_element()]
             }
             #[cfg(not(feature = "focus"))]
             WidgetView::Focus => Vec::new(),
@@ -655,7 +752,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                 None => Vec::new(),
             },
             WidgetView::ZunoActions(view) => {
-                vec![zuno_actions::rail(view, &theme)]
+                vec![zuno_actions::rail(view, &theme, window, cx)]
             }
             #[cfg(feature = "discord")]
             WidgetView::Discord { .. } => {
@@ -680,7 +777,8 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             cx,
         );
         let slot = RAIL_TILE;
-        let size = slot * grow;
+        // One that comes or goes grows out of its room.
+        let size = slot * grow * room;
         let mut shadows = Vec::new();
         if !live_icon {
             shadows.push(theme.ring(c.card_stroke));
@@ -703,23 +801,21 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             .tooltip(Tooltip::text(tooltip))
             .on_mouse_down(MouseButton::Right, move |e, _, cx| {
                 cx.stop_propagation();
-                let _ = icon_menu.update(cx, |hub, cx| {
-                    hub.open_menu(e.position, MenuSpec::Widget { kind, target: None }, cx)
-                });
+                let _ = icon_menu
+                    .update(cx, |hub, cx| hub.open_menu(e.position, MenuSpec::Widget { kind, target: None }, cx));
             })
             .on_action(move |_: &ShowContextMenu, window, cx| {
                 let at =
                     ui::anchor_bounds(&key_id, window, cx).map_or_else(|| window.mouse_position(), |b| b.bottom_left());
-                let _ = icon_key_menu.update(cx, |hub, cx| {
-                    hub.open_menu(at, MenuSpec::Widget { kind, target: None }, cx)
-                });
+                let _ =
+                    icon_key_menu.update(cx, |hub, cx| hub.open_menu(at, MenuSpec::Widget { kind, target: None }, cx));
             })
             .children(content)
             .when(i.ring, |el| el.child(focus_ring(&theme, s(size / 2.0), 1.0)));
         let icon = ui::measure(&id, icon, window, cx);
         let slot_bounds = ui::bounds(&slot_id(kind), window, cx);
         if is_lifted {
-            slots.push(
+            list.push(
                 measured(
                     div()
                         .size(s(slot))
@@ -729,6 +825,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                         .opacity(0.7),
                     &slot_bounds,
                 )
+                .mb(s(gap))
                 .into_any_element(),
             );
             let top = lifted.as_ref().map(|(_, y)| *y).unwrap_or_default();
@@ -737,14 +834,20 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             );
             continue;
         }
+        if leaving {
+            list.push(div().h(s(height)).mb(s(gap)).opacity(room).child(icon).into_any_element());
+            continue;
+        }
         let focus = widget_focus(kind, window, cx);
         let menu_view = cx.entity().downgrade();
-        slots.push(
+        list.push(
             measured(
                 div()
                     .relative()
-                    .top(offsets[index].y)
-                    .size(s(slot))
+                    .top(offset)
+                    .w(s(slot))
+                    .h(s(height))
+                    .opacity(room)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -761,6 +864,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                     .child(icon),
                 &slot_bounds,
             )
+            .mb(s(gap))
             .into_any_element(),
         );
     }
@@ -771,11 +875,10 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
             .flex()
             .flex_col()
             .items_center()
-            .gap(s(12.0))
             .id("rail-list")
             .role(Role::List)
             .aria_label(t(cx, "widgets.title"))
-            .children(slots)
+            .children(list)
             .children(top_layer),
         &ui::bounds(&"widgets-list".into(), window, cx),
     )
@@ -783,7 +886,7 @@ fn rail(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
     ScrollArea::new("rail-scroll")
         .flex_1()
         .min_h_0()
-        .child(div().w_full().pt(s(4.0)).pb(s(16.0)).child(list))
+        .child(div().w_full().pt(s(4.0)).pb(s(16.0 - RAIL_GAP)).child(list))
         .into_any_element()
 }
 
@@ -931,7 +1034,7 @@ fn picker(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<A
     Some(deferred(panel).with_priority(2).into_any_element())
 }
 
-/// Live drag over the panel or rail: the slot under the dragged entry's centre takes it.
+/// Live drag over the panel or rail: the dragged entry takes the place of the ones it passes.
 pub fn drag_widget(hub: &mut Hub, position: Point<Pixels>, cx: &mut Context<Hub>) {
     let Some(drag) = hub.widget_drag.as_mut() else { return };
     let was_active = drag.active;
@@ -946,12 +1049,11 @@ pub fn drag_widget(hub: &mut Hub, position: Point<Pixels>, cx: &mut Context<Hub>
     let kinds: Vec<WidgetKind> = shown(hub).iter().map(|w| w.kind()).collect();
     let heights: Vec<f32> =
         kinds.iter().map(|k| ui::anchor(&slot_id(*k), cx).map_or(0.0, |b| f32::from(b.size.height))).collect();
-    let gap = f32::from(Theme::of(cx).px(if hub.widgets_collapsed(cx) { 12.0 } else { 10.0 }));
+    let gap = f32::from(Theme::of(cx).px(if hub.widgets_collapsed(cx) { RAIL_GAP } else { PANEL_GAP }));
     let Some(drag) = hub.widget_drag.as_mut() else { return };
     let index = drag.index();
-    let height = heights.get(index).copied().unwrap_or(0.0);
-    let centre = f32::from(position.y - drag.grab.y - list.origin.y) + height / 2.0;
-    drag.place(list_slot(&heights, gap, centre));
+    let top = f32::from(position.y - drag.grab.y - list.origin.y);
+    drag.place(list_slot(&heights, gap, index, top));
     cx.notify();
 }
 

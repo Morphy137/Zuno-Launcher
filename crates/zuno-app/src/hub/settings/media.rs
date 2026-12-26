@@ -19,7 +19,7 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     Theme,
-    components::{AppIcon, Dropdown, Glyph, ItemKind, Toggle},
+    components::{AppIcon, Dropdown, Glyph, ItemKind, Tick, Toggle},
     i18n::t,
     style::{bounds_state, focus_ring, measured, mix},
     theme::hsla,
@@ -302,7 +302,6 @@ fn drag_end(hub: &mut Hub, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Hu
 
 fn players(hub: &mut Hub, settings: &MediaSettings, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
     let theme = Theme::of(cx).clone();
-    let c = &theme.tokens().colors;
     let sessions = media::players();
     let session = |p: Player| sessions.iter().find(|(x, _)| *x == p).map(|(_, playing)| *playing);
     let mut rows = Vec::new();
@@ -316,14 +315,7 @@ fn players(hub: &mut Hub, settings: &MediaSettings, window: &mut Window, cx: &mu
     let bounds = bounds_state(&"music-players".into(), window, cx);
     let dragging = hub.settings.music.drag.is_some();
     card(&theme)
-        .child(
-            div().flex().items_center().justify_between().child(title(&theme, t(cx, "settings.music.players"))).child(
-                div()
-                    .text_size(theme.px(10.0))
-                    .text_color(hsla(c.text_tertiary))
-                    .child(t(cx, "settings.music.players.drag")),
-            ),
-        )
+        .child(title(&theme, t(cx, "settings.music.players")))
         .child(measured(div().id("music-player-list").role(Role::List).flex().flex_col().children(rows), &bounds))
         .child(rule(&theme))
         .child(switch_row(
@@ -398,6 +390,7 @@ fn look_tiles(settings: &MediaSettings, window: &mut Window, cx: &mut Context<Hu
             window,
             cx,
         );
+        let on = ui::chosen(&id, selected, window, cx);
         let el = el
             .role(Role::RadioButton)
             .aria_selected(selected)
@@ -410,14 +403,14 @@ fn look_tiles(settings: &MediaSettings, window: &mut Window, cx: &mut Context<Hu
             .justify_center()
             .gap(s(8.0))
             .rounded(s(8.0))
-            .bg(if selected { hsla(c.accent).opacity(0.08) } else { mix(hsla(c.control), hsla(c.control_hover), i.hover) })
-            .shadow(vec![theme.ring(if selected { c.accent } else { c.card_stroke })])
+            .bg(mix(mix(hsla(c.control), hsla(c.control_hover), i.hover), hsla(c.accent).opacity(0.08), on))
+            .shadow(vec![theme.ring(c.accent.mix(on, c.card_stroke))])
             .child(sample(look, &theme))
             .child(
                 ui::ellipsis(name)
                     .max_w_full()
                     .text_size(s(10.0))
-                    .text_color(hsla(if selected { c.accent } else { c.text_secondary }))
+                    .text_color(mix(hsla(c.text_secondary), hsla(c.accent), on))
                     .when(selected, |el| el.font_weight(theme.semibold())),
             )
             .when(i.ring, |el| el.child(focus_ring(&theme, s(8.0), 1.0)));
@@ -456,8 +449,6 @@ fn accent_segments(settings: &MediaSettings, window: &mut Window, cx: &mut Conte
             .map(|el| {
                 if selected {
                     el.font_weight(theme.semibold())
-                        .bg(hsla(c.control))
-                        .shadow(vec![theme.shadow(&Shadow::new(0.0, 1.0, 3.0, c.shadow))])
                 } else {
                     el.text_color(hsla(c.text_secondary)).bg(hsla(c.subtle_hover).opacity(i.hover))
                 }
@@ -466,13 +457,19 @@ fn accent_segments(settings: &MediaSettings, window: &mut Window, cx: &mut Conte
             .when(i.ring, |el| el.child(focus_ring(&theme, s(5.0), 1.0)));
         segments.push(ui::measure(&id, el, window, cx).flex_1().min_w_0().flex());
     }
+    let chosen = ACCENTS.iter().position(|(source, _)| *source == settings.accent);
+    let shadow = theme.shadow(&Shadow::new(0.0, 1.0, 3.0, c.shadow));
+    let surface = div().rounded(s(5.0)).bg(hsla(c.control)).shadow(vec![shadow]);
+    let light = ui::segment_light("music-accent", chosen, ACCENTS.len(), s(2.0), s(0.0), surface, window, cx);
     div()
         .id("music-accents")
         .role(Role::RadioGroup)
+        .relative()
         .flex()
         .p(s(2.0))
         .rounded(s(6.0))
         .bg(hsla(c.track))
+        .children(light)
         .children(segments)
         .into_any_element()
 }
@@ -554,7 +551,6 @@ const BUTTONS: [Button; 5] = [
 
 fn controls(settings: &MediaSettings, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
     let theme = Theme::of(cx).clone();
-    let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let mut checks = Vec::new();
     for (index, (key, get, set)) in BUTTONS.into_iter().enumerate() {
@@ -568,13 +564,7 @@ fn controls(settings: &MediaSettings, window: &mut Window, cx: &mut Context<Hub>
             window,
             cx,
         );
-        let tick = div().flex_none().size(s(16.0)).flex().items_center().justify_center().rounded(s(4.0)).map(|el| {
-            if checked {
-                el.bg(hsla(c.accent)).child(Glyph::new("check").size(12.0).color(hsla(c.text_on_accent)))
-            } else {
-                el.bg(hsla(c.control)).shadow(vec![theme.ring(c.stroke_strong)])
-            }
-        });
+        let tick = Tick::new(id.clone(), checked);
         let el = el
             .role(Role::CheckBox)
             .aria_toggled(if checked { zuno_shell::gpui::Toggled::True } else { zuno_shell::gpui::Toggled::False })

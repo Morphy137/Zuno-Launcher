@@ -21,8 +21,10 @@ use windows::{
 };
 use zuno_core::{agent_usage::store::Roots, catalog::CatalogCache, widgets::AgentUsageSettings};
 
-const QUIET: Duration = Duration::from_millis(600);
-const MAX_WAIT: Duration = Duration::from_secs(4);
+/// An agent at work writes every second or so, and a reading of a long history costs some 75 ms of
+/// one core: often enough to feel live, rare enough to be about half a percent of it.
+const QUIET: Duration = Duration::from_secs(2);
+const MAX_WAIT: Duration = Duration::from_secs(15);
 const RETRY: Duration = Duration::from_secs(60);
 
 pub(super) struct Watch(Arc<OwnedHandle>);

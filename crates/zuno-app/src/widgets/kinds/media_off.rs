@@ -16,7 +16,7 @@ pub const SPEC: Spec = Spec { key: "media", label: "widgets.kind.media", glyph: 
 pub struct Artwork {}
 
 impl Artwork {
-    pub fn clear(&mut self) {}
+    pub fn clear(&mut self, _window: &mut Window) {}
 }
 
 pub fn added(_: &Config) -> Option<&MediaSettings> {
@@ -33,6 +33,7 @@ pub fn body(
     _: Option<&MediaInfo>,
     _: Host,
     _: WidgetSize,
+    _: f32,
     _: &mut Artwork,
     _: &mut Window,
     _: &mut App,

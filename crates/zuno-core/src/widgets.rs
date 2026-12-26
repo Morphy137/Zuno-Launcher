@@ -13,18 +13,16 @@ pub mod games;
 pub mod github;
 pub mod media;
 pub mod quiet;
-pub mod service_status;
 pub mod subs;
 pub mod zuno_actions;
 
 pub use agent_usage::AgentUsageSettings;
 pub use agents::AgentsSettings;
-pub use desktop::{DesktopWidget, WidgetSize};
+pub use desktop::{DesktopWidget, PANEL_GAP, PANEL_UNIT, PANEL_WIDTH, WidgetSize};
 pub use discord::DiscordSettings;
 pub use github::GithubSettings;
 pub use media::MediaSettings;
 pub use quiet::QuietHours;
-pub use service_status::ServiceStatusSettings;
 pub use subs::{Repeat, Subscription};
 
 /// One widget of the panel with its settings. A kind appears at most once.
@@ -61,8 +59,6 @@ pub enum Widget {
     Discord(DiscordSettings),
     /// Pull requests, CI and the contribution graph of the user's GitHub account.
     Github(GithubSettings),
-    /// Official status pages and the user's own URLs.
-    ServiceStatus(ServiceStatusSettings),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -79,12 +75,11 @@ pub enum WidgetKind {
     Agents,
     Discord,
     Github,
-    ServiceStatus,
 }
 
 impl WidgetKind {
     /// The registry, in the order the add-widget picker lists it.
-    pub const ALL: [WidgetKind; 12] = [
+    pub const ALL: [WidgetKind; 11] = [
         WidgetKind::Media,
         WidgetKind::RunningSets,
         WidgetKind::Subscriptions,
@@ -96,7 +91,6 @@ impl WidgetKind {
         WidgetKind::Agents,
         WidgetKind::Discord,
         WidgetKind::Github,
-        WidgetKind::ServiceStatus,
     ];
     /// The panel of a new install, in order; the other kinds are added from the picker.
     pub const DEFAULT: [WidgetKind; 3] = [WidgetKind::Media, WidgetKind::RunningSets, WidgetKind::Subscriptions];
@@ -114,13 +108,12 @@ impl WidgetKind {
             WidgetKind::Agents => Widget::Agents(AgentsSettings::default()),
             WidgetKind::Discord => Widget::Discord(Default::default()),
             WidgetKind::Github => Widget::Github(Default::default()),
-            WidgetKind::ServiceStatus => Widget::ServiceStatus(Default::default()),
         }
     }
 }
 
 /// Default left-to-right order of widget wells in the dock.
-pub const DEFAULT_DOCK_ORDER: [WidgetKind; 12] = [
+pub const DEFAULT_DOCK_ORDER: [WidgetKind; 11] = [
     WidgetKind::Subscriptions,
     WidgetKind::RunningSets,
     WidgetKind::Focus,
@@ -130,12 +123,11 @@ pub const DEFAULT_DOCK_ORDER: [WidgetKind; 12] = [
     WidgetKind::GameReminders,
     WidgetKind::Agents,
     WidgetKind::Github,
-    WidgetKind::ServiceStatus,
     WidgetKind::Media,
     WidgetKind::ZunoActions,
 ];
 
-/// Resolves a saved dock well order to all 12 kinds: every saved kind (deduped) followed by any
+/// Resolves a saved dock well order to all 11 kinds: every saved kind (deduped) followed by any
 /// missing kinds in [`DEFAULT_DOCK_ORDER`].
 pub fn resolved_dock_order(saved: &[WidgetKind]) -> Vec<WidgetKind> {
     let mut out = Vec::with_capacity(DEFAULT_DOCK_ORDER.len());
@@ -178,13 +170,16 @@ impl Widget {
             Widget::Agents(_) => WidgetKind::Agents,
             Widget::Discord(_) => WidgetKind::Discord,
             Widget::Github(_) => WidgetKind::Github,
-            Widget::ServiceStatus(_) => WidgetKind::ServiceStatus,
         }
     }
 }
 
 fn yes() -> bool {
     true
+}
+
+fn is_medium(size: &WidgetSize) -> bool {
+    *size == WidgetSize::Medium
 }
 
 /// Which portable surfaces (hub panel, dock) show a configured widget.
@@ -196,13 +191,14 @@ pub struct WidgetSurfaces {
     pub panel: bool,
     #[serde(default = "yes")]
     pub dock: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub compact: bool,
+    /// Size of its card in the expanded hub panel.
+    #[serde(default, skip_serializing_if = "is_medium")]
+    pub size: WidgetSize,
 }
 
 impl Default for WidgetSurfaces {
     fn default() -> Self {
-        Self { panel: true, dock: true, compact: false }
+        Self { panel: true, dock: true, size: WidgetSize::Medium }
     }
 }
 
@@ -215,8 +211,12 @@ pub(crate) fn surfaces_lenient<'de, D: Deserializer<'de>>(
     if let Some(map) = raw.as_object() {
         for (key, value) in map {
             if let Ok(kind) = serde_json::from_value::<WidgetKind>(serde_json::Value::String(key.clone()))
-                && let Some(surfaces) = crate::config::lenient::repair::<WidgetSurfaces>(value, &[])
+                && let Some(mut surfaces) = crate::config::lenient::repair::<WidgetSurfaces>(value, &[])
             {
+                // Before the panel had sizes a card was either whole or `compact`.
+                if value.get("size").is_none() && value.get("compact") == Some(&serde_json::Value::Bool(true)) {
+                    surfaces.size = WidgetSize::Small;
+                }
                 out.insert(kind, surfaces);
             }
         }

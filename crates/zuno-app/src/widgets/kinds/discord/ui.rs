@@ -3,10 +3,15 @@
 
 use zuno_core::discord::{Mention, Message, Place, Thread, avatar_color, initial, server_color};
 use zuno_shell::gpui::{
-    AnyElement, App, Background, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, SharedString, Styled as _, div, linear_color_stop, linear_gradient, rgb, svg,
+    AnyElement, App, Background, Div, FontWeight, Hsla, IntoElement, ParentElement as _, Pixels, SharedString,
+    Styled as _, div, linear_color_stop, linear_gradient, rgb, svg,
 };
-use zuno_ui::{Theme, i18n::t, style::Numeric as _, theme::hsla};
+use zuno_ui::{
+    Theme,
+    i18n::{t, t_with},
+    style::Numeric as _,
+    theme::hsla,
+};
 
 use super::feed::Data;
 use crate::{
@@ -25,6 +30,16 @@ pub fn blurple_gradient() -> Background {
 
 pub fn red() -> Hsla {
     rgb(0xEF4444).into()
+}
+
+/// Discord's own colour of a message that mentions you.
+pub fn amber() -> Hsla {
+    rgb(0xF0B232).into()
+}
+
+/// The alpha of a coloured wash: `light` over light themes, `dark` over dark ones.
+pub fn tint(paint: &Paint, light: f32, dark: f32) -> f32 {
+    if paint.theme.is_dark() { dark } else { light }
 }
 
 pub fn white() -> Hsla {
@@ -49,6 +64,11 @@ impl Paint {
 
     pub fn px(&self, value: f32) -> Pixels {
         self.theme.px(value * self.k)
+    }
+
+    /// The surface's own scale factor, for sizes the theme does not scale (glyph sizes).
+    pub fn scale(&self) -> f32 {
+        self.k
     }
 
     /// Discord's app icon (the installed app's, else the bundled one) cut to `shape`.
@@ -98,13 +118,25 @@ impl Paint {
 
     /// One line, cut with an ellipsis when it does not fit.
     pub fn line(&self, text: impl Into<SharedString>, size: f32, color: Hsla) -> Div {
-        self.text(text, size, color).min_w_0().overflow_hidden().text_ellipsis()
+        // Room for the tail of a "g", which the clip would cut; it takes no space.
+        let tail = self.px(3.0);
+        self.text(text, size, color).min_w_0().overflow_hidden().text_ellipsis().pb(tail).mb(-tail)
     }
 
     pub fn icon(&self, name: &str, size: f32, color: Hsla) -> AnyElement {
         svg()
             .flex_none()
-            .path(format!("icons/discord/{name}.svg"))
+            .path(zuno_core::icons::style_path(self.theme.tokens().icons, "discord", name))
+            .size(self.px(size))
+            .text_color(color)
+            .into_any_element()
+    }
+
+    /// One plain tick.
+    pub fn check(&self, size: f32, color: Hsla) -> AnyElement {
+        svg()
+            .flex_none()
+            .path(zuno_core::icons::style_path(self.theme.tokens().icons, "agents", "check"))
             .size(self.px(size))
             .text_color(color)
             .into_any_element()
@@ -161,64 +193,28 @@ impl Paint {
     }
 
     /// The server tile and channel of a thread, or the group's name; `None` for a direct message.
-    pub fn place(&self, place: &Place, pill: bool) -> Option<Div> {
+    pub fn place(&self, place: &Place) -> Option<Div> {
         let row = div().flex().flex_none().items_center().gap(self.px(4.0));
-        let row = match place {
+        Some(match place {
             Place::Direct => return None,
             Place::Group(name) => row.child(self.text(name.clone(), 10.0, self.tertiary())),
             Place::Channel { server, channel } => {
                 let row = if server.is_empty() { row } else { row.child(self.server_tile(server, 14.0, 4.0)) };
                 row.child(self.text(format!("# {channel}"), 10.0, self.secondary()))
             }
-        };
-        Some(if pill { row.px(self.px(5.0)).py(self.px(1.0)).rounded(self.px(6.0)).bg(self.ink(0.045)) } else { row })
+        })
     }
 
-    /// A message bubble at most `width` wide. With `blur` the text stays covered until the pointer
-    /// is on it (`id` names the hover group).
-    pub fn bubble(
-        &self,
-        id: SharedString,
-        text: SharedString,
-        size: f32,
-        width: f32,
-        lines: usize,
-        blur: bool,
-    ) -> AnyElement {
-        let content = div()
-            .whitespace_normal()
-            .line_clamp(lines)
-            .text_ellipsis()
-            .text_size(self.px(size))
-            .line_height(self.px((size * 1.4).round()))
-            .text_color(self.primary())
-            .child(text);
-        let bubble = div()
-            .relative()
+    /// A one-line message bubble at most `width` wide.
+    pub fn bubble(&self, text: SharedString, size: f32, width: f32, mention: bool) -> Div {
+        let fill = if mention { amber().opacity(tint(self, 0.16, 0.2)) } else { self.bubble_fill() };
+        div()
             .max_w(self.px(width))
             .px(self.px(10.0))
-            .py(self.px(if size > 11.0 { 7.0 } else { 6.0 }))
+            .py(self.px(6.0))
             .rounded(self.px(11.0))
-            .bg(self.bubble_fill());
-        if !blur {
-            return bubble.child(content).into_any_element();
-        }
-        bubble
-            .group(id.clone())
-            .child(content.opacity(0.0).group_hover(id.clone(), |s| s.opacity(1.0)))
-            .child(
-                div()
-                    .absolute()
-                    .left(self.px(10.0))
-                    .right(self.px(10.0))
-                    .top_0()
-                    .bottom_0()
-                    .flex()
-                    .items_center()
-                    .group_hover(id, |s| s.opacity(0.0))
-                    .child(div().w_full().h(self.px(8.0)).rounded_full().bg(self.ink(0.16))),
-            )
-            .into_any_element()
+            .bg(fill)
+            .child(self.line(text, size, self.primary()).line_height(self.px((size * 1.4).round())))
     }
 }
 
@@ -243,5 +239,15 @@ pub fn thread_badge(paint: &Paint, thread: &Thread, ring: Hsla, size: f32) -> Di
         paint.badge("@", blurple(), ring, size)
     } else {
         paint.badge(thread.messages.len().to_string(), red(), ring, size)
+    }
+}
+
+/// "now", "2 min", "3 h".
+pub fn age(seconds: i64, cx: &App) -> SharedString {
+    let with = |key: &str, n: i64| t_with(cx, key, &[("count", &n)]);
+    match seconds.max(0) {
+        0..60 => t(cx, "widgets.discord.time.now"),
+        s @ 60..3600 => with("widgets.discord.time.minutes", s / 60),
+        s => with("widgets.discord.time.hours", s / 3600),
     }
 }

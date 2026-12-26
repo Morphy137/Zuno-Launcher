@@ -1,21 +1,32 @@
 //! Codex sessions from its session files (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl`),
-//! read-only. Each file is read from where the last scan stopped; only the two newest day folders
-//! are looked at, and finished (compressed) logs are skipped. The format is not documented, so
-//! unknown lines are ignored.
+//! read-only. Each file is read from where the last read stopped; finished (compressed) logs are
+//! skipped. The format is not documented, so unknown lines are ignored.
 
 use std::{
     collections::HashMap,
-    io::{Read as _, Seek as _, SeekFrom},
     path::{Path, PathBuf},
-    time::SystemTime,
+    time::{Duration, Instant, SystemTime},
 };
 
 use serde_json::Value;
 
-use super::{Agent, rules, sessions::Sessions};
+use super::{
+    Agent,
+    process::Processes,
+    rules::{self, Doing},
+    sessions::{Session, Sessions, State},
+    tail::Tail,
+};
 
 /// Files untouched for this long are not opened.
-const FRESH_SECS: u64 = 6 * 3600;
+const FRESH: Duration = Duration::from_secs(6 * 3600);
+/// How often every folder is looked at, not only today's and yesterday's: a resumed session goes
+/// on in its old file.
+const LOOK_EVERYWHERE: Duration = Duration::from_secs(60);
+/// The newest day folders that takes in.
+const DAYS: usize = 60;
+/// A working session silent for this long (seconds) is checked against the running programs.
+const QUIET_FOR: i64 = 60;
 
 /// `$CODEX_HOME/sessions`, `~/.codex/sessions` by default.
 pub fn sessions_root() -> Option<PathBuf> {
@@ -26,211 +37,461 @@ pub fn sessions_root() -> Option<PathBuf> {
     Some(home.join("sessions"))
 }
 
+/// One log: a thread, which is a session or a sub-agent of one.
 #[derive(Default)]
-struct File {
-    offset: u64,
-    /// The session id from the file's `session_meta`.
-    id: Option<String>,
-    /// A line cut at the end of the last read.
-    partial: String,
+struct Thread {
+    tail: Tail,
+    session: Option<Session>,
+    /// The session a sub-agent works for.
+    root: Option<String>,
+    /// The log lists what was done as items, so the patches in its calls are not counted too.
+    items: bool,
+    /// It names each response with its usage, so the running totals are not used.
+    records: bool,
 }
 
 /// Remembers how far each file was read.
 #[derive(Default)]
 pub struct Reader {
-    files: HashMap<PathBuf, File>,
+    threads: HashMap<PathBuf, Thread>,
+    looked: Option<Instant>,
+    /// Files outside the newest folders that were still in use at the last full look.
+    old: Vec<PathBuf>,
 }
 
 impl Reader {
-    /// Reads what was appended under `root` into `sessions`; returns the sessions that finished.
-    pub fn scan(&mut self, root: &Path, sessions: &mut Sessions, now: i64) -> Vec<String> {
-        let mut finished = Vec::new();
-        for path in recent_files(root) {
-            let file = self.files.entry(path.clone()).or_default();
-            let Some(text) = read_from(&path, &mut file.offset) else { continue };
-            let text = std::mem::take(&mut file.partial) + &text;
-            let (complete, rest) = match text.rfind('\n') {
-                Some(end) => text.split_at(end + 1),
-                None => ("", text.as_str()),
-            };
-            file.partial = rest.to_string();
-            for line in complete.lines() {
-                if let Some(id) = apply_line(line, &mut file.id, sessions, now) {
-                    finished.push(id);
-                }
+    /// The sessions as their files tell them now.
+    pub fn read(&mut self, root: &Path, now: i64) -> Sessions {
+        let files = self.recent_files(root);
+        self.threads.retain(|path, _| files.contains(path));
+        for path in files {
+            let thread = self.threads.entry(path.clone()).or_default();
+            let mut tail = std::mem::take(&mut thread.tail);
+            if tail.read(&path, |line| thread.line(line, now)) {
+                thread.tail = tail;
+            } else {
+                *thread = Thread::default();
             }
         }
-        finished
+        let mut found = self.sessions();
+        let quiet = |s: &Session| s.state != State::Done && now - s.updated > QUIET_FOR;
+        if found.all().iter().any(quiet) && !Processes::snapshot().runs("codex.exe") {
+            found.close(quiet);
+        }
+        found
+    }
+
+    /// The threads, each sub-agent's work added to its session.
+    fn sessions(&self) -> Sessions {
+        let mut found = Sessions::default();
+        let (roots, helpers): (Vec<_>, Vec<_>) = self.threads.values().partition(|t| t.root.is_none());
+        for session in roots.iter().filter_map(|t| t.session.as_ref()) {
+            if found.get(Agent::Codex, &session.id).is_none() {
+                found.push(session.clone());
+            }
+        }
+        for thread in helpers {
+            let (Some(helper), Some(root)) = (&thread.session, &thread.root) else { continue };
+            let Some(session) = found.get_mut(Agent::Codex, root) else { continue };
+            session.add_diff(helper.added, helper.removed, helper.files.iter().cloned());
+            if let Some(tokens) = helper.tokens {
+                session.tokens = Some(session.tokens.unwrap_or(0) + tokens);
+            }
+            if session.state != State::Done && helper.state != State::Done {
+                session.helpers += 1;
+                session.updated = session.updated.max(helper.updated);
+            }
+        }
+        found
+    }
+
+    /// Live `.jsonl` files changed in the last hours.
+    fn recent_files(&mut self, root: &Path) -> Vec<PathBuf> {
+        let mut days = day_folders(root);
+        let everywhere = self.looked.is_none_or(|at| at.elapsed() >= LOOK_EVERYWHERE);
+        let old = days.split_off(days.len().min(2));
+        if everywhere {
+            self.looked = Some(Instant::now());
+            self.old = logs_in(&old);
+        }
+        let mut files = logs_in(&days);
+        files.extend(self.old.iter().filter(|path| is_fresh(path)).cloned());
+        files
     }
 }
 
-fn read_from(path: &Path, offset: &mut u64) -> Option<String> {
-    let mut file = std::fs::File::open(path).ok()?;
-    let len = file.metadata().ok()?.len();
-    if len < *offset {
-        *offset = 0;
-    }
-    if len == *offset {
-        return None;
-    }
-    file.seek(SeekFrom::Start(*offset)).ok()?;
-    let mut bytes = Vec::new();
-    file.take(len - *offset).read_to_end(&mut bytes).ok()?;
-    *offset += bytes.len() as u64;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
-}
-
-/// Live `.jsonl` files of the two newest day folders, changed in the last hours.
-fn recent_files(root: &Path) -> Vec<PathBuf> {
+/// The day folders, newest first.
+fn day_folders(root: &Path) -> Vec<PathBuf> {
     let dirs = |dir: &Path| -> Vec<PathBuf> {
+        let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
         let mut list: Vec<PathBuf> =
-            std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
-        list.sort();
-        list.reverse();
+            entries.filter(|e| e.file_type().is_ok_and(|kind| kind.is_dir())).map(|e| e.path()).collect();
+        list.sort_by(|a, b| b.cmp(a));
         list
     };
-    let mut days = Vec::new();
-    'outer: for year in dirs(root) {
-        for month in dirs(&year) {
-            for day in dirs(&month) {
-                days.push(day);
-                if days.len() == 2 {
-                    break 'outer;
-                }
-            }
-        }
-    }
-    let now = SystemTime::now();
-    days.iter()
-        .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
-        .filter(|p| {
-            std::fs::metadata(p)
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|m| now.duration_since(m).ok())
-                .is_some_and(|age| age.as_secs() < FRESH_SECS)
-        })
-        .collect()
+    let years = dirs(root).into_iter();
+    years.flat_map(|year| dirs(&year)).flat_map(|month| dirs(&month)).take(DAYS).collect()
 }
 
-/// Applies one rollout line; returns the session id when its task completed.
-pub fn apply_line(line: &str, id: &mut Option<String>, sessions: &mut Sessions, now: i64) -> Option<String> {
-    let value: Value = serde_json::from_str(line).ok()?;
-    let payload = value.get("payload")?;
-    let kind = value.get("type").and_then(Value::as_str)?;
-    let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
-    if kind == "session_meta" {
-        let meta_id = text(payload, "id");
-        if meta_id.is_empty() {
-            return None;
+fn logs_in(folders: &[PathBuf]) -> Vec<PathBuf> {
+    let entries = folders.iter().flat_map(|dir| std::fs::read_dir(dir).into_iter().flatten().flatten());
+    entries.map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "jsonl") && is_fresh(p)).collect()
+}
+
+/// Asked of the file itself: its folder keeps the old time while Codex has it open.
+fn is_fresh(path: &Path) -> bool {
+    let changed = std::fs::metadata(path).and_then(|m| m.modified());
+    changed.is_ok_and(|at| SystemTime::now().duration_since(at).is_ok_and(|age| age < FRESH) || at > SystemTime::now())
+}
+
+/// The kinds of line that say something about a session, named near the start of each one.
+const KINDS: [&str; 6] = [
+    "\"session_meta\"",
+    "\"turn_context\"",
+    "\"event_msg\"",
+    "\"function_call\"",
+    "\"custom_tool_call\"",
+    "\"token_usage_record\"",
+];
+
+impl Thread {
+    fn line(&mut self, text: &str, now: i64) {
+        let head = &text[..text.floor_char_boundary(300)];
+        if !KINDS.iter().any(|kind| head.contains(kind)) {
+            return;
         }
-        sessions.entry(Agent::Codex, &meta_id, &text(payload, "cwd"), now);
-        *id = Some(meta_id);
-        return None;
+        let Ok(value) = serde_json::from_str::<Value>(text) else { return };
+        let at = value["timestamp"].as_str().and_then(crate::net::time::parse_iso8601).unwrap_or(now);
+        self.apply(&value, at);
     }
-    let id = id.as_deref()?;
-    let session = sessions.get_mut(Agent::Codex, id)?;
-    let inner = payload.get("type").and_then(Value::as_str).unwrap_or_default();
-    match (kind, inner) {
-        ("event_msg", "user_message") => {
-            if session.title == session.project {
-                session.set_title(&text(payload, "message"));
+
+    fn apply(&mut self, value: &Value, now: i64) {
+        let payload = &value["payload"];
+        let kind = value["type"].as_str().unwrap_or_default();
+        let text = |v: &Value, key: &str| v[key].as_str().unwrap_or_default().to_string();
+        if kind == "session_meta" {
+            // A forked log repeats its parent's header after its own.
+            let id = text(payload, "id");
+            if self.session.is_some() || id.is_empty() {
+                return;
             }
-            session.work(now);
-        }
-        ("event_msg", "task_started") => session.work(now),
-        ("event_msg", "task_complete") => {
-            let was = session.state;
+            let spawn = &payload["source"]["subagent"];
+            if !spawn.is_null() {
+                let parent = [&payload["session_id"], &spawn["thread_spawn"]["parent_thread_id"]];
+                self.root = parent.iter().filter_map(|v| v.as_str()).find(|root| *root != id).map(str::to_string);
+            }
+            let mut session = Session::new(Agent::Codex, &id, &text(payload, "cwd"), now);
+            // Opened, not asked anything yet.
             session.finish(now);
-            return (was != super::sessions::State::Done).then(|| id.to_string());
+            self.session = Some(session);
+            return;
         }
-        ("event_msg", "exec_command_begin") => {
-            session.doing = Some(rules::describe("shell", payload));
-            session.work(now);
-        }
-        ("event_msg", "token_count") => {
-            let usage = &payload["info"]["total_token_usage"];
-            let n = |k: &str| usage.get(k).and_then(Value::as_u64).unwrap_or(0);
-            let total = n("input_tokens") + n("output_tokens");
-            if total > 0 {
-                session.tokens = Some(total);
+        let Some(session) = self.session.as_mut() else { return };
+        match (kind, payload["type"].as_str().unwrap_or_default()) {
+            ("turn_context", _) => {
+                session.set_cwd(&text(payload, "cwd"));
+                session.model = text(payload, "model");
             }
+            ("token_usage_record", _) => {
+                // Copied from the thread this one was forked from.
+                if payload["thread_id"].as_str().is_some_and(|thread| thread != session.id) {
+                    return;
+                }
+                let before = if self.records { session.tokens.unwrap_or(0) } else { 0 };
+                self.records = true;
+                session.tokens = Some(before + new_tokens(&payload["usage"]));
+            }
+            ("event_msg", "token_count") if !self.records => {
+                let total = new_tokens(&payload["info"]["total_token_usage"]);
+                if total > 0 {
+                    session.tokens = Some(total);
+                }
+            }
+            ("event_msg", "user_message") => {
+                if !session.titled() {
+                    session.set_title(&text(payload, "message"));
+                }
+                session.work(now);
+            }
+            ("event_msg", "task_started" | "turn_started") => {
+                session.work(now);
+                session.doing = None;
+            }
+            ("event_msg", "task_complete" | "turn_complete") => {
+                session.finish(now);
+                session.interrupted = !payload["error"].is_null();
+            }
+            ("event_msg", "turn_aborted") => session.interrupt(now),
+            ("event_msg", "exec_command_begin") => {
+                session.work(now);
+                session.doing = Some(rules::describe("shell", payload));
+            }
+            ("event_msg", "item_completed") => {
+                self.items = true;
+                let item = &payload["item"];
+                match item["type"].as_str() {
+                    Some("UserMessage") if !session.titled() => {
+                        let texts = item["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str());
+                        for prompt in texts {
+                            session.set_title(prompt);
+                            if session.titled() {
+                                break;
+                            }
+                        }
+                    }
+                    Some("FileChange") => {
+                        for (file, change) in item["changes"].as_object().into_iter().flatten() {
+                            let (added, removed) = match change["type"].as_str() {
+                                Some("add") => (text(change, "content").lines().count() as u32, 0),
+                                Some("delete") => (0, text(change, "content").lines().count() as u32),
+                                _ => {
+                                    let (added, removed, _) = rules::patch_diff(&text(change, "unified_diff"));
+                                    (added, removed)
+                                }
+                            };
+                            session.add_diff(added, removed, [file.clone()]);
+                        }
+                    }
+                    _ => {}
+                }
+                if session.state != State::Done {
+                    session.updated = now;
+                }
+            }
+            ("response_item", "function_call" | "custom_tool_call") => {
+                let name = text(payload, "name");
+                let input = match payload["arguments"].as_str() {
+                    Some(arguments) => serde_json::from_str(arguments).unwrap_or(Value::Null),
+                    None => serde_json::json!({ "input": text(payload, "input") }),
+                };
+                session.work(now);
+                if name == "exec" {
+                    if let Some(doing) = script_doing(&text(payload, "input")) {
+                        session.doing = Some(doing);
+                    }
+                    return;
+                }
+                session.doing = Some(rules::describe(&name, &input));
+                if !self.items {
+                    let (added, removed, files) = rules::diff_of(&name, &input);
+                    session.add_diff(added, removed, files);
+                }
+            }
+            _ => {}
         }
-        ("response_item", "function_call") => {
-            let name = text(payload, "name");
-            let args: Value = serde_json::from_str(&text(payload, "arguments")).unwrap_or(Value::Null);
-            session.doing = Some(rules::describe(&name, &args));
-            let (added, removed, files) = rules::diff_of(&name, &args);
-            session.add_diff(added, removed, files);
-            session.work(now);
+    }
+}
+
+/// Input and output tokens, without the context read again from the cache.
+fn new_tokens(usage: &Value) -> u64 {
+    let n = |key: &str| usage[key].as_u64().unwrap_or(0);
+    n("input_tokens").saturating_sub(n("cached_input_tokens")) + n("output_tokens")
+}
+
+/// What a script Codex runs does: newer versions call their tools from a line of JavaScript
+/// (`await tools.exec_command({cmd:"cargo test"})`).
+fn script_doing(script: &str) -> Option<(Doing, String)> {
+    let call = &script[script.find("tools.")? + "tools.".len()..];
+    let name = &call[..call.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(call.len())];
+    Some(match name {
+        "exec_command" => {
+            let command = call.find("cmd").and_then(|at| literal(&call[at + "cmd".len()..]))?;
+            (Doing::Command, command.lines().find(|line| !line.trim().is_empty())?.trim().to_string())
         }
-        ("response_item", "custom_tool_call") => {
-            let name = text(payload, "name");
-            let input = serde_json::json!({ "input": text(payload, "input") });
-            session.doing = Some(rules::describe(&name, &input));
-            let (added, removed, files) = rules::diff_of(&name, &input);
-            session.add_diff(added, removed, files);
-            session.work(now);
+        // The command it writes to is still what it does.
+        "write_stdin" => return None,
+        "apply_patch" => {
+            let (_, _, files) = rules::patch_diff(&script.replace("\\n", "\n"));
+            (Doing::Edit, files.into_iter().next().unwrap_or_default())
         }
-        _ => {}
+        "view_image" => {
+            (Doing::Read, call.find("path").and_then(|at| literal(&call[at + "path".len()..])).unwrap_or_default())
+        }
+        name if name.starts_with("web") => (Doing::Web, String::new()),
+        name => (Doing::Other, name.to_string()),
+    })
+}
+
+/// The JavaScript string after `key` (`: "a \"b\""`), whatever its quotes.
+fn literal(text: &str) -> Option<String> {
+    let text = text.trim_start_matches(['"', '\'']).trim_start().strip_prefix(':')?.trim_start();
+    let quote = text.chars().next().filter(|c| matches!(c, '"' | '\'' | '`'))?;
+    let mut out = String::new();
+    let mut chars = text[1..].chars();
+    while let Some(c) = chars.next() {
+        match c {
+            c if c == quote => return Some(out),
+            '\\' => match chars.next()? {
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                'r' => {}
+                other => out.push(other),
+            },
+            c => out.push(c),
+        }
     }
     None
 }
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write as _;
+
     use super::*;
-    use crate::agents::{rules::Doing, sessions::State};
+    use crate::fsutil::TempDir;
+
+    fn thread(lines: &[&str]) -> Thread {
+        let mut thread = Thread::default();
+        for line in lines {
+            thread.line(line, 10);
+        }
+        thread
+    }
+
+    struct Logs(TempDir);
+
+    impl Logs {
+        fn new(tag: &str) -> Self {
+            Self(TempDir::new(tag))
+        }
+
+        /// Appends to a log of `day`, leaving the file open for the caller to keep.
+        fn say(&self, day: &str, name: &str, lines: &[&str]) -> std::fs::File {
+            let folder = self.0.0.join(day);
+            std::fs::create_dir_all(&folder).unwrap();
+            let path = folder.join(format!("rollout-{name}.jsonl"));
+            let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+            for line in lines {
+                writeln!(file, "{line}").unwrap();
+            }
+            file
+        }
+    }
 
     #[test]
-    fn a_rollout_builds_a_session() {
-        let lines = [
+    fn an_old_log_builds_a_session() {
+        let thread = thread(&[
             r#"{"type":"session_meta","payload":{"id":"c1","cwd":"C:\\code\\api-server"}}"#,
             r#"{"type":"event_msg","payload":{"type":"user_message","message":"Billing endpoints\nplease"}}"#,
             r#"{"type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"bash\",\"-lc\",\"cargo test\"]}"}}"#,
             r#"{"type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","input":"*** Begin Patch\n*** Update File: a.rs\n-x\n+y\n+z\n*** End Patch"}}"#,
-            r#"{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"output_tokens":20}}}}"#,
+            r#"{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"cached_input_tokens":60,"output_tokens":20}}}}"#,
             "not json",
-        ];
-        let mut sessions = Sessions::default();
-        let mut id = None;
-        for line in lines {
-            assert_eq!(apply_line(line, &mut id, &mut sessions, 10), None);
-        }
-        let s = sessions.get(Agent::Codex, "c1").unwrap();
+        ]);
+        let s = thread.session.unwrap();
         assert_eq!((s.title.as_str(), s.project.as_str()), ("Billing endpoints", "api-server"));
         assert_eq!(s.doing, Some((Doing::Edit, "a.rs".into())));
-        assert_eq!((s.added, s.removed, s.tokens), (2, 1, Some(120)));
-        let done = r#"{"type":"event_msg","payload":{"type":"task_complete"}}"#;
-        assert_eq!(apply_line(done, &mut id, &mut sessions, 20), Some("c1".into()));
-        assert_eq!(sessions.get(Agent::Codex, "c1").unwrap().state, State::Done);
-        assert_eq!(apply_line(done, &mut id, &mut sessions, 21), None);
+        assert_eq!((s.state, s.added, s.removed, s.tokens), (State::Working, 2, 1, Some(60)));
     }
 
     #[test]
-    fn scans_read_only_what_was_appended() {
-        let root = std::env::temp_dir().join(format!("zuno-codex-{}", std::process::id()));
-        let day = root.join("2026").join("12").join("12");
-        std::fs::create_dir_all(&day).unwrap();
-        let path = day.join("rollout-x.jsonl");
-        std::fs::write(
-            &path,
-            "{\"type\":\"session_meta\",\"payload\":{\"id\":\"c2\",\"cwd\":\"/w/site\"}}\n{\"type\":\"event_msg\"",
+    fn a_new_log_builds_a_session() {
+        let mut thread = thread(&[
+            r#"{"type":"session_meta","payload":{"id":"c1","session_id":"c1","cwd":"/w/site","source":"cli"}}"#,
+            r#"{"type":"event_msg","payload":{"type":"task_started"}}"#,
+            r#"{"type":"turn_context","payload":{"cwd":"/w/site","model":"gpt-6.1-terra"}}"#,
+            r##"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"Add a sitemap"}]}}}"##,
+            r#"{"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":"const r = await tools.apply_patch(\"*** Begin Patch\\n*** Update File: a.ts\\n+x\\n*** End Patch\")"}}"#,
+            r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","changes":{"a.ts":{"type":"update","unified_diff":"@@ -1 +1,2 @@\n-a\n+b\n+c\n"},"b.ts":{"type":"add","content":"1\n2\n3\n"}}}}}"#,
+            r#"{"type":"token_usage_record","payload":{"thread_id":"c1","usage":{"input_tokens":50,"cached_input_tokens":40,"output_tokens":5}}}"#,
+            r#"{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":50,"output_tokens":5}}}}"#,
+            r#"{"type":"token_usage_record","payload":{"thread_id":"c1","usage":{"input_tokens":60,"cached_input_tokens":50,"output_tokens":5}}}"#,
+            r#"{"type":"token_usage_record","payload":{"thread_id":"other","usage":{"input_tokens":999,"output_tokens":5}}}"#,
+        ]);
+        let s = thread.session.clone().unwrap();
+        assert_eq!((s.title.as_str(), s.model.as_str(), s.state), ("Add a sitemap", "gpt-6.1-terra", State::Working));
+        assert_eq!((s.added, s.removed, s.files.len(), s.tokens), (5, 1, 2, Some(30)));
+        assert_eq!(s.doing, Some((Doing::Edit, "a.ts".into())));
+        thread.line(r#"{"type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}"#, 20);
+        let s = thread.session.clone().unwrap();
+        assert_eq!((s.state, s.interrupted, s.finished), (State::Done, true, Some(20)));
+        thread.line(r#"{"type":"event_msg","payload":{"type":"task_started"}}"#, 30);
+        thread.line(r#"{"type":"event_msg","payload":{"type":"task_complete"}}"#, 40);
+        let s = thread.session.unwrap();
+        assert_eq!((s.interrupted, s.finished), (false, Some(40)));
+    }
+
+    #[test]
+    fn scripts_tell_what_they_run() {
+        let doing = |script: &str| script_doing(script);
+        let command = |text: &str| Some((Doing::Command, text.to_string()));
+        assert_eq!(
+            doing(r#"const r = await tools.exec_command({cmd:"cargo test \"a b\"",yield:1})"#),
+            command("cargo test \"a b\"")
+        );
+        assert_eq!(doing("text(await tools.exec_command({\"cmd\": `\nls -la\n`}))"), command("ls -la"));
+        assert_eq!(doing("await Promise.all([tools.exec_command({cmd:'git status'})])"), command("git status"));
+        assert_eq!(doing(r#"await tools.write_stdin({session_id:1,chars:""})"#), None);
+        assert_eq!(doing(r#"await tools.web__run({q:"x"})"#), Some((Doing::Web, String::new())));
+        assert_eq!(doing(r#"await tools.mcp__docs__find({})"#), Some((Doing::Other, "mcp__docs__find".into())));
+        assert_eq!(doing("1 + 1"), None);
+    }
+
+    #[test]
+    fn sub_agents_work_for_their_session() {
+        let logs = Logs::new("codex-helpers");
+        let usage = |thread: &str| {
+            format!(
+                r#"{{"type":"token_usage_record","payload":{{"thread_id":"{thread}","usage":{{"input_tokens":10,"output_tokens":1}}}}}}"#
+            )
+        };
+        let root = r#"{"type":"session_meta","payload":{"id":"root","session_id":"root","cwd":"/w/site"}}"#;
+        let started = r#"{"type":"event_msg","payload":{"type":"task_started"}}"#;
+        logs.say("2026/12/12", "a", &[root, started, &usage("root")]);
+        logs.say(
+            "2026/12/12",
+            "b",
+            &[
+                r#"{"type":"session_meta","payload":{"id":"child","session_id":"root","cwd":"/w/site","source":{"subagent":{"thread_spawn":{"parent_thread_id":"root"}}}}}"#,
+                // The parent's header, copied when it was forked.
+                root,
+                started,
+                &usage("child"),
+            ],
+        );
+        let found = Reader::default().read(&logs.0.0, 1);
+        assert_eq!(found.all().len(), 1);
+        let s = found.get(Agent::Codex, "root").unwrap();
+        assert_eq!((s.helpers, s.tokens, s.state), (1, Some(22), State::Working));
+    }
+
+    #[test]
+    fn logs_are_followed_while_codex_writes_them() {
+        let logs = Logs::new("codex-live");
+        let mut reader = Reader::default();
+        assert!(reader.read(&logs.0.0, 1).all().is_empty());
+        let meta = r#"{"timestamp":"2026-12-12T10:00:00Z","type":"session_meta","payload":{"id":"s","cwd":"/w/site"}}"#;
+        let mut file = logs.say("2026/12/12", "x", &[meta]);
+        assert_eq!(reader.read(&logs.0.0, 2).get(Agent::Codex, "s").unwrap().state, State::Done);
+        // The cut line is completed by the next write.
+        write!(file, r#"{{"timestamp":"2026-12-12T10:01:00Z","type":"event_msg","#).unwrap();
+        reader.read(&logs.0.0, 3);
+        writeln!(file, r#""payload":{{"type":"task_started"}}}}"#).unwrap();
+        writeln!(
+            file,
+            r#"{{"timestamp":"2026-12-12T10:02:00Z","type":"event_msg","payload":{{"type":"task_complete"}}}}"#
         )
         .unwrap();
-        let mut reader = Reader::default();
-        let mut sessions = Sessions::default();
-        assert!(reader.scan(&root, &mut sessions, 1).is_empty());
-        assert!(sessions.get(Agent::Codex, "c2").is_some());
-        // The cut line is completed by the next write.
-        use std::io::Write as _;
-        let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
-        file.write_all(b",\"payload\":{\"type\":\"task_complete\"}}\n").unwrap();
+        let found = reader.read(&logs.0.0, 4);
+        let s = found.get(Agent::Codex, "s").unwrap();
+        let ended = crate::net::time::parse_iso8601("2026-12-12T10:02:00Z");
+        assert_eq!((s.state, s.finished, s.interrupted), (State::Done, ended, false));
         drop(file);
-        assert_eq!(reader.scan(&root, &mut sessions, 2), vec!["c2".to_string()]);
-        assert!(reader.scan(&root, &mut sessions, 3).is_empty());
-        let _ = std::fs::remove_dir_all(&root);
+        // A log written again from the start is read again.
+        std::fs::write(logs.0.0.join("2026/12/12/rollout-x.jsonl"), "").unwrap();
+        assert!(reader.read(&logs.0.0, 5).all().is_empty());
+        logs.say("2026/12/12", "x", &[meta]);
+        assert_eq!(reader.read(&logs.0.0, 6).all().len(), 1);
+    }
+
+    #[test]
+    fn a_resumed_session_goes_on_in_its_old_folder() {
+        let logs = Logs::new("codex-resumed");
+        for (day, id) in [("2026/10/01", "old"), ("2026/12/11", "b"), ("2026/12/12", "c")] {
+            logs.say(day, id, &[&format!(r#"{{"type":"session_meta","payload":{{"id":"{id}","cwd":"/w"}}}}"#)]);
+        }
+        let mut reader = Reader::default();
+        assert_eq!(reader.read(&logs.0.0, 1).all().len(), 3);
+        assert_eq!(reader.read(&logs.0.0, 2).all().len(), 3);
     }
 }

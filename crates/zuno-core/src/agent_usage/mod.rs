@@ -16,6 +16,7 @@ pub mod report;
 pub mod store;
 #[cfg(windows)]
 mod telemetry;
+pub mod views;
 
 use serde::{Deserialize, Serialize};
 

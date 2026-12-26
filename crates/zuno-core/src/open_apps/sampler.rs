@@ -3,6 +3,7 @@
 
 use std::{
     collections::{HashMap, VecDeque},
+    path::PathBuf,
     sync::{
         Arc,
         mpsc::{self, RecvTimeoutError},
@@ -11,13 +12,11 @@ use std::{
 };
 
 use windows::Win32::{
-    Foundation::{CloseHandle, RECT},
-    Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
+    Foundation::CloseHandle,
     System::{
         Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize},
-        Threading::{GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+        Threading::{GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE},
     },
-    UI::WindowsAndMessaging::IsIconic,
 };
 
 use super::{
@@ -25,7 +24,7 @@ use super::{
     gpu::Gpu,
     group,
     icons::{IconCache, IconRequest, SharedIconCache},
-    is_protected, score, sys,
+    is_protected, saved, score, sys, system,
 };
 use crate::{
     catalog::{CatalogApp, lookup::Lookup},
@@ -120,6 +119,8 @@ impl Catalog {
 struct Facts {
     path: String,
     aumid: Option<String>,
+    /// Windows would let Zuno end it.
+    endable: bool,
 }
 
 #[derive(Clone, Default)]
@@ -146,6 +147,7 @@ struct Totals {
     gpu: f32,
     disk: f64,
     protected: bool,
+    system: bool,
 }
 
 enum GpuSlot {
@@ -186,12 +188,17 @@ pub struct Sampler {
     facts: HashMap<ProcessRef, Facts>,
     /// Per window handle: owner PID, the PID that runs the app, and its identity.
     windows: HashMap<isize, (u32, Option<u32>, WindowIdentity)>,
-    descriptions: HashMap<String, Option<String>>,
+    labels: HashMap<String, sys::Label>,
+    /// The Windows folder, lower-cased.
+    windows_dir: String,
+    /// Reads the names of Windows' own processes, which are listed only when asked for.
+    name_system: bool,
     gpu: GpuSlot,
     history: HashMap<String, VecDeque<f32>>,
     scores: HashMap<String, f32>,
     cpu_history: VecDeque<f32>,
     gpu_history: VecDeque<f32>,
+    readings: u64,
     processors: u32,
     cores: u32,
     base_mhz: u32,
@@ -214,12 +221,15 @@ impl Sampler {
             at: None,
             facts: HashMap::new(),
             windows: HashMap::new(),
-            descriptions: HashMap::new(),
+            labels: HashMap::new(),
+            windows_dir: sys::windows_dir(),
+            name_system: false,
             gpu: GpuSlot::new(gpu),
             history: HashMap::new(),
             scores: HashMap::new(),
             cpu_history: VecDeque::new(),
             gpu_history: VecDeque::new(),
+            readings: 0,
             processors: sys::logical_processors(),
             cores: sys::physical_cores(),
             base_mhz: sys::base_mhz(),
@@ -228,6 +238,17 @@ impl Sampler {
 
     fn open_gpu(&mut self) {
         self.gpu.open();
+    }
+
+    /// Goes on with the charts and the smoothed order of an earlier reading.
+    fn resume(&mut self, last: &Snapshot) {
+        self.readings = last.reading;
+        self.cpu_history = last.system.cpu_history.iter().copied().collect();
+        self.gpu_history = last.system.gpu_history.iter().copied().collect();
+        for usage in last.apps.iter().chain(&last.background).filter(|u| !u.history.is_empty()) {
+            self.history.insert(usage.key.clone(), usage.history.iter().copied().collect());
+            self.scores.insert(usage.key.clone(), usage.score);
+        }
     }
 
     /// Patches `icon_path` on a previously emitted snapshot once async icon extraction completes.
@@ -306,6 +327,8 @@ impl Sampler {
             assigned[i] = None;
         }
 
+        let system = self.system_processes(&processes, &nodes, &assigned);
+
         let mut apps: HashMap<String, Totals> = HashMap::new();
         let mut background: HashMap<String, Totals> = HashMap::new();
         let mut idle = 0.0;
@@ -316,7 +339,9 @@ impl Sampler {
                 continue;
             }
             let used = gpu.as_ref().and_then(|g| g.processes.get(&process.pid)).copied().unwrap_or(0.0);
-            let protected = process.pid == own || protected_name(&process.name);
+            let key = ProcessRef { pid: process.pid, created: process.created };
+            let endable = self.facts.get(&key).is_some_and(|f| f.endable);
+            let protected = process.pid == own || protected_name(&process.name) || !endable;
             let totals = match &assigned[i] {
                 Some(key) => {
                     let totals = apps.entry(key.clone()).or_default();
@@ -338,11 +363,15 @@ impl Sampler {
                     }
                     // Only the app's own windows decide whether End task is offered: a protected
                     // helper is skipped when ending.
-                    totals.protected |= protected && nodes[i].window.is_some();
+                    if nodes[i].window.is_some() {
+                        totals.protected |= protected;
+                        totals.system |= system::is_system_app(&process.name);
+                    }
                     totals
                 }
                 None => {
-                    let (key, name, icon) = self.background_identity(&process.name, &nodes[i].path, aumids[i].as_deref());
+                    let (key, name, icon) =
+                        self.background_identity(&process.name, &nodes[i].path, aumids[i].as_deref(), system[i]);
                     let totals = background.entry(key).or_default();
                     if totals.name.is_empty() {
                         totals.name = name;
@@ -358,19 +387,23 @@ impl Sampler {
                         totals.aumid = aumids[i].clone();
                     }
                     totals.protected |= protected;
+                    totals.system = system[i];
                     totals
                 }
             };
-            totals.processes.push(ProcessRef { pid: process.pid, created: process.created });
+            totals.processes.push(key);
             totals.cpu += cpu;
             totals.memory += process.memory;
             totals.gpu += used;
             totals.disk += disk;
         }
 
+        let background = apart(background, |key| apps.contains_key(key));
+
         let has_rates = elapsed.is_some();
         let cpu = has_rates.then(|| (100.0 - idle).clamp(0.0, 100.0));
         if let Some(cpu) = cpu {
+            self.readings += 1;
             push(&mut self.cpu_history, cpu, SYSTEM_HISTORY);
         }
         if let Some(gpu) = &gpu {
@@ -382,6 +415,8 @@ impl Sampler {
         let apps = self.finish(apps, memory_total, history_len, has_rates);
         let background = self.finish(background, memory_total, history_len, has_rates);
         Snapshot {
+            reading: self.readings,
+            restored: false,
             system: System {
                 cpu,
                 memory_used,
@@ -397,6 +432,54 @@ impl Sampler {
             apps,
             background,
         }
+    }
+
+    /// Which of the processes that belong to no open app are part of Windows or cannot be ended.
+    fn system_processes(
+        &mut self,
+        processes: &[sys::Process],
+        nodes: &[group::Node],
+        assigned: &[Option<String>],
+    ) -> Vec<bool> {
+        let services = processes.iter().find(|p| p.pid == 4).map_or(0, |p| p.session);
+        let own = unsafe { GetCurrentProcessId() };
+        let judge = |i: usize, system_host: bool, labels: &mut HashMap<String, sys::Label>| {
+            let (process, node) = (&processes[i], &nodes[i]);
+            if assigned[i].is_some() || process.pid == own {
+                return false;
+            }
+            let facts = self.facts.get(&ProcessRef { pid: process.pid, created: process.created });
+            let process = system::Process {
+                name: &process.name,
+                path: &node.path,
+                aumid: facts.and_then(|f| f.aumid.as_deref()),
+                service: process.session == services,
+                endable: facts.is_some_and(|f| f.endable),
+                system_host,
+            };
+            system::is_system(&process, &self.windows_dir, || label(labels, &node.path).company.clone())
+        };
+        let mut labels = std::mem::take(&mut self.labels);
+        let alone: Vec<bool> = (0..processes.len()).map(|i| judge(i, false, &mut labels)).collect();
+        // Web views start more of themselves: the first ancestor of another kind is their host.
+        let by_pid: HashMap<u32, usize> = nodes.iter().enumerate().map(|(i, n)| (n.pid, i)).collect();
+        let hosted = |i: usize| {
+            let mut child = i;
+            for _ in 0..8 {
+                let Some(&parent) = by_pid.get(&nodes[child].parent) else { return false };
+                if nodes[parent].created > nodes[child].created || nodes[parent].barrier {
+                    return false;
+                }
+                if nodes[parent].path != nodes[i].path {
+                    return alone[parent];
+                }
+                child = parent;
+            }
+            false
+        };
+        let all = (0..processes.len()).map(|i| alone[i] || (hosted(i) && judge(i, true, &mut labels))).collect();
+        self.labels = labels;
+        all
     }
 
     /// Marks the processes that show a window with their app and returns each app's metadata.
@@ -425,7 +508,8 @@ impl Sampler {
                     if key.is_empty() {
                         continue;
                     }
-                    let name = describe(&mut self.descriptions, &path).unwrap_or_else(|| stem(&file).to_string());
+                    let name =
+                        label(&mut self.labels, &path).description.clone().unwrap_or_else(|| stem(&file).to_string());
                     (key, name, None)
                 }
             };
@@ -434,17 +518,24 @@ impl Sampler {
             let own_image =
                 installed.is_some_and(|a| a.target.exe.as_ref().is_some_and(|e| e.eq_ignore_ascii_case(&path)));
             if nodes[index].window.is_none() || own_image {
-                named.insert(
-                    key.clone(),
-                    WindowMeta { name, icon, exe: file, exe_path: path, aumid, hwnd },
-                );
+                // Windows come topmost first: the app's first one is the one to bring back.
+                let hwnd = named.get(&key).map_or(hwnd, |meta: &WindowMeta| meta.hwnd);
+                named.insert(key.clone(), WindowMeta { name, icon, exe: file, exe_path: path, aumid, hwnd });
                 nodes[index].window = Some(key);
             }
         }
         named
     }
 
-    fn background_identity(&mut self, image: &str, path: &str, aumid: Option<&str>) -> (String, String, Option<String>) {
+    fn background_identity(
+        &mut self,
+        image: &str,
+        path: &str,
+        aumid: Option<&str>,
+        system: bool,
+    ) -> (String, String, Option<String>) {
+        // The same image can be both: a script of the user's and one of Windows.
+        let own = |key: String| if system { format!("{key}|system") } else { key };
         let lower = image.to_ascii_lowercase();
         let known = match lower.as_str() {
             "searchapp.exe"
@@ -457,14 +548,15 @@ impl Sampler {
             _ => None,
         };
         if let Some(name) = known {
-            return (name.to_string(), name.to_string(), None);
+            return (own(name.to_string()), name.to_string(), None);
         }
         if let Some(app) = self.catalog.find(path, aumid) {
-            return (app.id.clone(), app.name.clone(), app.icon.clone());
+            return (own(app.id.clone()), app.name.clone(), app.icon.clone());
         }
         let key = if path.is_empty() { lower } else { path.to_string() };
-        let name = describe(&mut self.descriptions, path).unwrap_or_else(|| stem(image).to_string());
-        (key, name, None)
+        let described =
+            if system && !self.name_system { None } else { label(&mut self.labels, path).description.clone() };
+        (own(key), described.unwrap_or_else(|| stem(image).to_string()), None)
     }
 
     fn finish(
@@ -495,7 +587,8 @@ impl Sampler {
                 } else {
                     now
                 };
-                let icon_path = if t.icon.is_some() {
+                // Nobody sees the icons of what no list shows.
+                let icon_path = if t.icon.is_some() || (t.system && !self.name_system) {
                     None
                 } else {
                     icon_cache_key(&key, &t.exe_path, t.aumid.as_deref(), t.hwnd).and_then(|cache_key| {
@@ -509,6 +602,7 @@ impl Sampler {
                     })
                 };
                 Usage {
+                    window: t.hwnd,
                     history,
                     key,
                     name: t.name,
@@ -522,10 +616,20 @@ impl Sampler {
                     disk: t.disk,
                     score: smoothed,
                     protected: t.protected,
+                    system: t.system,
                 }
             })
             .collect()
     }
+}
+
+/// Background processes with the same program as an open app but not part of it get a key of their
+/// own: a key names one entry (its history, its row).
+fn apart<T>(background: HashMap<String, T>, open: impl Fn(&str) -> bool) -> HashMap<String, T> {
+    background
+        .into_iter()
+        .map(|(key, t)| if open(&key) { (format!("{key}|background"), t) } else { (key, t) })
+        .collect()
 }
 
 fn icon_cache_key(usage_key: &str, exe_path: &str, aumid: Option<&str>, hwnd: Option<isize>) -> Option<String> {
@@ -547,11 +651,12 @@ fn push(history: &mut VecDeque<f32>, value: f32, len: usize) {
     }
 }
 
-fn describe(cache: &mut HashMap<String, Option<String>>, path: &str) -> Option<String> {
-    if path.is_empty() {
-        return None;
-    }
-    cache.entry(path.to_string()).or_insert_with(|| sys::description(path)).clone()
+/// What an image says about itself, read once.
+fn label<'a>(cache: &'a mut HashMap<String, sys::Label>, path: &str) -> &'a sys::Label {
+    cache.entry(path.to_string()).or_insert_with_key(|path| match path.is_empty() {
+        true => sys::Label::default(),
+        false => sys::label(path),
+    })
 }
 
 fn facts(pid: u32) -> Facts {
@@ -559,8 +664,12 @@ fn facts(pid: u32) -> Facts {
         return Facts::default();
     }
     unsafe {
-        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return Facts::default() };
+        let (query, end) = (PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE);
+        let all = OpenProcess(query | end, false, pid);
+        let endable = all.is_ok();
+        let Ok(process) = all.or_else(|_| OpenProcess(query, false, pid)) else { return Facts::default() };
         let facts = Facts {
+            endable,
             path: desktop::image_of(process).unwrap_or_default().to_lowercase(),
             aumid: desktop::aumid_of(process).map(|a| a.to_lowercase()),
         };
@@ -578,28 +687,6 @@ fn stem(file: &str) -> &str {
         Some(end) if file.get(end..).is_some_and(|e| e.eq_ignore_ascii_case(".exe")) => &file[..end],
         _ => file,
     }
-}
-
-/// Whether one app window covers `card` (physical screen px), so a desktop widget there cannot be
-/// seen.
-pub fn covered(card: (i32, i32, i32, i32)) -> bool {
-    let (left, top, width, height) = card;
-    desktop::app_windows().into_iter().any(|window| {
-        let window = desktop::hwnd(window);
-        let mut frame = RECT::default();
-        unsafe {
-            !IsIconic(window).as_bool()
-                && DwmGetWindowAttribute(
-                    window,
-                    DWMWA_EXTENDED_FRAME_BOUNDS,
-                    (&mut frame as *mut RECT).cast(),
-                    size_of::<RECT>() as u32,
-                )
-                .is_ok()
-        }
-        .then_some(frame)
-        .is_some_and(|f| f.left <= left && f.top <= top && f.right >= left + width && f.bottom >= top + height)
-    })
 }
 
 /// Signals that wake the sampling thread.
@@ -626,10 +713,6 @@ impl Handle {
     }
 }
 
-/// How often a thread whose widget is hidden or covered looks again: it takes no sample, builds
-/// nothing and sleeps in between.
-const IDLE_POLL: Duration = Duration::from_secs(5);
-
 /// What the sampling loop asks of its caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
@@ -641,16 +724,10 @@ enum Step {
     IconsReady,
 }
 
-/// The pace of the sampling thread: nothing is sampled, not even the baseline, until `wanted`;
-/// then a baseline, one `warm_up` later the first real sample, and one every `interval`. While
-/// it is not wanted the thread sleeps `idle` at a time (or until [`Handle::refresh`]). Ends when
-/// `step` returns false or the handle is dropped.
-fn pace(
-    woken: &mpsc::Receiver<Wake>,
-    (warm_up, interval, idle): (Duration, Duration, Duration),
-    wanted: impl Fn() -> bool,
-    mut step: impl FnMut(Step) -> bool,
-) {
+/// The pace of the sampling thread: a baseline, one `warm_up` later the first real sample, and one
+/// every `interval` (or on [`Handle::refresh`]). Ends when `step` returns false or the handle is
+/// dropped.
+fn pace(woken: &mpsc::Receiver<Wake>, (warm_up, interval): (Duration, Duration), mut step: impl FnMut(Step) -> bool) {
     let mut primed = false;
     let mut deadline = Instant::now();
     loop {
@@ -658,16 +735,12 @@ fn pace(
         match woken.recv_timeout(wait) {
             Err(RecvTimeoutError::Disconnected) => return,
             Ok(Wake::IconsReady) => {
-                if primed && wanted() && !step(Step::IconsReady) {
+                if primed && !step(Step::IconsReady) {
                     return;
                 }
                 continue;
             }
             Ok(Wake::Refresh) | Err(RecvTimeoutError::Timeout) => {}
-        }
-        if !wanted() {
-            deadline = Instant::now() + idle;
-            continue;
         }
         let (kind, next) = if primed { (Step::Sample, interval) } else { (Step::Prime, warm_up) };
         primed = true;
@@ -678,66 +751,104 @@ fn pace(
     }
 }
 
-/// Samples every `options.interval` while `wanted` says so, sending each result to `emit` until
-/// it returns false or the handle is dropped. When `emit_prime` is true, the initial baseline
-/// sample (apps, icons and memory, with `system.cpu == None`) is emitted immediately before GPU
-/// initialization and `WARM_UP`.
+/// How often a reading is kept on disk: it only fills the moment before the first one of the next
+/// start. The first is kept once its icons had time to arrive.
+const KEEP_EVERY: Duration = Duration::from_secs(10 * 60);
+const SETTLED: Duration = Duration::from_secs(8);
+
+/// Writes a reading to disk now and then, for the next start.
+struct Keeper {
+    file: Option<PathBuf>,
+    options: Options,
+    due: Instant,
+    settled: Instant,
+}
+
+impl Keeper {
+    fn new(options: &Options) -> Self {
+        let file = saved::file();
+        // Showing and hiding the dock starts and ends threads: they share one pace.
+        let age = file.as_ref().and_then(|f| f.metadata().ok()?.modified().ok()?.elapsed().ok());
+        let wait = age.map_or(Duration::ZERO, |age| KEEP_EVERY.saturating_sub(age));
+        let now = Instant::now();
+        Self { file, options: options.clone(), due: now + wait, settled: now + SETTLED }
+    }
+
+    /// `last`: the thread is ending, no better reading will come.
+    fn keep(&mut self, snapshot: &Snapshot, last: bool) {
+        let now = Instant::now();
+        if now < self.due || (now < self.settled && !last) || snapshot.system.cpu.is_none() || snapshot.restored {
+            return;
+        }
+        self.due = now + KEEP_EVERY;
+        if let Some(file) = &self.file {
+            saved::save(file, snapshot, &self.options);
+        }
+    }
+}
+
+/// Samples every `options.interval`, sending each result to `emit` until it returns false or the
+/// handle is dropped. `last` is what the surfaces show already, the reading of an earlier thread
+/// (its charts go on from there) or of an earlier run. Without one the baseline sample (apps, icons
+/// and memory, with `system.cpu == None`) is emitted at once, before GPU initialization and
+/// `WARM_UP`.
 pub fn spawn(
     apps: Vec<CatalogApp>,
     options: &Options,
     icon_cache: SharedIconCache,
-    emit_prime: bool,
-    wanted: impl Fn() -> bool + Send + 'static,
+    last: Option<Snapshot>,
     emit: impl Fn(Snapshot) -> bool + Send + 'static,
 ) -> Handle {
     let (wake, woken) = mpsc::channel::<Wake>();
     let icon_wake = wake.clone();
-    let (gpu, history_len) = (options.gpu, options.history_len());
+    let (gpu, history_len, name_system) = (options.gpu, options.history_len(), options.show_system);
     let interval = Duration::from_secs(u64::from(options.interval_seconds()));
+    let mut keeper = Keeper::new(options);
     let thread = std::thread::Builder::new().name("zuno-open-apps".into()).spawn(move || {
         let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         {
-            // Built when first wanted, so a hidden widget holds nothing.
-            let mut apps = Some(apps);
-            let mut sampler: Option<Sampler> = None;
-            let mut last_snapshot: Option<Snapshot> = None;
-            pace(&woken, (WARM_UP, interval, IDLE_POLL), wanted, |step| {
-                let sampler = sampler.get_or_insert_with(|| {
-                    let wake = icon_wake.clone();
-                    let icons = IconCache::new(IconCache::default_dir(), icon_cache.clone(), Arc::new(move || {
-                        let _ = wake.send(Wake::IconsReady);
-                    }));
-                    Sampler::with_icons(apps.take().unwrap_or_default(), gpu, icons)
-                });
-                match step {
-                    Step::Prime => {
-                        let snapshot = sampler.sample(history_len);
-                        if emit_prime {
-                            last_snapshot = Some(snapshot.clone());
-                            if !emit(snapshot) {
-                                return false;
-                            }
-                        }
-                        // Open PDH/DXGI after emitting prime so its cost overlaps with WARM_UP.
-                        sampler.open_gpu();
-                        true
-                    }
-                    Step::Sample => {
-                        let snapshot = sampler.sample(history_len);
+            let icons = IconCache::new(
+                IconCache::default_dir(),
+                icon_cache,
+                Arc::new(move || {
+                    let _ = icon_wake.send(Wake::IconsReady);
+                }),
+            );
+            let mut sampler = Sampler::with_icons(apps, gpu, icons);
+            sampler.name_system = name_system;
+            let emit_prime = last.is_none();
+            if let Some(last) = &last {
+                sampler.resume(last);
+            }
+            let mut last_snapshot = last;
+            pace(&woken, (WARM_UP, interval), |step| match step {
+                Step::Prime => {
+                    let snapshot = sampler.sample(history_len);
+                    if emit_prime {
                         last_snapshot = Some(snapshot.clone());
-                        emit(snapshot)
-                    }
-                    Step::IconsReady => {
-                        if let Some(snapshot) = last_snapshot.as_mut()
-                            && sampler.patch_icons(snapshot)
-                        {
-                            emit(snapshot.clone())
-                        } else {
-                            true
+                        if !emit(snapshot) {
+                            return false;
                         }
                     }
+                    // Open PDH/DXGI after emitting prime so its cost overlaps with WARM_UP.
+                    sampler.open_gpu();
+                    true
+                }
+                Step::Sample => {
+                    let snapshot = sampler.sample(history_len);
+                    keeper.keep(&snapshot, false);
+                    last_snapshot = Some(snapshot.clone());
+                    emit(snapshot)
+                }
+                Step::IconsReady => {
+                    // One of an earlier run is about to be replaced.
+                    let Some(snapshot) = last_snapshot.as_mut().filter(|s| !s.restored) else { return true };
+                    !sampler.patch_icons(snapshot) || emit(snapshot.clone())
                 }
             });
+            if let Some(snapshot) = &last_snapshot {
+                keeper.keep(snapshot, true);
+            }
         }
         if com.is_ok() {
             unsafe { CoUninitialize() };
@@ -751,8 +862,6 @@ pub fn spawn(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
     use super::*;
 
     #[test]
@@ -764,45 +873,52 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_sampled_while_the_widget_is_not_wanted() {
-        use std::sync::{
-            Arc,
-            atomic::{AtomicBool, Ordering},
-        };
+    fn a_baseline_comes_before_the_samples() {
         let (wake, woken) = mpsc::channel::<Wake>();
-        let wanted = Arc::new(AtomicBool::new(false));
-        let steps = Arc::new(Mutex::new(Vec::new()));
-        let (flag, log) = (wanted.clone(), steps.clone());
         let ms = Duration::from_millis;
-        let thread = std::thread::spawn(move || {
-            pace(
-                &woken,
-                (ms(5), ms(5), ms(5)),
-                || flag.load(Ordering::Relaxed),
-                |step| {
-                    let mut log = log.lock().unwrap();
-                    log.push(step);
-                    log.len() < 4
-                },
-            );
+        let mut steps = Vec::new();
+        pace(&woken, (ms(5), ms(5)), |step| {
+            steps.push(step);
+            steps.len() < 4
         });
-        std::thread::sleep(ms(80));
-        assert!(steps.lock().unwrap().is_empty(), "no baseline sample while hidden");
-        wanted.store(true, Ordering::Relaxed);
-        thread.join().unwrap();
-        assert_eq!(*steps.lock().unwrap(), [Step::Prime, Step::Sample, Step::Sample, Step::Sample]);
+        assert_eq!(steps, [Step::Prime, Step::Sample, Step::Sample, Step::Sample]);
         drop(wake);
     }
 
     #[test]
-    fn dropping_the_handle_ends_a_parked_thread() {
+    fn dropping_the_handle_ends_a_waiting_thread() {
         let (wake, woken) = mpsc::channel::<Wake>();
         let ms = Duration::from_millis;
-        let thread =
-            std::thread::spawn(move || pace(&woken, (ms(1), ms(1), Duration::from_secs(60)), || false, |_| true));
+        let thread = std::thread::spawn(move || pace(&woken, (Duration::from_secs(60), ms(1)), |_| true));
         std::thread::sleep(ms(20));
         drop(wake);
         thread.join().unwrap();
+    }
+
+    #[test]
+    fn a_new_sampler_goes_on_with_the_charts_of_the_last_one() {
+        let mut first = Sampler::new(Vec::new(), false);
+        first.sample(15);
+        std::thread::sleep(Duration::from_millis(30));
+        let last = first.sample(15);
+        assert_eq!(last.reading, 1);
+        let mut next = Sampler::new(Vec::new(), false);
+        next.resume(&last);
+        next.sample(15);
+        std::thread::sleep(Duration::from_millis(30));
+        let snapshot = next.sample(15);
+        assert_eq!(snapshot.reading, 2);
+        assert_eq!(snapshot.system.cpu_history.len(), 2);
+        assert_eq!(snapshot.system.cpu_history[0], last.system.cpu_history[0]);
+    }
+
+    #[test]
+    fn an_open_app_and_its_unrelated_background_never_share_a_key() {
+        let background = HashMap::from([("python.exe".to_string(), 1), ("other.exe".to_string(), 2)]);
+        let apart = apart(background, |key| key == "python.exe");
+        assert_eq!(apart.len(), 2);
+        assert_eq!(apart.get("other.exe"), Some(&2));
+        assert!(!apart.contains_key("python.exe"));
     }
 
     #[test]
@@ -825,17 +941,18 @@ mod tests {
             Sampler::with_icons(apps, false, IconCache::new(None, SharedIconCache::new(), Arc::new(|| {})));
 
         // Background process matching catalog gets friendly name + catalog icon.
-        let (key, name, icon) = sampler.background_identity("Spotify.exe", r"c:\apps\spotify\spotify.exe", None);
+        let (key, name, icon) = sampler.background_identity("Spotify.exe", r"c:\apps\spotify\spotify.exe", None, false);
         assert_eq!(key, r"win32:c:\apps\spotify\spotify.exe");
         assert_eq!(name, "Spotify");
         assert_eq!(icon.as_deref(), Some("spotify-stem"));
 
         // Known Windows background names stay intact.
-        let (key, name, icon) = sampler.background_identity("SearchHost.exe", r"c:\windows\searchhost.exe", None);
+        let (key, name, icon) =
+            sampler.background_identity("SearchHost.exe", r"c:\windows\searchhost.exe", None, false);
         assert_eq!((key.as_str(), name.as_str(), icon), ("Windows Search", "Windows Search", None));
 
         // Unique non-host exe with shortcut args matches catalog.
-        let (_, name, icon) = sampler.background_identity("tool.exe", r"c:\apps\tool\tool.exe", None);
+        let (_, name, icon) = sampler.background_identity("tool.exe", r"c:\apps\tool\tool.exe", None, false);
         assert_eq!(name, "Custom Tool");
         assert_eq!(icon.as_deref(), Some("tool-stem"));
 
@@ -915,6 +1032,14 @@ mod tests {
             println!("{:?}", snapshot.system);
             let mut apps: Vec<&Usage> = snapshot.apps.iter().collect();
             super::super::order(&mut apps, super::super::Sort::Usage);
+            let (hidden, kept): (Vec<_>, Vec<_>) = snapshot.background.iter().partition(|u| u.system);
+            for (title, list) in [("HIDDEN", hidden), ("KEPT", kept)] {
+                let names: Vec<_> =
+                    list.iter().map(|u| format!("{} [{}] x{}", u.name, u.exe, u.processes.len())).collect();
+                println!("{title}: {}", names.join(", "));
+            }
+            let windows: Vec<_> = apps.iter().map(|u| (&u.name, u.system, u.protected)).collect();
+            println!("WINDOWS (name, system, protected): {windows:?}");
             for u in apps.iter().take(8) {
                 println!(
                     "{:30} {:5.1}% {:6} MB gpu {:4.1} x{}",

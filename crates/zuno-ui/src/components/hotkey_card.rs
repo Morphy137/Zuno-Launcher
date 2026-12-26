@@ -23,7 +23,7 @@ use crate::{
 pub struct HotkeyCard {
     id: ElementId,
     title: SharedString,
-    description: SharedString,
+    description: Option<SharedString>,
     keys: Vec<SharedString>,
     recording: bool,
     error: bool,
@@ -35,14 +35,14 @@ impl HotkeyCard {
     pub fn new(
         id: impl Into<ElementId>,
         title: impl Into<SharedString>,
-        description: impl Into<SharedString>,
+        description: Option<SharedString>,
         keys: impl IntoIterator<Item = String>,
         on_edit: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             id: id.into(),
             title: title.into(),
-            description: description.into(),
+            description,
             keys: keys.into_iter().map(SharedString::from).collect(),
             recording: false,
             error: false,
@@ -136,7 +136,7 @@ impl RenderOnce for HotkeyCard {
         let control = div().flex_none().flex().items_center().gap(s(4.0)).children(chips).child(edit);
 
         SettingCard::new(self.id.clone(), "keyboard", self.title)
-            .description(self.description)
+            .when_some(self.description, |card, description| card.description(description))
             .error(self.error)
             .control(control)
     }

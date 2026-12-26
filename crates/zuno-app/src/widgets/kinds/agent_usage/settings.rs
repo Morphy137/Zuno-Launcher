@@ -2,24 +2,32 @@
 //! has and when it notifies. Self-contained so the settings view only places it.
 
 use gpui_base::input::InputEvent;
-use zuno_core::widgets::{
-    AgentUsageSettings,
-    agent_usage::{ActivityColors, DockShows, RailShows, Range, Section},
+use zuno_core::{
+    money,
+    widgets::{
+        AgentUsageSettings,
+        agent_usage::{ActivityColors, DockShows, RailShows, Range, Section},
+    },
 };
 use zuno_shell::gpui::{
     AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, rgb,
+    rgb,
 };
 use zuno_ui::{
     InputState,
     components::{Button, Dropdown, SearchInput, Toggle},
     i18n::{t, t_with},
+    motion::{Transition, animate, swap},
+    style::Numeric as _,
     theme::hsla,
 };
 
-use super::ui::{self, Look};
-use crate::{hub, picture::Shape, state::Store};
+use super::{
+    currency::{self, Status},
+    ui::{self, Look},
+};
+use crate::{hub, picture::Shape, state::Store, widgets::kinds::netui};
 
 fn set(cx: &mut App, f: impl FnOnce(&mut AgentUsageSettings)) {
     hub::edit(cx, |c| c.edit_agent_usage(f));
@@ -39,7 +47,7 @@ pub fn panes(window: &mut Window, cx: &mut App) -> Option<(AnyElement, AnyElemen
         .child(sections(&look, &settings, cx))
         .child(alerts(&look, &settings, window, cx))
         .into_any_element();
-    Some((appearance(&look, &settings, cx).into_any_element(), columns))
+    Some((appearance(&look, &settings, window, cx).into_any_element(), columns))
 }
 
 fn card(look: &Look) -> Div {
@@ -94,28 +102,19 @@ fn segmented<T: Copy + PartialEq + 'static>(
     stretch: bool,
     apply: fn(&mut AgentUsageSettings, T),
 ) -> Div {
-    let shadow = zuno_core::tokens::Shadow::new(0.0, 1.0, 2.0, look.theme.tokens().colors.shadow);
-    div().flex().flex_none().p(look.px(2.0)).gap(look.px(2.0)).rounded(look.px(6.0)).bg(look.ink(0.04)).children(
-        options.iter().enumerate().map(|(i, (value, text))| {
-            let (value, selected) = (*value, *value == current);
-            let mut text = look.text(text.clone(), 11.0, if selected { look.primary() } else { look.tertiary() });
-            if selected {
-                text = text.font_weight(look.semibold());
-            }
-            div()
+    let labels = options.iter().map(|(_, text)| text.clone()).collect();
+    let chosen = options.iter().position(|(value, _)| *value == current);
+    let raised = ui::text_on(look);
+    let look = &netui::Look::of(look.theme.clone());
+    netui::segments(look, id, labels, chosen, raised, stretch).children(options.iter().enumerate().map(
+        |(i, (value, text))| {
+            let value = *value;
+            netui::segment(look, text.clone(), chosen == Some(i), stretch)
                 .id((id, i))
-                .h(look.px(24.0))
-                .px(look.px(10.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(stretch, |el| el.flex_1())
-                .rounded(look.px(4.0))
-                .when(selected, |el| el.bg(ui::text_on(look)).shadow(vec![look.theme.shadow(&shadow)]))
-                .child(text)
+                .cursor_pointer()
                 .on_click(move |_, _, cx| set(cx, |s| apply(s, value)))
-        }),
-    )
+        },
+    ))
 }
 
 fn dropdown<T: Copy + PartialEq + 'static>(
@@ -139,10 +138,40 @@ fn toggle(id: impl Into<ElementId>, name: SharedString, on: bool, apply: fn(&mut
     Toggle::new(id, on, name).on_change(move |value, _, cx| set(cx, |s| apply(s, value)))
 }
 
-fn appearance(look: &Look, settings: &AgentUsageSettings, cx: &App) -> Div {
+/// The rate amounts are converted with, or why there is none.
+fn rate_line(look: &Look, window: &mut Window, cx: &mut App) -> Div {
+    let status = currency::status(cx);
+    let text = match &status {
+        Status::Dollars => None,
+        Status::Loading => Some(t(cx, "exchange.loading")),
+        Status::Failed => Some(t(cx, "widgets.agentUsage.settings.currency.failed")),
+        Status::Rate { shown, date } => Some(format!("{} · {date}", currency::rate_text(shown)).into()),
+    };
+    let color = if status == Status::Failed { look.primary() } else { look.tertiary() };
+    let height =
+        animate("usage-rate-height", if text.is_some() { 16.0 } else { 0.0 }, Transition::data(cx), window, cx);
+    let line = swap("usage-rate", text.clone(), text, window, cx);
+    div()
+        .h(look.px(height))
+        .overflow_hidden()
+        .children(line.value.map(|text| look.text(text, 11.0, color).numeric().opacity(line.opacity)))
+}
+
+fn appearance(look: &Look, settings: &AgentUsageSettings, window: &mut Window, cx: &mut App) -> Div {
     let field =
         |title: SharedString| div().flex().flex_col().gap(look.px(4.0)).child(look.text(title, 11.0, look.tertiary()));
-    let currency = t(cx, "widgets.agentUsage.settings.currency");
+    let name = t(cx, "widgets.agentUsage.settings.currency");
+    let chosen = currency::chosen(settings, cx);
+    let codes = money::choices(&chosen);
+    let selected = codes.iter().position(|c| *c == chosen).unwrap_or(0);
+    let labels = codes.iter().map(|c| money::label(c).into()).collect();
+    let currency = field(name.clone())
+        .child(Dropdown::new("usage-currency", labels, selected, name).on_change(move |i, _, cx| {
+            if let Some(code) = codes.get(i) {
+                currency::choose(code.clone(), cx);
+            }
+        }))
+        .child(rate_line(look, window, cx));
     let dock = t(cx, "widgets.agentUsage.settings.dockShows");
     let dock_options = [
         (DockShows::CostActivity, "costActivity"),
@@ -160,12 +189,7 @@ fn appearance(look: &Look, settings: &AgentUsageSettings, cx: &App) -> Div {
         .flex_row()
         .flex_wrap()
         .gap(look.px(16.0))
-        .child(field(currency.clone()).child(Dropdown::new(
-            "usage-currency",
-            vec![t(cx, "widgets.agentUsage.settings.currency.usd")],
-            0,
-            currency,
-        )))
+        .child(currency)
         .child(
             field(dock.clone())
                 .child(dropdown("usage-dock", dock, dock_options.to_vec(), settings.dock, |s, v| s.dock = v)),
@@ -346,7 +370,7 @@ fn sections(look: &Look, settings: &AgentUsageSettings, cx: &App) -> Div {
     let ramp = std::iter::once(look.ink(0.08))
         .chain(settings.activity_colors.ramp().map(|c| Hsla::from(rgb(c))))
         .map(|c| ui::square(look, 10.0, c));
-    column(look, t(cx, "widgets.agentUsage.settings.sections"), Some(t(cx, "widgets.agentUsage.settings.drag")))
+    column(look, t(cx, "widgets.agentUsage.settings.sections"), None)
         .children(rows)
         .child(rule(look))
         .child(look.text(t(cx, "widgets.agentUsage.settings.defaultRange"), 12.0, look.primary()))
@@ -371,16 +395,17 @@ fn alerts(look: &Look, settings: &AgentUsageSettings, window: &mut Window, cx: &
     let switch = |look: &Look, id: &'static str, title: SharedString, on, apply| {
         row(look).child(label(look, title.clone(), None)).child(toggle(id, title, on, apply))
     };
-    let current = format!("{:.2}", settings.daily_limit);
-    let limit = window.use_keyed_state(ElementId::from("usage-limit"), cx, |window, cx| {
+    let code = settings.currency.clone();
+    let current = format!("{:.*}", money::decimals(&code), settings.daily_limit);
+    // Another currency is another amount: the field starts over with it.
+    let limit = window.use_keyed_state(SharedString::from(format!("usage-limit-{code}")), cx, |window, cx| {
         let input = SearchInput::state(window, cx);
         input.update(cx, |input, cx| input.set_value(current.clone(), window, cx));
         let events = cx.subscribe_in(&input, window, |_: &mut Limit, input, event: &InputEvent, _, cx| {
-            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                let text = input.read(cx).value().trim().replace(',', ".");
-                if let Some(value) = text.parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0) {
-                    set(cx, |s| s.daily_limit = value);
-                }
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur)
+                && let Some(value) = money::parse(&input.read(cx).value()).filter(|v| *v > 0.0)
+            {
+                set(cx, |s| s.daily_limit = value);
             }
         });
         Limit { input, _events: events }
@@ -388,7 +413,7 @@ fn alerts(look: &Look, settings: &AgentUsageSettings, window: &mut Window, cx: &
     let input = limit.read(cx).input.clone();
     let amount = row(look)
         .gap(look.px(6.0))
-        .child(look.text("$", 12.0, look.secondary()))
+        .child(look.text(money::symbol(&code), 12.0, look.secondary()))
         .child(hub::ui::field(&input, t(cx, "widgets.agentUsage.alert.daily"), 30.0, window, cx).flex_1().min_w_0())
         .child(look.text(t(cx, "widgets.agentUsage.alert.perDay"), 11.0, look.tertiary()));
 
@@ -417,6 +442,13 @@ fn alerts(look: &Look, settings: &AgentUsageSettings, window: &mut Window, cx: &
             t(cx, "widgets.agentUsage.alert.spike"),
             settings.alert_spike,
             |s, v| s.alert_spike = v,
+        ))
+        .child(switch(
+            look,
+            "usage-alert-limits",
+            t(cx, "widgets.agentUsage.alert.limits"),
+            settings.alert_limits,
+            |s, v| s.alert_limits = v,
         ))
         .child(rule(look))
         .child(switch(

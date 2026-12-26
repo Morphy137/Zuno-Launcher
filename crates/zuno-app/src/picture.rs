@@ -13,7 +13,13 @@
 //! only clip them to a rectangle. An icon with its own shape keeps its transparency; only a bare
 //! glyph gets an opaque plate.
 
-use std::{collections::HashMap, path::Path, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use image::{Frame, ImageBuffer, Rgba, RgbaImage, imageops};
 use zuno_shell::gpui::{
@@ -37,13 +43,7 @@ pub enum Fit {
 #[derive(Clone, Copy, Debug, PartialEq)]
 // Each variant is drawn by some of the widgets' features.
 #[cfg_attr(
-    not(all(
-        feature = "agent-usage",
-        feature = "agents",
-        feature = "discord",
-        feature = "open-apps",
-        feature = "service-status"
-    )),
+    not(all(feature = "agent-usage", feature = "agents", feature = "discord", feature = "open-apps")),
     allow(dead_code)
 )]
 pub enum Shape {
@@ -108,6 +108,24 @@ struct Pictures {
 
 impl Global for Pictures {}
 
+/// How long an answer of [`is_file`] stands.
+const CHECKED_FOR: Duration = Duration::from_secs(60);
+
+/// Whether `path` is a file, asked to the disk at most once a minute: drawing asks on every frame.
+pub fn is_file(path: &Path) -> bool {
+    thread_local! {
+        static SEEN: RefCell<HashMap<PathBuf, (bool, Instant)>> = RefCell::default();
+    }
+    SEEN.with_borrow_mut(|seen| {
+        if let Some((found, _)) = seen.get(path).filter(|(_, at)| at.elapsed() < CHECKED_FOR) {
+            return *found;
+        }
+        let found = path.is_file();
+        seen.insert(path.to_path_buf(), (found, Instant::now()));
+        found
+    })
+}
+
 /// A picture embedded in `zuno.exe` (`id` names it, such as its asset path), for a box of `size`
 /// logical px.
 pub fn embedded(id: impl Into<SharedString>, bytes: &'static [u8], size: Size<Pixels>, fit: Fit) -> ImageSource {
@@ -135,6 +153,30 @@ pub fn file_dressed(path: &Path, size: Size<Pixels>, fit: Fit, dress: Dress) -> 
 /// A file with a caller-owned cache identity. The caller may evict all of its sizes together.
 pub fn scoped_file(id: SharedString, path: &Path, size: Size<Pixels>, fit: Fit) -> ImageSource {
     source(id, Bytes::Files(Arc::new([path.to_path_buf()])), size, fit)
+}
+
+/// An installed app's icon by its catalog stem, in its version for `theme`'s background. A bare
+/// glyph gets a rounded plate in the theme's solid card colour.
+pub fn catalog(stem: &str, side: Pixels, theme: &zuno_ui::Theme) -> ImageSource {
+    let dark = theme.is_dark();
+    let stem = stem.to_string();
+    let id: SharedString = format!("catalog:{stem}:{dark}").into();
+    let dress = plated(side, theme);
+    ImageSource::Custom(Arc::new(move |window, cx| {
+        use zuno_core::catalog::cache::IconScheme::{Dark, Light};
+        let cache = crate::state::Store::of(cx).cache();
+        let order = if dark { [Dark, Light] } else { [Light, Dark] };
+        let files: Arc<[std::path::PathBuf]> = Arc::new(order.map(|scheme| cache.icon_path(&stem, 64, scheme)));
+        load(&id, &Bytes::Files(files), Size { width: side, height: side }, Fit::Contain, dress, window, cx)
+    }))
+}
+
+/// How an app's icon is dressed: filled icons keep their own edge, bare glyphs get a plate.
+pub fn plated(side: Pixels, theme: &zuno_ui::Theme) -> Dress {
+    let c = theme.tokens().colors.card_solid;
+    let plate = (u32::from(c.r) << 16) | (u32::from(c.g) << 8) | u32::from(c.b);
+    let radius = theme.px(theme.corners((f32::from(side) / theme.tokens().ui_scale / 4.0).round()));
+    Dress { shape: Shape::PlateRounded(radius), plate: Some(plate) }
 }
 
 pub fn evict(id: &SharedString, cx: &mut App) {

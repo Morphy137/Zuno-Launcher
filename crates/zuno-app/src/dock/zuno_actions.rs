@@ -80,7 +80,7 @@ fn push_actions_hits(count: usize, x: f32, well_y: f32, w: f32, z: f32, hits: &m
 
 impl Dock {
     pub(super) fn actions_click(&self, i: usize, cx: &mut App) {
-        if let Some(key) = well_key(&self.view, i).filter(|k| k.action.available()) {
+        if let Some(key) = well_key(&self.view, i) {
             kind::send(Command::Run(key.id.clone()), cx);
         }
     }
@@ -157,7 +157,7 @@ impl Dock {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        let view = self.view.actions.as_ref()?;
+        let view = self.view.actions.as_ref().or(self.parting.actions.as_ref())?;
         let z = theme.tokens().ui_scale;
         let c = &theme.tokens().colors;
         let dark = Theme::of(cx).is_dark();
@@ -168,8 +168,7 @@ impl Dock {
             let control = Control::Action(i);
             let left = layout::actions_icon_x(i);
             let on = key.is_on(&view.state, dark) && view.settings.highlight;
-            let available = key.action.available();
-            let hot = available && self.hot(control);
+            let hot = self.hot(control);
             let grow = animate(
                 ("actions-scale", i),
                 if hot { 1.12 } else { 1.0 },
@@ -177,8 +176,27 @@ impl Dock {
                 window,
                 cx,
             );
-            let icon = layout::ACTION_ICON * grow;
-            let ink = if on { hsla(c.accent) } else { hsla(c.text_secondary) };
+            let id = |name: &str| SharedString::from(format!("actions-{name}:{}", key.id));
+            let lit = animate(id("on"), f32::from(u8::from(on)), zuno_ui::motion::Transition::spring(cx), window, cx);
+            let held = self.touch.scale(control, super::tokens::press::GLYPH, std::time::Instant::now());
+            let pop = 1.0 + 0.8 * (lit * (1.0 - lit)).max(0.0);
+            let icon = layout::ACTION_ICON * grow * pop * held;
+            let lit = lit.clamp(0.0, 1.0);
+            let ink = zuno_ui::style::mix(hsla(c.text_secondary), hsla(c.accent), lit);
+            // A key that is on sits on a soft light of the accent.
+            let plate = layout::ACTION_ICON + 8.0;
+            if lit > 0.0 {
+                el = el.child(
+                    div()
+                        .absolute()
+                        .left(px((left + layout::ACTION_ICON / 2.0 - plate / 2.0) * z))
+                        .top(px((WELL_HEIGHT - plate) / 2.0 * z))
+                        .size(px(plate * z))
+                        .rounded(px(theme.corners(7.0) * z))
+                        .bg(hsla(c.accent).opacity(0.14))
+                        .opacity(lit),
+                );
+            }
             el = el.child(
                 div()
                     .id(("actions-key", i))
@@ -187,7 +205,6 @@ impl Dock {
                     .absolute()
                     .left(px((left + layout::ACTION_ICON / 2.0 - icon / 2.0) * z))
                     .top(px((WELL_HEIGHT - icon) / 2.0 * z))
-                    .opacity(if available { 1.0 } else { 0.45 })
                     .child(kind::glyph(key.glyph(), icon, ink, theme)),
             );
         }
@@ -221,7 +238,8 @@ impl Dock {
         let on_menu: crate::widgets::TargetMenuAction = Rc::new(move |_, target, _, cx| {
             let _ = dock.update(cx, |dock, cx| dock.open_well_menu(WidgetKind::ZunoActions, target, anchor, cx));
         });
-        let keys = kind::grid("dock-key", &view, kind::Metrics::PREVIEW, &kind::press(), &on_menu, theme, window, cx);
+        let keys =
+            kind::grid("dock-key", &view, kind::Metrics::PREVIEW, None, &kind::press(), &on_menu, theme, window, cx);
         let height = self
             .actions
             .height

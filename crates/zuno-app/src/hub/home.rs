@@ -1,11 +1,13 @@
 //! Pinned grid and results, optional All apps column, Recent drawer and bottom search bar.
 
+use std::time::Instant;
+
 use zuno_core::{
     hub::{ItemKind as Kind, ItemView, PinnedView, SearchResult, relative_time},
     tokens::{DurationToken, EasingToken},
 };
 use zuno_shell::gpui::{
-    AnyElement, App, Context, ElementId, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    AnyElement, App, Context, Div, ElementId, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
     ParentElement as _, Pixels, Point, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     point, prelude::FluentBuilder as _, px, relative,
 };
@@ -13,22 +15,26 @@ use zuno_ui::{
     Theme,
     components::{AppIcon, Glyph, ItemKind, ScrollArea, SearchInput, Section, Tile},
     i18n::{plural, t, t_with},
-    motion::{Transition, animate},
+    marker::marker,
+    motion::{Transition, animate, animate_from, swap},
     style::{bounds_state, measured, measured_anchor},
     theme::{TextSize, hsla},
 };
 
 use super::{
     Hub, MenuSpec, Page,
-    sort::{Drag, Grid},
+    sort::{Comers, Drag, Gone, Grid},
     tile_id,
     ui::{self, handler, nav},
 };
-use crate::state::Store;
+use crate::{
+    app::{Input, Inputs},
+    state::Store,
+};
 
 /// Recent shows about four rows; the rest scrolls.
 const RECENT_MAX: f32 = 164.0;
-const COLUMN_GAP: f32 = 8.0;
+pub(super) const COLUMN_GAP: f32 = 8.0;
 /// The All apps column: its share of the left column, its widest, and the gutter left for its
 /// scrollbar (logical px). The Home layer keeps at least one tile beside it.
 const APPS_SHARE: f32 = 0.45;
@@ -74,6 +80,20 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         window,
         cx,
     );
+    // The results and the grid take each other's place: the one that comes fades in.
+    let layer = window.use_keyed_state("hub-layer", cx, |_, _| (searching, None::<Instant>));
+    if layer.read(cx).0 != searching {
+        layer.update(cx, |layer, _| *layer = (searching, Some(Instant::now())));
+    }
+    let enter = Transition::enter(cx);
+    let layer_t = layer.read(cx).1.map_or(1.0, |since| enter.progress(since.elapsed()));
+    if layer_t < 1.0 {
+        zuno_ui::motion::frame(window, cx);
+    }
+    if !searching {
+        hub.result_comers = Comers::default();
+        hub.result_flip.reset();
+    }
     let home_layer = {
         let content = if searching { results(hub, window, cx) } else { home(hub, &config, window, cx) };
         let (tile_width, ..) = cell(cx);
@@ -89,7 +109,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
                     }),
                 )
             })
-            .child(ScrollArea::new("hub-home-scroll").size_full().child(content))
+            .child(ScrollArea::new("hub-home-scroll").size_full().child(content.opacity(layer_t)))
     };
     let apps_layer = (page_t > 0.001).then(|| {
         let count = hub.model.apps.len() as u64;
@@ -168,9 +188,17 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
     let recent_open = config.recent.visible && !config.recent.collapsed && !searching;
     let recent = config.recent.visible.then(|| recent_drawer(hub, recent_open, window, cx));
     let footer = footer(hub, config.recent.visible, recent_open, window, cx);
-    let notice = hub.notice.clone().map(|notice| {
+    let has_notice = hub.notice.is_some();
+    let notice = swap("hub-notice-text", has_notice, hub.notice.clone(), window, cx);
+    let notice_t = animate("hub-notice-room", f32::from(u8::from(has_notice)), Transition::enter(cx), window, cx);
+    let notice = (notice_t > 0.0).then(|| {
         div()
             .flex_none()
+            // Without one it takes neither its line nor the gap above it.
+            .mt(s(-COLUMN_GAP * (1.0 - notice_t)))
+            .h(s(18.0 * notice_t))
+            .line_height(s(18.0))
+            .opacity(notice.opacity * notice_t)
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis()
@@ -178,7 +206,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
             .text_color(hsla(c.danger))
             .id("hub-notice")
             .role(Role::Status)
-            .child(notice)
+            .children(notice.value)
     });
 
     let left = div()
@@ -200,12 +228,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
 }
 
 /// The Home layer without a search: the Pinned grid (or its empty hint) and the All apps section.
-fn home(
-    hub: &mut Hub,
-    config: &zuno_core::config::HubConfig,
-    window: &mut Window,
-    cx: &mut Context<Hub>,
-) -> AnyElement {
+fn home(hub: &mut Hub, config: &zuno_core::config::HubConfig, window: &mut Window, cx: &mut Context<Hub>) -> Div {
     let theme = Theme::of(cx).clone();
     let s = |v: f32| theme.px(v);
     let mut content = div().flex().flex_col().gap(s(12.0));
@@ -228,7 +251,7 @@ fn home(
                 .child(section.child(app_list(hub, "section", window, cx))),
         );
     }
-    content.into_any_element()
+    content
 }
 
 fn empty(text: SharedString, center: bool, cx: &App) -> AnyElement {
@@ -270,29 +293,40 @@ fn pinned_grid(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Any
     let spring = Transition::token(cx, DurationToken::Normal, EasingToken::Spring);
     let (offsets, running) = hub.pin_flip.offsets(&slots, dragging.as_ref().map(|d| d.key.as_str()), spring);
     if running {
-        window.request_animation_frame();
+        zuno_ui::motion::frame(window, cx);
     }
+    let entries: Vec<(String, PinnedView, (f32, f32))> = slots
+        .iter()
+        .filter_map(|(k, at)| Some((k.clone(), hub.model.pinned.iter().find(|p| &p.key() == k)?.clone(), *at)))
+        .collect();
+    let (enter, exit) = (Transition::enter(cx), Transition::exit(cx));
+    let (come, gone, coming) = hub.pin_comers.step(entries, false, enter, exit, Instant::now());
+    if coming {
+        zuno_ui::motion::frame(window, cx);
+    }
+    let gone: Vec<AnyElement> = gone.into_iter().map(gone_tile).collect();
     let mut cells: Vec<AnyElement> = Vec::new();
     let mut lifted: Option<AnyElement> = None;
     for (index, key) in keys.iter().enumerate() {
         let Some(pin) = hub.model.pinned.iter().find(|p| &p.key() == key).cloned() else { continue };
         let tile = pinned_tile(&pin, index, cx);
         if dragging.as_ref().is_some_and(|d| &d.key == key) {
-            // The slot stays as an accent drop indicator; the tile follows the pointer on top.
-            cells.push(
-                div()
-                    .flex_none()
-                    .w(px(w))
-                    .h(px(h))
-                    .rounded(theme.radius_control())
-                    .bg(hsla(c.accent_glow))
-                    .shadow(vec![theme.ring(c.accent)])
-                    .opacity(0.7)
-                    .into_any_element(),
-            );
+            // The slot stays as an accent drop indicator, which glides to the next one; the tile
+            // follows the pointer on top.
+            let rise = animate_from("pin-lift", 0.0, 1.0, Transition::enter(cx), window, cx);
+            let drop = div()
+                .size_full()
+                .rounded(theme.radius_control())
+                .bg(hsla(c.accent_glow))
+                .shadow(vec![theme.ring(c.accent)])
+                .opacity(0.7 * rise);
+            let drop = marker("pin-drop", index as u64, drop, window, cx);
+            cells.push(div().relative().flex_none().w(px(w)).h(px(h)).child(drop).into_any_element());
             if let (Some(drag), Some(bounds)) = (&dragging, measured_bounds) {
                 let at = drag.pointer - drag.grab - bounds.origin;
-                let mut shadows = theme.popup_shadows(8.0, 14.0, c.shadow_popup);
+                let slot = grid.slot(index);
+                let at = drawn_to(at, point(px(slot.0), px(slot.1)), h.min(w) / 2.0);
+                let mut shadows = theme.popup_shadows(8.0 * rise, 14.0 * rise, c.shadow_popup);
                 shadows.truncate(1);
                 lifted = Some(
                     div()
@@ -317,6 +351,7 @@ fn pinned_grid(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Any
                 .flex_none()
                 .left(offset.x)
                 .top(offset.y)
+                .opacity(come.get(key).copied().unwrap_or(1.0))
                 .id(SharedString::from(format!("cell:{key}")))
                 .role(Role::ListItem)
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -344,9 +379,40 @@ fn pinned_grid(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Any
         .id("pinned-grid")
         .role(Role::List)
         .aria_label(t(cx, "section.pinned"))
+        .children(gone)
         .children(cells)
         .children(lifted);
     measured_anchor(&"hub-grid".into(), grid_el, &grid_bounds, window).w_full().into_any_element()
+}
+
+/// A tile dragged to `at` leans towards the `slot` that waits for it once it is within `reach`.
+fn drawn_to(at: Point<Pixels>, slot: Point<Pixels>, reach: f32) -> Point<Pixels> {
+    let away = slot - at;
+    let near = 1.0 - (f32::from(away.x).hypot(f32::from(away.y)) / reach).min(1.0);
+    at + point(away.x * (0.45 * near), away.y * (0.45 * near))
+}
+
+/// The dragged tile was let go: it slides from under the pointer into its slot.
+pub fn release_pinned(hub: &mut Hub, cx: &App) {
+    let Some(drag) = hub.pin_drag.as_ref().filter(|d| d.active) else { return };
+    let Some(bounds) = ui::anchor(&"hub-grid".into(), cx) else { return };
+    let (w, h, gap) = cell(cx);
+    let slot = Grid::new(f32::from(bounds.size.width), w, h, gap).slot(drag.index());
+    let slot = point(px(slot.0), px(slot.1));
+    let away = drawn_to(drag.pointer - drag.grab - bounds.origin, slot, h.min(w) / 2.0) - slot;
+    hub.pin_flip.release(drag.key.clone(), (f32::from(away.x), f32::from(away.y)));
+}
+
+/// A tile that is no longer pinned, on its way out.
+fn gone_tile(gone: Gone<PinnedView>) -> AnyElement {
+    let id = SharedString::from(format!("gone:{}", gone.entry.key()));
+    let tile = match gone.entry {
+        PinnedView::Item { item } => Tile::item(id, item.name.clone(), kind(item.kind), icon(&item)),
+        PinnedView::Set { name, preview, .. } => {
+            Tile::set(id, name, preview.iter().map(|i| (kind(i.kind), icon(i))).collect())
+        }
+    };
+    div().absolute().left(px(gone.at.0)).top(px(gone.at.1)).opacity(gone.opacity).child(tile).into_any_element()
 }
 
 /// One Pinned tile (an item or a set folder) with its open and context-menu handlers.
@@ -403,20 +469,40 @@ fn set_tile(
 }
 
 /// Search results: one grid ranked by usage, or "No results".
-fn results(hub: &mut Hub, _window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
-    let theme = Theme::of(cx).clone();
+fn results(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Div {
     if hub.results.is_empty() {
         let query = hub.query.trim().to_string();
-        return empty(t_with(cx, "search.empty", &[("query", &query)]), true, cx);
+        let come = animate_from("hub-no-results", 0.0, 1.0, Transition::enter(cx), window, cx);
+        return div().opacity(come).child(empty(t_with(cx, "search.empty", &[("query", &query)]), true, cx));
     }
-    let (_, _, gap) = cell(cx);
+    // Another query: the ones that stay glide along their row and the new ones come in. One that
+    // changes row comes in there rather than fly across the grid.
+    let (w, h, gap) = cell(cx);
+    let bounds = bounds_state(&"hub-results".into(), window, cx);
+    let grid = Grid::new(bounds.read(cx).map_or(530.0, |b| f32::from(b.size.width)), w, h, gap);
+    let place = |index: usize, result: &SearchResult| {
+        let at = grid.slot(index);
+        (format!("{}@{}", result.key(), at.1), at)
+    };
+    let slots: Vec<(String, (f32, f32))> = hub.results.iter().enumerate().map(|(i, r)| place(i, r)).collect();
+    let enter = Transition::enter(cx);
+    let (offsets, sliding) = hub.result_flip.offsets(&slots, None, enter);
+    let entries = slots.into_iter().map(|(key, at)| (key, (), at)).collect();
+    let (come, _, coming) = hub.result_comers.step(entries, true, enter, Transition::INSTANT, Instant::now());
+    if sliding || coming {
+        zuno_ui::motion::frame(window, cx);
+    }
     let tiles: Vec<AnyElement> = hub
         .results
         .clone()
         .into_iter()
-        .map(|result| {
+        .enumerate()
+        .map(|(index, result)| {
             let id: ElementId = SharedString::from(format!("res:{}", result.key())).into();
-            match result {
+            let (key, _) = place(index, &result);
+            let offset = offsets.get(&key).copied().unwrap_or_default();
+            let come = come.get(&key).copied().unwrap_or(1.0);
+            let tile = match result {
                 SearchResult::Set { set_id, name, preview, .. } => set_tile(id, &set_id, &name, &preview, None, cx),
                 SearchResult::Item(item) => {
                     nav(&id, cx);
@@ -434,11 +520,19 @@ fn results(hub: &mut Hub, _window: &mut Window, cx: &mut Context<Hub>) -> AnyEle
                         })
                         .into_any_element()
                 }
-            }
+            };
+            div()
+                .relative()
+                .flex_none()
+                .left(offset.x)
+                .top(offset.y + px(8.0 * (1.0 - come)))
+                .opacity(come)
+                .child(tile)
+                .into_any_element()
         })
         .collect();
-    let _ = theme;
-    div().w_full().flex().flex_wrap().content_start().gap(px(gap)).children(tiles).into_any_element()
+    let tiles = div().w_full().flex().flex_wrap().content_start().gap(px(gap)).children(tiles);
+    measured(tiles, &bounds).w_full()
 }
 
 /// The A–Z list of catalog apps (the All apps section and view).
@@ -452,27 +546,31 @@ fn app_list(hub: &mut Hub, scope: &'static str, window: &mut Window, cx: &mut Co
         return empty(t(cx, "allApps.empty"), false, cx);
     }
     let row_h = theme.tokens().layout.row_height;
+    let mut lit = None;
     let rows: Vec<AnyElement> =
         hub.model
             .apps
             .clone()
             .into_iter()
-            .map(|app| {
+            .enumerate()
+            .map(|(index, app)| {
                 let id: ElementId = SharedString::from(format!("{scope}-app:{}", app.id)).into();
                 let (item_id, name) = (app.id.clone(), app.name.clone());
                 let item = app.as_item();
                 let active = hub.menu.as_ref().is_some_and(|m| {
                     m.open && matches!(&m.spec, MenuSpec::Item { item: m_item, .. } if m_item == &item)
                 });
-                let (el, _, _) = ui::row(
+                let (el, i, _) = ui::row(
                     id.clone(),
                     app.name.clone(),
                     row_h,
-                    active,
                     handler(on_hub(cx, move |hub, window, cx| hub.launch(&item_id, &name, window, cx))),
                     window,
                     cx,
                 );
+                if active || (i.hovered && lit.is_none()) {
+                    lit = Some(index);
+                }
                 let view = cx.entity().downgrade();
                 let el = el
                     .on_mouse_down(MouseButton::Right, move |e, _, cx| {
@@ -485,11 +583,14 @@ fn app_list(hub: &mut Hub, scope: &'static str, window: &mut Window, cx: &mut Co
                 ui::measure(&id, el, window, cx).into_any_element()
             })
             .collect();
+    let light = ui::rows_light(scope, lit, theme.px(row_h), px(0.0), window, cx);
     div()
+        .relative()
         .flex()
         .flex_col()
         .id(SharedString::from(format!("{scope}-app-list")))
         .role(Role::List)
+        .children(light)
         .children(rows)
         .into_any_element()
 }
@@ -517,27 +618,31 @@ fn recent_drawer(hub: &mut Hub, open: bool, window: &mut Window, cx: &mut Contex
     let body: AnyElement = if hub.model.recent.is_empty() {
         empty(t(cx, "recent.empty"), false, cx)
     } else {
+        let mut lit = None;
         let rows: Vec<AnyElement> = hub
             .model
             .recent
             .clone()
             .into_iter()
-            .map(|recent| {
+            .enumerate()
+            .map(|(index, recent)| {
                 let item = recent.item;
                 let id: ElementId = SharedString::from(format!("recent:{}", item.id)).into();
                 let (item_id, name) = (item.id.clone(), item.name.clone());
                 let active = hub.menu.as_ref().is_some_and(|m| {
                     m.open && matches!(&m.spec, MenuSpec::Item { item: m_item, .. } if m_item == &item)
                 });
-                let (el, _, _) = ui::row(
+                let (el, i, _) = ui::row(
                     id.clone(),
                     item.name.clone(),
                     row_h,
-                    active,
                     handler(on_hub(cx, move |hub, window, cx| hub.launch(&item_id, &name, window, cx))),
                     window,
                     cx,
                 );
+                if active || (i.hovered && lit.is_none()) {
+                    lit = Some(index);
+                }
                 let (key, count) = relative_time(now.saturating_sub(recent.at));
                 let when = plural(cx, key, count, &[]);
                 let menu_item = item.clone();
@@ -559,20 +664,23 @@ fn recent_drawer(hub: &mut Hub, open: bool, window: &mut Window, cx: &mut Contex
                 ui::measure(&id, el, window, cx).into_any_element()
             })
             .collect();
+        let light = ui::rows_light("hub-recent-light", lit, theme.px(row_h), px(row_gap), window, cx);
         div()
+            .relative()
             .flex()
             .flex_col()
             .gap(px(row_gap))
             .id("results")
             .role(Role::List)
             .aria_label(t(cx, "section.recent"))
+            .children(light)
             .children(rows)
             .into_any_element()
     };
     let content = measured(div().pt(s(COLUMN_GAP)).child(body), &body_bounds);
     let height = full.min(f32::from(s(RECENT_MAX)));
     if full <= 0.0 {
-        window.request_animation_frame();
+        zuno_ui::motion::frame(window, cx);
     }
     div()
         .flex_none()
@@ -584,8 +692,8 @@ fn recent_drawer(hub: &mut Hub, open: bool, window: &mut Window, cx: &mut Contex
         .into_any_element()
 }
 
-const FOOTER_INSET: f32 = 12.0;
-const ACTION_SIZE: f32 = 34.0;
+pub(super) const FOOTER_INSET: f32 = 12.0;
+pub(super) const ACTION_SIZE: f32 = 34.0;
 
 pub(super) fn footer_overlay_bottom(open: f32) -> f32 {
     FOOTER_INSET + ACTION_SIZE + 8.0 * open
@@ -661,6 +769,7 @@ fn footer(
         window,
         cx,
     );
+    let update = update_button(window, cx);
     div()
         .flex_none()
         .h(s(ACTION_SIZE))
@@ -668,10 +777,37 @@ fn footer(
         .items_center()
         .gap(s(4.0))
         .child(search)
+        .children(update)
         .children(recent_toggle)
         .child(all_apps)
         .child(gear)
         .into_any_element()
+}
+
+/// A new Zuno waits to be installed: the button grows into the bar, and out of it when it is done.
+fn update_button(window: &mut Window, cx: &mut Context<Hub>) -> Option<AnyElement> {
+    let offer = crate::update::offer(cx);
+    let target = f32::from(u8::from(offer.is_some()));
+    let shown = animate_from("hub-update-shown", 0.0, target, Transition::enter(cx), window, cx);
+    if offer.is_none() && shown < 0.01 {
+        return None;
+    }
+    let label = match offer {
+        Some(version) => t_with(cx, "update.label", &[("version", &version)]),
+        None => t(cx, "update.title"),
+    };
+    let button = ui::square(
+        "hub-update",
+        "import",
+        label,
+        ACTION_SIZE,
+        true,
+        handler(on_hub(cx, |_, _, cx| cx.global::<Inputs>().send(Input::InstallUpdate))),
+        window,
+        cx,
+    );
+    let width = Theme::of(cx).px(ACTION_SIZE * shown);
+    Some(div().flex_none().w(width).flex().justify_center().opacity(shown).child(button).into_any_element())
 }
 
 /// Live drag over the Pinned grid: the slot under the dragged tile's centre takes it.

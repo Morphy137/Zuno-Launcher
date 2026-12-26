@@ -1,5 +1,51 @@
 # Changelog
 
+## [0.5.0] - 2026-12-26
+
+### Features
+- **Automatic updates**: Zuno looks for a new version on GitHub when it opens, installs it and comes back in a few seconds. Settings › About shows where it stands, checks on demand and turns it off.
+- **New installer window**: a guided tour shows the dock, sets, window and widgets while you install, update or remove Zuno. Folder, desktop shortcut and start with Windows are under Options, and removing Zuno can also delete your settings. Silent updates work as before.
+- **New icon**: a white Z with the dot of an open app on an orange, pink and violet tile, in the taskbar, the tray, the installer and the title bar.
+- **Icon families**: choose Phosphor Duotone (default) or Tabler Outline for every interface, widget and title bar glyph, independently of the theme.
+- **Music**: previous, play / pause and next in the dock preview, and a press or drag on the progress bar or ring jumps to that point of the track (when the player allows it). Track changes, playback starting or ending, jumps and the volume are animated, and the desktop card with nothing playing is centered.
+- **Widgets panel**: Music, Running sets, Zuno actions and Subscriptions are redrawn at three sizes that show more the bigger they are, also with nothing to show. Drag a card's bottom edge to change its size, or press Alt+Shift+Up / Down on it. Cards glide when they are added, removed, moved or resized.
+- **Desktop widgets**: changing the size of a widget is animated. Cards fade in and out, lift when you pick them up, are drawn into the place they snap to and land softly, and a locked one shows its lock when you try to move it.
+- **Dock motion**: everything answers as soon as you press it, icons roll in from the side of the set you choose, the mark under an app breathes until its window opens, widgets open and close in the room the others make, and a dragged one shows the slot it will fall into. Labels, menus and the app card no longer appear or vanish abruptly.
+- **Side panel**: the Open apps, Focus and Game reminders cards are drawn for each of the three sizes, with rings, charts and bars. Focus counts the sessions finished today.
+- **Focus**: the sun or the moon crosses the sky with the phase, a notification tells when it ends (can be turned off), and the session survives a restart.
+- **Game reminders**: energy and time left are rings, the rotation and completing a reminder are animated, and every game can be reached in the large board.
+- **Subscriptions**: the month is a bar with every service in its colour, and logos of close charges no longer overlap.
+- **Currencies**: Chilean and Argentine pesos join the Mexican one in Subscriptions, and less common currencies leave the list. Agent usage can show its costs in any of them at the exchange rate of the day. Subscriptions totals now add what is paid in any currency, converted the same way.
+- **Discord**: mark one or all conversations as seen, in a redesigned and animated list. Reading the notifications costs about a fifth of what it did.
+- **GitHub**: counters open their lists, old data says why and can be retried, nothing is fetched needlessly while hidden, and the small and large cards no longer cut their content.
+- **Agents**: Claude Code sessions are followed without hooks, OpenCode is supported, and a closed terminal ends its session. Permission requests show the whole command and a countdown, and can be answered by keyboard in the panel.
+- **Agent usage**: redrawn with limit gauges, charts and bars per provider, with an optional notification at 75 % and 90 % of a limit.
+- **Hub panel cards of Agents, Agent usage, GitHub and Discord**: drawn for each of the three sizes, from a graphic summary to the whole picture, with empty, loading and signed-out states of their own. Agents shows the last sessions when none is running.
+- **Running sets**: every set is a tile in its own colour with the icons of its apps; click one to bring it forward or open it. The dock's current set stands out.
+- **Open apps**: clicking a program opens its window, and the small and medium cards show more programs. Windows' own processes and the ones that cannot be ended are no longer listed (Settings › Widgets › Open apps shows them again).
+- **Zuno actions**: keys that cannot run yet are no longer shown, and states and presses are animated.
+- **Window materials**: Mica, Mica Alt and Acrylic now look clearly different from each other, and there are two new ones: Liquid Glass, clear and bright with lit edges that follow the pointer, and Aurora, clouds of the theme's colors. Settings shows each one as a preview, the transparency slider is seen on the window while it moves, and a hint tells when Windows has transparency turned off.
+- **Animations**: the hub answers every hover, press and drag, and highlights glide from item to item in menus, lists, settings and choices. Sets grow out of their tile with their content, results and tiles come, go and change place smoothly, dragged tiles are drawn to their slot, and an app that opens sends a ring out of its icon.
+- **Window artwork**: position the hub decoration by dragging it in the settings preview.
+
+### Fixes
+- **Open apps** shows its last reading, dimmed, from the first moment Zuno starts until the current one arrives, and the dock no longer changes width while its widgets load.
+- **Subscriptions**: a price typed with a thousands separator, such as 12.990, is no longer read as 12.99.
+- **Music**: the dock preview shows the song title (it showed the album), its volume knob follows the level, and it has no empty space at the bottom. The turntable desktop card fills its space with times, shuffle and repeat, and long titles are no longer cut at the bottom. Spinning covers use less than half the CPU.
+- **Widgets panel**: dragging a card no longer swaps it with the next one at the slightest move.
+- Widgets hidden behind other windows slow their readings down, and new data redraws only the widget it belongs to: ten covered desktop widgets use about a tenth of the CPU they did.
+- **Agents**: a permission request showed only the first line of a command, and its small card cut "Deny" in Spanish.
+- The hub with every widget in its panel uses about a fifth of the CPU it did while nothing happens.
+- **Agent usage**: figures match what Claude Code reports, with current model prices.
+- **Open apps** no longer stays on "Measuring…" while another window covers it.
+- Window artwork stays clear of the title bar, search footer and widgets panel.
+- Icon controls no longer draw translucent backplates, and selected icons no longer show rendering artifacts.
+- Settings cards are more compact, with shorter texts and hints shown on hover.
+- Codex sessions from before Zuno connected no longer send notifications, and one that starts right after connecting is no longer missed.
+
+### Removed
+- **Service status widget**.
+
 ## [0.4.0] - 2026-12-21
 
 ### Features

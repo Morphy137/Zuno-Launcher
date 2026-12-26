@@ -36,7 +36,14 @@ fn option_sets() -> Vec<Appearance> {
     for accent in ACCENT_PRESETS.iter().copied().chain(["#FFF200", "#101010", "#FFFFFF"]) {
         sets.push(Appearance { accent: Some(accent.into()), ..base() });
     }
-    for material in [MaterialPref::Mica, MaterialPref::MicaAlt, MaterialPref::Acrylic, MaterialPref::Solid] {
+    for material in [
+        MaterialPref::Mica,
+        MaterialPref::MicaAlt,
+        MaterialPref::Acrylic,
+        MaterialPref::LiquidGlass,
+        MaterialPref::Aurora,
+        MaterialPref::Solid,
+    ] {
         for transparency in [None, Some(0), Some(50), Some(100)] {
             sets.push(Appearance { material, transparency, ..base() });
         }
@@ -52,7 +59,7 @@ fn option_sets() -> Vec<Appearance> {
         (TileSize::Large, true, Density::Comfortable),
         (TileSize::Large, false, Density::Compact),
     ] {
-        sets.push(Appearance { tile_size, labels, density, icons: IconStyle::Mono, ui_scale: 150, ..base() });
+        sets.push(Appearance { tile_size, labels, density, icons: IconStyle::Phosphor, ui_scale: 150, ..base() });
     }
     // Everything at once, at the extremes.
     sets.push(Appearance {
@@ -92,14 +99,10 @@ fn css_variables_match_for_user_themes_and_the_palette_helper() {
     let user = UserTheme::capture("user-ember", "Ember", "graphite", &current);
     let theme =
         ThemeChoice::parse("user-ember", std::slice::from_ref(&user)).resolve(false, std::slice::from_ref(&user));
-    assert_eq!(ResolvedTheme::of_palette(&theme).css_variables(), legacy_css_variables(&theme));
+    let dressed = |palette: &Theme| legacy_css_variables(&apply(palette, &Appearance::default(), true));
+    assert_eq!(ResolvedTheme::of_palette(&theme).css_variables(), dressed(&theme));
     for palette in palettes() {
-        assert_eq!(
-            ResolvedTheme::of_palette(&palette).css_variables(),
-            legacy_css_variables(&palette),
-            "{}",
-            palette.id
-        );
+        assert_eq!(ResolvedTheme::of_palette(&palette).css_variables(), dressed(&palette), "{}", palette.id);
     }
 }
 
@@ -248,14 +251,14 @@ fn personalization_lands_in_the_typed_values() {
         corners: Corners::Rounded,
         dock_shape: DockShape::FloatingIsland,
         ui_scale: 125,
-        icons: IconStyle::Color,
+        icons: IconStyle::Tabler,
         ..Default::default()
     };
     let t = ResolvedTheme::resolve(&Theme::resolve("graphite"), &prefs, true);
     assert_eq!(Some(t.colors.accent), Rgba::parse(&apply(&Theme::resolve("graphite"), &prefs, true).color["accent"]));
     assert_eq!((t.radii.window, t.radii.control), (12.0, 8.0));
     assert_eq!((t.dock.shoulder, t.dock.corner, t.dock.top_gap, t.dock.top_corner), (0.0, 16.0, 6.0, 16.0));
-    assert_eq!((t.ui_scale, t.icons), (1.25, IconStyle::Color));
+    assert_eq!((t.ui_scale, t.icons), (1.25, IconStyle::Tabler));
     let sharp = ResolvedTheme::resolve(
         &Theme::resolve("frost"),
         &Appearance { corners: Corners::Sharp, dock_shape: DockShape::FlushTab, ..Default::default() },

@@ -7,6 +7,7 @@ use serde::Serialize;
 use super::{Category, Options, Subscription, presets};
 use crate::{
     catalog::CatalogApp,
+    rates::Rates,
     widgets::{Date, days_in_month},
 };
 
@@ -26,6 +27,8 @@ pub struct Row {
     pub icon: Option<String>,
     pub price: f64,
     pub currency: String,
+    /// The price in the totals currency; `None` leaves it out of the totals (no exchange rate).
+    pub worth: Option<f64>,
     pub next: Date,
     /// Days until the next charge (0: today).
     pub days: i64,
@@ -63,10 +66,18 @@ pub struct Data {
     pub monthly: f64,
     /// A year's cost, in the totals currency.
     pub yearly: f64,
+    /// The totals hold converted prices, so they are approximate.
+    pub converted: bool,
 }
 
 impl Data {
-    pub fn build(entries: &[Subscription], options: &Options, apps: &[CatalogApp], today: Date) -> Self {
+    pub fn build(
+        entries: &[Subscription],
+        options: &Options,
+        apps: &[CatalogApp],
+        today: Date,
+        rates: Option<&Rates>,
+    ) -> Self {
         let mut shown: Vec<(&Subscription, Date)> =
             entries.iter().filter(|e| e.active() && e.show).map(|e| (e, e.next_renewal(today))).collect();
         shown.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.name.to_lowercase().cmp(&b.0.name.to_lowercase())));
@@ -82,6 +93,7 @@ impl Data {
                     icon,
                     price: e.price,
                     currency: e.currency.clone(),
+                    worth: options.in_totals(e.price, &e.currency, rates),
                     next: *next,
                     days: next.ordinal() - today.ordinal(),
                     progress: e.cycle_progress(today),
@@ -100,20 +112,19 @@ impl Data {
         }
         month.sort_by_key(|c| (c.date, c.row));
         runway.sort_by_key(|c| (c.date, c.row));
-        let counted = |row: usize| rows[row].currency == options.currency;
         let sum = |charges: &[Charge], keep: &dyn Fn(&Charge) -> bool| -> f64 {
-            charges.iter().filter(|c| counted(c.row) && keep(c)).map(|c| rows[c.row].price).sum()
+            charges.iter().filter(|c| keep(c)).filter_map(|c| rows[c.row].worth).sum()
         };
         let upcoming = sum(&runway, &|_| true);
         let paid = sum(&month, &|c| c.date < today);
         let left = sum(&month, &|c| c.date >= today);
-        let monthly = if options.yearly_as_monthly {
-            shown.iter().filter(|(e, _)| e.currency == options.currency).map(|(e, _)| e.monthly_cost()).sum()
-        } else {
-            paid + left
+        let cost = |of: fn(&Subscription) -> f64| -> f64 {
+            shown.iter().filter_map(|(e, _)| options.in_totals(of(e), &e.currency, rates)).sum()
         };
-        let yearly = shown.iter().filter(|(e, _)| e.currency == options.currency).map(|(e, _)| e.yearly_cost()).sum();
-        Self { today, options: options.clone(), rows, month, runway, upcoming, paid, left, monthly, yearly }
+        let monthly = if options.yearly_as_monthly { cost(Subscription::monthly_cost) } else { paid + left };
+        let yearly = cost(Subscription::yearly_cost);
+        let converted = rows.iter().any(|r| r.worth.is_some() && r.currency != options.currency);
+        Self { today, options: options.clone(), rows, month, runway, upcoming, paid, left, monthly, yearly, converted }
     }
 
     /// The nearest charge.
@@ -170,7 +181,7 @@ mod tests {
             sub("spotify", "2026-01-22", 11.99),
             sub("github", "2026-01-28", 4.0),
         ];
-        Data::build(&entries, &Options::default(), &[], d("2026-12-10"))
+        Data::build(&entries, &Options::default(), &[], d("2026-12-10"), None)
     }
 
     #[test]
@@ -198,16 +209,40 @@ mod tests {
     }
 
     #[test]
-    fn paused_hidden_and_foreign_currency_entries_stay_out() {
+    fn paused_hidden_and_entries_without_a_rate_stay_out() {
         let mut paused = sub("a", "2026-01-12", 10.0);
         paused.paused = true;
         let mut hidden = sub("b", "2026-01-12", 10.0);
         hidden.show = false;
         let mut euro = sub("c", "2026-01-12", 10.0);
         euro.currency = "EUR".into();
-        let data = Data::build(&[paused, hidden, euro], &Options::default(), &[], d("2026-12-10"));
+        let data = Data::build(&[paused, hidden, euro], &Options::default(), &[], d("2026-12-10"), None);
         assert_eq!(data.rows.len(), 1);
-        assert_eq!((data.paid, data.left, data.monthly), (0.0, 0.0, 0.0));
+        assert_eq!((data.paid, data.left, data.monthly, data.converted), (0.0, 0.0, 0.0, false));
+    }
+
+    #[test]
+    fn totals_convert_the_other_currencies() {
+        let rates =
+            serde_json::from_str(r#"{"date":"2026-12-10","perUsd":{"CLP":1000,"ARS":1600},"fetched":0}"#).unwrap();
+        let with = |id: &str, date: &str, price: f64, currency: &str| Subscription {
+            currency: currency.into(),
+            ..sub(id, date, price)
+        };
+        let entries = [
+            with("a", "2026-01-05", 5_000.0, "CLP"),
+            with("b", "2026-01-15", 10.0, "USD"),
+            with("c", "2026-01-20", 1_600.0, "ARS"),
+            with("d", "2026-01-21", 9.0, "EUR"),
+        ];
+        let options = Options { currency: "CLP".into(), ..Options::default() };
+        let data = Data::build(&entries, &options, &[], d("2026-12-10"), Some(&rates));
+        assert_eq!((data.paid, data.left, data.monthly), (5_000.0, 11_000.0, 16_000.0));
+        assert_eq!((data.yearly, data.upcoming, data.converted), (192_000.0, 16_000.0, true));
+        let worth: Vec<_> = data.rows.iter().map(|r| r.worth).collect();
+        assert_eq!(worth, [Some(10_000.0), Some(1_000.0), None, Some(5_000.0)]);
+        assert_eq!(options.foreign(&entries), ["ARS", "EUR", "USD"]);
+        assert_eq!(options.monthly_total(&entries, Some(&rates)), 16_000.0);
     }
 
     #[test]
@@ -215,10 +250,10 @@ mod tests {
         let mut yearly = sub("y", "2026-12-20", 120.0);
         yearly.repeat = Repeat::Yearly;
         let mut options = Options::default();
-        let spread = Data::build(std::slice::from_ref(&yearly), &options, &[], d("2026-12-10"));
+        let spread = Data::build(std::slice::from_ref(&yearly), &options, &[], d("2026-12-10"), None);
         assert!((spread.monthly - 10.0).abs() < 1e-9);
         options.yearly_as_monthly = false;
-        let real = Data::build(&[yearly], &options, &[], d("2026-12-10"));
+        let real = Data::build(&[yearly], &options, &[], d("2026-12-10"), None);
         assert!((real.monthly - 120.0).abs() < 1e-9, "the month's real charges");
     }
 }

@@ -1,5 +1,7 @@
 //! The dock well (who waits for me, how CI is doing) and the preview that opens under it. The dock
-//! places both (`dock::netflyout`).
+//! places both (`dock::github`).
+
+use std::rc::Rc;
 
 use zuno_core::{
     github::model::{CheckState, Ci, Pr, Review},
@@ -9,22 +11,23 @@ use zuno_core::{
 };
 use zuno_shell::gpui::{
     AnyElement, App, Div, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use zuno_ui::{
     Theme,
     components::Glyph,
     i18n::{plural, t, t_with},
-    style::{Feedback as _, Numeric as _},
+    style::Feedback as _,
+    theme::hsla,
 };
 
 use super::{
-    feed::{self, Data, Target},
+    feed::{self, Target},
     parts,
 };
 use crate::{
     state::Store,
-    widgets::kinds::netui::{self, Look, avatar, avatar_stack, icon},
+    widgets::kinds::netui::{self, Figure, Look, Stack, avatar, avatar_stack, icon},
 };
 
 pub const PREVIEW_W: f32 = sizes::preview::NARROW;
@@ -32,11 +35,11 @@ const PAD: f32 = sizes::WELL_PAD_X;
 const GAP: f32 = sizes::WELL_GAP_TIGHT;
 const MARK: f32 = 16.0;
 const AVATAR: f32 = 20.0;
-const AVATAR_STEP: f32 = 10.0;
+const AVATAR_STEP: f32 = 14.0;
 const BARS_W: f32 = 36.0;
 const BUTTON: f32 = 20.0;
 /// The reviews column (`3 to review`, `#123 · #456`) and the CI column (bars, `2 failing`).
-const LEFT_W: f32 = 78.0;
+const LEFT_W: f32 = 74.0;
 const RIGHT_W: f32 = 48.0;
 /// Reviewers' avatars the well shows at most.
 const AVATARS: usize = 2;
@@ -72,6 +75,8 @@ pub struct Summary {
     /// `(failing, running, passing)` of my pull requests.
     ci: (usize, usize, usize),
     failing: Option<(String, String)>,
+    /// The data is old.
+    stale: bool,
 }
 
 pub fn summary(cx: &App) -> Summary {
@@ -85,6 +90,7 @@ pub fn summary(cx: &App) -> Summary {
             right: None,
             ci: (0, 0, 0),
             failing: None,
+            stale: feed::problem(cx).is_some(),
         };
     };
     let snapshot = &data.snapshot;
@@ -123,6 +129,7 @@ pub fn summary(cx: &App) -> Summary {
         right,
         ci: (failing, running, passing),
         failing: failing_pr,
+        stale: feed::stale(cx).is_some(),
     }
 }
 
@@ -156,9 +163,32 @@ pub fn well(theme: Theme, height: f32, summary: &Summary, button_hot: bool) -> D
         .flex()
         .items_center()
         .gap(look.px(GAP))
-        .child(icon(&look, "github", MARK, look.primary()));
+        .child(
+            div().relative().flex_none().size(look.px(MARK)).child(icon(&look, "github", MARK, look.primary())).when(
+                summary.stale,
+                |el| {
+                    let ring = hsla(look.theme.tokens().colors.well);
+                    let dot = parts::warning_dot(&look, 9.0, ring);
+                    el.child(dot.absolute().right(look.px(-3.0)).bottom(look.px(-3.0)))
+                },
+            ),
+        );
+    let line = |id: &'static str, text: &SharedString, size: f32, color| Figure {
+        id: id.into(),
+        look: look.clone(),
+        text: text.clone(),
+        size,
+        color,
+        weight: if size > 9.0 { look.semibold() } else { look.theme.regular() },
+    };
     if !summary.avatars.is_empty() {
-        row = row.child(avatar_stack(&look, &summary.avatars, AVATAR, AVATAR_STEP, look.ink(0.0)));
+        row = row.child(avatar_stack(
+            &look,
+            &summary.avatars,
+            AVATAR,
+            AVATAR_STEP,
+            hsla(look.theme.tokens().colors.well),
+        ));
     }
     if let Some((big, small)) = &summary.left {
         row = row.child(
@@ -167,12 +197,9 @@ pub fn well(theme: Theme, height: f32, summary: &Summary, button_hot: bool) -> D
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(
-                    look.clipped(big.clone(), 11.0, look.primary())
-                        .font_weight(look.semibold())
-                        .line_height(look.px(13.0)),
-                )
-                .child(look.clipped(small.clone(), 9.0, look.tertiary()).numeric().line_height(look.px(11.0))),
+                .overflow_hidden()
+                .child(div().h(look.px(13.0)).child(line("github-well-reviews", big, 11.0, look.primary())))
+                .child(div().h(look.px(11.0)).child(line("github-well-numbers", small, 9.0, look.tertiary()))),
         );
     }
     if let Some((text, failing)) = &summary.right {
@@ -195,10 +222,11 @@ pub fn well(theme: Theme, height: f32, summary: &Summary, button_hot: bool) -> D
                 .gap(look.px(3.0))
                 .child(div().w(look.px(BARS_W)).child(netui::bars(&look, &colors, 3.0, 2.0, 1.5)))
                 .child(
-                    look.clipped(text.clone(), 9.0, color)
-                        .numeric()
-                        .font_weight(look.semibold())
-                        .line_height(look.px(11.0)),
+                    div()
+                        .h(look.px(11.0 + netui::TAIL))
+                        .mb(look.px(-netui::TAIL))
+                        .overflow_hidden()
+                        .child(Figure { weight: look.semibold(), ..line("github-well-ci", text, 9.0, color) }),
                 ),
         );
     }
@@ -251,110 +279,130 @@ fn state_line(cx: &App, pr: &Pr) -> SharedString {
     }
 }
 
-fn reviews(look: &Look, data: &Data, cx: &App) -> Div {
-    let now = unix_now();
-    let prs = &data.snapshot.reviews;
-    div()
+/// Height of a pull request in the preview (design px).
+const ROW: f32 = 32.0;
+
+fn review_row(look: &Look, pr: &Pr, window: &mut Window, cx: &mut App) -> AnyElement {
+    let url = pr.url.clone();
+    let row = div()
         .flex()
-        .flex_col()
-        .gap(look.px(2.0))
-        .child(section(look, t(cx, "widgets.github.waitingForYou"), prs.len()))
-        .children(prs.iter().take(ROWS).enumerate().map(|(i, pr)| {
-            let url = pr.url.clone();
-            div()
-                .id(("github-preview-review", i))
-                .flex()
-                .items_center()
-                .gap(look.px(8.0))
-                .mx(look.px(-4.0))
-                .px(look.px(4.0))
-                .py(look.px(2.0))
-                .rounded(look.theme.radius_control())
-                .pressable(&look.theme)
-                .child(avatar(look, &pr.author, 22.0))
-                .child(two_lines(look, &pr.title, format!("{} · {}", pr.reference(), parts::age(cx, now, pr.updated))))
-                .child(parts::squares(look, pr.additions, pr.deletions, 5.0))
-                .child(Glyph::new("arrowUpRight").size(12.0 * look.scale()).color(look.info()))
-                .on_click(move |_, _, _| netui::open(url.clone()))
-        }))
+        .items_center()
+        .gap(look.px(8.0))
+        .h(look.px(ROW - 2.0))
+        .px(look.px(4.0))
+        .child(avatar(look, &pr.author, 22.0))
+        .child(two_lines(look, &pr.title, format!("{} · {}", pr.reference(), parts::age(cx, unix_now(), pr.updated))))
+        .child(parts::squares(look, pr.additions, pr.deletions, 5.0))
+        .child(Glyph::new("arrowUpRight").size(12.0 * look.scale()).color(look.info()));
+    let id = SharedString::from(format!("github-preview-review:{}", pr.id));
+    let radius = look.theme.radius_control();
+    netui::control(row, id, look, radius, pr.title.clone(), move |_| netui::open(url.clone()), window, cx)
+        .into_any_element()
 }
 
-fn mine(look: &Look, data: &Data, cx: &App) -> Div {
-    let now = unix_now();
-    let prs = &data.snapshot.mine;
-    div().flex().flex_col().gap(look.px(2.0)).child(section(look, t(cx, "widgets.github.yourPrs"), prs.len())).children(
-        prs.iter().take(ROWS).enumerate().map(|(i, pr)| {
-            let url = pr.url.clone();
-            let action_url = pr.url.clone();
-            let ready = pr.ci == Ci::Passing && pr.review == Review::Ready;
-            let target =
-                (pr.ci == Ci::Failing).then(|| Target::Branch { repo: pr.repo.clone(), branch: pr.branch.clone() });
-            let glyph = if target.is_some() {
-                icon(look, "rerun", 13.0, look.bad_text())
-            } else if ready {
-                icon(look, "merge", 13.0, look.ok_text())
-            } else {
-                Glyph::new("arrowUpRight").size(12.0 * look.scale()).color(look.secondary()).into_any_element()
-            };
-            let action = div()
-                .id(("github-preview-action", i))
-                .flex_none()
-                .size(look.px(16.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(look.px(4.0))
-                .pressable(&look.theme)
-                .child(glyph)
-                // The row under it must not press or open too.
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    match &target {
-                        Some(target) => feed::rerun(target.clone(), cx),
-                        // Merging stays on the page: it shows the checks and the merge options.
-                        None => netui::open(action_url.clone()),
-                    }
-                });
-            div()
-                .id(("github-preview-mine", i))
-                .flex()
-                .items_center()
-                .gap(look.px(8.0))
-                .mx(look.px(-4.0))
-                .px(look.px(4.0))
-                .py(look.px(2.0))
-                .rounded(look.theme.radius_control())
-                .pressable(&look.theme)
-                .child(
-                    div().flex_none().w(look.px(22.0)).flex().justify_center().child(parts::ci_mark(look, pr.ci, 16.0)),
-                )
-                .child(two_lines(
-                    look,
-                    &pr.title,
-                    format!("{} · {}", state_line(cx, pr), parts::age(cx, now, pr.updated)),
-                ))
-                .child(parts::dashes(look, &pr.checks, 46.0))
-                .child(action)
-                .on_click(move |_, _, _| netui::open(url.clone()))
+fn my_row(look: &Look, pr: &Pr, window: &mut Window, cx: &mut App) -> AnyElement {
+    let url = pr.url.clone();
+    let action_url = pr.url.clone();
+    let ready = pr.ci == Ci::Passing && pr.review == Review::Ready;
+    let target = (pr.ci == Ci::Failing).then(|| Target::Branch { repo: pr.repo.clone(), branch: pr.branch.clone() });
+    let glyph = if target.is_some() {
+        icon(look, "rerun", 13.0, look.bad_text())
+    } else if ready {
+        icon(look, "merge", 13.0, look.ok_text())
+    } else {
+        Glyph::new("arrowUpRight").size(12.0 * look.scale()).color(look.secondary()).into_any_element()
+    };
+    let action = div()
+        .id(SharedString::from(format!("github-preview-action:{}", pr.id)))
+        .flex_none()
+        .size(look.px(16.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(look.px(4.0))
+        .pressable(&look.theme)
+        .child(glyph)
+        // The row under it must not press or open too.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            match &target {
+                Some(target) => feed::rerun(target.clone(), cx),
+                // Merging stays on the page: it shows the checks and the merge options.
+                None => netui::open(action_url.clone()),
+            }
+        });
+    let mark = parts::LiveMark {
+        id: SharedString::from(format!("github-preview-mark:{}", pr.id)).into(),
+        look: look.clone(),
+        state: parts::state_of(pr.ci),
+        size: 16.0,
+    };
+    let row = div()
+        .flex()
+        .items_center()
+        .gap(look.px(8.0))
+        .h(look.px(ROW - 2.0))
+        .px(look.px(4.0))
+        .child(div().flex_none().w(look.px(22.0)).flex().justify_center().child(mark))
+        .child(two_lines(
+            look,
+            &pr.title,
+            format!("{} · {}", state_line(cx, pr), parts::age(cx, unix_now(), pr.updated)),
+        ))
+        .child(parts::dashes(look, &pr.checks, 46.0))
+        .child(action);
+    let id = SharedString::from(format!("github-preview-mine:{}", pr.id));
+    let radius = look.theme.radius_control();
+    netui::control(row, id, look, radius, pr.title.clone(), move |_| netui::open(url.clone()), window, cx)
+        .into_any_element()
+}
+
+type DrawRow = fn(&Look, &Pr, &mut Window, &mut App) -> AnyElement;
+
+fn list(look: &Look, id: &'static str, title: SharedString, prs: &[Pr], draw: DrawRow) -> Div {
+    let row_look = look.clone();
+    div().flex().flex_col().gap(look.px(3.0)).child(section(look, title, prs.len())).child(
+        div().mx(look.px(-4.0)).child(Stack {
+            id: id.into(),
+            look: look.clone(),
+            items: prs.iter().take(ROWS).map(|pr| (pr.id.clone(), pr.clone())).collect(),
+            height: ROW,
+            draw: Rc::new(move |pr: &Pr, window, cx| draw(&row_look, pr, window, cx)),
         }),
     )
 }
 
-/// The preview's content; nothing while there is no data to list.
+/// The preview's content; nothing while there is neither data to list nor a problem to tell.
 pub fn preview(theme: &Theme, cx: &App) -> Option<AnyElement> {
-    let data = feed::data(cx)?;
     let look = Look::of(theme.clone());
-    let snapshot = &data.snapshot;
-    if snapshot.reviews.is_empty() && snapshot.mine.is_empty() {
+    let data = feed::data(cx);
+    let problem = feed::problem(cx);
+    let (reviews, mine): (&[Pr], &[Pr]) = data.as_ref().map_or((&[], &[]), |d| (&d.snapshot.reviews, &d.snapshot.mine));
+    if reviews.is_empty() && mine.is_empty() && problem.is_none() {
         return None;
     }
     let mut body = div().flex().flex_col().gap(look.px(10.0));
-    if !snapshot.reviews.is_empty() {
-        body = body.child(reviews(&look, &data, cx));
+    if let Some(problem) = problem {
+        let row = div().flex().items_center().gap(look.px(8.0)).h(look.px(24.0));
+        body = body.child(if data.is_some() {
+            row.justify_between()
+                .child(parts::Subtitle {
+                    id: "github-preview-stale",
+                    look: look.clone(),
+                    usual: SharedString::default(),
+                })
+                .child(parts::Refresh { id: "github-preview-retry", look: look.clone(), named: true })
+        } else {
+            row.h_auto().child(look.text(parts::problem_text(&problem, cx), 11.0, look.secondary()).whitespace_normal())
+        });
     }
-    if !snapshot.mine.is_empty() {
-        body = body.child(mine(&look, &data, cx));
+    if !reviews.is_empty() {
+        let title = t(cx, "widgets.github.waitingForYou");
+        body = body.child(list(&look, "github-preview-reviews", title, reviews, review_row));
+    }
+    if !mine.is_empty() {
+        body = body.child(list(&look, "github-preview-mine", t(cx, "widgets.github.yourPrs"), mine, my_row));
     }
     Some(body.into_any_element())
 }

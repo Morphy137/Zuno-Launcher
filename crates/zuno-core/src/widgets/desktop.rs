@@ -20,6 +20,12 @@ pub enum WidgetSize {
     Large,
 }
 
+/// Height of a Small card in the hub panel and the gap between cards, logical px.
+pub const PANEL_UNIT: f32 = 84.0;
+pub const PANEL_GAP: f32 = 10.0;
+/// Width of any card in the hub panel, logical px.
+pub const PANEL_WIDTH: f32 = 239.0;
+
 impl WidgetSize {
     pub const ALL: [WidgetSize; 3] = [WidgetSize::Small, WidgetSize::Medium, WidgetSize::Large];
 
@@ -44,9 +50,6 @@ impl WidgetSize {
             (WidgetKind::Github, WidgetSize::Small) => 240.0,
             (WidgetKind::Github, WidgetSize::Medium) => 400.0,
             (WidgetKind::Github, WidgetSize::Large) => 520.0,
-            (WidgetKind::ServiceStatus, WidgetSize::Small) => 240.0,
-            (WidgetKind::ServiceStatus, WidgetSize::Medium) => 340.0,
-            (WidgetKind::ServiceStatus, WidgetSize::Large) => 400.0,
             _ => self.width(),
         }
     }
@@ -57,17 +60,17 @@ impl WidgetSize {
             (WidgetKind::Media, WidgetSize::Small) => 260.0,
             (WidgetKind::Media, WidgetSize::Medium) => 300.0,
             (WidgetKind::Media, WidgetSize::Large) => 374.0,
-            (WidgetKind::RunningSets, WidgetSize::Small) => 116.0,
-            (WidgetKind::RunningSets, WidgetSize::Medium) => 168.0,
-            (WidgetKind::RunningSets, WidgetSize::Large) => 240.0,
+            (WidgetKind::RunningSets, WidgetSize::Small) => 132.0,
+            (WidgetKind::RunningSets, WidgetSize::Medium) => 200.0,
+            (WidgetKind::RunningSets, WidgetSize::Large) => 264.0,
             (WidgetKind::Subscriptions, WidgetSize::Small) => 224.0,
             (WidgetKind::Subscriptions, WidgetSize::Medium) => 480.0,
             (WidgetKind::Subscriptions, WidgetSize::Large) => 576.0,
             (WidgetKind::AgentUsage, WidgetSize::Small) => 224.0,
             (WidgetKind::AgentUsage, WidgetSize::Medium) => 600.0,
             (WidgetKind::AgentUsage, WidgetSize::Large) => 700.0,
-            (WidgetKind::OpenApps, WidgetSize::Small) => 160.0,
-            (WidgetKind::OpenApps, WidgetSize::Medium) => 196.0,
+            (WidgetKind::OpenApps, WidgetSize::Small) => 176.0,
+            (WidgetKind::OpenApps, WidgetSize::Medium) => 236.0,
             (WidgetKind::OpenApps, WidgetSize::Large) => 480.0,
             (WidgetKind::Focus, WidgetSize::Small) => 168.0,
             (WidgetKind::Focus, WidgetSize::Medium) => 190.0,
@@ -84,18 +87,27 @@ impl WidgetSize {
             (WidgetKind::Discord, WidgetSize::Small) => 60.0,
             (WidgetKind::Discord, WidgetSize::Medium) => 340.0,
             (WidgetKind::Discord, WidgetSize::Large) => 408.0,
-            (WidgetKind::Github, WidgetSize::Small) => 176.0,
+            (WidgetKind::Github, WidgetSize::Small) => 184.0,
             (WidgetKind::Github, WidgetSize::Medium) => 420.0,
-            (WidgetKind::Github, WidgetSize::Large) => 540.0,
-            (WidgetKind::ServiceStatus, WidgetSize::Small) => 128.0,
-            (WidgetKind::ServiceStatus, WidgetSize::Medium) => 300.0,
-            (WidgetKind::ServiceStatus, WidgetSize::Large) => 420.0,
+            (WidgetKind::Github, WidgetSize::Large) => 640.0,
         }
     }
 
     /// Fixed card `(width, height)` of `kind` in logical px at 100 % interface size.
     pub fn size_for(self, kind: WidgetKind) -> (f32, f32) {
         (self.width_for(kind), self.height_for(kind))
+    }
+
+    /// Height of any card of this size in the hub panel, logical px at 100 % interface size. One
+    /// unit is [`PANEL_UNIT`]; Medium and Large take the room of two and three Small cards with
+    /// their gaps, so columns of different widgets line up.
+    pub fn panel_height(self) -> f32 {
+        let units = match self {
+            WidgetSize::Small => 1.0,
+            WidgetSize::Medium => 2.0,
+            WidgetSize::Large => 3.0,
+        };
+        units * PANEL_UNIT + (units - 1.0) * PANEL_GAP
     }
 
     /// Card width in logical px at 100 % interface size (Medium is the panel's card width).
@@ -309,8 +321,7 @@ mod tests {
                 "{kind:?} heights must grow: {small:?} {medium:?} {large:?}"
             );
         }
-        assert_eq!(WidgetSize::Small.size_for(WidgetKind::Github), (240.0, 176.0));
-        assert_eq!(WidgetSize::Small.size_for(WidgetKind::ServiceStatus), (240.0, 128.0));
+        assert_eq!(WidgetSize::Small.size_for(WidgetKind::Github), (240.0, 184.0));
         assert_eq!(WidgetSize::Large.size_for(WidgetKind::GameReminders), (500.0, 480.0));
     }
 }

@@ -14,7 +14,7 @@ use zuno_ui::{
     Theme,
     components::Glyph,
     i18n::t,
-    motion::{Transition, animate},
+    motion::{Transition, animate, swap},
     style::Numeric as _,
     theme::hsla,
 };
@@ -44,7 +44,8 @@ impl Dock {
     ) -> (Stateful<Div>, Vec<Target>) {
         let z = theme.tokens().ui_scale;
         let u = |v: f32| px(v * z);
-        let p = scene::palette(well.scene);
+        let shown = scene::shown("focus-well-scene", well.scene, window, cx);
+        let p = shown.palette();
         let hover = Transition::enter(cx);
         let pause_x = layout::FOCUS_TIME_X + layout::FOCUS_TIME + WELL_GAP + 7.0;
         let stop_x = pause_x + 7.0 + WELL_GAP + 6.0;
@@ -52,8 +53,8 @@ impl Dock {
         let mut el = el
             .bg(scene::vertical(p.well[0], p.well[1]))
             .aria_label(well.time.clone())
-            .children(scene::well_art(theme, well.scene))
-            .child(div().absolute().left(u(WELL_PAD_COMPACT)).top(u(6.0)).child(scene::mini(theme, well.scene)))
+            .children(scene::well_art(theme, shown))
+            .child(div().absolute().left(u(WELL_PAD_COMPACT)).top(u(6.0)).child(scene::mini(theme, shown)))
             .child(
                 div()
                     .absolute()
@@ -70,13 +71,15 @@ impl Dock {
                     .text_color(hsla(p.text))
                     .child(well.time.clone()),
             );
+        let glyph = if well.running { "pause" } else { "playFilled" };
+        let toggle = swap("focus-well-toggle", glyph, glyph, window, cx);
         let controls = [
             (
                 Control::FocusToggle,
-                if well.running { "pause" } else { "playFilled" },
+                toggle.value,
                 14.0,
                 pause_x,
-                1.0,
+                toggle.opacity,
                 if well.running { "widgets.focus.pause" } else { "widgets.focus.resume" },
             ),
             (Control::FocusStop, "focusStop", 12.0, stop_x, 0.7, "widgets.focus.stop"),
@@ -85,7 +88,7 @@ impl Dock {
         for (k, (control, glyph, glyph_size, x, alpha, key)) in controls.into_iter().enumerate() {
             let hot = self.hot(control);
             let scale = animate(("focus-scale", k), if hot { 1.10 } else { 1.0 }, hover, window, cx);
-            let press = if self.active(control) { 0.9 } else { 1.0 };
+            let press = self.touch.scale(control, super::tokens::press::GLYPH, std::time::Instant::now());
             el = el.child(
                 div()
                     .id(("focus-control", k))

@@ -1,0 +1,449 @@
+//! Claude Code sessions, read-only: the list it keeps of the ones that are open
+//! (`~/.claude/sessions/<pid>.json`: process, state, name) and their transcripts
+//! (`~/.claude/projects/<folder>/<session>.jsonl`: what they did). Neither format is documented,
+//! so unknown lines and fields are ignored.
+
+use std::{
+    collections::{BTreeSet, HashMap, HashSet, hash_map::DefaultHasher},
+    hash::{Hash as _, Hasher as _},
+    path::{Path, PathBuf},
+};
+
+use serde::Deserialize;
+use serde_json::Value;
+
+use super::{
+    Agent,
+    process::{self, Processes},
+    rules::{self, Doing},
+    sessions::{self, Session, Sessions, State},
+    tail::Tail,
+};
+use crate::net::time::parse_iso8601;
+
+/// Claude Code's folder (`CLAUDE_CONFIG_DIR` relocates it).
+pub fn root() -> Option<PathBuf> {
+    match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()) {
+        Some(dir) => Some(PathBuf::from(dir)),
+        None => super::home().map(|home| home.join(".claude")),
+    }
+}
+
+/// An open session, as Claude Code lists it. Times are Unix milliseconds.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Open {
+    pid: u32,
+    session_id: String,
+    #[serde(default)]
+    cwd: String,
+    #[serde(default)]
+    started_at: i64,
+    /// The process's start as a Windows file time, to tell it from a later one with its number.
+    proc_start: Option<String>,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    status: String,
+    status_updated_at: Option<i64>,
+}
+
+impl Open {
+    fn alive(&self) -> bool {
+        let start = self.proc_start.as_ref().and_then(|start| start.parse().ok()).map(process::unix_of);
+        process::alive(self.pid, start.unwrap_or(self.started_at / 1000))
+    }
+}
+
+/// What a session's transcripts said so far.
+#[derive(Default)]
+struct Transcript {
+    path: PathBuf,
+    /// The session's own log and those of its sub-agents.
+    logs: HashMap<PathBuf, Tail>,
+    title: Option<String>,
+    named: bool,
+    model: String,
+    /// Tokens of each answer (its lines repeat them), by the hash of its id.
+    answers: HashMap<u64, u64>,
+    added: u32,
+    removed: u32,
+    files: BTreeSet<String>,
+    doing: Option<(Doing, String)>,
+    /// The last thing in it is the user stopping the turn.
+    stopped: bool,
+    at: i64,
+    /// When the user last asked for something.
+    turn: i64,
+}
+
+#[derive(Default)]
+pub struct Reader {
+    transcripts: HashMap<String, Transcript>,
+    /// The open sessions of the last read, with their processes.
+    open: HashMap<String, (Session, Vec<u32>)>,
+}
+
+impl Reader {
+    /// The sessions as their files tell them now. One that was open and is not listed any more
+    /// ended at `now`. `hooked` are the sessions known from hooks: older versions keep no list,
+    /// so theirs are followed by their transcript.
+    pub fn read(&mut self, root: &Path, hooked: &[Session], now: i64) -> Sessions {
+        let mut found = Sessions::default();
+        let mut seen = HashSet::new();
+        let mut processes = None;
+        let mut before = std::mem::take(&mut self.open);
+        for open in open_sessions(root) {
+            if !seen.insert(open.session_id.clone()) {
+                continue;
+            }
+            let id = open.session_id.clone();
+            let transcript = self.transcripts.entry(id.clone()).or_default();
+            transcript.follow(&root.join("projects"), &id);
+            let mut session = transcript.session(&open);
+            let known = before.remove(&id);
+            session.pids = match known {
+                Some((_, pids)) if pids.first() == Some(&open.pid) => pids,
+                _ => {
+                    let mut chain = vec![open.pid];
+                    chain.extend(processes.get_or_insert_with(Processes::snapshot).ancestors(open.pid));
+                    chain
+                }
+            };
+            if session.state != State::Done && !open.alive() {
+                session.interrupt(session.updated);
+            }
+            self.open.insert(id, (session.clone(), session.pids.clone()));
+            found.push(session);
+        }
+        for (id, (mut session, pids)) in before {
+            if session.state != State::Done {
+                session.interrupt(now);
+            }
+            // Kept while the list may show it: the end is told once, with the same time.
+            if session.finished.is_some_and(|at| now - at < 3600) {
+                found.push(session.clone());
+                self.open.insert(id.clone(), (session, pids));
+                seen.insert(id);
+            }
+        }
+        for known in hooked.iter().filter(|s| s.agent == Agent::Claude && !s.transcript.is_empty()) {
+            if !seen.insert(known.id.clone()) {
+                continue;
+            }
+            let transcript = self.transcripts.entry(known.id.clone()).or_default();
+            transcript.path = PathBuf::from(&known.transcript);
+            transcript.follow(&root.join("projects"), &known.id);
+            let mut session = known.clone();
+            transcript.fill(&mut session, "");
+            // Only its hooks tell the state.
+            session.updated -= 1;
+            session.finished = None;
+            found.push(session);
+        }
+        self.transcripts.retain(|id, _| seen.contains(id));
+        found
+    }
+}
+
+fn open_sessions(root: &Path) -> Vec<Open> {
+    let Ok(entries) = std::fs::read_dir(root.join("sessions")) else { return Vec::new() };
+    let mut list: Vec<Open> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        // Only `<pid>.json`: the folder also holds files that are nobody else's business.
+        .filter(|path| {
+            path.extension().is_some_and(|e| e == "json")
+                && path.file_stem().is_some_and(|name| name.to_string_lossy().bytes().all(|b| b.is_ascii_digit()))
+        })
+        .filter_map(|path| serde_json::from_slice(&std::fs::read(path).ok()?).ok())
+        .collect();
+    // A resumed session may be listed by its old process too.
+    list.sort_by_key(|open| std::cmp::Reverse(open.started_at));
+    list
+}
+
+impl Transcript {
+    /// Reads what was appended to the session's logs.
+    fn follow(&mut self, projects: &Path, id: &str) {
+        if !self.path.is_file() {
+            let Some(path) = find(projects, id) else { return };
+            *self = Self { path, ..Self::default() };
+        }
+        let folder = self.path.with_extension("").join("subagents");
+        let helpers = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path());
+        let logs: Vec<PathBuf> = helpers.filter(|path| path.extension().is_some_and(|e| e == "jsonl")).collect();
+        for path in std::iter::once(self.path.clone()).chain(logs) {
+            let own = path == self.path;
+            let mut tail = self.logs.remove(&path).unwrap_or_default();
+            if !tail.read(&path, |line| self.line(line, own)) {
+                // Rewritten: everything it said is read again.
+                *self = Self { path: std::mem::take(&mut self.path), ..Self::default() };
+                return;
+            }
+            self.logs.insert(path, tail);
+        }
+    }
+
+    /// `own`: a line of the session itself, not of one of its sub-agents.
+    fn line(&mut self, text: &str, own: bool) {
+        // The kind comes after a few short fields; most lines are of no interest and some are huge.
+        let relevant = ["\"assistant\"", "\"user\"", "\"custom-title\""].iter().any(|kind| text.contains(kind));
+        let Some(value) = relevant.then(|| serde_json::from_str::<Value>(text).ok()).flatten() else { return };
+        let at = value["timestamp"].as_str().and_then(parse_iso8601).unwrap_or(0);
+        match value["type"].as_str() {
+            Some("custom-title") if own => {
+                if let Some(title) = value["customTitle"].as_str().and_then(sessions::title_of) {
+                    (self.title, self.named) = (Some(title), true);
+                }
+            }
+            Some("assistant") => {
+                self.answer(&value["message"]);
+                if own {
+                    self.stopped = false;
+                    self.at = self.at.max(at);
+                    self.act(&value["message"]);
+                }
+            }
+            Some("user") => {
+                self.changed(&value["toolUseResult"]);
+                if own && value["isMeta"] != true && value["isCompactSummary"] != true {
+                    self.at = self.at.max(at);
+                    self.said(&value["message"]["content"], value["isSidechain"] == true, at);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Input, output and cache writes of an answer (cache reads are re-sent context, not new work).
+    fn answer(&mut self, message: &Value) {
+        let (Some(id), Some(usage)) = (message["id"].as_str(), message.get("usage")) else { return };
+        let n = |key: &str| usage[key].as_u64().unwrap_or(0);
+        let tokens = n("input_tokens") + n("output_tokens") + n("cache_creation_input_tokens");
+        let mut hasher = DefaultHasher::new();
+        id.hash(&mut hasher);
+        // The last of its lines carries the whole figure.
+        self.answers.insert(hasher.finish(), tokens);
+    }
+
+    fn act(&mut self, message: &Value) {
+        if let Some(model) = message["model"].as_str().filter(|model| !model.starts_with('<')) {
+            self.model = model.to_string();
+        }
+        for block in message["content"].as_array().into_iter().flatten() {
+            self.doing = (block["type"] == "tool_use")
+                .then(|| rules::describe(block["name"].as_str().unwrap_or_default(), &block["input"]));
+        }
+    }
+
+    fn said(&mut self, content: &Value, sidechain: bool, at: i64) {
+        let text = content.as_str().or_else(|| content[0]["text"].as_str());
+        let Some(text) = text else { return };
+        self.stopped = text.starts_with("[Request interrupted by user");
+        self.doing = None;
+        if !self.stopped && !sidechain {
+            self.turn = at;
+        }
+        if self.title.is_none() && !self.named && !self.stopped && !sidechain {
+            self.title = sessions::title_of(text);
+        }
+    }
+
+    /// Lines an edit added and removed, as Claude Code reports them with the tool's result.
+    fn changed(&mut self, result: &Value) {
+        let (Some(file), Some(patch)) = (result["filePath"].as_str(), result["structuredPatch"].as_array()) else {
+            return;
+        };
+        self.files.insert(file.to_string());
+        if patch.is_empty() && result["type"] == "create" {
+            self.added += result["content"].as_str().map_or(0, |text| text.lines().count()) as u32;
+        }
+        for line in patch.iter().flat_map(|hunk| hunk["lines"].as_array().into_iter().flatten()) {
+            match line.as_str().and_then(|line| line.bytes().next()) {
+                Some(b'+') => self.added += 1,
+                Some(b'-') => self.removed += 1,
+                _ => {}
+            }
+        }
+    }
+
+    /// Writes what the transcript knows into `session`. `name`: how Claude Code calls it.
+    fn fill(&self, session: &mut Session, name: &str) {
+        // The user's own name for it, else the one Claude Code gave it, else the first prompt.
+        let name = sessions::title_of(name);
+        let title = if self.named { self.title.clone().or(name) } else { name.or_else(|| self.title.clone()) };
+        if let Some(title) = title {
+            session.title = title;
+        }
+        session.model.clone_from(&self.model);
+        session.transcript = self.path.to_string_lossy().into_owned();
+        session.tokens = (!self.answers.is_empty()).then(|| self.answers.values().sum());
+        (session.added, session.removed, session.files) = (self.added, self.removed, self.files.clone());
+        if self.turn > 0 {
+            session.turn = self.turn;
+        }
+    }
+
+    fn session(&self, open: &Open) -> Session {
+        let started = open.started_at / 1000;
+        let mut session = Session::new(Agent::Claude, &open.session_id, &open.cwd, started);
+        self.fill(&mut session, &open.name);
+        let turned = open.status_updated_at.map_or(started, |at| at / 1000);
+        match open.status.as_str() {
+            "idle" => {
+                session.finish(turned);
+                session.interrupted = self.stopped;
+            }
+            status => {
+                session.updated = turned.max(self.at);
+                session.doing = self.doing.clone().map(|(doing, text)| (doing, sessions::relative(&text, &open.cwd)));
+                if status == "waiting" {
+                    session.state = State::Waiting;
+                }
+            }
+        }
+        session
+    }
+}
+
+/// The transcript of session `id`: its folder is named after the project's, in a way that changed
+/// between versions, so each one is asked.
+fn find(projects: &Path, id: &str) -> Option<PathBuf> {
+    let name = format!("{id}.jsonl");
+    let folders = std::fs::read_dir(projects).ok()?.flatten();
+    folders.map(|folder| folder.path().join(&name)).find(|path| path.is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write as _;
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::fsutil::TempDir;
+
+    struct Fixture(TempDir);
+
+    impl Fixture {
+        fn new(tag: &str) -> Self {
+            let dir = TempDir::new(tag);
+            std::fs::create_dir_all(dir.0.join("sessions")).unwrap();
+            std::fs::create_dir_all(dir.0.join("projects/C--w-demo")).unwrap();
+            Self(dir)
+        }
+
+        fn list(&self, pid: u32, id: &str, status: &str, since: i64) {
+            let now = crate::agents::unix_now();
+            let open = json!({ "pid": pid, "sessionId": id, "cwd": "C:\\w\\demo", "startedAt": now * 1000,
+                "name": "", "status": status, "statusUpdatedAt": since * 1000 });
+            std::fs::write(self.0.0.join(format!("sessions/{pid}.json")), open.to_string()).unwrap();
+        }
+
+        fn say(&self, log: &str, lines: &[Value]) {
+            let path = self.0.0.join("projects/C--w-demo").join(log);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+            for line in lines {
+                writeln!(file, "{line}").unwrap();
+            }
+        }
+    }
+
+    fn user(text: &str) -> Value {
+        json!({ "type": "user", "timestamp": "2026-12-20T10:00:00Z", "message": { "role": "user", "content": text } })
+    }
+
+    fn answer(id: &str, output: u64, content: Value) -> Value {
+        json!({ "type": "assistant", "timestamp": "2026-12-20T10:00:05Z", "message": { "id": id,
+            "model": "claude-opus-5-6", "content": [content], "usage": { "input_tokens": 10,
+            "output_tokens": output, "cache_read_input_tokens": 900, "cache_creation_input_tokens": 20 } } })
+    }
+
+    #[test]
+    fn an_open_session_shows_without_hooks() {
+        let files = Fixture::new("claude-open");
+        let me = std::process::id();
+        files.list(me, "s1", "busy", 1_000);
+        std::fs::write(files.0.0.join("sessions/7.token.json"), "{}").unwrap();
+        files.say(
+            "s1.jsonl",
+            &[
+                json!({ "type": "user", "isMeta": true, "message": { "content": "Caveat" } }),
+                user("<command-name>/clear</command-name>"),
+                user("Fix the parser\nplease"),
+                answer("m1", 5, json!({ "type": "text", "text": "ok" })),
+                answer(
+                    "m1",
+                    8,
+                    json!({ "type": "tool_use", "name": "Edit", "input": { "file_path": "C:\\w\\demo\\src\\a.rs" } }),
+                ),
+            ],
+        );
+        let mut reader = Reader::default();
+        let found = reader.read(&files.0.0, &[], 2_000);
+        let s = found.get(Agent::Claude, "s1").unwrap();
+        assert_eq!(
+            (s.title.as_str(), s.project.as_str(), s.model.as_str()),
+            ("Fix the parser", "demo", "claude-opus-5-6")
+        );
+        assert_eq!((s.state, s.doing.clone()), (State::Working, Some((Doing::Edit, "src/a.rs".into()))));
+        assert_eq!((s.tokens, s.pids[0]), (Some(38), me));
+
+        // The edit's result, a sub-agent's work and the end of the turn.
+        let patch = json!([{ "lines": [" same", "+new", "+more", "-old"] }]);
+        files.say(
+            "s1.jsonl",
+            &[json!({ "type": "user", "message": { "content": [{ "type": "tool_result" }] },
+            "toolUseResult": { "filePath": "a.rs", "structuredPatch": patch } })],
+        );
+        files.say("s1/subagents/agent-1.jsonl", &[user("Look around"), answer("h1", 1, json!({ "type": "text" }))]);
+        files.list(me, "s1", "idle", 1_500);
+        let found = reader.read(&files.0.0, &[], 2_000);
+        let s = found.get(Agent::Claude, "s1").unwrap();
+        assert_eq!((s.added, s.removed, s.files.len(), s.tokens), (2, 1, 1, Some(38 + 31)));
+        assert_eq!((s.state, s.finished, s.interrupted), (State::Done, Some(1_500), false));
+        assert_eq!(s.title, "Fix the parser");
+    }
+
+    #[test]
+    fn a_session_known_from_its_hooks_is_followed_by_its_transcript() {
+        let files = Fixture::new("claude-hooked");
+        files.say("old.jsonl", &[user("Rename it"), answer("m1", 5, json!({ "type": "text" }))]);
+        let mut hooked = Session::new(Agent::Claude, "old", "C:\\w\\demo", 1_000);
+        hooked.transcript = files.0.0.join("projects/C--w-demo/old.jsonl").to_string_lossy().into_owned();
+        let mut sessions = Sessions::default();
+        sessions.push(hooked);
+        let found = Reader::default().read(&files.0.0, sessions.all(), 1_100);
+        assert!(sessions.merge(&found, Agent::Claude, Some(0)).is_empty());
+        let s = sessions.get(Agent::Claude, "old").unwrap();
+        assert_eq!((s.title.as_str(), s.tokens, s.state, s.updated), ("Rename it", Some(35), State::Working, 1_000));
+    }
+
+    #[test]
+    fn a_stopped_turn_and_a_closed_agent_are_interrupted() {
+        let files = Fixture::new("claude-gone");
+        let me = std::process::id();
+        files.list(me, "stopped", "idle", 1_000);
+        files.say("stopped.jsonl", &[user("Go"), user("[Request interrupted by user]")]);
+        // No process has this number: Windows only gives multiples of four.
+        files.list(3, "killed", "busy", 1_100);
+        let mut reader = Reader::default();
+        let found = reader.read(&files.0.0, &[], 2_000);
+        assert!(found.get(Agent::Claude, "stopped").unwrap().interrupted);
+        let killed = found.get(Agent::Claude, "killed").unwrap();
+        assert_eq!((killed.state, killed.interrupted, killed.finished), (State::Done, true, Some(1_100)));
+
+        // Closed in the middle of a turn: its file goes away. The end keeps its time.
+        files.list(me, "stopped", "busy", 2_100);
+        reader.read(&files.0.0, &[], 2_200);
+        std::fs::remove_file(files.0.0.join(format!("sessions/{me}.json"))).unwrap();
+        for now in [2_300, 2_400] {
+            let found = reader.read(&files.0.0, &[], now);
+            let closed = found.get(Agent::Claude, "stopped").unwrap();
+            assert_eq!((closed.interrupted, closed.finished), (true, Some(2_300)));
+        }
+        assert!(reader.read(&files.0.0, &[], 9_000).all().iter().all(|s| s.id != "stopped"));
+    }
+}

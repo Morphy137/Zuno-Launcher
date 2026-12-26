@@ -108,13 +108,7 @@ impl RenderOnce for PageHeader {
                 ),
         );
         let top_bar = self.actions.map(|actions| {
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(s(12.0))
-                .children(breadcrumb.take())
-                .child(actions)
+            div().flex().items_center().justify_between().gap(s(12.0)).children(breadcrumb.take()).child(actions)
         });
         let text = div()
             .flex()

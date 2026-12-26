@@ -8,6 +8,8 @@ use crate::{
     catalog::{CatalogApp, lookup::Lookup},
     config::{Config, Item, Pinned, Set, Target, TooltipStyle},
     dock::media::MediaInfo,
+    hub::RunningSetView,
+    rates::Rates,
     widgets::{Date, WidgetKind, games::GameReminders, subs, zuno_actions},
     window::{
         identity::{AppIdentity, app_for_source},
@@ -49,27 +51,10 @@ impl DockView {
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct RunningSetView {
-    pub name: String,
-    pub open: usize,
-    pub total: usize,
-    /// The first items of the set, for its 2×2 folder.
-    pub items: Vec<SetGlyph>,
-}
-
-#[derive(Clone, Debug, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
 pub struct FocusWell {
     pub time: String,
     pub running: bool,
     pub scene: crate::focus::Scene,
-}
-
-#[derive(Clone, Debug, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct SetGlyph {
-    pub kind: &'static str,
-    pub icon: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -141,14 +126,19 @@ pub fn active_set(config: &Config) -> Option<&Set> {
 }
 
 /// The set the running well shows: the dock's own set when it runs, else the first running one in
-/// config order. `None` when the hub has no Running sets widget. `open_in` counts a set's items
-/// with an open window.
-pub fn running_set(config: &Config, open_in: impl Fn(&Set) -> usize) -> Option<(Set, usize)> {
+/// config order. `None` when the hub has no Running sets widget. `open_in` finds the open window
+/// of each of a set's items.
+pub fn running_set(config: &Config, open_in: impl Fn(&Set) -> Vec<Option<isize>>) -> Option<(Set, Vec<Option<isize>>)> {
     if !config.widget_in_dock(WidgetKind::RunningSets) {
         return None;
     }
     let active_id = active_set(config).map(|s| s.id.as_str());
-    let mut running: Vec<_> = config.sets.iter().map(|set| (set, open_in(set))).filter(|(_, open)| *open > 0).collect();
+    let mut running: Vec<_> = config
+        .sets
+        .iter()
+        .map(|set| (set, open_in(set)))
+        .filter(|(_, open)| open.iter().any(Option::is_some))
+        .collect();
     running.sort_by_key(|(set, _)| Some(set.id.as_str()) != active_id);
     running.into_iter().next().map(|(set, open)| (set.clone(), open))
 }
@@ -167,13 +157,26 @@ pub struct Inputs<'a> {
     /// Open items of the active set.
     pub active_open: usize,
     /// From [`running_set`].
-    pub running: Option<(Set, usize)>,
+    pub running: Option<(Set, Vec<Option<isize>>)>,
     pub today: Date,
+    /// Convert the subscriptions in other currencies than the one of their totals.
+    pub rates: Option<&'a Rates>,
 }
 
 pub fn build(input: Inputs<'_>) -> DockView {
-    let Inputs { config, apps, pinned_name, tracker, foreground, media, animations, active_open, running, today } =
-        input;
+    let Inputs {
+        config,
+        apps,
+        pinned_name,
+        tracker,
+        foreground,
+        media,
+        animations,
+        active_open,
+        running,
+        today,
+        rates,
+    } = input;
     let lookup = Lookup::new(apps);
     let raw = sections(config, pinned_name);
     let ids: Vec<String> = raw.iter().map(|s| s.0.clone()).collect();
@@ -216,22 +219,12 @@ pub fn build(input: Inputs<'_>) -> DockView {
         can_previous: m.can_previous,
         can_next: m.can_next,
     });
-    let running_set = running.map(|(set, open)| RunningSetView {
-        name: set.name.clone(),
-        open,
-        total: set.items.len(),
-        items: set
-            .items
-            .iter()
-            .take(4)
-            .map(|item| SetGlyph { kind: kind_of(item), icon: lookup.find(item).and_then(|a| a.icon.clone()) })
-            .collect(),
-    });
+    let running_set = running.map(|(set, open)| RunningSetView::new(&set, &open, 1, &lookup));
     DockView {
         sections,
         active,
         media,
-        subscriptions: subscriptions(config, apps, today),
+        subscriptions: subscriptions(config, apps, today, rates),
         running_set,
         focus: None,
         games: config.widget_in_dock(WidgetKind::GameReminders).then(|| config.game_reminders().cloned()).flatten(),
@@ -259,12 +252,12 @@ pub fn kind_of(item: &Item) -> &'static str {
 }
 
 /// The subscriptions' data, when the widget is enabled in the dock.
-fn subscriptions(config: &Config, apps: &[CatalogApp], today: Date) -> Option<Box<subs::Data>> {
+fn subscriptions(config: &Config, apps: &[CatalogApp], today: Date, rates: Option<&Rates>) -> Option<Box<subs::Data>> {
     if !config.widget_in_dock(WidgetKind::Subscriptions) {
         return None;
     }
     let (entries, options) = config.subscriptions()?;
-    Some(Box::new(subs::Data::build(entries, options, apps, today)))
+    Some(Box::new(subs::Data::build(entries, options, apps, today, rates)))
 }
 
 #[cfg(test)]
@@ -300,6 +293,7 @@ mod tests {
             active_open: 0,
             running: None,
             today: Date::new(2026, 12, 8).unwrap(),
+            rates: None,
         }
     }
 
@@ -332,16 +326,17 @@ mod tests {
     fn running_set_prefers_the_docks_own_set() {
         let mut config = Config { sets: vec![set("a", &["x"]), set("b", &["y"])], ..Config::default() };
         config.dock.active_section = Some("b".into());
-        let picked = running_set(&config, |_| 1).unwrap();
+        let open = |_: &Set| vec![Some(1)];
+        let picked = running_set(&config, open).unwrap();
         assert_eq!(picked.0.id, "b");
-        assert!(running_set(&config, |_| 0).is_none());
+        assert!(running_set(&config, |_| vec![None]).is_none());
         // Turning off the dock surface hides the well even while the entry remains.
         config.set_widget_dock(WidgetKind::RunningSets, false);
-        assert!(running_set(&config, |_| 1).is_none());
+        assert!(running_set(&config, open).is_none());
         config.set_widget_dock(WidgetKind::RunningSets, true);
-        assert!(running_set(&config, |_| 1).is_some());
+        assert!(running_set(&config, open).is_some());
         config.widgets.retain(|w| w.kind() != WidgetKind::RunningSets);
-        assert!(running_set(&config, |_| 1).is_none());
+        assert!(running_set(&config, open).is_none());
     }
 
     #[test]

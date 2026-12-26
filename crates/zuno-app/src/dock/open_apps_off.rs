@@ -14,8 +14,12 @@ pub(super) fn well_width(_: &App) -> Option<f32> {
     None
 }
 
+pub(super) fn icon_hits(_: &App) -> Vec<(usize, f32, f32)> {
+    Vec::new()
+}
+
 impl Dock {
-    pub(super) fn observe_open_apps(_: &mut Context<Self>) {}
+    pub(super) fn open_apps_click(&mut self, _: usize, _: &App) {}
 
     pub(super) fn sync_open_apps(&self, _: &mut Context<Self>) {}
 
@@ -31,7 +35,13 @@ impl Dock {
 
     pub(super) fn close_apps_preview(&mut self, _: &mut Context<Self>) {}
 
-    pub(super) fn open_apps_well(&self, well: Stateful<Div>, _: &Theme, _: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn open_apps_well(
+        &self,
+        well: Stateful<Div>,
+        _: &Theme,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Stateful<Div> {
         well
     }
 

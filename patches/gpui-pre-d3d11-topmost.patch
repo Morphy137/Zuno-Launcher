@@ -1,0 +1,14 @@
+diff --git a/src/directx_renderer.rs b/src/directx_renderer.rs
+--- a/src/directx_renderer.rs
++++ b/src/directx_renderer.rs
+@@ -1082,7 +1082,9 @@ impl DirectXGlobalElements {
+ impl DirectComposition {
+     pub fn new(dxgi_device: &IDXGIDevice, hwnd: HWND) -> Result<Self> {
+         let comp_device = get_comp_device(dxgi_device)?;
+-        let comp_target = unsafe { comp_device.CreateTargetForHwnd(hwnd, false) }?;
++        // A window has two composition slots. GPUI takes the upper one, which leaves the lower one
++        // for a material drawn behind it.
++        let comp_target = unsafe { comp_device.CreateTargetForHwnd(hwnd, true) }?;
+         let comp_visual = unsafe { comp_device.CreateVisual() }?;
+ 
+         Ok(Self {

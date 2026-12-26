@@ -7,6 +7,7 @@ mod commands;
 mod focus;
 #[cfg(feature = "game-reminders")]
 mod game_reminders;
+mod materials;
 #[cfg_attr(not(feature = "media"), path = "media_off.rs")]
 mod media;
 #[cfg_attr(not(feature = "open-apps"), path = "open_apps_off.rs")]
@@ -18,9 +19,11 @@ mod subscriptions;
 #[cfg_attr(not(feature = "zuno-actions"), path = "zuno_actions_off.rs")]
 mod zuno_actions;
 
+use std::rc::Rc;
+
 use gpui_base::input::InputEvent;
 use zuno_core::{
-    config::Config,
+    config::{Appearance, Config},
     personalize, platform,
     theme::{self, Material, ThemeChoice},
     tokens::{ResolvedTheme, Rgba},
@@ -31,8 +34,8 @@ use zuno_shell::{
     RESIZE_BORDER,
     gpui::{
         self, AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-        Keystroke, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-        Window, div, prelude::FluentBuilder as _, px,
+        Keystroke, ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+        Subscription, Window, div, prelude::FluentBuilder as _, px,
     },
     hotkey,
 };
@@ -40,8 +43,9 @@ use zuno_ui::{
     InputState, Theme,
     components::{Button, Dropdown, Glyph, PageHeader, ScrollArea, SearchInput, Toggle},
     i18n::{t, t_with},
-    motion::{Transition, animate, animate_from},
-    style::{focus_ring, mix},
+    marker::{cascade, marker},
+    motion::{Transition, animate, child_id},
+    style::{focus_ring, mix, pointer, track_pointer},
     theme::{TextSize, hsla},
 };
 
@@ -177,6 +181,7 @@ pub struct SettingsUi {
     hex: Entity<InputState>,
     /// The transparency slider while it is dragged (saved on release).
     transparency_draft: Option<u8>,
+    previews: materials::Previews,
     pub(super) decoration_draft: Option<zuno_core::config::Decoration>,
     decoration_notice: Option<Notice>,
     recording: Option<Recording>,
@@ -230,6 +235,7 @@ impl SettingsUi {
             startup_failed: false,
             hex,
             transparency_draft: None,
+            previews: Default::default(),
             decoration_draft: None,
             decoration_notice: None,
             recording: None,
@@ -242,6 +248,11 @@ impl SettingsUi {
         }
     }
 
+    /// The material tiles under other options than the saved ones.
+    pub fn try_materials(&mut self, prefs: &Appearance, cx: &App) {
+        self.previews.update(prefs, Store::of(cx));
+    }
+
     /// Rebuilds [`Data`]; only worth it while the view or the flyout shows.
     pub fn refresh(&mut self, cx: &App) {
         if !self.open && !self.quick.open {
@@ -250,6 +261,9 @@ impl SettingsUi {
         let store = Store::of(cx);
         let users = &store.user_themes;
         let prefs = &store.config.appearance;
+        if self.open && self.page == Page::Personalization {
+            self.previews.update(prefs, store);
+        }
         let dark = platform::uses_dark_mode(true);
         let resolved = ThemeChoice::parse(&prefs.theme, users).resolve(dark, users);
         self.data = Data {
@@ -344,6 +358,10 @@ impl Hub {
     /// Closes the view and the flyout (also when the hub hides).
     pub(super) fn reset_settings_view(&mut self, cx: &mut Context<Self>) {
         self.stop_recording(cx);
+        // The window already shows a transparency being dragged: closing in the middle keeps it.
+        if let Some(value) = self.settings.transparency_draft.take() {
+            edit(cx, |c| c.appearance.transparency = Some(value));
+        }
         let ui = &mut self.settings;
         ui.open = false;
         ui.sections_open = false;
@@ -354,7 +372,7 @@ impl Hub {
         ui.theme_dialog = None;
         ui.theme_dialog_open = false;
         ui.theme_menu = None;
-        ui.transparency_draft = None;
+        ui.previews.clear(cx);
         ui.decoration_draft = None;
         ui.quick.close();
         #[cfg(feature = "game-reminders")]
@@ -374,6 +392,7 @@ impl Hub {
         ui.hotkey_failure = [None, None];
         #[cfg(feature = "game-reminders")]
         ui.games.reset();
+        self.settings.refresh(cx);
         self.focus_settings(window, cx);
     }
 
@@ -571,7 +590,29 @@ fn nav(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Div {
         .child(t(cx, "settings.title"))
         .when(i.ring, |el| el.child(focus_ring(&theme, radius, 1.0)));
 
-    let mut items: Vec<AnyElement> = Vec::new();
+    let (item_h, item_gap) = (34.0, 2.0);
+    // The card and the pill of the chosen page glide to the next one, behind the names.
+    let chosen = Page::ALL.iter().position(|page| *page == hub.settings.page).unwrap_or(0);
+    let mut shadows = vec![theme.ring(c.card_stroke)];
+    shadows.extend(theme.shadows(&theme.tokens().shadows.card));
+    let card = div()
+        .size_full()
+        .flex()
+        .items_center()
+        .rounded(radius)
+        .bg(theme.gradient(&theme.tokens().gradients.card))
+        .shadow(shadows)
+        .child(div().w(s(3.0)).h(s(16.0)).rounded(s(2.0)).bg(hsla(c.accent)));
+    let card = marker("settings-nav-chosen", chosen as u64, card, window, cx);
+    let card = div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .top(s((item_h + item_gap) * chosen as f32))
+        .h(s(item_h))
+        .child(card)
+        .into_any_element();
+    let mut items: Vec<AnyElement> = vec![card];
     for page in Page::ALL {
         let selected = hub.settings.page == page;
         let id: ElementId = SharedString::from(page.title_key()).into();
@@ -582,18 +623,11 @@ fn nav(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Div {
             window,
             cx,
         );
-        let pill = animate(
-            zuno_ui::motion::child_id(&id, "pill"),
-            f32::from(u8::from(selected)),
-            Transition::enter(cx),
-            window,
-            cx,
-        );
         let el = el
             .role(Role::Tab)
             .aria_selected(selected)
             .flex_none()
-            .h(s(34.0))
+            .h(s(item_h))
             .flex()
             .items_center()
             .gap(s(10.0))
@@ -602,16 +636,13 @@ fn nav(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Div {
             .text_size(theme.text_size(TextSize::Control))
             .map(|el| {
                 if selected {
-                    let mut shadows = vec![theme.ring(c.card_stroke)];
-                    shadows.extend(theme.shadows(&theme.tokens().shadows.card));
-                    el.font_weight(theme.semibold()).bg(theme.gradient(&theme.tokens().gradients.card)).shadow(shadows)
+                    el.font_weight(theme.semibold())
                 } else {
                     el.bg(mix(hsla(c.subtle_hover).opacity(0.0), hsla(c.subtle_hover), i.hover))
                 }
             })
-            .child(div().flex_none().w(s(3.0)).h(s(16.0)).flex().items_center().child(
-                div().w(s(3.0)).h(s((16.0 * pill).max(0.0))).rounded(s(2.0)).when(selected, |el| el.bg(hsla(c.accent))),
-            ))
+            // The pill's place.
+            .child(div().flex_none().w(s(3.0)))
             .child(Glyph::new(page.glyph()).size(16.0).on(selected).color(hsla(c.glyph_muted)))
             .child(ui::ellipsis(t(cx, page.title_key())))
             .when(i.ring, |el| el.child(focus_ring(&theme, radius, 1.0)));
@@ -630,7 +661,7 @@ fn nav(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Div {
         .pb(s(14.0))
         .child(div().flex().child(ui::measure(&back_id, back, window, cx)))
         .child(div().flex_none().h(s(10.0)))
-        .children(items)
+        .child(div().flex_none().relative().flex().flex_col().gap(s(item_gap)).children(items))
         .child(
             div()
                 .mt_auto()
@@ -687,64 +718,68 @@ fn heading(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Div {
         .child(t(cx, here))
 }
 
-/// Three uniform toggle pills controlling Panel, Dock and Desktop surfaces independently.
-pub(super) fn surface_toggles(prefix: &str, kind: WidgetKind, theme: &Theme, cx: &App) -> Div {
-    let config = &Store::of(cx).config;
-    let in_panel = config.widget_in_panel(kind);
-    let in_dock = config.widget_in_dock(kind);
-    let on_desktop = config.widget_on_desktop(kind);
-    let c = &theme.tokens().colors;
-    let s = |v: f32| theme.px(v);
-    let radius = s(theme.corners(6.0));
-    let active_bg = hsla(c.accent).opacity(0.14);
-    let active_hover = hsla(c.accent).opacity(0.20);
-    let active_border = hsla(c.accent).opacity(0.45);
-    let active_text = hsla(c.accent_glyph);
-    let idle_bg = hsla(c.control);
-    let idle_hover = hsla(c.control_hover);
-    let idle_border = hsla(c.stroke);
-    let idle_text = hsla(c.text_secondary);
+/// One of the [`surface_toggles`]: its fill, edge and text go from one state to the other.
+#[derive(IntoElement)]
+struct SurfacePill {
+    id: ElementId,
+    label: SharedString,
+    on: bool,
+    on_toggle: Rc<dyn Fn(&mut App)>,
+}
 
-    let pill = |suffix: &'static str,
-                label_key: &'static str,
-                active: bool,
-                on_toggle: Box<dyn Fn(&mut App)>| {
-        let label = t(cx, label_key);
-        let id = ElementId::from(SharedString::from(format!("{prefix}-{suffix}")));
-        div()
+impl RenderOnce for SurfacePill {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = self.id;
+        let state = pointer(&id, window, cx);
+        let p = *state.read(cx);
+        let bit = |on: bool| f32::from(u8::from(on));
+        let on = animate(child_id(&id, "on"), bit(self.on), Transition::enter(cx), window, cx);
+        let hover = animate(child_id(&id, "hover"), bit(p.hovered), Transition::hover(cx), window, cx);
+        let press = animate(child_id(&id, "press"), bit(p.pressed), Transition::hover(cx), window, cx);
+        let theme = Theme::for_window(window, cx);
+        let c = &theme.tokens().colors;
+        let s = |v: f32| theme.px(v);
+        let accent = hsla(c.accent);
+        let idle = mix(hsla(c.control), hsla(c.control_hover), hover);
+        let el = div()
             .id(id)
+            .relative()
+            .top(s(press))
             .role(Role::Switch)
-            .aria_label(label.clone())
-            .aria_toggled(if active { gpui::Toggled::True } else { gpui::Toggled::False })
+            .aria_label(self.label.clone())
+            .aria_toggled(if self.on { gpui::Toggled::True } else { gpui::Toggled::False })
             .flex_none()
             .h(s(24.0))
             .px(s(8.0))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(radius)
+            .rounded(s(theme.corners(6.0)))
             .border_1()
             .cursor_pointer()
             .text_size(s(11.0))
             .whitespace_nowrap()
-            .map(|el| {
-                if active {
-                    el.bg(active_bg)
-                        .border_color(active_border)
-                        .text_color(active_text)
-                        .font_weight(theme.semibold())
-                        .hover(move |st| st.bg(active_hover))
-                } else {
-                    el.bg(idle_bg)
-                        .border_color(idle_border)
-                        .text_color(idle_text)
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .hover(move |st| st.bg(idle_hover))
-                }
-            })
+            .bg(mix(idle, accent.opacity(0.14 + 0.06 * hover), on))
+            .border_color(mix(hsla(c.stroke), accent.opacity(0.45), on))
+            .text_color(mix(hsla(c.text_secondary), hsla(c.accent_glyph), on))
+            .font_weight(if self.on { theme.semibold() } else { gpui::FontWeight::MEDIUM });
+        track_pointer(el, &state)
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, _, cx| on_toggle(cx))
-            .child(label)
+            .on_click(move |_, _, cx| (self.on_toggle)(cx))
+            .child(self.label)
+    }
+}
+
+/// Three uniform toggle pills controlling Panel, Dock and Desktop surfaces independently.
+pub(super) fn surface_toggles(prefix: &str, kind: WidgetKind, theme: &Theme, cx: &App) -> Div {
+    let config = &Store::of(cx).config;
+    let in_panel = config.widget_in_panel(kind);
+    let in_dock = config.widget_in_dock(kind);
+    let on_desktop = config.widget_on_desktop(kind);
+    let s = |v: f32| theme.px(v);
+    let pill = |suffix: &'static str, label_key: &'static str, on: bool, on_toggle: Box<dyn Fn(&mut App)>| {
+        let id = ElementId::from(SharedString::from(format!("{prefix}-{suffix}")));
+        SurfacePill { id, label: t(cx, label_key), on, on_toggle: on_toggle.into() }
     };
 
     div()
@@ -796,8 +831,7 @@ pub(super) fn surface_toggles(prefix: &str, kind: WidgetKind, theme: &Theme, cx:
         feature = "zuno-actions",
         feature = "agents",
         feature = "discord",
-        feature = "github",
-        feature = "service-status"
+        feature = "github"
     )),
     allow(dead_code)
 )]
@@ -819,12 +853,12 @@ fn widget_header(
     )
     .on_back(on_hub(cx, |hub, window, cx| hub.set_widget_page(None, window, cx)));
     let gap_px = theme.px(8.0);
-    let mut actions = div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(gap_px)
-        .child(surface_toggles("widget-header-surface", kind, &theme, cx));
+    let mut actions = div().flex_none().flex().items_center().gap(gap_px).child(surface_toggles(
+        "widget-header-surface",
+        kind,
+        &theme,
+        cx,
+    ));
     if has_entry {
         actions = actions.child(
             action("widget-header-delete", "widgets.deleteData", cx, move |hub, window, cx| {
@@ -871,15 +905,6 @@ fn widgets_page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Ve
                 return Vec::new();
             };
             let header = widget_header(WidgetKind::Github, "widgets.github.settings.subtitle", Some(options), cx);
-            return vec![header, columns];
-        }
-        #[cfg(feature = "service-status")]
-        Some(WidgetKind::ServiceStatus) => {
-            let Some((options, columns)) = crate::widgets::kinds::service_status::settings::panes(window, cx) else {
-                return Vec::new();
-            };
-            let header =
-                widget_header(WidgetKind::ServiceStatus, "widgets.serviceStatus.settings.subtitle", Some(options), cx);
             return vec![header, columns];
         }
         Some(WidgetKind::OpenApps) => return open_apps::page(hub, window, cx),
@@ -930,11 +955,24 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         Page::Widgets => widgets_page(hub, window, cx),
         Page::Apps => pages::apps(hub, cx),
         Page::Backup => pages::backup(hub, cx),
-        Page::About => pages::about(cx),
+        Page::About => pages::about(window, cx),
     };
-    // A page glides up as it appears; its scroll starts at the top.
+    // A page comes from where it is in the list, a drill-in from the right and the way back from the
+    // left; its groups follow one after the other. Its scroll starts at the top.
     let key = format!("settings-page:{}:{sections}:{}", page.title_key(), widget.is_some());
-    let enter = animate_from(SharedString::from(key.clone()), 0.0, 1.0, Transition::enter(cx), window, cx);
+    let place = (Page::ALL.iter().position(|p| *p == page).unwrap_or(0), sections || widget.is_some());
+    let way = window.use_keyed_state("settings-way", cx, |_, _| (place, (0.0, 0.0)));
+    let (from, mut toward) = *way.read(cx);
+    if from != place {
+        toward = if from.0 != place.0 {
+            (0.0, if place.0 > from.0 { 1.0 } else { -1.0 })
+        } else {
+            (if place.1 { 1.0 } else { -1.0 }, 0.0)
+        };
+        way.update(cx, |way, _| *way = (place, toward));
+    }
+    let come = cascade(SharedString::from(key.clone()), Transition::enter(cx), window, cx);
+    let enter = come.at(0);
     let c = &theme.tokens().colors;
     let header = div()
         .flex_none()
@@ -944,12 +982,9 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         .pb(s(12.0))
         .border_b_1()
         .border_color(hsla(c.stroke))
-        .child(heading(hub, window, cx));
+        .child(heading(hub, window, cx).relative().left(s(22.0 * toward.0 * (1.0 - enter))).opacity(enter));
     let header = (!own_header).then_some(header);
     let content = div()
-        .relative()
-        .top(s(10.0 * (1.0 - enter)))
-        .opacity(enter.clamp(0.0, 1.0))
         .flex()
         .flex_col()
         .gap(s(4.0))
@@ -958,11 +993,31 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         .pr(s(24.0))
         .pb(s(16.0))
         .when(own_header, |el| el.pt(s(24.0)).pl(s(16.0)))
-        .children(body);
+        .children(body.into_iter().enumerate().map(|(index, group)| {
+            let left = 1.0 - come.at(index);
+            div()
+                .flex_none()
+                .relative()
+                .left(s(22.0 * toward.0 * left))
+                .top(s(14.0 * toward.1 * left))
+                .opacity(1.0 - left)
+                .child(group)
+        }));
     let nav = nav(hub, window, cx);
     // The Zuno actions page brings its own header and panes, outside the shared scroll.
-    let widget = (page == Page::Widgets && hub.settings.widget == Some(WidgetKind::ZunoActions))
-        .then(|| zuno_actions::page(hub, window, cx));
+    let widget = (page == Page::Widgets && hub.settings.widget == Some(WidgetKind::ZunoActions)).then(|| {
+        let page = zuno_actions::page(hub, window, cx);
+        div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .left(s(22.0 * (1.0 - enter)))
+            .opacity(enter)
+            .child(page)
+            .into_any_element()
+    });
     div()
         .id("settings")
         .track_focus(&hub.settings.focus)

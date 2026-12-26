@@ -189,7 +189,7 @@ impl Hub {
         let prefs = &store.config.appearance;
         let dark = platform::uses_dark_mode(true);
         let choice = ThemeChoice::parse(&prefs.theme, users);
-        let current = personalize::apply(&choice.resolve(dark, users), prefs, platform::animations_enabled());
+        let current = personalize::plain(&choice.resolve(dark, users), prefs, platform::animations_enabled());
         let id = ThemeStore::new_id(&name, users);
         let captured = UserTheme::capture(&id, &name, &choice.base(dark, users), &current);
         if let Err(e) = store.theme_store().save(&captured) {

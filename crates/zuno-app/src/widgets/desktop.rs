@@ -35,7 +35,7 @@ use zuno_shell::{
 };
 use zuno_ui::Theme;
 
-use super::{Actions, window::WidgetWindow};
+use super::{Actions, live, window::WidgetWindow};
 use crate::{
     app::{HubRequest, Input, Inputs},
     hub::launch::SetRuntime,
@@ -44,6 +44,8 @@ use crate::{
 
 /// Window changes come in bursts; the Running sets widget follows once they settle.
 const WINDOWS_SETTLE: Duration = Duration::from_millis(60);
+/// Pause before looking which widgets the windows cover, long enough to skip most of a drag.
+const COVERED_SETTLE: Duration = Duration::from_millis(400);
 /// Gap kept from the screen edges and between widgets placed from the menu, logical px.
 const GAP: f32 = 12.0;
 
@@ -67,6 +69,7 @@ pub struct Desktop {
     runtime: SetRuntime,
     running: Vec<RunningSetView>,
     windows_task: Option<Task<()>>,
+    covered_task: Option<Task<()>>,
     midnight: Option<Task<()>>,
 }
 
@@ -81,6 +84,7 @@ impl Desktop {
             runtime: SetRuntime::default(),
             running: Vec::new(),
             windows_task: None,
+            covered_task: None,
             midnight: None,
         });
         cx.set_global(DesktopGlobal(desktop.clone()));
@@ -104,28 +108,14 @@ impl Desktop {
             .map(|w| w.kind)
             .filter(|k| config.widget_on_desktop(*k) && super::available(*k))
             .collect();
-        #[cfg(feature = "agent-usage")]
-        {
-            use super::kinds::agent_usage::feed;
-            feed::set_visible(feed::Place::Desktop, on_desktop.contains(&WidgetKind::AgentUsage), cx);
-        }
-        #[cfg(feature = "agents")]
-        {
-            use super::kinds::agents::feed;
-            feed::set_visible(feed::Place::Desktop, on_desktop.contains(&WidgetKind::Agents), cx);
-        }
-        #[cfg(feature = "discord")]
-        {
-            use super::kinds::discord::feed;
-            feed::set_visible(feed::Place::Desktop, on_desktop.contains(&WidgetKind::Discord), cx);
+        for kind in WidgetKind::ALL.into_iter().filter(|k| !on_desktop.contains(k)) {
+            live::set_shown(kind, live::Place::Desktop, false, cx);
         }
         let ghost = self.ghost.as_ref().map(|g| g.kind);
         let gone: Vec<WidgetKind> =
             self.windows.keys().filter(|k| !on_desktop.contains(k) && Some(**k) != ghost).copied().collect();
         for kind in gone {
-            if let Some(handle) = self.windows.remove(&kind) {
-                let _ = handle.update(cx, |_, window, _| window.remove_window());
-            }
+            self.close(kind, cx);
         }
         let watch = on_desktop.contains(&WidgetKind::RunningSets);
         winevents::watch_windows(Watcher::Widgets, watch);
@@ -138,16 +128,17 @@ impl Desktop {
             }
         }
         self.push_views(cx);
+        self.look_for_covered(cx);
         self.arm_midnight(on_desktop.contains(&WidgetKind::Subscriptions), cx);
     }
 
     fn push_views(&mut self, cx: &mut Context<Self>) {
         let today = widgets::today();
         let views: Vec<(WidgetKind, Option<model::WidgetView>)> = {
-            let store = Store::of(cx);
+            let (store, rates) = (Store::of(cx), super::exchange::rates(cx));
             self.windows
                 .keys()
-                .map(|&kind| (kind, model::widget_view(&store.config, kind, &store.apps, &self.running, today)))
+                .map(|&kind| (kind, model::widget_view(&store.config, kind, &store.apps, &self.running, today, rates)))
                 .collect()
         };
         for (kind, view) in views {
@@ -196,8 +187,45 @@ impl Desktop {
         }
     }
 
-    /// Window changes: the Running sets widget follows (coalesced).
+    /// Finds out, once window changes settle, which cards an app covers: a widget nobody can see
+    /// does not count as shown.
+    fn look_for_covered(&mut self, cx: &mut Context<Self>) {
+        if self.windows.is_empty() || self.covered_task.is_some() {
+            return;
+        }
+        self.covered_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COVERED_SETTLE).await;
+            let Ok(cards) = this.update(cx, |d, cx| {
+                d.covered_task = None;
+                d.windows
+                    .iter()
+                    .filter_map(|(kind, handle)| Some((*kind, handle.read(cx).ok()?.card_rect(cx))))
+                    .collect::<Vec<_>>()
+            }) else {
+                return;
+            };
+            let covered = cx
+                .background_spawn(async move {
+                    let frames = native::app_frames();
+                    cards
+                        .into_iter()
+                        .map(|(kind, card)| (kind, frames.iter().any(|f| f.contains(&card))))
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            let _ = this.update(cx, |d, cx| {
+                for (kind, covered) in covered {
+                    let shown = !covered && d.windows.contains_key(&kind);
+                    live::set_shown(kind, live::Place::Desktop, shown, cx);
+                }
+            });
+        }));
+    }
+
+    /// Window changes: covered widgets pause their feeds and the Running sets widget follows
+    /// (both coalesced).
     pub fn on_win_event(&mut self, event: WinEvent, cx: &mut Context<Self>) {
+        self.look_for_covered(cx);
         if event != WinEvent::WindowsChanged
             || !self.windows.contains_key(&WidgetKind::RunningSets)
             || self.windows_task.is_some()
@@ -259,6 +287,17 @@ impl Desktop {
         .detach();
     }
 
+    /// The widget fades out, then its window closes.
+    fn close(&mut self, kind: WidgetKind, cx: &mut Context<Self>) {
+        let Some(handle) = self.windows.remove(&kind) else { return };
+        let Ok(gone) = handle.update(cx, |w, _, cx| w.leave(cx)) else { return };
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(gone).await;
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        })
+        .detach();
+    }
+
     fn opened(&mut self, kind: WidgetKind, result: anyhow::Result<WindowHandle<WidgetWindow>>, cx: &mut Context<Self>) {
         self.opening.remove(&kind);
         let handle = match result {
@@ -279,7 +318,7 @@ impl Desktop {
             let _ = handle.update(cx, |w, _, cx| {
                 w.move_to(at, cx);
                 if !shown {
-                    w.hide(cx);
+                    w.hide();
                 }
             });
             if dropped {
@@ -318,7 +357,7 @@ impl Desktop {
                 let _ = handle.update(cx, |w, window, cx| {
                     w.move_to(at, cx);
                     if !w.surface().is_visible() {
-                        w.show(window, cx);
+                        w.show(window);
                     }
                 });
             }
@@ -332,7 +371,7 @@ impl Desktop {
         let Some(ghost) = self.ghost.as_mut().filter(|g| g.kind == kind) else { return };
         ghost.shown = false;
         if let Some(handle) = self.windows.get(&kind) {
-            let _ = handle.update(cx, |w, _, cx| w.hide(cx));
+            let _ = handle.update(cx, |w, _, _| w.hide());
         }
     }
 
@@ -348,10 +387,8 @@ impl Desktop {
     /// The drag ended over the hub or was abandoned: the ghost goes away.
     pub fn cancel_ghost(&mut self, cx: &mut Context<Self>) {
         let Some(ghost) = self.ghost.take() else { return };
-        if !Store::of(cx).config.widget_on_desktop(ghost.kind)
-            && let Some(handle) = self.windows.remove(&ghost.kind)
-        {
-            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        if !Store::of(cx).config.widget_on_desktop(ghost.kind) {
+            self.close(ghost.kind, cx);
         }
     }
 
@@ -446,7 +483,11 @@ fn place_of(widget: &DesktopWidget, displays: &[Display], cx: &App) -> (i32, i32
 /// A desktop widget's controls ask the hub, which can take focus and text input.
 fn actions(cx: &App) -> Actions {
     let sets = cx.global::<Inputs>().clone();
-    Actions { open_set: Rc::new(move |set_id, _, _| sets.send(Input::Hub(HubRequest::OpenSet(set_id)))) }
+    Actions {
+        open_set: Rc::new(move |set_id, _, _| sets.send(Input::Hub(HubRequest::OpenSet(set_id)))),
+        // The release that ends a move never reaches the card.
+        clicked: Rc::new(|_| true),
+    }
 }
 
 /// Edits the config and tells every surface (as the hub does).
