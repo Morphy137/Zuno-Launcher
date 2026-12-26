@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Features
+- **New installer window**: a guided tour shows the dock, sets, window and widgets while you install, update or remove Zuno. Folder, desktop shortcut and start with Windows are under Options, and removing Zuno can also delete your settings. Silent updates work as before.
 - **New icon**: a white Z with the dot of an open app on an orange, pink and violet tile, in the taskbar, the tray, the installer and the title bar.
 - **Icon families**: choose Phosphor Duotone (default) or Tabler Outline for every interface, widget and title bar glyph, independently of the theme.
 - **Music**: previous, play / pause and next in the dock preview, and a press or drag on the progress bar or ring jumps to that point of the track (when the player allows it). Track changes, playback starting or ending, jumps and the volume are animated, and the desktop card with nothing playing is centered.

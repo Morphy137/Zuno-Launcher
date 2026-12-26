@@ -960,6 +960,21 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   `/R` (start Zuno after a silent or passive install), `/NS` (no shortcuts), `/D=`. The uninstaller removes the
   program, shortcuts, sign-in entry and registry keys; deleting the config and cache is an unchecked option.
   `scripts/update-local.ps1` builds, installs with `/S /UPDATE /R` and checks the installed binary.
+- **Installer window** (owner decision, 2026-12-25): people see our own window instead of NSIS's pages. It shows
+  Zuno in use (dock, sets, window, widgets) as a guided tour a large pointer repeats, not something to play with,
+  over a thin dark footer with small buttons. **The window has one size, 1040 × 626, on every screen**: install,
+  options, progress, done, update, error and uninstall; options replace the tour's caption in the footer. It scales
+  whole only when the display has no room for it.
+  - `crates/zuno-setup` (`zuno-setup.exe`) is that window; the page is `installer/ui` (en/es), which also opens in a
+    browser with a bar to visit every screen (`target/<profile>/build/zuno-setup/*/out/page.html`). It is drawn by the
+    WebView2 of Windows: only the installer uses it, never Zuno. Without WebView2, NSIS's own pages appear.
+  - NSIS still does the work: `installer/build.ps1` appends its package to the window, which runs it silently with
+    `/UI=<window>` (progress), `/DESKTOP=` and `/STARTUP=` (options, both on by default). `/S` and `/P` go straight to
+    NSIS, so unattended updates are unchanged. The same window without a package is installed as the uninstaller
+    (`UninstallString`); `QuietUninstallString` stays NSIS's `uninstall.exe /S`.
+  - A `zuno.exe` that stays locked ends the setup with code 3 and the window offers to try again.
+  - `installer/build.ps1 -SkipBuild -Product ZunoTest` builds one with other keys and folders, to test it next to the
+    installed Zuno (run it with `ZUNO_ISOLATED` set).
 
 ## Visual iteration rules
 - Proposals are shown in **light mode, English, Fluent/Mica** until the structure is fixed;
