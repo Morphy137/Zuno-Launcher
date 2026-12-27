@@ -81,6 +81,7 @@ use self::{
 };
 use crate::{
     app::{HubRequest, Input, Inputs},
+    behind::Behind,
     perf,
     state::{Changes, Store},
     widgets::live,
@@ -99,6 +100,12 @@ impl DockTheme {
 
     pub fn set(tokens: ResolvedTheme, cx: &mut App) {
         let theme = Theme::new(tokens, &cx.text_system().all_font_names());
+        cx.set_global(Self(theme));
+    }
+
+    /// Swaps the tokens while an option is tried; the caller redraws the dock.
+    pub fn set_frame(tokens: ResolvedTheme, cx: &mut App) {
+        let theme = Self::of(cx).with_tokens(tokens);
         cx.set_global(Self(theme));
     }
 }
@@ -240,6 +247,8 @@ enum Gate {
 
 pub struct Dock {
     surface: Surface,
+    /// What the slab is made of.
+    behind: Behind,
     hwnd: isize,
     notch: Notch,
     shadow: LayeredWindow,
@@ -283,6 +292,7 @@ pub struct Dock {
     last_scroll_x: f32,
     gate: Gate,
     tip: TipState,
+    hanging: Option<tip::Hanging>,
     #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
     actions: zuno_actions::Preview,
     /// The control under the pointer now.
@@ -336,8 +346,8 @@ pub struct Dock {
     offset: f32,
     /// Page-px shape the region was built from: `(left, spec, extra)`.
     applied: Option<(f64, NotchSpec, Option<Rect>)>,
-    shadow_shown: Option<(f64, NotchSpec)>,
-    shadow_cache: Option<([u64; 7], Bitmap)>,
+    shadow_shown: Option<(f64, NotchSpec, bool)>,
+    shadow_cache: Option<([u64; 8], Bitmap)>,
     shadow_alpha: u8,
     shadow_target: u8,
     notch_key: Option<(u64, u64, HiddenStyle, [u8; 12])>,
@@ -381,6 +391,7 @@ impl Dock {
         winevents::install(move |event| inputs.send(Input::Win(event)));
         let hwnd = surface.raw_handle();
         let mut dock = Self {
+            behind: Behind::new(surface.clone()),
             surface,
             hwnd,
             notch,
@@ -409,6 +420,7 @@ impl Dock {
             last_scroll_x: 0.0,
             gate: Gate::Open,
             tip: TipState::default(),
+            hanging: None,
             actions: Default::default(),
             pointer_on: None,
             hovered: None,
@@ -1004,7 +1016,7 @@ impl Dock {
         self.applied = visible.then_some((page(left), spec, extra_rect));
         let shadow = self.mode == Mode::Expanded && !self.leaving && self.settled && self.union_width.is_none();
         match (shadow, self.shadow_shown) {
-            (true, shown) if shown != Some((page(left), spec)) => {
+            (true, shown) if shown != Some((page(left), spec, self.behind.composed())) => {
                 self.show_shadow(page(left), &spec, cx);
             }
             (false, Some(_)) => {
@@ -1071,7 +1083,9 @@ impl Dock {
 
     fn show_shadow(&mut self, left: f64, spec: &NotchSpec, cx: &App) {
         let scale = self.monitor.scale;
+        let hollow = self.behind.composed();
         let key = [
+            u64::from(hollow),
             spec.width.to_bits(),
             spec.height.to_bits(),
             spec.shoulder.to_bits(),
@@ -1084,7 +1098,7 @@ impl Dock {
             let look = &self.theme(cx).tokens().dock.body_shadow;
             let shadow =
                 geometry::Shadow { offset_y: f64::from(look.y), blur: f64::from(look.blur), color: bytes(look.color) };
-            self.shadow_cache = Some((key, geometry::shadow_bitmap(spec, scale, &shadow)));
+            self.shadow_cache = Some((key, geometry::shadow_bitmap(spec, scale, &shadow, hollow)));
         }
         let Some((_, bmp)) = &self.shadow_cache else { return };
         self.shadow_target = 255;
@@ -1097,7 +1111,7 @@ impl Dock {
         }
         self.shadow.show(Some(self.hwnd));
         self.shadow_alpha = alpha;
-        self.shadow_shown = Some((left, *spec));
+        self.shadow_shown = Some((left, *spec, hollow));
         if fade {
             self.notch.set_timer(TIMER_SHADOW_FADE, SHADOW_FADE_STEP_MS);
         }
@@ -1426,6 +1440,8 @@ impl Dock {
             return;
         }
         self.leaving = false;
+        // Here too: a hidden window may not draw again.
+        self.behind.hide();
         self.show = None;
         self.notch.kill_timer(TIMER_SHOW);
         self.notch.kill_timer(TIMER_EXIT);

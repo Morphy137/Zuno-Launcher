@@ -220,6 +220,9 @@ impl Desktop {
                 for (kind, covered) in covered {
                     let shown = !covered && d.windows.contains_key(&kind);
                     live::set_shown(kind, live::Place::Desktop, shown, cx);
+                    if let Some(handle) = d.windows.get(&kind) {
+                        let _ = handle.update(cx, |w, _, _| w.set_covered(covered));
+                    }
                 }
             });
         }));

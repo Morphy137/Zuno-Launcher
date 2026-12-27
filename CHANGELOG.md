@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Features
+- **Materials everywhere**: the background you choose now also covers the dock and the desktop widgets, and changes on all of them at once.
+- **Moving background**: soft lights drift slowly over the background. It stops when nobody can see it, and Settings › Personalization › Material turns it off.
+
+### Fixes
+- **Desktop widgets**: a widget covered by another window stops updating until it can be seen again, as intended.
+
 ## [0.6.0] - 2026-12-26
 
 ### Features

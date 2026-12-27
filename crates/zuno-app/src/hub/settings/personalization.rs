@@ -2,8 +2,8 @@
 //! transparency, shape, layout, icons and motion.
 
 use zuno_core::{
-    config::{Corners, Density, DockShape, IconStyle, MotionPref, TileSize, UI_SCALES},
-    dialog, personalize,
+    config::{Appearance, Corners, Density, DockShape, IconStyle, MotionPref, TileSize, UI_SCALES},
+    dialog, personalize, platform,
     tokens::Rgba,
 };
 use zuno_shell::gpui::{
@@ -324,6 +324,7 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
     items.push(gap(4.0, cx));
     items.extend(materials::hint(cx));
     items.push(transparency(hub, appearance.transparency, cx));
+    items.push(background_motion(&appearance, cx));
 
     items.push(group_title("settings.personalization.shape", cx));
     items.push(
@@ -908,6 +909,26 @@ fn transparency(hub: &Hub, saved: Option<u8>, cx: &mut Context<Hub>) -> AnyEleme
         cx,
     )
     .control(div().flex_none().flex().items_center().gap(gap_px).child(summary(text, cx)).child(slider))
+    .into_any_element()
+}
+
+/// The slow motion of the background; it needs full animations and says so.
+fn background_motion(appearance: &Appearance, cx: &mut Context<Hub>) -> AnyElement {
+    let on = Appearance { background_motion: true, ..appearance.clone() };
+    let held = !personalize::background_moves(&on, platform::animations_enabled());
+    card(
+        "settings-background-motion",
+        "sparkle",
+        "settings.backgroundMotion",
+        if held { "settings.backgroundMotion.held" } else { "settings.backgroundMotion.desc" },
+        cx,
+    )
+    .control(config_toggle(
+        "settings-background-motion-toggle",
+        t(cx, "settings.backgroundMotion"),
+        appearance.background_motion,
+        |c, v| c.appearance.background_motion = v,
+    ))
     .into_any_element()
 }
 

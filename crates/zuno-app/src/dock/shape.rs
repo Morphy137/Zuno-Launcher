@@ -6,6 +6,8 @@ use zuno_core::tokens::Rgba;
 
 /// Segments per quarter arc: smooth at 24 px radii on a 2x display.
 const ARC_SEGMENTS: usize = 12;
+/// How far a docked shape's material goes on above the screen.
+const ABOVE: f32 = 24.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Outline {
@@ -118,6 +120,35 @@ impl Outline {
         pts
     }
 
+    /// [`Outline::points`] for the material: a docked shape goes on above the screen, so that light
+    /// along its edge never draws a line at the top.
+    pub fn material(&self) -> Vec<(f32, f32)> {
+        let mut pts = self.points();
+        if !self.rim_closed() {
+            pts.extend([(self.left, self.top - ABOVE), (self.right(), self.top - ABOVE)]);
+        }
+        pts
+    }
+
+    /// The lower edge left open between `from` and `to`, where something hangs from it: the rim
+    /// in two parts. The whole rim when the opening is not within that edge.
+    pub fn rim_around(&self, (from, to): (f32, f32)) -> Vec<Vec<(f32, f32)>> {
+        let rim = self.rim();
+        let low = self.bottom() - 0.5;
+        let edge = rim.windows(2).position(|pair| {
+            pair.iter().all(|p| (p.1 - low).abs() < 0.01) && pair[0].0 <= from && pair[1].0 >= to && from < to
+        });
+        let Some(edge) = edge else { return vec![rim] };
+        let (mut before, mut after) = (rim[..=edge].to_vec(), rim[edge + 1..].to_vec());
+        before.push((from, low));
+        after.insert(0, (to, low));
+        if self.rim_closed() {
+            after.append(&mut before);
+            return vec![after];
+        }
+        vec![before, after]
+    }
+
     /// The 1 px rim light along the outline (closed for detached shapes, open along the screen edge
     /// for docked ones), 0.5 px inside the shape, to be stroked 1 px wide.
     pub fn rim(&self) -> Vec<(f32, f32)> {
@@ -221,6 +252,18 @@ mod tests {
         assert!((last.0 - 100.0).abs() < 1e-3 && last.1.abs() < 1e-3);
         assert_eq!(o.body(), (110.0, 490.0));
         assert!(!o.rim_closed());
+    }
+
+    #[test]
+    fn the_rim_opens_where_a_label_hangs() {
+        let parts = dock().rim_around((250.0, 330.0));
+        assert_eq!(parts.len(), 2);
+        assert_eq!((parts[0].last(), parts[1].first()), (Some(&(250.0, 47.5)), Some(&(330.0, 47.5))));
+        // A closed one stays one line, open there.
+        let closed = island().rim_around((250.0, 330.0));
+        assert_eq!((closed.len(), closed[0][0], closed[0].last()), (1, (330.0, 53.5), Some(&(250.0, 53.5))));
+        assert_eq!(dock().rim_around((0.0, 0.0)), vec![dock().rim()]);
+        assert!(dock().material().iter().any(|p| p.1 < 0.0) && island().material() == island().points());
     }
 
     #[test]

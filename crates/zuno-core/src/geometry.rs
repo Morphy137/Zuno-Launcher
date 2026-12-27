@@ -361,8 +361,9 @@ fn gaussian_blur(mask: Vec<f32>, w: usize, h: usize, sigma: f64) -> Vec<f32> {
 }
 
 /// The shape's drop shadow as a bitmap for a click-through layered window behind the dock.
-/// `blur` follows CSS (Gaussian sigma = blur / 2); rows above the screen edge are dropped.
-pub fn shadow_bitmap(spec: &NotchSpec, scale: f64, shadow: &Shadow) -> Bitmap {
+/// `blur` follows CSS (Gaussian sigma = blur / 2); rows above the screen edge are dropped. A
+/// `hollow` one is left out under the shape, for a dock that can be seen through.
+pub fn shadow_bitmap(spec: &NotchSpec, scale: f64, shadow: &Shadow, hollow: bool) -> Bitmap {
     let sigma = shadow.blur / 2.0 * scale;
     let pad = (sigma * 3.0).ceil() as i32;
     let dy = (shadow.offset_y * scale).round() as i32;
@@ -373,10 +374,12 @@ pub fn shadow_bitmap(spec: &NotchSpec, scale: f64, shadow: &Shadow) -> Bitmap {
     // Shape pixels at (sx, sy) land at (sx + pad, sy + top_pad + dy) in the bitmap.
     let mask = coverage_mask(spec, scale, -pad, -(top_pad + dy), width, height);
     let blurred = if sigma > 0.0 { gaussian_blur(mask, width as usize, height as usize, sigma) } else { mask };
+    let shape = hollow.then(|| coverage_mask(spec, scale, -pad, -top_pad, width, height));
     let [r, g, b, a] = shadow.color;
     let mut pixels = vec![0u8; (width * height * 4) as usize];
     for (i, v) in blurred.iter().enumerate() {
-        let alpha = (v.clamp(0.0, 1.0) * a as f32 / 255.0).min(1.0);
+        let open = shape.as_ref().map_or(1.0, |shape| 1.0 - shape[i].clamp(0.0, 1.0));
+        let alpha = (v.clamp(0.0, 1.0) * open * a as f32 / 255.0).min(1.0);
         let px = &mut pixels[i * 4..i * 4 + 4];
         px[0] = (b as f32 * alpha).round() as u8;
         px[1] = (g as f32 * alpha).round() as u8;
@@ -389,7 +392,7 @@ pub fn shadow_bitmap(spec: &NotchSpec, scale: f64, shadow: &Shadow) -> Bitmap {
 /// The collapsed micro notch: `fill` shape with its shadow, centred in a band `band_width` wide
 /// whose top `EDGE_BAND` rows are invisible (alpha 1) but still catch the mouse.
 pub fn micro_notch_bitmap(scale: f64, band_width: f64, fill: [u8; 4], shadow: &Shadow) -> Bitmap {
-    let shadow_bmp = shadow_bitmap(&MICRO, scale, shadow);
+    let shadow_bmp = shadow_bitmap(&MICRO, scale, shadow, false);
     let width = phys(band_width, scale).max(shadow_bmp.width);
     let height = shadow_bmp.height.max(phys(EDGE_BAND, scale));
     let notch_x = (width - phys(MICRO.width, scale)) / 2;
@@ -769,7 +772,7 @@ mod tests {
     fn shadow_is_soft_centred_and_below_the_shape() {
         let shadow = Shadow { offset_y: 8.0, blur: 24.0, color: [0, 0, 0, 0x29] };
         for s in SCALES {
-            let bmp = shadow_bitmap(&DOCK, s, &shadow);
+            let bmp = shadow_bitmap(&DOCK, s, &shadow, false);
             assert_eq!(bmp.left, -(3.0 * 12.0 * s).ceil() as i32);
             let alpha = |x: i32, y: i32| bmp.pixels[((y * bmp.width + x) * 4 + 3) as usize];
             let mid = bmp.width / 2;
@@ -784,11 +787,15 @@ mod tests {
                     assert!((alpha(x, y) as i32 - alpha(bmp.width - 1 - x, y) as i32).abs() <= 2);
                 }
             }
+            // Left out under a see-through dock, the same around it.
+            let hollow = shadow_bitmap(&DOCK, s, &shadow, true);
+            let left = |x: i32, y: i32| hollow.pixels[((y * bmp.width + x) * 4 + 3) as usize];
+            assert_eq!((left(mid, phys(40.0, s)), left(mid, below)), (0, alpha(mid, below)));
             // Premultiplied black: colour channels stay 0.
             assert!(bmp.pixels.chunks(4).all(|p| p[0] == 0 && p[1] == 0 && p[2] == 0));
 
             // E5 floating island shadow keeps top >= 0 and spans below top_gap + height.
-            let island_bmp = shadow_bitmap(&ISLAND, s, &shadow);
+            let island_bmp = shadow_bitmap(&ISLAND, s, &shadow, false);
             assert!(island_bmp.top >= 0);
             assert!(island_bmp.height >= phys(ISLAND.height + shadow.offset_y, s));
             let island_alpha = |x: i32, y: i32| island_bmp.pixels[((y * island_bmp.width + x) * 4 + 3) as usize];

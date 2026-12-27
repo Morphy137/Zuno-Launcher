@@ -32,6 +32,7 @@ use super::{
     tokens::press,
 };
 use crate::state::Store;
+use zuno_shell::backdrop::Cut;
 
 const DOT_ACTIVE_DIAMETER: f32 = 6.0;
 const DOT_INACTIVE_DIAMETER: f32 = 4.5;
@@ -497,6 +498,7 @@ impl Render for Dock {
             });
         }
         if !visible {
+            self.behind.hide();
             self.hits.clear();
             self.music.well = None;
             self.sync_natives(&full, None, None, true, window, cx);
@@ -528,45 +530,6 @@ impl Render for Dock {
         let slab = shape::slab(c.surface_solid, c.surface_top, outline.height, full.height);
         let sheen = shape::sheen(c.sheen, outline.height, full.height);
         let rim = look.rim;
-        let decoration_theme = theme.clone();
-        children.push(
-            canvas(
-                |_, _, _| (),
-                move |bounds, _, window, _| {
-                    let pts = points(&outline.points(), bounds.origin);
-                    let mut fill = PathBuilder::fill();
-                    fill.add_polygon(&pts, true);
-                    if let Ok(path) = fill.build() {
-                        window.paint_path(path, gradient(slab, alpha));
-                    }
-                    if let Some(sheen) = sheen {
-                        let mut fill = PathBuilder::fill();
-                        fill.add_polygon(&pts, true);
-                        if let Ok(path) = fill.build() {
-                            window.paint_path(path, gradient(sheen, alpha));
-                        }
-                    }
-                    if let Some(interior) = outline.decoration_bounds() {
-                        let [left, top, width, height] = interior;
-                        let mut artwork = rect(left, top, width, height);
-                        artwork.origin += bounds.origin;
-                        let opacity = (outline.height / full.height.max(1.0)).clamp(0.0, 1.0);
-                        zuno_ui::surface::paint_dock(window, artwork, decoration_theme.tokens(), alpha * opacity);
-                    }
-                    let mut stroke = PathBuilder::stroke(px(1.0));
-                    stroke.add_polygon(&points(&outline.rim(), bounds.origin), outline.rim_closed());
-                    if let Ok(path) = stroke.build() {
-                        window.paint_path(path, hsla(rim.with_opacity(alpha)));
-                    }
-                },
-            )
-            .absolute()
-            .left_0()
-            .top_0()
-            .size_full()
-            .into_any_element(),
-        );
-
         // ---- Content, clipped to the live body ----
         let (b0, b1) = outline.body();
         let u = move |v: f32| v * z;
@@ -1094,6 +1057,67 @@ impl Render for Dock {
             }
             overlay_animating |= animating;
         }
+        // ---- Slab, under everything; last, as it goes on into the label ----
+        let mut shapes = vec![outline.material()];
+        shapes.extend(self.hanging.as_ref().map(|hanging| hanging.outline.clone()));
+        let shift = self.offset;
+        let cut = Cut {
+            // Labels hang below the body.
+            bounds: [outline.left - shift, outline.top, outline.width, outline.height],
+            below: super::tip::TIP_HEIGHT * z,
+            radius: outline.corner,
+            outlines: shapes.into_iter().map(|s| s.into_iter().map(|(x, y)| (x - shift, y)).collect()).collect(),
+            shoulder: outline.shoulder,
+            opacity: alpha,
+        };
+        let glass = self.behind.show(tokens, [c.surface_solid, c.surface_top], cut, window);
+        let rims = match &self.hanging {
+            Some(hanging) if glass => outline.rim_around(hanging.gap),
+            _ => vec![outline.rim()],
+        };
+        let closed = outline.rim_closed() && !(glass && self.hanging.is_some());
+        let decoration_theme = theme.clone();
+        children.insert(
+            0,
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    let pts = points(&outline.points(), bounds.origin);
+                    let mut fill = PathBuilder::fill();
+                    fill.add_polygon(&pts, true);
+                    if !glass && let Ok(path) = fill.build() {
+                        window.paint_path(path, gradient(slab, alpha));
+                    }
+                    if let Some(sheen) = sheen {
+                        let mut fill = PathBuilder::fill();
+                        fill.add_polygon(&pts, true);
+                        if let Ok(path) = fill.build() {
+                            window.paint_path(path, gradient(sheen, alpha));
+                        }
+                    }
+                    if let Some(interior) = outline.decoration_bounds() {
+                        let [left, top, width, height] = interior;
+                        let mut artwork = rect(left, top, width, height);
+                        artwork.origin += bounds.origin;
+                        let opacity = (outline.height / full.height.max(1.0)).clamp(0.0, 1.0);
+                        zuno_ui::surface::paint_dock(window, artwork, decoration_theme.tokens(), alpha * opacity);
+                    }
+                    for part in &rims {
+                        let mut stroke = PathBuilder::stroke(px(1.0));
+                        stroke.add_polygon(&points(part, bounds.origin), closed);
+                        if let Ok(path) = stroke.build() {
+                            window.paint_path(path, hsla(rim.with_opacity(alpha)));
+                        }
+                    }
+                },
+            )
+            .absolute()
+            .left_0()
+            .top_0()
+            .size_full()
+            .into_any_element(),
+        );
+
         if self.card.is_some() && (suppress_overlays || preview || self.mode != Mode::Expanded) {
             self.close_card(cx);
         }
