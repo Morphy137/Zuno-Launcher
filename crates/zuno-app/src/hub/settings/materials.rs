@@ -1,5 +1,5 @@
-//! Settings › Personalization › Window background: one live-looking tile per material, painted
-//! from the material's own recipe, and why Windows may be showing the solid look instead.
+//! Settings › Personalization › Background: the gallery with one live-looking card per material,
+//! painted from the material's own recipe, and why Windows may be showing the solid look instead.
 
 use std::sync::Arc;
 
@@ -8,24 +8,21 @@ use zuno_core::{
     config::{Appearance, MaterialPref},
     material::Recipe,
     material_preview::{self, PANE, PANE_RADIUS},
-    tokens::{ResolvedTheme, Rgba, Shadow},
+    tokens::{ResolvedTheme, Rgba},
 };
 use zuno_shell::{
     backdrop::{self, Effects},
     gpui::{
-        self, AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _,
-        RenderImage, Role, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Toggled,
-        Window, div, img, prelude::FluentBuilder as _, relative,
+        AnyElement, App, Context, Div, IntoElement, ObjectFit, ParentElement as _, RenderImage, SharedString,
+        Styled as _, StyledImage as _, Window, div, img, relative,
     },
 };
 use zuno_ui::{
     Theme,
-    actions::{Activate, CONTEXT},
-    components::InfoBar,
+    components::{InfoBar, PreviewCard},
     i18n::{t, t_with},
-    motion::{Transition, animate, child_id},
-    style::{focus_handle, focus_ring, focus_visible, mix, pointer, track_pointer},
-    theme::{TextSize, hsla},
+    motion::{Transition, animate},
+    theme::hsla,
 };
 
 use super::{Hub, edit};
@@ -46,11 +43,10 @@ const OFFERS: [Offer; 7] = [
     Offer { material: MaterialPref::Solid, key: "solid" },
 ];
 
-/// Size of a tile's picture in logical px. It stretches to the tile's width.
-const PICTURE: (f32, f32) = (196.0, 104.0);
-const GAP: f32 = 8.0;
+/// Size of a card's picture in logical px. It stretches to the card's width.
+const PICTURE: (f32, f32) = (270.0, 104.0);
 
-/// The tiles' looks and pictures. Pictures are painted off the main thread, all together, and
+/// The cards' looks and pictures. Pictures are painted off the main thread, all together, and
 /// again when the theme or the transparency changes; the last ones show until then.
 #[derive(Default)]
 pub struct Previews {
@@ -137,45 +133,27 @@ fn picture(recipe: Option<&Recipe>, solid: [Rgba; 2], size: (usize, usize), scal
     Some(Arc::new(RenderImage::new([Frame::new(image)])))
 }
 
-/// The tiles in a page `width` logical px wide: all in one row where they fit.
-pub fn grid(hub: &mut Hub, width: f32, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
+/// The gallery's cards, one per material.
+pub fn cards(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
     paint(hub, window, cx);
-    let columns = [OFFERS.len(), 4, 3].into_iter().find(|&n| width / n as f32 >= 165.0).unwrap_or(2);
-    let theme = Theme::of(cx).clone();
     let selected = Store::of(cx).config.appearance.material;
-    let fade =
-        animate("settings-materials-fade", hub.settings.previews.shown as f32, Transition::enter(cx), window, cx);
-    let fresh = (fade - (hub.settings.previews.shown as f32 - 1.0)).clamp(0.0, 1.0);
+    let shown = hub.settings.previews.shown as f32;
+    let fade = animate("settings-materials-fade", shown, Transition::enter(cx), window, cx);
+    let fresh = (fade - (shown - 1.0)).clamp(0.0, 1.0);
     let previews = &hub.settings.previews;
-    let mut tiles = Vec::new();
-    for (index, offer) in OFFERS.iter().enumerate() {
-        let Some(look) = previews.looks.get(index) else { break };
+    let options = OFFERS.iter().zip(&previews.looks).enumerate().map(|(index, (offer, look))| {
         let pictures = [previews.before.get(index).cloned(), previews.pictures.get(index).cloned()];
-        tiles.push((offer, look.clone(), pictures));
-    }
-    let mut rows = Vec::new();
-    let mut tiles = tiles.into_iter().peekable();
-    while tiles.peek().is_some() {
-        let mut row = div().w_full().flex().gap(theme.px(GAP));
-        for _ in 0..columns {
-            let cell = tiles.next().map(|(offer, look, pictures)| {
-                tile(offer, look, pictures, fresh, offer.material == selected, window, cx)
-            });
-            row = row.child(div().flex_1().flex_basis(gpui::px(0.)).min_w_0().children(cell));
-        }
-        rows.push(row);
-    }
-    div()
-        .id("settings-materials")
-        .flex_none()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(theme.px(GAP))
-        .role(Role::RadioGroup)
-        .aria_label(t(cx, "settings.material"))
-        .children(rows)
-        .into_any_element()
+        let name = t(cx, &format!("settings.material.{}", offer.key));
+        let about = t(cx, &format!("settings.material.{}.desc", offer.key));
+        let label = t_with(cx, "settings.material.label", &[("name", &name), ("about", &about)]);
+        let id = SharedString::from(format!("settings-material:{}", offer.key));
+        let select = |_: &mut Window, cx: &mut App| edit(cx, |c| c.appearance.material = offer.material);
+        PreviewCard::new(id, name, about, preview(look, pictures, fresh, cx), select)
+            .label(label)
+            .selected(offer.material == selected)
+            .into_any_element()
+    });
+    options.collect()
 }
 
 /// A sample of what sits on the material: a title, a card with an accent mark, and lines of text.
@@ -220,110 +198,27 @@ fn sample(theme: &Theme, look: &ResolvedTheme) -> Div {
         )
 }
 
-fn tile(
-    offer: &'static Offer,
-    look: ResolvedTheme,
+fn preview(
+    look: &ResolvedTheme,
     [before, picture]: [Option<Arc<RenderImage>>; 2],
     fresh: f32,
-    selected: bool,
-    window: &mut Window,
-    cx: &mut App,
+    cx: &App,
 ) -> impl IntoElement + use<> {
-    let name = t(cx, &format!("settings.material.{}", offer.key));
-    let about = t(cx, &format!("settings.material.{}.desc", offer.key));
-    let id = gpui::ElementId::from(SharedString::from(format!("settings-material:{}", offer.key)));
-    let state = pointer(&id, window, cx);
-    let hovered = state.read(cx).hovered;
-    let focus = focus_handle(&id, window, cx);
-    let ring = focus_visible(&focus, window);
-    let on = |on: bool| f32::from(u8::from(on));
-    let hover = animate(child_id(&id, "hover"), on(hovered), Transition::hover(cx), window, cx);
-    let radio = animate(child_id(&id, "radio"), on(selected), Transition::enter(cx), window, cx);
-
-    let theme = Theme::of(cx).clone();
-    let c = &theme.tokens().colors;
-    let s = |v: f32| theme.px(v);
+    let theme = Theme::of(cx);
     let radius = theme.radius_control();
     let layer = |image: Arc<RenderImage>, opacity: f32| {
         let filled = img(image).size_full().object_fit(ObjectFit::Fill).rounded(radius).opacity(opacity);
         div().absolute().top_0().left_0().size_full().child(filled)
     };
-    let preview = div()
+    div()
         .relative()
         .w_full()
-        .h(s(PICTURE.1))
+        .h(theme.px(PICTURE.1))
         .rounded(radius)
-        .bg(hsla(c.surface_solid))
+        .bg(hsla(theme.tokens().colors.surface_solid))
         .children(before.filter(|_| fresh < 1.0).map(|image| layer(image, 1.0)))
         .children(picture.map(|image| layer(image, fresh)))
-        .child(sample(&theme, &look));
-    let dot =
-        div().flex_none().mt(s(1.0)).size(s(16.0)).rounded(s(8.0)).border(s(1.0 + 4.0 * radio)).border_color(mix(
-            hsla(c.toggle_off_knob),
-            hsla(c.accent),
-            radio,
-        ));
-    let text = div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(s(1.0))
-        .child(
-            div()
-                .text_size(theme.text_size(TextSize::Control))
-                .line_height(s(18.0))
-                .whitespace_nowrap()
-                .overflow_hidden()
-                .text_ellipsis()
-                .when(selected, |el| el.font_weight(theme.semibold()))
-                .child(name.clone()),
-        )
-        .child(
-            // Two lines, so every tile of a row is as tall as the next one.
-            div()
-                .h(s(30.0))
-                .overflow_hidden()
-                .text_size(theme.text_size(TextSize::Small))
-                .line_height(s(15.0))
-                .text_color(hsla(c.text_secondary))
-                .child(about.clone()),
-        );
-    let mut shadows =
-        vec![theme.shadow(&Shadow {
-            spread: 1.0 + radio,
-            ..Shadow::inset(0.0, 0.0, 0.0, c.accent.mix(radio, c.card_stroke))
-        })];
-    shadows.extend(theme.shadows(&theme.tokens().shadows.setting_card));
-    let select = move |cx: &mut App| edit(cx, |c| c.appearance.material = offer.material);
-    let card = div()
-        .id(id)
-        .relative()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(s(8.0))
-        .p(s(8.0))
-        .rounded(radius)
-        .bg(theme.gradient(&theme.tokens().gradients.card))
-        .shadow(shadows)
-        .text_color(hsla(c.text_primary))
-        .track_focus(&focus)
-        .key_context(CONTEXT)
-        .role(Role::RadioButton)
-        .aria_label(t_with(cx, "settings.material.label", &[("name", &name), ("about", &about)]))
-        .aria_toggled(if selected { Toggled::True } else { Toggled::False })
-        .when(hover > 0.001, |el| {
-            el.child(
-                div().absolute().inset_0().rounded(radius).bg(hsla(c.card_top).opacity(hover * hsla(c.card_top).a)),
-            )
-        })
-        .child(preview)
-        .child(div().flex().gap(s(9.0)).px(s(2.0)).child(dot).child(text))
-        .when(ring, |el| el.child(focus_ring(&theme, radius, 2.0)))
-        .on_click(move |_, _, cx| select(cx))
-        .on_action(move |_: &Activate, _, cx| select(cx));
-    track_pointer(card, &state)
+        .child(sample(theme, look))
 }
 
 /// Why the chosen material shows as a solid window, if Windows holds it back.

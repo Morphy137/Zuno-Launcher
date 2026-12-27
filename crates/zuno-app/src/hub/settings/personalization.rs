@@ -23,8 +23,8 @@ use zuno_ui::{
 };
 
 use super::{
-    Hub, NAV_WIDTH, Notice, ThemeDialog, ThemeMenu, ThemeOption, action, config_dropdown, config_toggle, edit, gap,
-    group_title, materials, summary,
+    Hub, Notice, ThemeDialog, ThemeMenu, ThemeOption, action, config_dropdown, config_toggle, edit, gap, group_title,
+    materials, summary,
 };
 use crate::{
     hub::{home::on_hub, ui},
@@ -108,6 +108,7 @@ impl Hub {
         self.settings.theme_name.update(cx, |s, cx| s.set_value("", window, cx));
         self.settings.theme_dialog = Some(dialog);
         self.settings.theme_dialog_open = true;
+        self.settings.look_at_materials(cx);
         cx.notify();
     }
 
@@ -137,10 +138,9 @@ fn themes(_hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {
     vec![header.control(button).into_any_element()]
 }
 
-fn theme_grid(hub: &Hub, width: f32, cx: &mut Context<Hub>) -> AnyElement {
+fn theme_cards(hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {
     let selected = Store::of(cx).config.appearance.theme.clone();
     let options = &hub.settings.data.themes;
-    let theme = Theme::of(cx).clone();
     let mut cards: Vec<AnyElement> = Vec::new();
     for option in options {
         let name = theme_name(option, cx);
@@ -177,16 +177,27 @@ fn theme_grid(hub: &Hub, width: f32, cx: &mut Context<Hub>) -> AnyElement {
         }
         cards.push(card.into_any_element());
     }
+    cards
+}
+
+/// A gallery's cards in one or two columns.
+fn gallery_grid(
+    id: &'static str,
+    label: SharedString,
+    width: f32,
+    cards: Vec<AnyElement>,
+    theme: &Theme,
+) -> impl IntoElement + use<> {
     // Dialog adds 20 px of padding on either side.
     let mut grid = div()
-        .id("settings-themes")
+        .id(id)
         .flex_none()
         .flex()
         .flex_col()
         .gap(theme.px(8.0))
         .mt(theme.px(4.0))
         .role(Role::RadioGroup)
-        .aria_label(t(cx, "settings.theme"));
+        .aria_label(label);
     let two_columns = width >= 480.0;
     let mut cards = cards.into_iter().peekable();
     while cards.peek().is_some() {
@@ -196,7 +207,28 @@ fn theme_grid(hub: &Hub, width: f32, cx: &mut Context<Hub>) -> AnyElement {
         let row = div().flex().gap(theme.px(8.0)).child(cell(first));
         grid = grid.child(if two_columns { row.child(cell(second)) } else { row });
     }
-    grid.into_any_element()
+    grid
+}
+
+/// The dialog that offers `cards`: every theme, or every material.
+fn gallery(
+    [id, scroll, grid]: [&'static str; 3],
+    title: SharedString,
+    cards: Vec<AnyElement>,
+    hub: &Hub,
+    window: &Window,
+    cx: &mut Context<Hub>,
+) -> AnyElement {
+    let theme = Theme::of(cx).clone();
+    let view = window.viewport_size();
+    let height = (view.height - theme.px(150.0)).clamp(gpui::px(100.0), theme.px(480.0));
+    let width = (f32::from(view.width) / theme.tokens().ui_scale - 32.0).clamp(240.0, 620.0);
+    let grid = gallery_grid(grid, title.clone(), width, cards, &theme);
+    let close = on_hub(cx, |hub, window, cx| hub.close_theme_dialog(window, cx));
+    Dialog::new(id, hub.settings.theme_dialog_open, title, close)
+        .width(width)
+        .child(ScrollArea::new(scroll).h(height).child(grid))
+        .into_any_element()
 }
 
 fn colors(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement {
@@ -316,12 +348,12 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
 
     items.push(group_title("settings.personalization.material", cx));
     items.push(
-        card("settings-material", "layers", "settings.material", "settings.material.desc", cx).into_any_element(),
+        card("settings-material", "layers", "settings.material", "settings.material.desc", cx)
+            .control(action("settings-material-open", "settings.material.open", cx, |hub, window, cx| {
+                hub.open_theme_dialog(ThemeDialog::Materials, window, cx);
+            }))
+            .into_any_element(),
     );
-    items.push(gap(4.0, cx));
-    let width = f32::from(window.viewport_size().width) / Theme::of(cx).tokens().ui_scale - NAV_WIDTH - 32.0;
-    items.push(materials::grid(hub, width, window, cx));
-    items.push(gap(4.0, cx));
     items.extend(materials::hint(cx));
     items.push(transparency(hub, appearance.transparency, cx));
     items.push(background_motion(&appearance, cx));
@@ -961,27 +993,19 @@ fn ui_scale(current: u32, surface: &'static str, cx: &mut Context<Hub>) -> AnyEl
     card(id, "textSize", title, desc, cx).control(dropdown).into_any_element()
 }
 
-pub fn overlays(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
+pub fn overlays(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
     let mut overlays = Vec::new();
     let close = || |hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>| hub.close_theme_dialog(window, cx);
     match hub.settings.theme_dialog.clone() {
         Some(ThemeDialog::Gallery) => {
-            let height = (f32::from(window.viewport_size().height) - f32::from(Theme::of(cx).px(150.0)))
-                .clamp(100.0, f32::from(Theme::of(cx).px(480.0)));
-            let width = ((f32::from(window.viewport_size().width) / Theme::of(cx).tokens().ui_scale) - 32.0)
-                .clamp(240.0, 620.0);
-            let grid = theme_grid(hub, width, cx);
-            overlays.push(
-                Dialog::new(
-                    "settings-theme-gallery",
-                    hub.settings.theme_dialog_open,
-                    t(cx, "settings.theme"),
-                    on_hub(cx, close()),
-                )
-                .width(width)
-                .child(ScrollArea::new("settings-theme-gallery-scroll").h(gpui::px(height)).child(grid))
-                .into_any_element(),
-            );
+            let cards = theme_cards(hub, cx);
+            let ids = ["settings-theme-gallery", "settings-theme-gallery-scroll", "settings-themes"];
+            overlays.push(gallery(ids, t(cx, "settings.theme"), cards, hub, window, cx));
+        }
+        Some(ThemeDialog::Materials) => {
+            let cards = materials::cards(hub, window, cx);
+            let ids = ["settings-material-gallery", "settings-material-gallery-scroll", "settings-materials"];
+            overlays.push(gallery(ids, t(cx, "settings.material"), cards, hub, window, cx));
         }
         Some(ThemeDialog::Save) => {
             let empty = hub.settings.theme_name.read(cx).value().trim().is_empty();

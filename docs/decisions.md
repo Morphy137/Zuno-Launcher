@@ -1090,8 +1090,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     until they reach 3:1 against the surface (glyph 4.5:1 on dark), and the text on the accent is white or
     dark ink, whichever contrasts more.
   - **Material**: background of the window, the dock and the desktop widgets (owner request: one look everywhere;
-    before, only the window had it), theme default / Mica / Mica Alt / Acrylic / Liquid Glass / Aurora / Solid, chosen from tiles painted from the same recipe as the window
-    (`zuno-core/src/material_preview.rs`), plus a transparency slider (0–100, 50 = the theme) that is seen on
+    before, only the window had it), theme default / Mica / Mica Alt / Acrylic / Liquid Glass / Aurora / Solid. **Open materials** shows them in
+    a gallery like the one of themes (owner request: names were hard to read on the page's own material; same dialog
+    and `PreviewCard`), each painted from the same recipe as the window (`zuno-core/src/material_preview.rs`), plus a transparency slider (0–100, 50 = the theme) that is seen on
     all of them while it is dragged.
     - Each material is a **recipe** (`zuno-core/src/material.rs`): what it looks at (wallpaper or the windows behind),
       blur, saturation, theme tint, colour clouds, sheen, pointer light, rim, lens band and grain. Windows' own
