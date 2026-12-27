@@ -12,12 +12,13 @@ use zuno_core::{
 };
 use zuno_shell::gpui::{
     AnyElement, App, Bounds, Context, FontWeight, IntoElement as _, ParentElement as _, PathBuilder, SharedString,
-    Styled as _, Window, canvas, div, point, px, size,
+    Styled as _, Window, canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 use zuno_ui::{
     Theme,
     i18n::t,
     i18n::t_with,
+    style::hollow_shadow,
     theme::{box_shadow, hsla},
 };
 
@@ -45,7 +46,7 @@ const DRIP_PAD: f32 = DRIP_FILLET + DRIP_INNER_PAD;
 const DRIP_PAD_MIN: f32 = DRIP_FILLET + DRIP_INNER_PAD_MIN;
 const CAPSULE_PAD: f32 = 14.0;
 const TIP_GAP: f32 = 6.0;
-const TIP_HEIGHT: f32 = 30.0;
+pub(super) const TIP_HEIGHT: f32 = 30.0;
 const TIP_MARGIN: f32 = zuno_core::tokens::sizes::SCREEN_MARGIN;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,6 +54,13 @@ pub struct Tip {
     pub control: Control,
     /// Centre of the control, logical px of the window.
     pub anchor_x: f32,
+}
+
+/// A drip label hanging from a see-through dock: its outline on the canvas, and the part of the
+/// dock's lower edge it flows out of.
+pub(super) struct Hanging {
+    pub outline: Vec<(f32, f32)>,
+    pub gap: (f32, f32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -555,6 +563,7 @@ impl Dock {
         window: &mut Window,
         cx: &App,
     ) -> Option<(AnyElement, Bounds<zuno_shell::gpui::Pixels>, bool)> {
+        self.hanging = None;
         let configured = self.tip_kind();
         let m = &theme.tokens().motion;
         let floating = allowed && self.floating();
@@ -634,6 +643,14 @@ impl Dock {
                 let (edge, rim) = (look.edge, look.rim);
                 let outline = drip_outline(width, h, z);
                 let shadow = box_shadow(&Shadow { ..look.drip_shadow }, z);
+                // On a see-through dock the slab's own material goes on into the tab.
+                let glass = self.behind.composed();
+                let rise = (1.0 - p) * h;
+                let tucked = outline.shoulder * (rise / outline.shoulder.max(1.0)).clamp(0.0, 1.0).sqrt();
+                self.hanging = glass.then(|| Hanging {
+                    outline: Outline { left, top: top - rise, ..outline }.points(),
+                    gap: (left + tucked, left + width - tucked),
+                });
                 let body = div()
                     .absolute()
                     .left(px(40.0 * z))
@@ -649,7 +666,8 @@ impl Dock {
                             .w(px((width - 2.0 * outline.shoulder).max(0.0)))
                             .h(px(h))
                             .rounded_b(px(outline.corner))
-                            .shadow(vec![shadow]),
+                            .when(!glass, |el| el.shadow(vec![shadow.clone()]))
+                            .when(glass, |el| el.child(hollow_shadow(shadow, px(outline.corner)))),
                     )
                     .child(
                         canvas(
@@ -660,7 +678,7 @@ impl Dock {
                                 let pts: Vec<_> = o.points().iter().map(|&(x, y)| point(px(x), px(y + y0))).collect();
                                 let mut fill = PathBuilder::fill();
                                 fill.add_polygon(&pts, true);
-                                if let Ok(path) = fill.build() {
+                                if !glass && let Ok(path) = fill.build() {
                                     window.paint_path(path, hsla(edge));
                                 }
                                 let rim_pts: Vec<_> = o.rim().iter().map(|&(x, y)| point(px(x), px(y + y0))).collect();

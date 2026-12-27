@@ -256,6 +256,9 @@ pub struct Appearance {
     /// Panels and cards: 0 (opaque) to 100 (most see-through); `None` keeps the theme's (v9).
     #[serde(deserialize_with = "lenient")]
     pub transparency: Option<u8>,
+    /// The window material moves slowly by itself (additive, no version bump).
+    #[serde(deserialize_with = "lenient_true")]
+    pub background_motion: bool,
     #[serde(deserialize_with = "lenient")]
     pub corners: Corners,
     #[serde(deserialize_with = "lenient")]
@@ -441,10 +444,11 @@ impl Appearance {
 pub struct AppearancePatch(serde_json::Map<String, serde_json::Value>);
 
 impl AppearancePatch {
-    const KEYS: [&'static str; 11] = [
+    const KEYS: [&'static str; 12] = [
         "accent",
         "material",
         "transparency",
+        "backgroundMotion",
         "corners",
         "dockShape",
         "tileSize",
@@ -485,6 +489,7 @@ impl Default for Appearance {
             accent: None,
             material: MaterialPref::Theme,
             transparency: None,
+            background_motion: true,
             corners: Corners::Default,
             dock_shape: DockShape::TightNotch,
             tile_size: TileSize::Medium,

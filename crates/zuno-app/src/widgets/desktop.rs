@@ -196,7 +196,10 @@ impl Desktop {
         self.covered_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(COVERED_SETTLE).await;
             let Ok(cards) = this.update(cx, |d, cx| {
-                d.covered_task = None;
+                // This very task: dropping it would cancel the rest.
+                if let Some(task) = d.covered_task.take() {
+                    task.detach();
+                }
                 d.windows
                     .iter()
                     .filter_map(|(kind, handle)| Some((*kind, handle.read(cx).ok()?.card_rect(cx))))
@@ -217,6 +220,9 @@ impl Desktop {
                 for (kind, covered) in covered {
                     let shown = !covered && d.windows.contains_key(&kind);
                     live::set_shown(kind, live::Place::Desktop, shown, cx);
+                    if let Some(handle) = d.windows.get(&kind) {
+                        let _ = handle.update(cx, |w, _, _| w.set_covered(covered));
+                    }
                 }
             });
         }));

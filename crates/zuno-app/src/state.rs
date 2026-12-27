@@ -12,9 +12,9 @@ use zuno_core::{
     catalog::{CatalogApp, CatalogCache},
     config::{self, Appearance, Config, ConfigStore, Item, LoadStatus, Pinned},
     i18n::{self, Language},
-    personalize, platform,
+    material, personalize, platform,
     recent::RecentList,
-    theme::{Material, ThemeChoice},
+    theme::ThemeChoice,
     tokens::ResolvedTheme,
     user_themes::{ThemeStore, UserTheme},
 };
@@ -42,7 +42,7 @@ impl Global for Store {}
 pub struct Themes {
     pub window: ResolvedTheme,
     pub dock: ResolvedTheme,
-    /// The desktop widgets': the window's mode, without its material.
+    /// The desktop widgets': the window's mode, each card made of its material.
     pub widget: ResolvedTheme,
 }
 
@@ -95,15 +95,19 @@ impl Store {
     }
 
     pub fn themes(&self) -> Themes {
-        let prefs = &self.config.appearance;
+        self.themes_with(&self.config.appearance)
+    }
+
+    /// Every surface's theme with other personalization options than the saved ones.
+    pub fn themes_with(&self, prefs: &Appearance) -> Themes {
         let windows_animations = platform::animations_enabled();
         let choice = ThemeChoice::parse(&prefs.theme, &self.user_themes);
         let animations = personalize::animations_on(prefs.motion, windows_animations);
-        // Dock and desktop widgets are solid whatever the window is made of.
-        let solid = |dark: bool, percent: u32| {
-            let mut palette = personalize::plain(&choice.resolve(dark, &self.user_themes), prefs, windows_animations);
-            palette.material.window = Material::Solid;
-            palette.transparency = None;
+        let surface = |dark: bool, percent: u32, card: bool| {
+            let mut palette = personalize::apply(&choice.resolve(dark, &self.user_themes), prefs, windows_animations);
+            if card {
+                material::sheet(&mut palette, personalize::background_moves(prefs, windows_animations));
+            }
             let mut resolved = ResolvedTheme::new(&palette, prefs, animations);
             let offered = zuno_core::config::UI_SCALES.contains(&percent);
             resolved.ui_scale = if offered { percent as f32 / 100.0 } else { 1.0 };
@@ -111,8 +115,8 @@ impl Store {
         };
         Themes {
             window: self.window_theme(prefs),
-            dock: solid(platform::uses_dark_mode(false), prefs.dock_scale),
-            widget: solid(platform::uses_dark_mode(true), prefs.widget_scale),
+            dock: surface(platform::uses_dark_mode(false), prefs.dock_scale, false),
+            widget: surface(platform::uses_dark_mode(true), prefs.widget_scale, true),
         }
     }
 

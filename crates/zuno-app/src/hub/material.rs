@@ -118,7 +118,8 @@ impl Hub {
             while changes.recv().await.is_ok() {
                 let applied = this.update_in(cx, |hub, window, cx| {
                     hub.apply_material(window, cx);
-                    cx.notify();
+                    // The dock and the desktop cards look when they draw.
+                    cx.refresh_windows();
                 });
                 if applied.is_err() {
                     return;
@@ -199,14 +200,17 @@ impl Hub {
     pub(super) fn try_transparency(&mut self, value: u8, window: &mut Window, cx: &mut Context<Self>) {
         let store = Store::of(cx);
         let prefs = Appearance { transparency: Some(value), ..store.config.appearance.clone() };
-        let tokens = store.window_theme(&prefs);
+        let themes = store.themes_with(&prefs);
+        let tokens = themes.window;
         self.settings.try_materials(&prefs, cx);
         // A glide still running ends here.
         self.glide.generation += 1;
         self.glide.shown = tokens.clone();
         Theme::set_frame(tokens, cx);
+        Theme::set_widget(themes.widget, cx);
+        crate::dock::DockTheme::set_frame(themes.dock, cx);
         self.apply_material(window, cx);
-        cx.notify();
+        cx.refresh_windows();
     }
 
     /// Glides the colours of panels, cards and text from the theme that was showing.

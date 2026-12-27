@@ -43,7 +43,7 @@ pub enum Material {
     LiquidGlass,
     /// Clouds of the accent and its neighbouring hues.
     Aurora,
-    /// Opaque surface; also used for the dock, whose region leaves it nothing to show through.
+    /// Opaque surface.
     Solid,
 }
 

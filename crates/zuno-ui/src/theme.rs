@@ -74,9 +74,9 @@ impl Theme {
         cx.try_global::<WidgetThemes>().map_or_else(|| Self::of(cx), |themes| &themes.theme)
     }
 
-    /// The theme of the desktop widgets, at their own scale and without a window material.
+    /// The theme of the desktop widgets, at their own scale.
     pub fn set_widget(tokens: ResolvedTheme, cx: &mut App) {
-        let theme = Self { tokens: Arc::new(tokens), font_family: Self::of(cx).font_family() };
+        let theme = Self::of(cx).with_tokens(tokens);
         if cx.try_global::<WidgetThemes>().is_some() {
             cx.update_global::<WidgetThemes, _>(|widgets, _| widgets.theme = theme);
         } else {
@@ -111,8 +111,12 @@ impl Theme {
 
     /// Swaps the tokens for one frame of a glide between themes; the caller redraws its window.
     pub fn set_frame(tokens: ResolvedTheme, cx: &mut App) {
-        let theme = Self { tokens: Arc::new(tokens), font_family: Self::of(cx).font_family() };
-        cx.set_global(theme);
+        cx.set_global(Self::of(cx).with_tokens(tokens));
+    }
+
+    /// Other tokens with the font already picked: looking it up again is slow.
+    pub fn with_tokens(&self, tokens: ResolvedTheme) -> Self {
+        Self { tokens: Arc::new(tokens), font_family: self.font_family() }
     }
 
     pub fn tokens(&self) -> &ResolvedTheme {

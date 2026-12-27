@@ -7,9 +7,9 @@ use std::{
 };
 
 use zuno_shell::gpui::{
-    AbsoluteLength, App, Bounds, Corners, Div, ElementId, Entity, FocusHandle, Global, Hsla, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Window, WindowId, div, px,
+    AbsoluteLength, App, Bounds, BoxShadow, ContentMask, Corners, Div, ElementId, Entity, FocusHandle, Global, Hsla,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement, Pixels, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Window, WindowId, canvas, div, point, px, size,
 };
 
 use zuno_core::tokens::{DurationToken, EasingToken};
@@ -55,6 +55,50 @@ pub fn track_pointer(el: Stateful<Div>, state: &Entity<Pointer>) -> Stateful<Div
     .on_mouse_down(MouseButton::Left, move |_, _, cx| set(&down, cx, &|p| p.pressed = true))
     .on_mouse_up(MouseButton::Left, move |_, _, cx| set(&up, cx, &|p| p.pressed = false))
     .on_mouse_up_out(MouseButton::Left, move |_, _, cx| set(&up_out, cx, &|p| p.pressed = false))
+}
+
+/// A drop shadow that is left out under the box it belongs to, whose surface can be seen through.
+/// It fills its parent, which has that box's bounds and must not clip.
+pub fn hollow_shadow(shadow: BoxShadow, radius: Pixels) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let scale = window.scale_factor();
+            for outside in around(bounds, radius, scale) {
+                window.with_content_mask(Some(ContentMask { bounds: outside }), |window| {
+                    window.paint_drop_shadows(bounds, Corners::all(radius), std::slice::from_ref(&shadow));
+                });
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+/// What surrounds a rounded box, as rectangles: the four sides, then its corners row by row.
+fn around(bounds: Bounds<Pixels>, radius: Pixels, scale: f32) -> Vec<Bounds<Pixels>> {
+    let far = px(400.0);
+    let (left, top, right, bottom) = (bounds.left(), bounds.top(), bounds.right(), bounds.bottom());
+    let mut parts = vec![
+        Bounds::from_corners(point(left - far, top - far), point(right + far, top)),
+        Bounds::from_corners(point(left - far, bottom), point(right + far, bottom + far)),
+        Bounds::from_corners(point(left - far, top), point(left, bottom)),
+        Bounds::from_corners(point(right, top), point(right + far, bottom)),
+    ];
+    let (r, row) = (f32::from(radius), 1.0 / scale);
+    for i in 0..(r * scale).ceil() as usize {
+        let y = i as f32 * row;
+        let up = (r - y - row / 2.0).max(0.0);
+        let gap = px(((r - (r * r - up * up).max(0.0).sqrt()) * scale).round() / scale);
+        if gap <= px(0.0) {
+            break;
+        }
+        for edge in [top + px(y), bottom - px(y + row)] {
+            parts.push(Bounds::new(point(left, edge), size(gap, px(row))));
+            parts.push(Bounds::new(point(right - gap, edge), size(gap, px(row))));
+        }
+    }
+    parts
 }
 
 /// Opacity of a control while it is pressed.

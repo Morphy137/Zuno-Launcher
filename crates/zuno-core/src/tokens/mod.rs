@@ -480,7 +480,7 @@ pub struct ResolvedTheme {
     pub treatment: SurfaceTreatment,
     pub scheme: Scheme,
     pub materials: Materials,
-    /// What the window material is composed of; `None` for a solid window.
+    /// What the window material is composed of; `None` for a solid window that does not move.
     pub recipe: Option<Recipe>,
     pub icon_mode: IconMode,
     /// Windows 11 rounds the window's corners (the window radius is not 0).
@@ -517,6 +517,7 @@ impl ResolvedTheme {
                 theme.transparency.unwrap_or(material::DEFAULT_TRANSPARENCY),
                 &colors,
                 theme.is_dark(),
+                personalize::background_moves(prefs, animations),
             ),
             icon_mode: if theme.icon_mode == "color" { IconMode::Color } else { IconMode::Mono },
             rounded_window: personalize::rounded_window(theme),

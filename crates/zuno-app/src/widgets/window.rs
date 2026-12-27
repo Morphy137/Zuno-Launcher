@@ -20,6 +20,7 @@ use zuno_core::{
 };
 use zuno_shell::{
     Surface,
+    backdrop::Cut,
     dpi::to_physical,
     gpui::{
         AnyElement, App, Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
@@ -32,7 +33,7 @@ use zuno_ui::{
     components::{ContextMenu, Glyph, MenuEntry, WidgetCard},
     i18n::t,
     motion::{Transition, lerp},
-    style::Numeric as _,
+    style::{Numeric as _, hollow_shadow},
     theme::{TextSize, hsla},
 };
 
@@ -46,6 +47,7 @@ use super::{
 };
 use crate::{
     app::{HubRequest, Input, Inputs},
+    behind::Behind,
     hub::ui::{NavTargets, window_pointer},
     state::Store,
 };
@@ -194,6 +196,8 @@ struct Move {
 
 pub struct WidgetWindow {
     surface: Surface,
+    /// What the card is made of.
+    behind: Behind,
     kind: WidgetKind,
     view: Option<WidgetView>,
     media: Option<MediaInfo>,
@@ -249,6 +253,7 @@ impl WidgetWindow {
         // Placed once GPUI has finished creating the window (it ignores a resize before that).
         cx.defer_in(window, |this, _, cx| this.relayout(cx));
         Self {
+            behind: Behind::new(surface.clone()),
             surface,
             kind,
             view: None,
@@ -300,6 +305,11 @@ impl WidgetWindow {
         let scale = self.surface.scale();
         let (w, h) = (self.card_width(cx), self.card_height(cx));
         Frame::new(self.card_at.0, self.card_at.1, to_physical(w, scale), to_physical(h, scale))
+    }
+
+    /// Whether an app covers the whole card.
+    pub fn set_covered(&mut self, covered: bool) {
+        self.behind.rest(covered);
     }
 
     pub fn surface(&self) -> &Surface {
@@ -809,6 +819,24 @@ impl Render for WidgetWindow {
         let card = own.unwrap_or_else(|| card.into_any_element());
         let backdrop = if content < 1.0 { super::backdrop(self.kind, &theme, cx) } else { c.card_solid };
         let shadow = theme.elevation(self.afloat.shadow(now), c.shadow_popup);
+        let opacity = self.afloat.opacity(now);
+        let corner = theme.px(radius);
+        // The Focus scene paints all of its card.
+        let glass = self.kind != WidgetKind::Focus && {
+            let cut = Cut {
+                bounds: [left, top, card_width, card_height],
+                below: 0.0,
+                radius: f32::from(corner),
+                outlines: Vec::new(),
+                shoulder: 0.0,
+                opacity,
+            };
+            self.behind.show(theme.tokens(), [c.card_solid; 2], cut, window)
+        };
+        let cast = glass.then(|| {
+            let at = div().absolute().left(px(left)).top(px(top)).w(px(card_width)).h(px(card_height));
+            at.opacity(opacity).child(hollow_shadow(shadow.clone(), corner))
+        });
         let card = div()
             .id("desktop-card")
             .absolute()
@@ -817,11 +845,10 @@ impl Render for WidgetWindow {
             .w(px(card_width))
             .h(px(card_height))
             .overflow_hidden()
-            .rounded(theme.px(radius))
+            .rounded(corner)
             // Card tints of dark themes are see-through: the desktop must not show through.
-            .bg(hsla(backdrop))
-            .shadow(vec![shadow])
-            .opacity(self.afloat.opacity(now))
+            .when(!glass, |el| el.bg(hsla(backdrop)).shadow(vec![shadow]))
+            .opacity(opacity)
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 this.hovered = *hovered;
                 this.lift(cx);
@@ -874,6 +901,7 @@ impl Render for WidgetWindow {
             .numeric()
             .text_size(theme.text_size(TextSize::Body))
             .text_color(hsla(c.text_primary))
+            .children(cast)
             .child(card)
             .children(menu)
             .when(self.drag.is_some() || self.refused.is_some(), |el| {

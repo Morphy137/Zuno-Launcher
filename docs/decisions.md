@@ -9,7 +9,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   Slint for theming and widget flexibility, accepting higher WebView2 memory.) Mitigations were mandatory:
   - All windows share one WebView2 environment (single browser process).
   - Hidden windows suspend their webview (`TrySuspend`) and request low memory target level.
-  - No JS polling or idle animations; Rust pushes events, the UI only reacts.
+  - No JS polling or idle animations; Rust pushes events, the UI only reacts. The one exception is the optional
+    moving background, which Windows' compositor runs without waking Zuno (Personalization › Material).
   - Heavy work (app indexing, icons, window placement) stays in Rust.
   - The UI thread never waits on a worker: no lock is held across a call that can wait for another
     thread (window titles are read with `InternalGetWindowText`, which sends no message; Zuno's own windows
@@ -149,9 +150,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   glance. Sources in `resources/brand`: `zuno.svg`, and `zuno-small.svg` drawn on the pixel grid for 24 px and less;
   `scripts/build-icon.py` builds `resources/windows/zuno.ico` from them (executable, tray, installer, shortcuts).
   The title bar draws `zuno-small.svg`. The dock left cluster still uses the `apps` glyph.
-- Dock material is a **solid theme surface** (v9: one vertical gradient from surface solid at the screen
-  edge to surface top over the full dock height, shoulders included), not Mica: DWM backdrops ignore `SetWindowRgn` and
-  would fill the whole window rectangle (S2). Mica is used only on rectangular windows.
+- The dock slab is made of the **material chosen for the app** (Personalization › Material), composed by Zuno and cut
+  to the live outline. DWM's own backdrops ignore `SetWindowRgn` and would fill the whole window rectangle (S2), so
+  they are never used here. With Solid, or when the material cannot be shown, it is the v9 theme surface: one vertical
+  gradient from surface solid at the screen edge to surface top over the full dock height, shoulders included.
 - Dock depth (v11, **D2 · Glass slab, recessed wells**; D1 layered slab and D3 floating layers rejected): the
   slab keeps the v9 gradient plus a 1 px inner rim light (`highlight`) along the whole outline and a soft sheen
   on its lower half (`sheen`: `#FFFFFF2E` Frost, `#C7D2FE14` Midnight); one soft outer shadow (0 12 32) painted
@@ -160,8 +162,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   the top, 1 px `highlight` lip at the bottom, 8 px radius, 34 px tall). Separators are engraved (1 px rim +
   1 px highlight). The media well shows a blurred glow of the artwork (artwork as background, blur 18,
   45 % Frost / 60 % Midnight, clipped to the well), computed once per track change. Rim and sheen are an extra
-  `shape()` clip layer (inset box-shadow does not follow the clip-path corners). No `backdrop-filter`, no idle
-  animation.
+  `shape()` clip layer (inset box-shadow does not follow the clip-path corners). The only idle motion is the
+  optional moving background. The soft shadow is left out under a see-through slab.
 - Dock widgets (v11): besides the media card, two compact wells: **next subscription renewal** (clean circular
   logo without a cycle ring, name, days and price, then what is left this month; hover opens the calendar) and **running set** (emblem, name
   and the icons of its apps, the open ones lit). They reuse the Subscriptions and Running sets data of the hub widgets.
@@ -483,9 +485,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     edge passes the neighbour's centre, so cards of different heights never swap back and forth.
   Return to panel in the desktop menu
   removes the desktop placement and enables the panel in one edit, preserving Dock visibility.
-- **Desktop widgets** (phase 6, GPUI build; owner picked v13 **A — Card**): the theme's widget card on an
-  opaque base (dark themes' see-through card tints never show the wallpaper) and a soft `0 4 12` desktop
-  shadow, no ⋯ button and no title row. Dragging a card or rail icon past the hub's edge (with a `28 px` scaled
+- **Desktop widgets** (phase 6, GPUI build; owner picked v13 **A — Card**): the theme's widget card on the
+  material chosen for the app (on an opaque base with Solid) and a soft `0 4 12` desktop shadow, no ⋯ button and
+  no title row. The card's own fill is thinned to 30 % over a material, which already is the card. Focus keeps its
+  painted scene. Dragging a card or rail icon past the hub's edge (with a `28 px` scaled
   drag-out dead-zone hysteresis) turns it into a live ghost of the card that follows the pointer over every
   window; dropping it outside the hub moves it off the panel onto the desktop at that spot (preserving its Dock
   state), dropping it back over the hub cancels.
@@ -1086,10 +1089,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     shadow are derived from it; the fill and glyph are darkened (light themes) or lightened (dark themes)
     until they reach 3:1 against the surface (glyph 4.5:1 on dark), and the text on the accent is white or
     dark ink, whichever contrasts more.
-  - **Material**: window background theme default / Mica / Mica Alt / Acrylic / Liquid Glass / Aurora / Solid (the
-    dock and the desktop widgets stay solid), chosen from tiles painted from the same recipe as the window
-    (`zuno-core/src/material_preview.rs`), plus a transparency slider (0–100, 50 = the theme) that is seen on the
-    window while it is dragged.
+  - **Material**: background of the window, the dock and the desktop widgets (owner request: one look everywhere;
+    before, only the window had it), theme default / Mica / Mica Alt / Acrylic / Liquid Glass / Aurora / Solid, chosen from tiles painted from the same recipe as the window
+    (`zuno-core/src/material_preview.rs`), plus a transparency slider (0–100, 50 = the theme) that is seen on
+    all of them while it is dragged.
     - Each material is a **recipe** (`zuno-core/src/material.rs`): what it looks at (wallpaper or the windows behind),
       blur, saturation, theme tint, colour clouds, sheen, pointer light, rim, lens band and grain. Windows' own
       backdrops gave no control over any of it, and under a theme's tint they all looked the same (owner feedback).
@@ -1100,12 +1103,24 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
       little tint, a sheen at the top, a bright rim and a light that follows the pointer (or the window's place on the
       screen while it moves). Backdrop brushes cannot be bent, so there is no true refraction.
     - `zuno-shell/src/backdrop` composes it with the public `Windows.UI.Composition` API in the window's lower
-      composition slot. Nothing animates while idle. Windows blurs everything behind again on every frame it draws
+      composition slot. Windows blurs everything behind again on every frame it draws
       there, so the pointer's light moves in 32 ms steps (28 % → 6–10 % of an integrated GPU while the pointer moves
       over Liquid Glass; under 1 % and no CPU while idle).
-    - The window shows the theme's solid look while it is inactive (as Windows does), with transparency effects off,
-      with energy saver on and on Windows 10; Settings says why when Windows is the reason. If composing fails on
-      Windows 11 the hub falls back to the closest system backdrop.
+    - The dock and the desktop cards use the same layer clipped to a `Cut` (`zuno-app/src/behind.rs`): a rounded
+      rectangle for a card, the outline joined with the hanging label for the dock. They are never active windows, so
+      they always show the material, also while the main window is solid because it is inactive. On the dock, Liquid
+      Glass has no lens along the screen edge and the rim is the dock's own. Popups, menus, previews and the hidden
+      dock's marker stay opaque.
+    - **Moving background** (`appearance.backgroundMotion`, on by default): two faint lights of the accent, or Aurora's
+      clouds, go round slow figures of eight (31–47 s) on every surface with the material, Solid included. The lights
+      never lower the worst contrast of the text under 6.5:1, or under what the material had. Windows runs it in 12
+      steps a second: at the display's 120 Hz the dock alone took 14 % of an integrated GPU and twice the CPU of
+      `dwm`; in steps it takes 2–4 % and next to no CPU, and Zuno never wakes.
+      It stops while the dock is hidden, a card is covered or the window is inactive, with Reduced or no motion, and
+      whenever the material itself is off (energy saver, no transparency effects).
+    - The window shows the theme's solid look while it is inactive (as Windows does), and every surface does with
+      transparency effects off, with energy saver on and on Windows 10; Settings says why when Windows is the reason.
+      If composing fails on Windows 11 the hub falls back to the closest system backdrop and the others are solid.
   - **Shape** offers Sharp, Default and Rounded corners. Default retains each theme's window and control radius tokens. Sharp uses 0 and 2 px, while Rounded uses 12 and 8 px. A 0 px window radius also turns off Windows 11 corner rounding. The main window uses Windows' own corners. The window radius token shapes popups and cards.
     `appearance.dockShape` (`tightNotch` E1 default `10/10`, `floatingIsland` E5 `gap 6 / r16`, `flushTab` E6
     `0/16`) is selectable in Settings › Personalization › Shape and updates the GPUI outline, hit-test region,
@@ -1207,7 +1222,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   `appearance.uiScale`; v6 files get the default widgets and 100 %. Unknown or duplicate widget entries are
   skipped on load instead of making the file unreadable (unknown ones are kept raw, see above).
 - Config schema v9 adds the personalization options to `appearance` (`accent`, `material`, `transparency`,
-  `corners`, `tileSize`, `labels`, `density`, `icons`, `motion`); their defaults are the v8 look, so v8 files
+  `corners`, `tileSize`, `labels`, `density`, `icons`, `motion`, later `backgroundMotion`); their defaults are the v8 look, so v8 files
   load unchanged. An unusable value falls back to its default instead of making the file unreadable.
 - Config schema v12 drops the entries of the removed Service status widget (`widgets`, `desktopWidgets`,
   `widgetSurfaces`, `dock.widgetOrder`).

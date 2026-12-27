@@ -299,7 +299,18 @@ impl Surface {
     /// Composes `look` behind the content, gliding from what showed before. `false` when Windows
     /// cannot: the view then paints its own background.
     pub fn show_material(&self, look: &backdrop::Look, glide: backdrop::Glide) -> bool {
-        backdrop::show(self.hwnd(), look, glide)
+        backdrop::show(self.hwnd(), look, None, glide)
+    }
+
+    /// The same for one part of the window, which moves and changes shape with what the view draws:
+    /// call it on every frame. The rest of the window stays clear.
+    pub fn show_material_in(&self, cut: &backdrop::Cut, look: &backdrop::Look, glide: backdrop::Glide) -> bool {
+        backdrop::show(self.hwnd(), look, Some(cut), glide)
+    }
+
+    /// Holds a moving background while the surface is out of sight.
+    pub fn rest_material(&self, resting: bool) {
+        backdrop::rest(self.hwnd(), resting);
     }
 
     /// Lets go of the composed material, once the view paints an opaque background again.

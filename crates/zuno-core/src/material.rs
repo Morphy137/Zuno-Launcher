@@ -21,6 +21,8 @@ pub enum Source {
     Wallpaper,
     /// The windows and the desktop right behind.
     Behind,
+    /// Nothing: the tint is opaque.
+    Nothing,
 }
 
 /// The layers of a material, from the back to the front. Lengths are logical px.
@@ -34,6 +36,10 @@ pub struct Recipe {
     pub tint: [Rgba; 2],
     /// Colour clouds (Aurora), transparent when there are none.
     pub wash: [Rgba; 3],
+    /// The background moves by itself: these lights, or the clouds, wander slowly.
+    pub moving: bool,
+    /// Two faint lights of a moving background, transparent when it is still or has clouds.
+    pub drift: [Rgba; 2],
     /// Light falling from the top edge.
     pub sheen: Rgba,
     /// Light following the pointer.
@@ -191,6 +197,32 @@ fn wash(accent: [u8; 3], tints: [[u8; 3]; 2], text: [u8; 3], dark: bool, transpa
     })
 }
 
+/// The two lights that wander over a moving background: white on glass, else the accent and a hue
+/// beside it. They take nothing from `text` where it reads worst on the bare `tints`, so the tint
+/// stays as thin as in a still background.
+fn drift(material: Material, accent: [u8; 3], tints: [Glow; 2], text: [u8; 3], dark: bool) -> [Glow; 2] {
+    let (h, s, _) = to_hsl(accent);
+    let glass = material == Material::LiquidGlass;
+    let alpha = if dark { 0.24 } else { 0.30 };
+    [0.0, 0.10].map(|turn| {
+        let hue = from_hsl((h + turn).rem_euclid(1.0), s.max(0.5), if dark { 0.56 } else { 0.66 });
+        let mut color = if glass { WHITE } else { hue };
+        for _ in 0..60 {
+            let kept = |&(tint, under): &Glow| {
+                worst(text, tint, under, &[(color, alpha)]) >= worst(text, tint, under, &[]).min(ENOUGH)
+            };
+            if tints.iter().all(kept) {
+                break;
+            }
+            color = shift(color, if dark { -0.015 } else { 0.015 });
+        }
+        (color, alpha)
+    })
+}
+
+/// Contrast above which a light may cost the text some.
+const ENOUGH: f64 = 6.5;
+
 /// The color of the tint: the theme's own, taken darker or lighter where the material asks for a
 /// thin one.
 fn ink(rgb: [u8; 3], depth: f64, dark: bool) -> [u8; 3] {
@@ -264,6 +296,24 @@ pub fn dress(theme: &mut Theme, transparency: u8) {
     }
 }
 
+/// How much of the cards' fill stays on a surface that is itself one card.
+const SHEET: f64 = 0.3;
+
+/// Thins the cards of a [`dress`]ed theme for a desktop widget: its material already is the card,
+/// and a second fill would hide it. A solid card has something to show only while it is `moving`.
+pub fn sheet(theme: &mut Theme, moving: bool) {
+    if theme.material.window == Material::Solid && !moving {
+        return;
+    }
+    for key in ["card", "cardTop", "cardBottom"] {
+        if let Some(token) = theme.color.get_mut(key)
+            && let Some((rgb, alpha)) = parse_rgba(token)
+        {
+            *token = hex_alpha(rgb, alpha * SHEET);
+        }
+    }
+}
+
 /// Bright upper and lower edges and a soft shadow for everything that sits on glass. The shadow is
 /// also seen through the card, so it stays faint where the card should be light.
 fn glass_edges(theme: &mut Theme, text: [u8; 3], dark: bool) {
@@ -280,10 +330,35 @@ fn glass_edges(theme: &mut Theme, text: [u8; 3], dark: bool) {
 }
 
 impl Recipe {
-    /// The recipe of a [`dress`]ed theme, `None` for a solid window.
-    pub fn new(material: Material, transparency: u8, colors: &Colors, dark: bool) -> Option<Self> {
-        let spec = spec(material)?;
+    /// The recipe of a [`dress`]ed theme; `None` for a solid window, unless it is `moving`.
+    pub fn new(material: Material, transparency: u8, colors: &Colors, dark: bool, moving: bool) -> Option<Self> {
+        let solid = [colors.surface_top, colors.surface_solid];
         let tone = |[r, g, b]: [u8; 3], alpha: f64| Rgba::new(r, g, b, (alpha * 255.0).round() as u8);
+        let lights = |tint: [Rgba; 2]| {
+            if !moving || material == Material::Aurora {
+                return [Rgba::TRANSPARENT; 2];
+            }
+            let (accent, text) = (colors.accent.rgb(), colors.text_primary.rgb());
+            let tints = tint.map(|t| (t.rgb(), f64::from(t.a) / 255.0));
+            drift(material, accent, tints, text, dark).map(|(c, a)| tone(c, a))
+        };
+        let Some(spec) = spec(material) else {
+            return moving.then(|| Self {
+                source: Source::Nothing,
+                blur: 0.0,
+                saturation: 1.0,
+                tint: solid,
+                wash: [Rgba::TRANSPARENT; 3],
+                moving,
+                drift: lights(solid),
+                sheen: Rgba::TRANSPARENT,
+                light: Rgba::TRANSPARENT,
+                rim: Rgba::TRANSPARENT,
+                lens: 0.0,
+                grain: 0.0,
+                solid,
+            });
+        };
         let white = |by_scheme: [f64; 2]| tone(WHITE, by_scheme[usize::from(!dark)]);
         let clouds = if material == Material::Aurora {
             let tints = [colors.backdrop_top.rgb(), colors.backdrop.rgb()];
@@ -297,12 +372,14 @@ impl Recipe {
             saturation: along(transparency, 1.0, spec.saturation) as f32,
             tint: [colors.backdrop_top, colors.backdrop],
             wash: clouds,
+            moving,
+            drift: lights([colors.backdrop_top, colors.backdrop]),
             sheen: white(spec.sheen),
             light: white(spec.light),
             rim: white(spec.rim),
             lens: spec.lens as f32,
             grain: along(transparency, 0.0, (spec.grain, spec.grain)) as f32,
-            solid: [colors.surface_top, colors.surface_solid],
+            solid,
         })
     }
 
@@ -325,7 +402,7 @@ fn saturate(rgb: [u8; 3], amount: f64) -> [u8; 3] {
 mod tests {
     use super::*;
     use crate::{
-        config::{Appearance, MaterialPref},
+        config::{Appearance, MaterialPref, MotionPref},
         personalize::plain,
         theme::{ADAPTIVE_ID, CHOICES, ThemeChoice},
         tokens::ResolvedTheme,
@@ -363,7 +440,8 @@ mod tests {
         for behind in BEHIND {
             for at in [0.0, 1.0] {
                 let shown = recipe.shown(behind, at);
-                let lights = recipe.wash.into_iter().chain([Rgba::TRANSPARENT, recipe.sheen, recipe.light]);
+                let lights =
+                    recipe.wash.into_iter().chain(recipe.drift).chain([Rgba::TRANSPARENT, recipe.sheen, recipe.light]);
                 for base in lights.map(|light| over(shown, light)) {
                     bare = bare.min(contrast(text.rgb(), base));
                     for under in [base, over(base, c.panel)] {
@@ -391,6 +469,58 @@ mod tests {
                     assert!(bare >= 4.5 && card >= 5.5, "{at} primary {bare:.2} {card:.2}");
                     let (bare, card) = least(&look, look.colors.text_secondary);
                     assert!(bare >= 3.0 && card >= 4.0, "{at} secondary {bare:.2} {card:.2}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_moving_background_leaves_the_text_readable() {
+        for base in palettes() {
+            for material in TRANSLUCENT.into_iter().chain([MaterialPref::Solid]) {
+                let still = Appearance { material, background_motion: false, ..Appearance::default() };
+                let still = ResolvedTheme::resolve(&base, &still, true);
+                assert!(still.recipe.is_none_or(|r| !r.moving && r.drift.iter().all(|light| light.a == 0)));
+                let moving = look(&base, material, DEFAULT_TRANSPARENCY);
+                let recipe = moving.recipe.as_ref().unwrap();
+                let clouds = material == MaterialPref::Aurora;
+                assert!(recipe.moving && recipe.drift.iter().all(|light| (light.a > 0) != clouds), "{}", base.id);
+                let (bare, _) = least(&moving, moving.colors.text_primary);
+                assert!(bare >= 4.5, "{} {material:?} {bare:.2}", base.id);
+                let (bare, _) = least(&moving, moving.colors.text_secondary);
+                assert!(bare >= 3.0, "{} {material:?} secondary {bare:.2}", base.id);
+            }
+        }
+        let quiet = |motion| Appearance { motion, ..Appearance::default() };
+        for (prefs, windows) in
+            [(quiet(MotionPref::Off), true), (quiet(MotionPref::Reduced), true), (quiet(MotionPref::System), false)]
+        {
+            let look = ResolvedTheme::resolve(&Theme::resolve("frost"), &prefs, windows);
+            assert!(look.recipe.is_some_and(|r| !r.moving), "{prefs:?}");
+        }
+    }
+
+    #[test]
+    fn a_desktop_card_is_its_material_with_readable_text() {
+        for base in palettes() {
+            for material in TRANSLUCENT.into_iter().chain([MaterialPref::Solid]) {
+                let prefs = Appearance { material, ..Appearance::default() };
+                let mut palette = crate::personalize::apply(&base, &prefs, true);
+                sheet(&mut palette, true);
+                let card = ResolvedTheme::new(&palette, &prefs, true);
+                assert!(card.colors.card_top.a < look(&base, material, DEFAULT_TRANSPARENCY).colors.card_top.a);
+                let mut recipe = card.recipe.clone().unwrap();
+                if recipe.source == Source::Nothing {
+                    recipe.tint = [card.colors.card_solid; 2];
+                }
+                for behind in BEHIND {
+                    let shown = recipe.shown(behind, 0.5);
+                    for light in recipe.wash.into_iter().chain(recipe.drift).chain([recipe.sheen, recipe.light]) {
+                        for fill in [card.colors.card_top, card.colors.card_bottom] {
+                            let ratio = contrast(card.colors.text_primary.rgb(), over(over(shown, light), fill));
+                            assert!(ratio >= 4.5, "{} {material:?} {ratio:.2}", base.id);
+                        }
+                    }
                 }
             }
         }
@@ -440,7 +570,8 @@ mod tests {
             assert!(recipe(&glass).lens > 0.0 && recipe(&glass).rim.a > 0 && recipe(&acrylic).rim.a == 0);
             assert!(recipe(&aurora).wash.iter().all(|c| c.a > 0) && recipe(&glass).wash.iter().all(|c| c.a == 0));
         }
-        assert_eq!(look(&Theme::resolve("frost"), MaterialPref::Solid, 100).recipe, None);
+        let solid = Appearance { material: MaterialPref::Solid, background_motion: false, ..Appearance::default() };
+        assert_eq!(ResolvedTheme::resolve(&Theme::resolve("frost"), &solid, true).recipe, None);
     }
 
     #[test]
