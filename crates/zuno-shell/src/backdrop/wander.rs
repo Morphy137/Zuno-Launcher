@@ -26,7 +26,7 @@ pub const WAYS: [Way; 5] =
     [way(0.26, 0.16, 34), way(-0.24, 0.18, 43), way(0.12, 0.09, 31), way(-0.10, 0.12, 38), way(0.14, -0.08, 47)];
 
 /// Places a second. Windows draws everything behind again for each one, and at the display's own
-/// rate that takes eight times the GPU for a motion too slow and soft to tell apart.
+/// rate that takes several times the GPU for a motion too slow and soft to tell apart.
 const RATE: u32 = 12;
 
 /// How long a glow takes to come back when the motion is turned off.

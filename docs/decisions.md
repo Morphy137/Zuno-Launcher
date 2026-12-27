@@ -1115,7 +1115,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
       clouds, go round slow figures of eight (31–47 s) on every surface with the material, Solid included. The lights
       never lower the worst contrast of the text under 6.5:1, or under what the material had. Windows runs it in 12
       steps a second: at the display's 120 Hz the dock alone took 14 % of an integrated GPU and twice the CPU of
-      `dwm`; in steps it takes 1–2 % and no CPU that can be measured, and Zuno never wakes.
+      `dwm`; in steps it takes 2–4 % and next to no CPU, and Zuno never wakes.
       It stops while the dock is hidden, a card is covered or the window is inactive, with Reduced or no motion, and
       whenever the material itself is off (energy saver, no transparency effects).
     - The window shows the theme's solid look while it is inactive (as Windows does), and every surface does with
