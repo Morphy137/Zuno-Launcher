@@ -840,8 +840,18 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - **Agents widget** (2026-12-12): live coding-agent sessions and their permission requests (feature `agents`;
   nothing starts until the widget is placed).
   - **Claude Code sessions come from its own files** (2026-12-24): `~/.claude/sessions` lists the open ones and their
-    transcripts say what they do, appended bytes only, every 4 s while a surface shows and 30 s otherwise. Hooks are
-    only needed for permission requests and instant changes. A session whose process is gone ends as interrupted.
+    transcripts say what they do, appended bytes only. Hooks are only needed for permission requests. A session whose
+    process is gone ends as interrupted.
+  - **The end of a turn is told at once** (2026-12-27; before, up to 30 s later, the period of the reads). Windows tells
+    of what Claude Code (its session list) and Codex (its logs) write, and only that agent is read, with a rest
+    between reads. OpenCode keeps its database journal open and Windows does not tell of those writes, so while
+    `opencode.exe` runs the journal's size and time are looked at once a second. The full read, every 4 s while a
+    surface shows and 30 s otherwise, stays for what is on screen and as a safety net.
+  - **Only turns seen going are told** (2026-12-27): a session that Zuno saw working and then ends, or a turn that starts
+    and ends between two reads. Opening an agent lists its last session as idle since that moment, and a Codex session
+    forked from another copies its history dated now; neither is news, nor is anything older than Zuno's start. An old
+    session that goes on with a new prompt is told when it ends, once per end. A turn the user stops, or an agent
+    closed in the middle of one, is not told.
   - **OpenCode sessions** are read from its database, read-only (2026-12-24).
   - **Permission requests** show every line of a command, never only the first, and a ring with the time left. In the
     hub panel a waiting request takes the place of the rings and is answered by keyboard; desktop cards take no focus.
@@ -861,7 +871,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     installed / outdated (another exe path) / missing. Risk: a Claude Code too old to read `args` would run
     `zuno.exe` bare (it just opens or focuses Zuno).
   - **Codex: read-only session files** (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl`, the two newest days,
-    appended bytes only, every 4 s while a surface shows, 30 s otherwise). Codex has hooks too, but Zuno does
+    appended bytes only). Codex has hooks too, but Zuno does
     not install them (Windows shell and args unverified); no permission answers for Codex.
   - **Gemini CLI** is "Not installed" unless `gemini` is on PATH (`~/.gemini` alone is not a signal); its
     sessions are not followed yet.
@@ -1258,6 +1268,6 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 
 - Interface size is configured independently for the main window, dock, and desktop widgets. Existing setups retain their former size on all three surfaces.
 
-- Agents reconstructs Codex sessions silently on connection; only subsequent completions notify. Historical timestamps control session expiry.
+- Agents reconstructs sessions silently on connection; only turns seen going notify (see Agents widget). Historical timestamps control session expiry.
 
 - Interface glyphs use Phosphor Duotone by default or Tabler Outline, selected independently of the theme. Active glyphs use the accent without switching families.

@@ -5,6 +5,9 @@
 //! The folder is created when missing (first run), and the watch is re-armed with backoff when
 //! it breaks (the folder was deleted and recreated).
 
+#[cfg(any(feature = "agents", feature = "agent-usage"))]
+pub mod trees;
+
 use std::{path::PathBuf, time::Duration};
 
 use windows::{

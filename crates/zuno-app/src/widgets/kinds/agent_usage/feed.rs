@@ -104,7 +104,7 @@ fn watch_sources(cx: &mut App) {
     }
     if feed.changes.is_none() {
         let (tx, rx) = async_channel::bounded(1);
-        let Some(watch) = watch::Watch::start(feed.settings.clone().unwrap(), tx) else { return };
+        let Some(watch) = watch::start(feed.settings.clone().unwrap(), tx) else { return };
         let task = cx.spawn(async move |cx| {
             while rx.recv().await.is_ok() {
                 cx.update(refresh);

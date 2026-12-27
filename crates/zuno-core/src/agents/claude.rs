@@ -21,6 +21,10 @@ use super::{
 };
 use crate::net::time::parse_iso8601;
 
+/// Its list can say that a turn is over a moment before the transcript has the last lines, which tell
+/// whether the user stopped it. They are waited for this long (seconds).
+const SETTLE: i64 = 2;
+
 /// Claude Code's folder (`CLAUDE_CONFIG_DIR` relocates it).
 pub fn root() -> Option<PathBuf> {
     match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()) {
@@ -72,6 +76,8 @@ struct Transcript {
     doing: Option<(Doing, String)>,
     /// The last thing in it is the user stopping the turn.
     stopped: bool,
+    /// The last thing in it is the end of an answer.
+    answered: bool,
     at: i64,
     /// When the user last asked for something.
     turn: i64,
@@ -82,6 +88,12 @@ pub struct Reader {
     transcripts: HashMap<String, Transcript>,
     /// The open sessions of the last read, with their processes.
     open: HashMap<String, (Session, Vec<u32>)>,
+    settling: bool,
+}
+
+/// The folder where Claude Code lists its open sessions: written as each one starts and ends a turn.
+pub fn list_folder() -> Option<PathBuf> {
+    Some(root()?.join("sessions"))
 }
 
 impl Reader {
@@ -92,6 +104,7 @@ impl Reader {
         let mut found = Sessions::default();
         let mut seen = HashSet::new();
         let mut processes = None;
+        self.settling = false;
         let mut before = std::mem::take(&mut self.open);
         for open in open_sessions(root) {
             if !seen.insert(open.session_id.clone()) {
@@ -102,6 +115,18 @@ impl Reader {
             transcript.follow(&root.join("projects"), &id);
             let mut session = transcript.session(&open);
             let known = before.remove(&id);
+            if let Some((last, pids)) = &known
+                && last.state != State::Done
+                && session.state == State::Done
+            {
+                if pids.first() != Some(&open.pid) {
+                    // Closed in the middle of a turn and opened again.
+                    session.interrupted = true;
+                } else if !transcript.answered && !transcript.stopped && now - session.updated < SETTLE {
+                    session = last.clone();
+                    self.settling = true;
+                }
+            }
             session.pids = match known {
                 Some((_, pids)) if pids.first() == Some(&open.pid) => pids,
                 _ => {
@@ -143,6 +168,11 @@ impl Reader {
         }
         self.transcripts.retain(|id, _| seen.contains(id));
         found
+    }
+
+    /// Whether the last read left a turn that ended waiting for its last lines: read again soon.
+    pub fn settling(&self) -> bool {
+        self.settling
     }
 }
 
@@ -201,6 +231,7 @@ impl Transcript {
                 self.answer(&value["message"]);
                 if own {
                     self.stopped = false;
+                    self.answered = value["message"]["stop_reason"].as_str().is_some_and(|reason| reason != "tool_use");
                     self.at = self.at.max(at);
                     self.act(&value["message"]);
                 }
@@ -241,6 +272,7 @@ impl Transcript {
         let text = content.as_str().or_else(|| content[0]["text"].as_str());
         let Some(text) = text else { return };
         self.stopped = text.starts_with("[Request interrupted by user");
+        self.answered = false;
         self.doing = None;
         if !self.stopped && !sidechain {
             self.turn = at;
@@ -292,7 +324,12 @@ impl Transcript {
         let turned = open.status_updated_at.map_or(started, |at| at / 1000);
         match open.status.as_str() {
             "idle" => {
-                session.finish(turned);
+                // Opening a session, old or new, lists it as idle since that moment.
+                if self.answered && self.turn >= started {
+                    session.finish(turned);
+                } else {
+                    session.rest(turned);
+                }
                 session.interrupted = self.stopped;
             }
             status => {
@@ -351,6 +388,12 @@ mod tests {
         }
     }
 
+    fn iso(at: i64) -> String {
+        let (day, second) = (crate::net::time::date_of(at.div_euclid(86_400)), at.rem_euclid(86_400));
+        let (hour, minute, second) = (second / 3600, second / 60 % 60, second % 60);
+        format!("{:04}-{:02}-{:02}T{hour:02}:{minute:02}:{second:02}Z", day.year, day.month, day.day)
+    }
+
     fn user(text: &str) -> Value {
         json!({ "type": "user", "timestamp": "2026-12-20T10:00:00Z", "message": { "role": "user", "content": text } })
     }
@@ -405,6 +448,56 @@ mod tests {
         assert_eq!((s.added, s.removed, s.files.len(), s.tokens), (2, 1, 1, Some(38 + 31)));
         assert_eq!((s.state, s.finished, s.interrupted), (State::Done, Some(1_500), false));
         assert_eq!(s.title, "Fix the parser");
+    }
+
+    fn end(at: &str) -> Value {
+        json!({ "type": "assistant", "timestamp": at, "message": { "id": "end", "stop_reason": "end_turn",
+            "content": [{ "type": "text", "text": "Done" }] } })
+    }
+
+    #[test]
+    fn opening_an_old_session_is_no_end_and_going_on_with_it_is() {
+        let files = Fixture::new("claude-reopened");
+        let me = std::process::id();
+        let mut reader = Reader::default();
+        let mut sessions = Sessions::default();
+        let mut read = |now: i64| {
+            let found = reader.read(&files.0.0, &[], now);
+            let ended = sessions.merge(&found, Agent::Claude, Some(now - 1));
+            (ended, reader.settling())
+        };
+        let now = crate::agents::unix_now();
+        files.say("s1.jsonl", &[user("Fix it"), end("2026-12-20T10:01:00Z")]);
+        files.list(me, "s1", "idle", now);
+        assert_eq!(read(now), (vec![], false));
+        // A new prompt, then its end.
+        files.list(me, "s1", "busy", now + 10);
+        assert_eq!(read(now + 10), (vec![], false));
+        let mut prompt = user("Now the tests");
+        prompt["timestamp"] = json!(iso(now + 10));
+        files.say("s1.jsonl", &[prompt.clone()]);
+        files.list(me, "s1", "idle", now + 20);
+        // The list is ahead of the transcript: how it ended is not known yet.
+        assert_eq!(read(now + 20), (vec![], true));
+        files.say("s1.jsonl", &[end(&iso(now + 20))]);
+        assert_eq!(read(now + 20), (vec!["s1".to_string()], false));
+        assert_eq!(read(now + 21), (vec![], false));
+        // Stopped by the user: the transcript tells a moment later.
+        files.list(me, "s1", "busy", now + 30);
+        read(now + 30);
+        files.say("s1.jsonl", &[prompt.clone()]);
+        files.list(me, "s1", "idle", now + 40);
+        assert_eq!(read(now + 40), (vec![], true));
+        files.say("s1.jsonl", &[user("[Request interrupted by user]")]);
+        assert_eq!(read(now + 40), (vec![], false));
+        // One that never tells is taken as ended.
+        files.list(me, "s1", "busy", now + 50);
+        read(now + 50);
+        files.say("s1.jsonl", &[prompt]);
+        files.list(me, "s1", "idle", now + 60);
+        assert_eq!(read(now + 60), (vec![], true));
+        assert_eq!(read(now + 62), (vec!["s1".to_string()], false));
+        assert_eq!(read(now + 63), (vec![], false));
     }
 
     #[test]
