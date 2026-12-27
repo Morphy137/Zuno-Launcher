@@ -24,6 +24,7 @@ pub fn paint(recipe: Option<&Recipe>, solid: [Rgba; 2], size: (usize, usize), sc
     let inside = recipe.map(|recipe| match recipe.source {
         Source::Wallpaper => Picture::scene(width, height, false).blurred(height as f32 * 0.16),
         Source::Behind => picture.blurred(recipe.blur * MODEL * scale),
+        Source::Nothing => Picture { px: picture.px.clone(), ..picture },
     });
     for y in 0..height {
         for x in 0..width {

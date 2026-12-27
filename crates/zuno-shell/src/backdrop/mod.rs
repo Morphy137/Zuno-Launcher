@@ -1,13 +1,16 @@
-//! The hub's window material, composed by Windows behind GPUI's own drawing.
+//! The material of Zuno's surfaces, composed by Windows behind GPUI's own drawing: the whole hub
+//! window, or a [`Cut`] of a window that also draws other things (the dock, a desktop card).
 //!
 //! A window has two composition slots; GPUI uses the upper one (`patches/gpui-pre-d3d11-topmost.patch`)
 //! and this layer the lower one, with the public Windows.UI.Composition API of Windows 11: a live
 //! backdrop with Zuno's own blur, saturation, tint and light (`zuno_core::material::Recipe`).
 //! DWM draws it: moving the light, fading and gliding never redraw a GPUI frame, and with nothing
-//! moving there is nothing to do.
+//! moving there is nothing to do. The background's own slow motion runs there too ([`wander`]).
 
 mod effect;
+mod outline;
 mod support;
+mod wander;
 
 use std::{
     cell::RefCell,
@@ -23,9 +26,9 @@ use windows::{
         Composition::{
             CompositionBackdropBrush, CompositionColorGradientStop, CompositionEasingFunction, CompositionEffectBrush,
             CompositionGradientBrush, CompositionLinearGradientBrush, CompositionMappingMode, CompositionObject,
-            CompositionRadialGradientBrush, CompositionRoundedRectangleGeometry, CompositionSpriteShape, Compositor,
-            ContainerVisual, Desktop::DesktopWindowTarget, KeyFrameAnimation, RectangleClip, ShapeVisual, SpriteVisual,
-            Visual,
+            CompositionPathGeometry, CompositionRadialGradientBrush, CompositionRoundedRectangleGeometry,
+            CompositionSpriteShape, Compositor, ContainerVisual, Desktop::DesktopWindowTarget, KeyFrameAnimation,
+            RectangleClip, ShapeVisual, SpriteVisual, Visual,
         },
     },
     Win32::{
@@ -79,6 +82,24 @@ pub struct Look {
     pub rounded: bool,
 }
 
+/// The part of a window that is made of the material, logical client px. The rest stays clear.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cut {
+    /// Left, top, width and height of the body.
+    pub bounds: [f32; 4],
+    /// Room under the body for what hangs from it now and then; the light stays on the body.
+    pub below: f32,
+    /// Radius of its corners.
+    pub radius: f32,
+    /// Closed outlines that together make the shape, the dock's; empty for a rounded rectangle.
+    /// Such a shape hangs from the screen's edge or draws its own rim.
+    pub outlines: Vec<Vec<(f32, f32)>>,
+    /// Width of the shoulders inside `bounds`, left and right of the body.
+    pub shoulder: f32,
+    /// How much the material shows.
+    pub opacity: f32,
+}
+
 const SUBCLASS_ID: usize = 0x5A56;
 /// Radius of the light that follows the pointer, and of its glint on the rim, logical px.
 const LIGHT_RADIUS: f32 = 190.0;
@@ -91,6 +112,8 @@ const BEVEL: usize = 5;
 const CORNER: f32 = 8.0;
 /// Place and size of Aurora's clouds, in window sizes: centre x, centre y, width, height.
 const CLOUDS: [[f32; 4]; 3] = [[0.16, 0.10, 1.15, 1.05], [0.98, 0.34, 1.05, 1.15], [0.42, 1.06, 1.30, 0.95]];
+/// The same for the lights of a moving background.
+const DRIFT: [[f32; 4]; 2] = [[0.24, 0.22, 0.95, 1.10], [0.78, 0.80, 0.90, 1.05]];
 
 thread_local! {
     static LAYERS: RefCell<HashMap<isize, Layer>> = RefCell::new(HashMap::new());
@@ -100,13 +123,14 @@ thread_local! {
 
 /// Shows `look` behind the window's content, gliding from the one before. `false` when Windows
 /// cannot compose it: the caller then paints its own background.
-pub(crate) fn show(hwnd: HWND, look: &Look, glide: Glide) -> bool {
+pub(crate) fn show(hwnd: HWND, look: &Look, cut: Option<&Cut>, glide: Glide) -> bool {
     LAYERS.with(|layers| {
         let mut layers = layers.borrow_mut();
         let key = hwnd.0 as isize;
         let fresh = !layers.contains_key(&key);
         if fresh {
-            let Some(layer) = Layer::new(hwnd, look).inspect_err(|e| eprintln!("window material: {e}")).ok() else {
+            let Some(layer) = Layer::new(hwnd, look, cut).inspect_err(|e| eprintln!("window material: {e}")).ok()
+            else {
                 return false;
             };
             layers.insert(key, layer);
@@ -115,13 +139,32 @@ pub(crate) fn show(hwnd: HWND, look: &Look, glide: Glide) -> bool {
             }
         }
         let Some(layer) = layers.get_mut(&key) else { return false };
-        layer.look = look.clone();
-        let shown = if fresh { layer.uncover(glide) } else { layer.apply(glide) };
+        let shown = if fresh || layer.look != *look || cut.is_none() {
+            layer.look = look.clone();
+            layer.cut = cut.cloned();
+            if fresh { layer.uncover(glide) } else { layer.apply(glide) }
+        } else {
+            layer.recut(cut)
+        };
         let shown = shown.inspect_err(|e| eprintln!("window material: {e}")).is_ok();
         if !shown {
             layers.remove(&key);
         }
         shown
+    })
+}
+
+/// Holds the background's own motion while nobody can see it.
+pub(crate) fn rest(hwnd: HWND, resting: bool) {
+    LAYERS.with(|layers| {
+        if let Some(layer) = layers.borrow_mut().get_mut(&(hwnd.0 as isize))
+            && layer.resting != resting
+        {
+            layer.resting = resting;
+            if let Err(e) = layer.wander() {
+                eprintln!("window material: {e}");
+            }
+        }
     })
 }
 
@@ -178,6 +221,10 @@ struct Layer {
     look: Look,
     compositor: Compositor,
     _target: DesktopWindowTarget,
+    root: ContainerVisual,
+    /// The clip of a [`Cut`], by its kind.
+    corners: RectangleClip,
+    path: CompositionPathGeometry,
     /// What is behind, barely blurred: strips along the edges (left, top, right, bottom), because
     /// Windows blurs a visual's whole area again on every frame it draws there.
     lens: [SpriteVisual; 4],
@@ -189,6 +236,8 @@ struct Layer {
     wallpaper: SpriteVisual,
     wallpaper_effect: Option<CompositionEffectBrush>,
     tint: Painted,
+    /// Faint lights that only a moving background has.
+    drift: Vec<Painted>,
     clouds: Vec<Painted>,
     sheen: Painted,
     sheen_brush: CompositionRadialGradientBrush,
@@ -197,7 +246,15 @@ struct Layer {
     solid: Painted,
     /// The window is in use; an inactive one shows the solid look, as Windows' own materials do.
     active: bool,
-    /// Client size, physical px.
+    /// Only this part of the window; such windows are never active and always show the material.
+    cut: Option<Cut>,
+    /// The scale the cut was last laid out at.
+    cut_scale: f32,
+    /// Nobody can see it.
+    resting: bool,
+    /// The background is moving.
+    wandering: bool,
+    /// Size of the material, physical px.
     size: (f32, f32),
     pointer: Option<(f32, f32)>,
     /// When the light last set off after the pointer.
@@ -205,7 +262,7 @@ struct Layer {
 }
 
 impl Layer {
-    fn new(hwnd: HWND, look: &Look) -> Result<Self> {
+    fn new(hwnd: HWND, look: &Look, cut: Option<&Cut>) -> Result<Self> {
         QUEUE.with(|queue| {
             let mut queue = queue.borrow_mut();
             if queue.is_none() {
@@ -221,7 +278,12 @@ impl Layer {
         let c = Compositor::new()?;
         let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(hwnd, false) }?;
         let root = c.CreateContainerVisual()?;
-        root.SetRelativeSizeAdjustment(v2(1.0, 1.0))?;
+        let (corners, path) = (c.CreateRectangleClip()?, c.CreatePathGeometry()?);
+        match cut {
+            None => root.SetRelativeSizeAdjustment(v2(1.0, 1.0))?,
+            Some(cut) if cut.outlines.is_empty() => root.SetClip(&corners)?,
+            Some(_) => root.SetClip(&c.CreateGeometricClipWithGeometry(&path)?)?,
+        }
         target.SetRoot(&root)?;
 
         let factory = effect::blur_and_saturation(&c)?;
@@ -252,13 +314,17 @@ impl Layer {
         }
 
         let tint = vertical(&c, &root)?;
-        let mut clouds = Vec::new();
-        for [x, y, width, height] in CLOUDS {
-            let cloud = radial(&c, &root, &[0.0, 0.45, 1.0])?.0;
-            cloud.visual.SetRelativeSizeAdjustment(v2(width, height))?;
-            cloud.visual.SetRelativeOffsetAdjustment(v3(x - width / 2.0, y - height / 2.0))?;
-            clouds.push(cloud);
-        }
+        let glows = |places: &[[f32; 4]]| -> Result<Vec<Painted>> {
+            let place = |&[x, y, width, height]: &[f32; 4]| {
+                let glow = radial(&c, &root, &[0.0, 0.45, 1.0])?.0;
+                glow.visual.SetRelativeSizeAdjustment(v2(width, height))?;
+                glow.visual.SetRelativeOffsetAdjustment(v3(x - width / 2.0, y - height / 2.0))?;
+                Ok(glow)
+            };
+            places.iter().map(place).collect()
+        };
+        let drift = glows(&DRIFT)?;
+        let clouds = glows(&CLOUDS)?;
         let (sheen, sheen_brush) = radial(&c, &root, &[0.0, 1.0])?;
         sheen_brush.SetEllipseRadius(v2(0.75, 0.42))?;
         let (light, _) = radial(&c, &root, &[0.0, 0.35, 1.0])?;
@@ -273,6 +339,9 @@ impl Layer {
             look: look.clone(),
             compositor: c,
             _target: target,
+            root,
+            corners,
+            path,
             lens,
             lens_effect,
             behind,
@@ -281,6 +350,7 @@ impl Layer {
             wallpaper,
             wallpaper_effect,
             tint,
+            drift,
             clouds,
             sheen,
             sheen_brush,
@@ -288,6 +358,10 @@ impl Layer {
             rim,
             solid,
             active: unsafe { GetForegroundWindow() } == hwnd,
+            cut: cut.cloned(),
+            cut_scale: 0.0,
+            resting: false,
+            wandering: false,
             size: (0.0, 0.0),
             pointer: None,
             followed: Instant::now(),
@@ -300,7 +374,39 @@ impl Layer {
 
     /// Whether the material itself shows, rather than the solid look.
     fn lively(&self) -> bool {
-        self.active && self.look.recipe.is_some()
+        (self.active || self.cut.is_some()) && self.look.recipe.is_some()
+    }
+
+    /// Starts or stops the background's own motion.
+    fn wander(&mut self) -> Result<()> {
+        let seen = !self.resting && self.cut.as_ref().is_none_or(|cut| cut.opacity > 0.0);
+        let on = seen && self.lively() && self.look.recipe.as_ref().is_some_and(|r| r.moving);
+        if std::mem::replace(&mut self.wandering, on) == on {
+            return Ok(());
+        }
+        let glows = self.drift.iter().zip(&DRIFT).chain(self.clouds.iter().zip(&CLOUDS));
+        for ((glow, &[x, y, width, height]), way) in glows.zip(&wander::WAYS) {
+            let home = v3(x - width / 2.0, y - height / 2.0);
+            if on {
+                wander::start(&self.compositor, &glow.visual, home, way)?;
+            } else {
+                wander::stop(&self.compositor, &glow.visual, home)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Follows the shape of the surface, frame by frame while it moves.
+    fn recut(&mut self, cut: Option<&Cut>) -> Result<()> {
+        let scale = self.scale();
+        if self.cut.as_ref() == cut && self.cut_scale == scale {
+            return Ok(());
+        }
+        self.cut = cut.cloned();
+        self.resize()?;
+        self.outline(&Motion::new(&self.compositor, Glide::INSTANT)?)?;
+        self.follow_position()?;
+        self.wander()
     }
 
     /// A new layer starts as the solid window that was showing, with the material ready under it.
@@ -343,15 +449,16 @@ impl Layer {
             }
             m.scalar(&self.wallpaper, "Opacity", f32::from(u8::from(from_wallpaper)))?;
             // Hidden layers cost nothing: Windows skips the blur nobody would see.
-            m.visible(&self.behind, lively && !from_wallpaper)?;
+            let from_behind = r.source == Source::Behind || (r.source == Source::Wallpaper && !from_wallpaper);
+            m.visible(&self.behind, lively && from_behind)?;
             for strip in &self.lens {
-                m.visible(strip, lively && !from_wallpaper && r.lens > 0.0)?;
+                m.visible(strip, lively && from_behind && r.lens > 0.0)?;
             }
             m.visible(&self.wallpaper, lively && from_wallpaper)?;
             m.colors(&self.tint.stops, &r.tint)?;
-            for (cloud, &wash) in self.clouds.iter().zip(&r.wash) {
-                m.colors(&cloud.stops, &[wash, wash.with_opacity(0.55), clear(wash)])?;
-                m.visible(&cloud.visual, lively && wash.a > 0)?;
+            for (glow, &color) in self.drift.iter().zip(&r.drift).chain(self.clouds.iter().zip(&r.wash)) {
+                m.colors(&glow.stops, &[color, color.with_opacity(0.55), clear(color)])?;
+                m.visible(&glow.visual, lively && color.a > 0)?;
             }
             m.colors(&self.sheen.stops, &[r.sheen, clear(r.sheen)])?;
             m.visible(&self.sheen.visual, lively && r.sheen.a > 0)?;
@@ -367,8 +474,8 @@ impl Layer {
             for visual in self.lens.iter().chain(lights) {
                 m.visible(visual, false)?;
             }
-            for cloud in &self.clouds {
-                m.visible(&cloud.visual, false)?;
+            for glow in self.drift.iter().chain(&self.clouds) {
+                m.visible(&glow.visual, false)?;
             }
             m.visible(&self.rim.visual, false)?;
         }
@@ -377,27 +484,58 @@ impl Layer {
         if !lively {
             self.pointer_moved(None)?;
         }
-        Ok(())
+        self.wander()
     }
 
     fn resize(&mut self) -> Result<()> {
-        let mut client = RECT::default();
-        unsafe { GetClientRect(self.hwnd, &mut client) }?;
-        self.size = (client.right as f32, client.bottom as f32);
-        Ok(())
+        let Some(cut) = &self.cut else {
+            let mut client = RECT::default();
+            unsafe { GetClientRect(self.hwnd, &mut client) }?;
+            self.size = (client.right as f32, client.bottom as f32);
+            return Ok(());
+        };
+        let scale = self.scale();
+        // On whole pixels, where GPUI puts the edges it draws.
+        let edge = |v: f32| (v * scale).round();
+        let [x, y, width, height] = cut.bounds;
+        let (left, top) = (edge(x), edge(y));
+        self.size = ((edge(x + width) - left).max(0.0), (edge(y + height) - top).max(0.0));
+        self.cut_scale = scale;
+        self.root.SetOffset(v3(left, top))?;
+        self.root.SetSize(v2(self.size.0, self.size.1 + edge(cut.below)))?;
+        self.root.SetOpacity(cut.opacity)?;
+        self.root.SetIsVisible(cut.opacity > 0.0)?;
+        if cut.outlines.is_empty() {
+            let radius = v2(cut.radius * scale, cut.radius * scale);
+            self.corners.SetRight(self.size.0)?;
+            self.corners.SetBottom(self.size.1)?;
+            self.corners.SetTopLeftRadius(radius)?;
+            self.corners.SetTopRightRadius(radius)?;
+            self.corners.SetBottomLeftRadius(radius)?;
+            self.corners.SetBottomRightRadius(radius)
+        } else {
+            self.path.SetPath(&outline::path(&cut.outlines, |(x, y)| (x * scale - left, y * scale - top))?)
+        }
     }
 
     /// The parts that need the window's size in pixels: the lens and the rim.
     fn outline(&self, m: &Motion) -> Result<()> {
         let (width, height) = self.size;
         let scale = self.scale();
-        let square = !self.look.rounded || unsafe { IsZoomed(self.hwnd) }.as_bool();
-        let corner = if square { 0.0 } else { CORNER * scale };
+        let corner = match &self.cut {
+            Some(cut) => cut.radius * scale,
+            None if !self.look.rounded || unsafe { IsZoomed(self.hwnd) }.as_bool() => 0.0,
+            None => CORNER * scale,
+        };
+        // A shape with its own outline has no upper edge to light, and its shoulders are all edge.
+        let shaped = self.cut.as_ref().is_some_and(|cut| !cut.outlines.is_empty());
+        let below = self.cut.as_ref().map_or(0.0, |cut| (cut.below * scale).round());
+        let side = self.cut.as_ref().map_or(0.0, |cut| cut.shoulder * scale);
         let lens = self.look.recipe.as_ref().map_or(0.0, |r| r.lens) * scale;
-        m.scalar(&self.behind_clip, "Left", lens)?;
-        m.scalar(&self.behind_clip, "Top", lens)?;
-        m.scalar(&self.behind_clip, "Right", width - lens)?;
-        m.scalar(&self.behind_clip, "Bottom", height - lens)?;
+        m.scalar(&self.behind_clip, "Left", side + lens)?;
+        m.scalar(&self.behind_clip, "Top", if shaped { -2.0 * corner } else { lens })?;
+        m.scalar(&self.behind_clip, "Right", width - side - lens)?;
+        m.scalar(&self.behind_clip, "Bottom", if lens > 0.0 { height - lens } else { height + below })?;
         let inner = v2((corner * 1.5).max(0.0), (corner * 1.5).max(0.0));
         let inner = if lens > 0.0 { inner } else { v2(0.0, 0.0) };
         self.behind_clip.SetTopLeftRadius(inner)?;
@@ -407,12 +545,13 @@ impl Layer {
 
         // Up to where the rounded corners of the centre end.
         let depth = lens + corner * 1.5;
-        let tall = (height - 2.0 * depth).max(0.0);
+        let (above, beside) = (if shaped { 0.0 } else { depth }, side + depth);
+        let tall = (height - above - depth).max(0.0);
         let strips = [
-            (0.0, depth, depth, tall),
-            (0.0, 0.0, width, depth),
-            (width - depth, depth, depth, tall),
-            (0.0, height - depth, width, depth),
+            (0.0, above, beside, tall),
+            (0.0, 0.0, width, above),
+            (width - beside, above, beside, tall),
+            (0.0, height - depth, width, depth + below),
         ];
         for (strip, (x, y, w, h)) in self.lens.iter().zip(strips) {
             strip.SetOffset(v3(x, y))?;
@@ -420,7 +559,19 @@ impl Layer {
         }
 
         let line = scale.round().max(1.0);
-        self.rim.visual.SetSize(v2(width, height))?;
+        self.rim.visual.SetSize(v2(width, height + below))?;
+        if shaped {
+            // Half of each stroke falls outside the clip. The rim itself is drawn by the view.
+            for (step, (shape, _)) in self.rim.bevel.iter().enumerate() {
+                shape.SetGeometry(&self.path)?;
+                shape.SetStrokeThickness(lens * 3.0 * (step + 1) as f32 / BEVEL as f32)?;
+            }
+            for shape in &self.rim.shapes {
+                shape.SetGeometry(&self.path)?;
+            }
+            self.rim.shapes[0].SetStrokeThickness(0.0)?;
+            return self.reach(scale);
+        }
         self.rim.geometry.SetOffset(v2(line / 2.0, line / 2.0))?;
         self.rim.geometry.SetSize(v2(width - line, height - line))?;
         self.rim.geometry.SetCornerRadius(v2((corner - line / 2.0).max(0.0), (corner - line / 2.0).max(0.0)))?;
@@ -435,6 +586,11 @@ impl Layer {
         for (shape, thickness) in self.rim.shapes.iter().zip([line, line * 1.5]) {
             shape.SetStrokeThickness(thickness)?;
         }
+        self.reach(scale)
+    }
+
+    /// How far the pointer's light goes.
+    fn reach(&self, scale: f32) -> Result<()> {
         let radius = LIGHT_RADIUS * scale;
         self.rim.glint.SetEllipseRadius(v2(radius, radius))?;
         self.light.visual.SetSize(v2(radius * 2.0, radius * 2.0))
@@ -496,14 +652,21 @@ impl Layer {
 
     fn message(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM, glide: Glide) -> Result<()> {
         let at = || (f32::from(lparam.0 as i16), f32::from((lparam.0 >> 16) as i16));
+        let origin = self.cut.as_ref().map_or((0.0, 0.0), |cut| {
+            ((cut.bounds[0] * self.cut_scale).round(), (cut.bounds[1] * self.cut_scale).round())
+        });
+        let inside = |(x, y): (f32, f32)| (x - origin.0, y - origin.1);
         match msg {
             WM_ACTIVATE => {
                 let active = wparam.0 & 0xFFFF != 0;
-                if active != self.active {
+                if active != self.active && self.cut.is_none() {
                     self.active = active;
                     self.apply(glide)?;
                 }
             }
+            WM_WINDOWPOSCHANGED if self.cut.is_some() => self.follow_position()?,
+            // The view lays its shape out again for the new scale.
+            WM_DPICHANGED if self.cut.is_some() => {}
             WM_WINDOWPOSCHANGED => {
                 let before = self.size;
                 self.resize()?;
@@ -513,12 +676,12 @@ impl Layer {
                 self.follow_position()?;
             }
             WM_DPICHANGED => self.apply(Glide::INSTANT)?,
-            WM_MOUSEMOVE if self.lively() => self.pointer_moved(Some(at()))?,
+            WM_MOUSEMOVE if self.lively() => self.pointer_moved(Some(inside(at())))?,
             WM_NCMOUSEMOVE if self.lively() => {
                 let (x, y) = at();
                 let mut point = POINT { x: x as i32, y: y as i32 };
                 unsafe { ScreenToClient(self.hwnd, &mut point) }.ok()?;
-                self.pointer_moved(Some((point.x as f32, point.y as f32)))?;
+                self.pointer_moved(Some(inside((point.x as f32, point.y as f32))))?;
             }
             WM_MOUSELEAVE | WM_NCMOUSELEAVE => self.pointer_moved(None)?,
             _ => {}

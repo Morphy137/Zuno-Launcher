@@ -101,8 +101,12 @@ pub fn apply(theme: &Theme, prefs: &Appearance, windows_animations: bool) -> The
     out
 }
 
-/// Like [`apply`] with the surfaces as the theme designed them: for the dock and the desktop
-/// widgets, which are solid, and for saving the look as a theme.
+/// Whether the window material moves by itself: the option is on and motion is neither reduced nor off.
+pub fn background_moves(prefs: &Appearance, windows_animations: bool) -> bool {
+    prefs.background_motion && prefs.motion != MotionPref::Reduced && animations_on(prefs.motion, windows_animations)
+}
+
+/// Like [`apply`] with the surfaces as the theme designed them, for saving the look as a theme.
 pub fn plain(theme: &Theme, prefs: &Appearance, windows_animations: bool) -> Theme {
     let mut out = theme.clone();
     let dark = theme.is_dark();
