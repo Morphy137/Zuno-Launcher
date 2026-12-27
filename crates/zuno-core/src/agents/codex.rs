@@ -20,6 +20,9 @@ use super::{
 
 /// Files untouched for this long are not opened.
 const FRESH: Duration = Duration::from_secs(6 * 3600);
+/// A turn's own time and its line's differ by more than this (seconds) in history copied to the log
+/// of a session forked from another: the lines are dated again, the turns are not.
+const COPIED: i64 = 5;
 /// How often every folder is looked at, not only today's and yesterday's: a resumed session goes
 /// on in its old file.
 const LOOK_EVERYWHERE: Duration = Duration::from_secs(60);
@@ -182,7 +185,7 @@ impl Thread {
             }
             let mut session = Session::new(Agent::Codex, &id, &text(payload, "cwd"), now);
             // Opened, not asked anything yet.
-            session.finish(now);
+            session.rest(now);
             self.session = Some(session);
             return;
         }
@@ -215,10 +218,12 @@ impl Thread {
             }
             ("event_msg", "task_started" | "turn_started") => {
                 session.work(now);
+                session.turn = own_time(&payload["started_at"], now);
                 session.doing = None;
             }
             ("event_msg", "task_complete" | "turn_complete") => {
-                session.finish(now);
+                session.finish(own_time(&payload["completed_at"], now));
+                session.updated = now;
                 session.interrupted = !payload["error"].is_null();
             }
             ("event_msg", "turn_aborted") => session.interrupt(now),
@@ -280,6 +285,11 @@ impl Thread {
             _ => {}
         }
     }
+}
+
+/// When a turn started or ended: its line's time, unless the line was copied.
+fn own_time(at: &Value, line: i64) -> i64 {
+    at.as_i64().filter(|at| (line - at).abs() > COPIED).unwrap_or(line)
 }
 
 /// Input and output tokens, without the context read again from the cache.
@@ -482,6 +492,45 @@ mod tests {
         assert!(reader.read(&logs.0.0, 5).all().is_empty());
         logs.say("2026/12/12", "x", &[meta]);
         assert_eq!(reader.read(&logs.0.0, 6).all().len(), 1);
+    }
+
+    /// A session forked from another starts with a copy of its log, every line dated now.
+    #[test]
+    fn copied_history_is_no_end_and_the_new_turn_is() {
+        let logs = Logs::new("codex-forked");
+        let mut reader = Reader::default();
+        let mut sessions = Sessions::default();
+        let t0 = crate::net::time::parse_iso8601("2026-12-12T10:00:00Z").unwrap();
+        let mut read = |now: i64| sessions.merge(&reader.read(&logs.0.0, now), Agent::Codex, Some(now - 1));
+        let line = |second: u32, payload: Value| {
+            serde_json::json!({ "timestamp": format!("2026-12-12T10:00:{second:02}Z"), "type": "event_msg",
+                "payload": payload })
+            .to_string()
+        };
+        let meta = r#"{"timestamp":"2026-12-12T10:00:00Z","type":"session_meta","payload":{"id":"s","cwd":"/w/site"}}"#;
+        let began = line(0, serde_json::json!({ "type": "task_started", "started_at": t0 - 900 }));
+        let ended = line(0, serde_json::json!({ "type": "task_complete", "completed_at": t0 - 800 }));
+        // Only opened, then half of the copy, then the rest.
+        for part in [meta, &began, &ended] {
+            logs.say("2026/12/12", "f", &[part]);
+            assert!(read(t0).is_empty(), "{part}");
+        }
+        logs.say("2026/12/12", "f", &[&line(5, serde_json::json!({ "type": "task_started", "started_at": t0 + 5 }))]);
+        assert!(read(t0 + 5).is_empty());
+        logs.say(
+            "2026/12/12",
+            "f",
+            &[&line(9, serde_json::json!({ "type": "task_complete", "completed_at": t0 + 9 }))],
+        );
+        assert_eq!(read(t0 + 9), ["s"]);
+        assert!(read(t0 + 10).is_empty());
+        // A whole turn between two reads.
+        let turn = [
+            line(11, serde_json::json!({ "type": "task_started" })),
+            line(12, serde_json::json!({ "type": "task_complete" })),
+        ];
+        logs.say("2026/12/12", "f", &[&turn[0], &turn[1]]);
+        assert_eq!(read(t0 + 12), ["s"]);
     }
 
     #[test]

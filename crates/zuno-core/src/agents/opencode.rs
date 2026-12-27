@@ -30,6 +30,16 @@ pub fn database() -> Option<PathBuf> {
     Some(data.join("opencode").join("opencode.db"))
 }
 
+/// The files a write to the database changes: itself and its journal.
+pub fn files(db: &Path) -> [PathBuf; 2] {
+    [db.to_path_buf(), db.with_extension("db-wal")]
+}
+
+/// The process of a running OpenCode.
+pub fn process() -> Option<u32> {
+    Processes::snapshot().find("opencode.exe")
+}
+
 type Stamp = [Option<(u64, SystemTime)>; 2];
 
 #[derive(Default)]
@@ -39,12 +49,22 @@ pub struct Reader {
     sessions: Sessions,
 }
 
+fn stamp(db: &Path) -> Stamp {
+    files(db).map(|path| std::fs::metadata(path).ok().and_then(|m| Some((m.len(), m.modified().ok()?))))
+}
+
 impl Reader {
+    /// Whether the database was written since the last read. Two looks at files, to be asked often:
+    /// Windows tells nobody about writes to a journal that stays open.
+    pub fn is_stale(&self, db: &Path) -> bool {
+        stamp(db) != self.stamp
+    }
+
     /// The sessions as the database tells them now.
     pub fn read(&mut self, db: &Path, now: i64) -> Sessions {
-        let stamp = [db.to_path_buf(), db.with_extension("db-wal")]
-            .map(|path| std::fs::metadata(path).ok().and_then(|m| Some((m.len(), m.modified().ok()?))));
+        let stamp = stamp(db);
         if stamp[0].is_none() {
+            (self.stamp, self.sessions) = (stamp, Sessions::default());
             return Sessions::default();
         }
         if stamp != self.stamp {
@@ -130,7 +150,7 @@ fn follow(db: &Connection, session: &mut Session) -> rusqlite::Result<()> {
         )
         .optional()?;
     let Some((message, last)) = last else {
-        session.finish(session.updated);
+        session.rest(session.updated);
         return Ok(());
     };
     session.model = last["modelID"].as_str().unwrap_or_default().to_string();
@@ -220,5 +240,50 @@ mod tests {
         assert_eq!((s.title.as_str(), s.finished, s.interrupted), ("site", Some(now - 21), false));
         assert!(found.get(Agent::OpenCode, "failed").unwrap().interrupted);
         assert!(reader.read(&dir.0.join("none.db"), now).all().is_empty());
+    }
+
+    /// OpenCode writes to a journal it keeps open, which only shows when the file is asked.
+    #[test]
+    fn a_turn_that_ends_in_the_journal_is_news_once() {
+        let dir = TempDir::new("opencode-ends");
+        let path = dir.0.join("opencode.db");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(
+            "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; \
+             CREATE TABLE session (id TEXT, parent_id TEXT, directory TEXT, title TEXT, summary_additions INTEGER, \
+             summary_deletions INTEGER, time_created INTEGER, time_updated INTEGER, time_archived INTEGER); \
+             CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT); \
+             CREATE TABLE part (id TEXT, message_id TEXT, data TEXT);",
+        )
+        .unwrap();
+        let now = 1_000_000;
+        let write = |id: &str, at: i64, data: Value| {
+            db.execute("INSERT INTO message VALUES (?1, 's', ?2, ?3)", params![id, at * 1000, data.to_string()])
+                .unwrap();
+        };
+        let ended = |at: i64| json!({ "role": "assistant", "finish": "stop", "time": { "completed": at * 1000 } });
+        let mut reader = Reader::default();
+        let mut sessions = Sessions::default();
+        let mut read = |now: i64| {
+            assert!(reader.is_stale(&path));
+            let ended = sessions.merge(&reader.read(&path, now), Agent::OpenCode, Some(now - 1));
+            assert!(!reader.is_stale(&path));
+            ended
+        };
+        // Opened: nothing was asked yet.
+        db.execute("INSERT INTO session VALUES ('s', NULL, '/w', 'New session', 0, 0, ?1, ?1, NULL)", [now * 1000])
+            .unwrap();
+        assert!(read(now).is_empty());
+        // An old turn, a new one going, its end.
+        write("m1", now - 900, json!({ "role": "user" }));
+        write("m2", now - 890, ended(now - 800));
+        assert!(read(now + 1).is_empty());
+        write("m3", now + 10, json!({ "role": "user" }));
+        assert!(read(now + 10).is_empty());
+        write("m4", now + 11, ended(now + 20));
+        assert_eq!(read(now + 20), ["s"]);
+        // The name it gives the session afterwards is no other end.
+        db.execute("UPDATE session SET title = 'Fix it'", []).unwrap();
+        assert!(read(now + 21).is_empty());
     }
 }

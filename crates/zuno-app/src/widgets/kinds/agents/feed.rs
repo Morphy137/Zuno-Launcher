@@ -1,12 +1,14 @@
 //! The live state behind every surface: sessions, requests waiting in the widget and the pipe the
 //! hook helper talks to. Everything starts when the widget is placed and stops when it is removed
-//! (no pipe, no timer). What the agents write on disk is read, and the ones that went away looked
-//! for, every [`SHOWING`] while a surface shows the widget, every [`HIDDEN`] otherwise.
+//! (no pipe, no watch, no timer). What an agent writes on disk is read as soon as Windows tells of it
+//! ([`watch`]), so the end of a turn is news at once. Everything is read too, and the agents that
+//! went away looked for, every [`SHOWING`] while a surface shows the widget, every [`HIDDEN`]
+//! otherwise.
 
 use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-    time::Duration,
+    collections::{BTreeSet, HashMap},
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
 };
 
 use zuno_core::{
@@ -14,7 +16,7 @@ use zuno_core::{
         Agent, claude, codex, native, opencode, pipe, process,
         protocol::{Decision, Envelope, EventKind, HookEvent, Reply},
         rules::{self, Verdict},
-        sessions::{Change, Recent, Session, Sessions, State},
+        sessions::{Change, Recent, Session, Sessions, State, Watched},
         unix_now,
     },
     widgets::{
@@ -25,10 +27,24 @@ use zuno_core::{
 use zuno_shell::gpui::{App, AppContext as _, Global, Task};
 use zuno_ui::i18n::{t, t_with};
 
-use crate::{state::Store, widgets::live};
+use crate::{
+    state::Store,
+    watch::trees::{Pace, Source, Sources, Watch},
+    widgets::live,
+};
 
 const SHOWING: Duration = Duration::from_secs(4);
 const HIDDEN: Duration = Duration::from_secs(30);
+/// A burst of writes is read once it stops, or while it goes on.
+const PACE: Pace = Pace { quiet: Duration::from_millis(80), max_wait: Duration::from_millis(400) };
+/// Shortest wait between two reads; a slow one waits [`REST_TIMES`] what it took, so that following
+/// an agent at work stays a small part of one core.
+const REST: Duration = Duration::from_millis(200);
+const REST_MAX: Duration = Duration::from_secs(2);
+const REST_TIMES: u32 = 30;
+/// How often OpenCode's database is looked at while OpenCode runs: it keeps the journal open, and
+/// Windows does not tell of those writes.
+const PULSE: Duration = Duration::from_secs(1);
 /// Waits between attempts to open a pipe another Zuno serves; the last one repeats.
 const RETRY: [u64; 4] = [5, 15, 30, 60];
 
@@ -81,7 +97,15 @@ struct Feed {
     /// When each agent's files were last read: what ended before is old news.
     read_at: HashMap<Agent, i64>,
     scan_timer: Option<Task<()>>,
+    /// A read is going on, or the wait after it.
     scanning: bool,
+    /// The agents to read after that.
+    queued: BTreeSet<Agent>,
+    /// What tells that an agent wrote something.
+    watches: HashMap<Agent, Watch>,
+    writes: Option<(async_channel::Sender<Agent>, Task<()>)>,
+    /// Looks at OpenCode's database while it runs.
+    pulse: Option<Task<()>>,
     expiry: Option<Task<()>>,
     /// Redraws when a time on screen changes.
     clock: Option<Task<()>>,
@@ -110,7 +134,7 @@ pub fn pipe_failed(cx: &App) -> bool {
 pub fn shown_changed(shown: bool, cx: &mut App) {
     cx.default_global::<Feed>().visible = shown;
     if shown {
-        scan(cx);
+        scan(READ.into(), cx);
     }
     tick(cx);
 }
@@ -148,7 +172,8 @@ pub fn sync(cx: &mut App) {
     if feed.readers.is_none() {
         feed.readers = Some(Default::default());
     }
-    scan(cx);
+    watch(&settings, cx);
+    scan(READ.into(), cx);
     if keep_changed {
         expire(cx);
     }
@@ -192,6 +217,75 @@ fn listen(cx: &mut App) {
         }
     });
     cx.default_global::<Feed>().listener = Some(listener);
+}
+
+/// Watches what the followed agents write.
+fn watch(settings: &AgentsSettings, cx: &mut App) {
+    if cx.default_global::<Feed>().writes.is_none() {
+        let (tx, rx) = async_channel::unbounded();
+        let listener = cx.spawn(async move |cx| {
+            while let Ok(agent) = rx.recv().await {
+                cx.update(|cx| scan(BTreeSet::from([agent]), cx));
+            }
+        });
+        cx.default_global::<Feed>().writes = Some((tx, listener));
+    }
+    let feed = cx.default_global::<Feed>();
+    let Some((tx, _)) = &feed.writes else { return };
+    for agent in READ {
+        if !agent_on(settings, agent) {
+            feed.watches.remove(&agent);
+        } else if !feed.watches.contains_key(&agent)
+            && let Some(watch) = Watch::start("agents-watch", PACE, move || sources(agent), agent, tx.clone())
+        {
+            feed.watches.insert(agent, watch);
+        }
+    }
+    if !settings.open_code {
+        feed.pulse = None;
+    }
+}
+
+fn sources(agent: Agent) -> Sources {
+    let folder = |recursive| Source { recursive, files: Vec::new() };
+    let source = match agent {
+        Agent::Claude => claude::list_folder().map(|dir| (dir, folder(false))),
+        Agent::Codex => codex::sessions_root().map(|dir| (dir, folder(true))),
+        Agent::OpenCode => opencode::database().and_then(|db| {
+            let files = opencode::files(&db).to_vec();
+            Some((db.parent()?.to_path_buf(), Source { recursive: false, files }))
+        }),
+        Agent::Gemini => None,
+    };
+    source.into_iter().collect()
+}
+
+/// Looks at OpenCode's database until its process `pid` ends.
+fn pulse(pid: u32, cx: &mut App) {
+    let feed = cx.default_global::<Feed>();
+    let (Some(readers), Some((tx, _)), Some(db)) = (feed.readers.clone(), &feed.writes, opencode::database()) else {
+        return;
+    };
+    let (tx, since, executor) = (tx.clone(), unix_now(), cx.background_executor().clone());
+    let looking = cx.background_spawn(async move {
+        loop {
+            executor.timer(PULSE).await;
+            if !process::alive(pid, since) {
+                break;
+            }
+            if readers.lock().unwrap_or_else(PoisonError::into_inner).opencode.is_stale(&db) {
+                let _ = tx.try_send(Agent::OpenCode);
+            }
+        }
+    });
+    let pulse = cx.spawn(async move |cx| {
+        looking.await;
+        cx.update(|cx| {
+            cx.default_global::<Feed>().pulse = None;
+            scan(BTreeSet::from([Agent::OpenCode]), cx);
+        });
+    });
+    cx.default_global::<Feed>().pulse = Some(pulse);
 }
 
 fn agent_on(settings: &AgentsSettings, agent: Agent) -> bool {
@@ -382,22 +476,26 @@ fn keep_secs(settings: &AgentsSettings) -> i64 {
     i64::from(settings.keep_minutes) * 60
 }
 
-/// Reads what the agents wrote since the last time and looks for the ones that went away, on a
-/// worker thread.
-fn scan(cx: &mut App) {
+/// Reads what `agents` wrote since the last time, on a worker thread; with all of [`READ`], looks for
+/// the ones that went away too. Asked for during another read, it follows it.
+fn scan(agents: BTreeSet<Agent>, cx: &mut App) {
     let feed = cx.default_global::<Feed>();
     let (Some(readers), Some(settings)) = (feed.readers.clone(), feed.settings.clone()) else { return };
     if feed.scanning {
+        feed.queued.extend(agents);
         return;
     }
     feed.scanning = true;
+    let everything = READ.iter().all(|agent| agents.contains(agent));
     let known = feed.sessions.all().to_vec();
-    let watched = feed.sessions.watched();
+    let watched = if everything { feed.sessions.watched() } else { Vec::new() };
+    let find_opencode = feed.pulse.is_none() && settings.open_code && agents.contains(&Agent::OpenCode);
     let (state, now, keep) = (readers.clone(), unix_now(), keep_secs(&settings));
     cx.spawn(async move |cx| {
         let work = cx.background_spawn(async move {
-            let mut readers = readers.lock().unwrap_or_else(|e| e.into_inner());
-            let on = READ.into_iter().filter(|agent| agent_on(&settings, *agent));
+            let begun = Instant::now();
+            let mut readers = readers.lock().unwrap_or_else(PoisonError::into_inner);
+            let on = agents.into_iter().filter(|agent| agent_on(&settings, *agent));
             let mut old = Vec::new();
             let read: Vec<(Agent, Sessions)> = on
                 .filter_map(|agent| {
@@ -408,42 +506,70 @@ fn scan(cx: &mut App) {
                 .collect();
             let mut gone = watched;
             gone.retain(|session| session.is_gone(now, process::alive));
-            (read, old, gone)
+            let settling = readers.claude.settling();
+            let installed = || opencode::database().is_some_and(|db| db.is_file());
+            let opencode = (find_opencode && installed()).then(opencode::process).flatten();
+            (read, old, gone, settling, opencode, begun.elapsed())
         });
-        let (read, old, gone) = work.await;
+        let (read, old, gone, settling, opencode, took) = work.await;
+        // Removed meanwhile, or removed and placed again.
+        let is_current = |feed: &Feed| feed.readers.as_ref().is_some_and(|current| Arc::ptr_eq(current, &state));
+        cx.update(|cx| {
+            if !is_current(cx.default_global::<Feed>()) {
+                return;
+            }
+            apply(read, old, &gone, now, cx);
+            if settling {
+                cx.default_global::<Feed>().queued.insert(Agent::Claude);
+            }
+            if let Some(pid) = opencode {
+                pulse(pid, cx);
+            }
+            if everything {
+                let wait = if cx.default_global::<Feed>().visible { SHOWING } else { HIDDEN };
+                let timer = cx.spawn(async move |cx| {
+                    cx.background_executor().timer(wait).await;
+                    cx.update(|cx| scan(READ.into(), cx));
+                });
+                cx.default_global::<Feed>().scan_timer = Some(timer);
+            }
+        });
+        cx.background_executor().timer((took * REST_TIMES).clamp(REST, REST_MAX)).await;
         cx.update(|cx| {
             let feed = cx.default_global::<Feed>();
-            // Removed meanwhile, or removed and placed again.
-            if !feed.readers.as_ref().is_some_and(|current| Arc::ptr_eq(current, &state)) {
+            if !is_current(feed) {
                 return;
             }
             feed.scanning = false;
-            let Some(settings) = feed.settings.clone() else { return };
-            let before = feed.sessions.clone();
-            let abandoned = feed.sessions.end_gone(&gone, now);
-            // Dropped: nobody reads the answer any more.
-            feed.pending.retain(|id, _| !abandoned.contains(id));
-            let mut ended = Vec::new();
-            for (agent, found) in read.iter().filter(|(agent, _)| agent_on(&settings, *agent)) {
-                let since = feed.read_at.insert(*agent, now);
-                ended.extend(feed.sessions.merge(found, *agent, since).into_iter().map(|id| (*agent, id)));
+            let queued = std::mem::take(&mut feed.queued);
+            if !queued.is_empty() {
+                scan(queued, cx);
             }
-            let old = old.into_iter().filter(|s| agent_on(&settings, s.agent)).collect();
-            let different = feed.recent.remember(old) | (feed.sessions != before);
-            for (agent, id) in ended {
-                finished(agent, &id, &settings, cx);
-            }
-            expire(cx);
-            if different {
-                changed(cx);
-            }
-            let wait = if cx.default_global::<Feed>().visible { SHOWING } else { HIDDEN };
-            let timer = cx.spawn(async move |cx| {
-                cx.background_executor().timer(wait).await;
-                cx.update(scan);
-            });
-            cx.default_global::<Feed>().scan_timer = Some(timer);
         });
     })
     .detach();
+}
+
+/// Takes what a read at `now` found, and tells of the turns that ended.
+fn apply(read: Vec<(Agent, Sessions)>, old: Vec<Session>, gone: &[Watched], now: i64, cx: &mut App) {
+    let feed = cx.default_global::<Feed>();
+    let Some(settings) = feed.settings.clone() else { return };
+    let before = feed.sessions.clone();
+    let abandoned = feed.sessions.end_gone(gone, now);
+    // Dropped: nobody reads the answer any more.
+    feed.pending.retain(|id, _| !abandoned.contains(id));
+    let mut ended = Vec::new();
+    for (agent, found) in read.iter().filter(|(agent, _)| agent_on(&settings, *agent)) {
+        let since = feed.read_at.insert(*agent, now);
+        ended.extend(feed.sessions.merge(found, *agent, since).into_iter().map(|id| (*agent, id)));
+    }
+    let old = old.into_iter().filter(|s| agent_on(&settings, s.agent)).collect();
+    let different = feed.recent.remember(old) | (feed.sessions != before);
+    for (agent, id) in ended {
+        finished(agent, &id, &settings, cx);
+    }
+    expire(cx);
+    if different {
+        changed(cx);
+    }
 }
