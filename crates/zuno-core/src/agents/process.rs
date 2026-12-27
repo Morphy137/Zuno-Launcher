@@ -70,7 +70,12 @@ impl Processes {
 
     /// Whether a program of this file name runs (`codex.exe`).
     pub fn runs(&self, exe: &str) -> bool {
-        self.0.values().any(|(_, name)| name == exe)
+        self.find(exe).is_some()
+    }
+
+    /// The process of a running program, by its file name.
+    pub fn find(&self, exe: &str) -> Option<u32> {
+        self.0.iter().find(|(_, (_, name))| name == exe).map(|(pid, _)| *pid)
     }
 
     /// `pid`'s ancestors, nearest first.

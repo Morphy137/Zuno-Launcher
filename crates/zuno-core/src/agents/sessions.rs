@@ -15,8 +15,9 @@ const TITLE_MAX: usize = 60;
 /// A session that works without a word for this long (seconds) and whose process is unknown is
 /// taken as closed; it comes back with its next event.
 const SILENT_FOR: i64 = 30 * 60;
-/// Two ends of a turn closer than this (seconds) are the same one, told by a hook and by a file.
-const SAME_END: i64 = 10;
+/// An agent may write what happened this much later (seconds). Anything older than the last read by
+/// more than this is history: a log copied, moved or written again.
+const LATE: i64 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -74,6 +75,8 @@ pub struct Session {
     pub turn: i64,
     pub updated: i64,
     pub finished: Option<i64>,
+    /// Done because a turn ended, not just opened and waiting for its first prompt.
+    pub ran: bool,
     /// The turn did not reach its end: stopped by the user, or the agent was closed.
     pub interrupted: bool,
     pub model: String,
@@ -128,6 +131,7 @@ impl Session {
             turn: now,
             updated: now,
             finished: None,
+            ran: false,
             interrupted: false,
             model: String::new(),
             helpers: 0,
@@ -182,11 +186,17 @@ impl Session {
         if read.updated < self.updated {
             return;
         }
+        // The end came first, from a hook: the file still tells how the turn was going.
+        if self.ran && read.state != State::Done && self.finished.is_some_and(|at| read.updated <= at) {
+            return;
+        }
         self.updated = read.updated;
         self.turn = read.turn;
         if self.request.is_some() {
             return;
         }
+        // An end that was told stays told, however little the file says of its turn.
+        self.ran = read.ran || (self.ran && self.finished == read.finished);
         (self.state, self.finished, self.interrupted) = (read.state, read.finished, read.interrupted);
         self.doing.clone_from(&read.doing);
     }
@@ -203,8 +213,15 @@ impl Session {
         self.interrupted = true;
     }
 
+    /// Open and idle: nothing was asked since `now`, so no turn ended.
+    pub fn rest(&mut self, now: i64) {
+        self.finish(now);
+        self.ran = false;
+    }
+
     pub fn finish(&mut self, now: i64) {
         self.state = State::Done;
+        self.ran = true;
         self.interrupted = false;
         self.helpers = 0;
         self.finished = Some(now);
@@ -306,22 +323,24 @@ impl Sessions {
     }
 
     /// Takes the sessions of `agent` read from its files. The files know what was said, changed and
-    /// used; the state comes from whoever spoke last, a hook or the file. Returns the sessions
-    /// whose turn ended since `since` (`None`: the first read, all old news).
+    /// used; the state comes from whoever spoke last, a hook or the file. `since` is the last read
+    /// (`None`: this is the first one). Returns the sessions whose turn ended, each end once: those
+    /// that were going at the last read, and turns that started and ended after it. Whatever else
+    /// is done, like an old session that was just opened, is not news.
     pub fn merge(&mut self, read: &Sessions, agent: Agent, since: Option<i64>) -> Vec<String> {
         let mut ended = Vec::new();
         for theirs in read.list.iter().filter(|s| s.agent == agent) {
             let ours = self.list.iter_mut().find(|s| s.key() == theirs.key());
-            let known = ours.as_ref().and_then(|s| s.finished);
-            if let Some(at) = theirs.finished
-                && !theirs.interrupted
-                && since.is_some_and(|since| at >= since)
-                && known.is_none_or(|known| at > known + SAME_END)
-            {
+            let news =
+                !theirs.interrupted && theirs.finished.is_some_and(|at| has_ended(ours.as_deref(), theirs, at, since));
+            if news {
                 ended.push(theirs.id.clone());
             }
             match ours {
-                Some(ours) => ours.update(theirs),
+                Some(ours) => {
+                    ours.update(theirs);
+                    ours.ran |= news;
+                }
                 None => self.list.push(theirs.clone()),
             }
         }
@@ -368,6 +387,10 @@ impl Sessions {
         if event.session_id.is_empty() || kind == EventKind::Other {
             return Change::None;
         }
+        let known = self.get(agent, &event.session_id).is_some();
+        if !known && kind == EventKind::Notification && event.notification_type != "permission_prompt" {
+            return Change::None;
+        }
         let session = self.entry(agent, &event.session_id, &event.cwd, now);
         if !pids.is_empty() {
             session.pids = pids.to_vec();
@@ -376,7 +399,9 @@ impl Sessions {
             session.transcript = event.transcript_path.clone();
         }
         match kind {
-            EventKind::SessionStart => session.work(now),
+            // Also sent when a session is opened again or, in the middle of a turn, compacted.
+            EventKind::SessionStart if known => {}
+            EventKind::SessionStart => session.rest(now),
             EventKind::UserPromptSubmit => {
                 if !session.titled() {
                     session.set_title(&event.prompt);
@@ -402,11 +427,13 @@ impl Sessions {
                 session.updated = now;
             }
             EventKind::Notification => return Change::None,
-            EventKind::Stop | EventKind::SessionEnd => {
-                let was = session.state;
+            EventKind::Stop if session.state != State::Done => {
                 session.finish(now);
-                return if was == State::Done { Change::Updated } else { Change::Finished };
+                return Change::Finished;
             }
+            // Closed in the middle of a turn.
+            EventKind::SessionEnd if session.state != State::Done => session.interrupt(now),
+            EventKind::Stop | EventKind::SessionEnd => (session.finished, session.updated) = (Some(now), now),
             EventKind::PermissionRequest | EventKind::Other => return Change::None,
         }
         Change::Updated
@@ -531,6 +558,22 @@ impl Recent {
     }
 }
 
+/// Whether the turn that `theirs` tells ended `at` is news for `ours` ([`Sessions::merge`]).
+fn has_ended(ours: Option<&Session>, theirs: &Session, at: i64, since: Option<i64>) -> bool {
+    match ours {
+        Some(ours) if ours.state != State::Done => {
+            let current = ours.request.is_none() && theirs.updated >= ours.updated;
+            current && since.is_none_or(|since| at + LATE >= since)
+        }
+        _ => {
+            let told = ours.filter(|s| s.ran).and_then(|s| s.finished);
+            theirs.ran
+                && since.is_some_and(|since| theirs.turn + LATE >= since)
+                && told.is_none_or(|told| theirs.turn > told)
+        }
+    }
+}
+
 fn rank(session: &Session) -> u8 {
     match session.state {
         State::Waiting => 0,
@@ -650,8 +693,8 @@ mod tests {
         let mut sessions = Sessions::default();
         sessions.apply(Agent::Claude, &event(EventKind::SessionStart, "done"), &[], 1);
         sessions.apply(Agent::Claude, &event(EventKind::Stop, "done"), &[], 50);
-        sessions.apply(Agent::Codex, &event(EventKind::SessionStart, "old"), &[], 2);
-        sessions.apply(Agent::Claude, &event(EventKind::SessionStart, "new"), &[], 3);
+        sessions.apply(Agent::Codex, &event(EventKind::UserPromptSubmit, "old"), &[], 2);
+        sessions.apply(Agent::Claude, &event(EventKind::UserPromptSubmit, "new"), &[], 3);
         sessions.ask(Agent::Claude, &event(EventKind::PermissionRequest, "wait"), Category::EditFiles, &[], 60, 4);
         let ids: Vec<&str> = sessions.ordered().iter().map(|s| s.id.as_str()).collect();
         assert_eq!(ids, ["wait", "new", "old", "done"]);
@@ -697,6 +740,7 @@ mod tests {
         assert!(merge(&mut sessions, &a, None).is_empty());
         assert!(merge(&mut sessions, &a, Some(90)).is_empty());
         // A whole turn between two reads, and a session never seen before.
+        a.turn = 160;
         a.finish(200);
         assert_eq!(merge(&mut sessions, &a, Some(150)), ["a"]);
         let mut b = read("b", 210);
@@ -707,8 +751,77 @@ mod tests {
         assert!(merge(&mut sessions, &a, Some(250)).is_empty());
         sessions.apply(Agent::Claude, &event(EventKind::UserPromptSubmit, "a"), &[], 400);
         assert_eq!(sessions.apply(Agent::Claude, &event(EventKind::Stop, "a"), &[], 410), Change::Finished);
+        // The file is a step behind the hook, then catches up.
+        let mut late = read("a", 408);
+        late.turn = 400;
+        assert!(merge(&mut sessions, &late, Some(405)).is_empty());
+        assert_eq!(sessions.get(Agent::Claude, "a").unwrap().state, State::Done);
+        a.turn = 400;
         a.finish(412);
-        assert!(merge(&mut sessions, &a, Some(405)).is_empty());
+        assert!(merge(&mut sessions, &a, Some(410)).is_empty());
+        assert!(merge(&mut sessions, &a, Some(412)).is_empty());
+    }
+
+    /// Opening an app lists its last session as idle since that moment, or writes its log again.
+    #[test]
+    fn only_turns_seen_going_are_news() {
+        let mut sessions = Sessions::default();
+        let merge = |sessions: &mut Sessions, session: &Session, since| {
+            let mut files = Sessions::default();
+            files.push(session.clone());
+            sessions.merge(&files, Agent::Claude, Some(since))
+        };
+        // Opened while Zuno runs, never seen before.
+        let mut old = read("old", 100);
+        old.rest(1_000);
+        assert!(merge(&mut sessions, &old, 990).is_empty());
+        // Opened again later, and a log with its last turn told as if it were of now.
+        old.rest(1_200);
+        assert!(merge(&mut sessions, &old, 1_190).is_empty());
+        let mut copied = read("copied", 100);
+        copied.finish(1_300);
+        assert!(merge(&mut sessions, &copied, 1_295).is_empty());
+        // One of days ago read while its log is still being written: going, then done long ago.
+        let mut rewritten = read("rewritten", 100);
+        assert!(merge(&mut sessions, &rewritten, 1_300).is_empty());
+        rewritten.finish(200);
+        assert!(merge(&mut sessions, &rewritten, 1_301).is_empty());
+        // The old one goes on with a new prompt: each of its ends is told, once.
+        for start in [1_400, 1_500] {
+            let mut going = read("old", start);
+            going.turn = start;
+            assert!(merge(&mut sessions, &going, start - 1).is_empty());
+            going.finish(start + 40);
+            assert_eq!(merge(&mut sessions, &going, start + 39), ["old"]);
+            assert!(merge(&mut sessions, &going, start + 40).is_empty());
+            assert!(merge(&mut sessions, &going, start + 41).is_empty());
+        }
+    }
+
+    #[test]
+    fn hooks_of_a_session_just_opened_or_closed_are_no_end() {
+        let mut sessions = Sessions::default();
+        let change = |sessions: &mut Sessions, kind, at| sessions.apply(Agent::Claude, &event(kind, "s"), &[], at);
+        assert_eq!(change(&mut sessions, EventKind::Notification, 90), Change::None);
+        assert!(sessions.all().is_empty());
+        assert_eq!(change(&mut sessions, EventKind::SessionStart, 100), Change::Updated);
+        let s = sessions.get(Agent::Claude, "s").unwrap();
+        assert_eq!((s.state, s.ran), (State::Done, false));
+        let mut idle = read("s", 90);
+        idle.rest(101);
+        let mut files = Sessions::default();
+        files.push(idle);
+        assert!(sessions.merge(&files, Agent::Claude, Some(99)).is_empty());
+        assert_eq!(change(&mut sessions, EventKind::SessionEnd, 110), Change::Updated);
+        // Compacting starts the session again in the middle of its turn.
+        change(&mut sessions, EventKind::UserPromptSubmit, 120);
+        change(&mut sessions, EventKind::SessionStart, 125);
+        assert_eq!(sessions.get(Agent::Claude, "s").unwrap().state, State::Working);
+        assert_eq!(change(&mut sessions, EventKind::Stop, 130), Change::Finished);
+        // Closed before the end of a turn.
+        change(&mut sessions, EventKind::UserPromptSubmit, 140);
+        assert_eq!(change(&mut sessions, EventKind::SessionEnd, 150), Change::Updated);
+        assert!(sessions.get(Agent::Claude, "s").unwrap().interrupted);
     }
 
     #[test]
@@ -741,9 +854,9 @@ mod tests {
     fn sessions_end_with_their_agent() {
         let mut sessions = Sessions::default();
         let tool = event(EventKind::PermissionRequest, "asks");
-        sessions.apply(Agent::Claude, &event(EventKind::SessionStart, "here"), &[1], 100);
-        sessions.apply(Agent::Claude, &event(EventKind::SessionStart, "closed"), &[2], 100);
-        sessions.apply(Agent::Claude, &event(EventKind::SessionStart, "unknown"), &[], 100);
+        sessions.apply(Agent::Claude, &event(EventKind::UserPromptSubmit, "here"), &[1], 100);
+        sessions.apply(Agent::Claude, &event(EventKind::UserPromptSubmit, "closed"), &[2], 100);
+        sessions.apply(Agent::Claude, &event(EventKind::UserPromptSubmit, "unknown"), &[], 100);
         let request = sessions.ask(Agent::Claude, &tool, Category::EditFiles, &[3], 60, 100);
         let gone = |sessions: &Sessions, now| {
             let mut watched = sessions.watched();
