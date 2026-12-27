@@ -202,7 +202,6 @@ impl Hub {
         let prefs = Appearance { transparency: Some(value), ..store.config.appearance.clone() };
         let themes = store.themes_with(&prefs);
         let tokens = themes.window;
-        self.settings.try_materials(&prefs, cx);
         // A glide still running ends here.
         self.glide.generation += 1;
         self.glide.shown = tokens.clone();

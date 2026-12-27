@@ -6,6 +6,9 @@
 - **Materials everywhere**: the background you choose now also covers the dock and the desktop widgets, and changes on all of them at once.
 - **Moving background**: soft lights drift slowly over the background. It stops when nobody can see it, and Settings › Personalization › Material turns it off.
 
+### Changes
+- **Material settings**: materials open in a gallery of their own, like themes, with names that are easy to read.
+
 ### Fixes
 - **Desktop widgets**: a widget covered by another window stops updating until it can be seen again, as intended.
 

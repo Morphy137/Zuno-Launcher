@@ -26,7 +26,7 @@ use std::rc::Rc;
 
 use gpui_base::input::InputEvent;
 use zuno_core::{
-    config::{Appearance, Config},
+    config::Config,
     personalize, platform,
     theme::{self, Material, ThemeChoice},
     tokens::{ResolvedTheme, Rgba},
@@ -118,6 +118,7 @@ struct Notice {
 #[derive(Clone)]
 enum ThemeDialog {
     Gallery,
+    Materials,
     Save,
     Delete { id: String, name: String },
 }
@@ -255,9 +256,12 @@ impl SettingsUi {
         }
     }
 
-    /// The material tiles under other options than the saved ones.
-    pub fn try_materials(&mut self, prefs: &Appearance, cx: &App) {
-        self.previews.update(prefs, Store::of(cx));
+    /// Brings the material gallery up to date while it is open.
+    fn look_at_materials(&mut self, cx: &App) {
+        if self.theme_dialog_open && matches!(self.theme_dialog, Some(ThemeDialog::Materials)) {
+            let store = Store::of(cx);
+            self.previews.update(&store.config.appearance, store);
+        }
     }
 
     /// Rebuilds [`Data`]; only worth it while the view or the flyout shows.
@@ -265,12 +269,10 @@ impl SettingsUi {
         if !self.open && !self.quick.open {
             return;
         }
+        self.look_at_materials(cx);
         let store = Store::of(cx);
         let users = &store.user_themes;
         let prefs = &store.config.appearance;
-        if self.open && self.page == Page::Personalization {
-            self.previews.update(prefs, store);
-        }
         let dark = platform::uses_dark_mode(true);
         let resolved = ThemeChoice::parse(&prefs.theme, users).resolve(dark, users);
         self.data = Data {
@@ -1053,7 +1055,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
 }
 
 /// Dialogs and menus, children of the hub's root so they cover the whole window.
-pub fn overlays(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
+pub fn overlays(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
     if !hub.settings.open {
         return Vec::new();
     }
