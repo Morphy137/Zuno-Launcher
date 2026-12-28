@@ -656,6 +656,7 @@ fn blank(look: &Look, size: WidgetSize, settings: &AgentsSettings, window: &mut 
     let agents = [
         (Agent::Claude, settings.claude),
         (Agent::Codex, settings.codex),
+        (Agent::Antigravity, settings.antigravity),
         (Agent::OpenCode, settings.open_code),
         (Agent::Gemini, settings.gemini),
     ];

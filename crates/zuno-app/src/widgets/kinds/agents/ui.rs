@@ -126,6 +126,7 @@ pub fn agent_color(look: &Look, agent: Agent) -> Hsla {
         Agent::Claude => 0xD97757,
         Agent::Codex if look.theme.is_dark() => 0xC9CFDA,
         Agent::Codex => 0x141922,
+        Agent::Antigravity => 0x2FB8A6,
         Agent::Gemini => 0x4285F4,
         Agent::OpenCode if look.theme.is_dark() => 0xA8AFBB,
         Agent::OpenCode => 0x4B5563,
@@ -147,6 +148,7 @@ pub fn agent_icon(look: &Look, agent: Agent, size: f32, shape: Shape) -> AnyElem
     let brand = match agent {
         Agent::Claude => Brand::Claude,
         Agent::Codex => Brand::OpenAi,
+        Agent::Antigravity => Brand::Antigravity,
         Agent::Gemini => Brand::Gemini,
         Agent::OpenCode => Brand::OpenCode,
     };

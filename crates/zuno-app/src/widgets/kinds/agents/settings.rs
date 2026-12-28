@@ -266,28 +266,22 @@ fn agent_row(
 
 fn agents(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
     let (hooks, path) = hook_status();
-    let claude_sessions = count_of(Agent::Claude, cx);
+    let reading = |agent: Agent, enabled: bool| {
+        if !enabled {
+            return status(look, false, t(cx, "widgets.agents.settings.sourceOff"));
+        }
+        if feed::unavailable(agent, cx) {
+            return status(look, false, t(cx, "widgets.agents.settings.sourceMissing"));
+        }
+        let sessions = plural(cx, "widgets.agents.sessions", count_of(agent, cx) as u64, &[]);
+        status(look, true, t_with(cx, "widgets.agents.settings.codexReading", &[("sessions", &sessions)]))
+    };
     let claude_detail = match hooks {
-        Status::Installed => t_with(
-            cx,
-            "widgets.agents.settings.hooksInstalled",
-            &[("sessions", &plural(cx, "widgets.agents.sessions", claude_sessions as u64, &[]))],
-        ),
+        Status::Installed => t(cx, "widgets.agents.settings.hooksInstalled"),
         Status::Outdated => t(cx, "widgets.agents.settings.hooksOutdated"),
         Status::Missing => t(cx, "widgets.agents.settings.hooksMissing"),
         Status::Unreadable => t(cx, "widgets.agents.settings.hooksUnreadable"),
     };
-    let codex_sessions = count_of(Agent::Codex, cx);
-    let codex_detail = t_with(
-        cx,
-        "widgets.agents.settings.codexReading",
-        &[("sessions", &plural(cx, "widgets.agents.sessions", codex_sessions as u64, &[]))],
-    );
-    let opencode_detail = t_with(
-        cx,
-        "widgets.agents.settings.codexReading",
-        &[("sessions", &plural(cx, "widgets.agents.sessions", count_of(Agent::OpenCode, cx) as u64, &[]))],
-    );
     let gemini = gemini_installed();
     let gemini_detail = if gemini {
         t(cx, "widgets.agents.settings.geminiDetected")
@@ -302,21 +296,33 @@ fn agents(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
         .child(agent_row(
             look,
             Agent::Claude,
-            status(look, hooks == Status::Installed, claude_detail),
+            div().flex().flex_col().child(reading(Agent::Claude, settings.claude)).child(status(
+                look,
+                hooks == Status::Installed,
+                claude_detail,
+            )),
             settings.claude,
             true,
             |s, v| s.claude = v,
         ))
-        .child(agent_row(look, Agent::Codex, status(look, true, codex_detail), settings.codex, true, |s, v| {
+        .child(agent_row(look, Agent::Codex, reading(Agent::Codex, settings.codex), settings.codex, true, |s, v| {
             s.codex = v
         }))
+        .child(agent_row(
+            look,
+            Agent::Antigravity,
+            reading(Agent::Antigravity, settings.antigravity),
+            settings.antigravity,
+            true,
+            |s, v| s.antigravity = v,
+        ))
         .child(agent_row(look, Agent::Gemini, status(look, gemini, gemini_detail), settings.gemini, gemini, |s, v| {
             s.gemini = v
         }))
         .child(agent_row(
             look,
             Agent::OpenCode,
-            status(look, true, opencode_detail),
+            reading(Agent::OpenCode, settings.open_code),
             settings.open_code,
             true,
             |s, v| s.open_code = v,

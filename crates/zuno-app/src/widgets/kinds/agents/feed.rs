@@ -13,7 +13,7 @@ use std::{
 
 use zuno_core::{
     agents::{
-        Agent, claude, codex, native, opencode, pipe, process,
+        Agent, antigravity, claude, codex, native, opencode, pipe, process,
         protocol::{Decision, Envelope, EventKind, HookEvent, Reply},
         rules::{self, Verdict},
         sessions::{Change, Recent, Session, Sessions, State, Watched},
@@ -61,19 +61,21 @@ struct Pending {
 /// What reads the agents' files, kept between reads.
 #[derive(Default)]
 struct Readers {
+    antigravity: antigravity::Reader,
     claude: claude::Reader,
     codex: codex::Reader,
     opencode: opencode::Reader,
 }
 
 /// The agents whose files are read.
-const READ: [Agent; 3] = [Agent::Claude, Agent::Codex, Agent::OpenCode];
+const READ: [Agent; 4] = [Agent::Claude, Agent::Codex, Agent::Antigravity, Agent::OpenCode];
 
 impl Readers {
     fn read(&mut self, agent: Agent, known: &[Session], now: i64) -> Option<Sessions> {
         match agent {
             Agent::Claude => Some(self.claude.read(&claude::root()?, known, now)),
             Agent::Codex => Some(self.codex.read(&codex::sessions_root()?, now)),
+            Agent::Antigravity => Some(self.antigravity.read(&zuno_core::antigravity::root()?, now)),
             Agent::OpenCode => Some(self.opencode.read(&opencode::database()?, now)),
             Agent::Gemini => None,
         }
@@ -96,6 +98,7 @@ struct Feed {
     readers: Option<Arc<Mutex<Readers>>>,
     /// When each agent's files were last read: what ended before is old news.
     read_at: HashMap<Agent, i64>,
+    unavailable: BTreeSet<Agent>,
     scan_timer: Option<Task<()>>,
     /// A read is going on, or the wait after it.
     scanning: bool,
@@ -112,6 +115,15 @@ struct Feed {
 }
 
 impl Global for Feed {}
+
+pub fn unavailable(agent: Agent, cx: &App) -> bool {
+    cx.try_global::<Feed>().is_some_and(|feed| feed.unavailable.contains(&agent))
+}
+
+pub fn enabled(cx: &App) -> Vec<Agent> {
+    let Some(settings) = cx.try_global::<Feed>().and_then(|feed| feed.settings.as_ref()) else { return Vec::new() };
+    READ.into_iter().filter(|&agent| agent_on(settings, agent)).collect()
+}
 
 /// The sessions as they are now.
 pub fn sessions(cx: &App) -> Option<&Sessions> {
@@ -162,11 +174,12 @@ pub fn sync(cx: &mut App) {
         listen(cx);
     }
     let feed = cx.default_global::<Feed>();
-    for agent in [Agent::Claude, Agent::Codex, Agent::Gemini, Agent::OpenCode] {
+    for agent in READ.into_iter().chain([Agent::Gemini]) {
         if !agent_on(&settings, agent) {
             feed.sessions.remove_agent(agent);
             feed.recent.remove_agent(agent);
             feed.read_at.remove(&agent);
+            feed.unavailable.remove(&agent);
         }
     }
     if feed.readers.is_none() {
@@ -249,8 +262,12 @@ fn watch(settings: &AgentsSettings, cx: &mut App) {
 fn sources(agent: Agent) -> Sources {
     let folder = |recursive| Source { recursive, files: Vec::new() };
     let source = match agent {
-        Agent::Claude => claude::list_folder().map(|dir| (dir, folder(false))),
+        Agent::Claude => {
+            let Some(root) = claude::root() else { return Sources::new() };
+            return [(root.join("sessions"), folder(false)), (root.join("projects"), folder(true))].into();
+        }
         Agent::Codex => codex::sessions_root().map(|dir| (dir, folder(true))),
+        Agent::Antigravity => zuno_core::antigravity::root().map(|dir| (dir, folder(false))),
         Agent::OpenCode => opencode::database().and_then(|db| {
             let files = opencode::files(&db).to_vec();
             Some((db.parent()?.to_path_buf(), Source { recursive: false, files }))
@@ -292,6 +309,7 @@ fn agent_on(settings: &AgentsSettings, agent: Agent) -> bool {
     match agent {
         Agent::Claude => settings.claude,
         Agent::Codex => settings.codex,
+        Agent::Antigravity => settings.antigravity,
         Agent::Gemini => settings.gemini,
         Agent::OpenCode => settings.open_code,
     }
@@ -304,7 +322,7 @@ fn receive(incoming: Incoming, cx: &mut App) {
     let Some(envelope) = Envelope::parse(&line) else {
         return responder.send(&Reply::pass().line());
     };
-    if !agent_on(&settings, envelope.agent) {
+    if envelope.agent == Agent::Antigravity || !agent_on(&settings, envelope.agent) {
         return responder.send(&Reply::pass().line());
     }
     let event = HookEvent::of(&envelope);
@@ -429,6 +447,10 @@ pub fn allow_for_session(id: u64, cx: &mut App) {
 
 /// Brings the session's terminal or editor to the front, else opens its folder.
 pub fn open(session: &Session, _cx: &mut App) {
+    if session.agent == Agent::Antigravity {
+        std::thread::spawn(|| native::open_window(&process::Processes::snapshot().matching("antigravity.exe")));
+        return;
+    }
     let (pids, cwd) = (session.pids.clone(), session.cwd.clone());
     std::thread::spawn(move || {
         if !native::open_window(&pids) && !cwd.is_empty() {
@@ -497,11 +519,19 @@ fn scan(agents: BTreeSet<Agent>, cx: &mut App) {
             let mut readers = readers.lock().unwrap_or_else(PoisonError::into_inner);
             let on = agents.into_iter().filter(|agent| agent_on(&settings, *agent));
             let mut old = Vec::new();
-            let read: Vec<(Agent, Sessions)> = on
-                .filter_map(|agent| {
-                    let mut found = readers.read(agent, &known, now)?;
+            let read: Vec<(Agent, Sessions, bool)> = on
+                .map(|agent| {
+                    let mut found = readers.read(agent, &known, now).unwrap_or_default();
+                    let missing = found.all().is_empty()
+                        && !sources(agent).iter().any(|(dir, source)| {
+                            if source.files.is_empty() {
+                                dir.read_dir().is_ok()
+                            } else {
+                                source.files.iter().any(|path| path.is_file())
+                            }
+                        });
                     old.extend(found.take_old(now, keep));
-                    Some((agent, found))
+                    (agent, found, missing)
                 })
                 .collect();
             let mut gone = watched;
@@ -551,7 +581,7 @@ fn scan(agents: BTreeSet<Agent>, cx: &mut App) {
 }
 
 /// Takes what a read at `now` found, and tells of the turns that ended.
-fn apply(read: Vec<(Agent, Sessions)>, old: Vec<Session>, gone: &[Watched], now: i64, cx: &mut App) {
+fn apply(read: Vec<(Agent, Sessions, bool)>, old: Vec<Session>, gone: &[Watched], now: i64, cx: &mut App) {
     let feed = cx.default_global::<Feed>();
     let Some(settings) = feed.settings.clone() else { return };
     let before = feed.sessions.clone();
@@ -559,7 +589,9 @@ fn apply(read: Vec<(Agent, Sessions)>, old: Vec<Session>, gone: &[Watched], now:
     // Dropped: nobody reads the answer any more.
     feed.pending.retain(|id, _| !abandoned.contains(id));
     let mut ended = Vec::new();
-    for (agent, found) in read.iter().filter(|(agent, _)| agent_on(&settings, *agent)) {
+    let mut sources_changed = false;
+    for (agent, found, missing) in read.iter().filter(|(agent, ..)| agent_on(&settings, *agent)) {
+        sources_changed |= if *missing { feed.unavailable.insert(*agent) } else { feed.unavailable.remove(agent) };
         let since = feed.read_at.insert(*agent, now);
         ended.extend(feed.sessions.merge(found, *agent, since).into_iter().map(|id| (*agent, id)));
     }
@@ -569,7 +601,7 @@ fn apply(read: Vec<(Agent, Sessions)>, old: Vec<Session>, gone: &[Watched], now:
         finished(agent, &id, &settings, cx);
     }
     expire(cx);
-    if different {
+    if different || sources_changed {
         changed(cx);
     }
 }

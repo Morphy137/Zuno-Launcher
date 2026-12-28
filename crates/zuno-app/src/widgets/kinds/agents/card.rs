@@ -208,6 +208,29 @@ pub fn diff_edge(look: &Look, id: &str, session: &Session, window: &mut Window, 
     added_share(id, session, window, cx).map(|share| share_bar(look, share, 2.5))
 }
 
+fn helper_badge(look: &Look, id: &str, session: &Session, cx: &App) -> Option<AnyElement> {
+    (session.helpers > 0).then(|| {
+        let description = plural(cx, "widgets.agents.helpers", session.helpers as u64, &[]);
+        div()
+            .id(ElementId::from(SharedString::from(format!("{id}:helpers"))))
+            .aria_label(description.clone())
+            .flex_none()
+            .rounded(look.px(4.0))
+            .px(look.px(4.0))
+            .bg(look.ink(0.08))
+            .child(
+                look.text(
+                    plural(cx, "widgets.agents.helperCount", session.helpers as u64, &[]),
+                    10.0,
+                    look.secondary(),
+                )
+                .font_weight(look.semibold()),
+            )
+            .tooltip(Tooltip::text(description))
+            .into_any_element()
+    })
+}
+
 /// The two lines of a session in little room: title and time, what it does and its changes.
 pub fn compact(
     look: &Look,
@@ -234,12 +257,15 @@ pub fn compact(
             .flex()
             .flex_col()
             .gap(look.px(3.0))
-            .child(div().flex().items_center().gap(look.px(6.0)).child(title).child(clock(
-                look,
-                session,
-                settings.then,
-                cx,
-            )))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(look.px(6.0))
+                    .child(title)
+                    .children(helper_badge(look, id, session, cx))
+                    .child(clock(look, session, settings.then, cx)),
+            )
             .child(div().flex().items_center().gap(look.px(6.0)).child(status.flex_1()).children(changes)),
     )
 }
@@ -264,15 +290,6 @@ pub fn full(
     let model = model_label(&session.model);
     let tokens = settings.show_tokens.then_some(session.tokens).flatten();
     let title = look.line(session.title.clone(), 12.0, look.primary()).flex_1().font_weight(look.semibold());
-    let helpers = (session.helpers > 0).then(|| {
-        div()
-            .id(ElementId::from(SharedString::from(format!("{id}:helpers"))))
-            .flex_none()
-            .flex()
-            .items_center()
-            .child(look.text(format!("+{}", session.helpers), 10.0, look.secondary()).font_weight(look.semibold()))
-            .tooltip(Tooltip::text(plural(cx, "widgets.agents.helpers", session.helpers as u64, &[])))
-    });
     let meta = div()
         .h(look.px(18.0))
         .flex()
@@ -281,7 +298,6 @@ pub fn full(
         .min_w_0()
         .child(ui::project_chip(look, &session.project, 10.0).flex_shrink_1().min_w_0())
         .when(!model.is_empty(), |el| el.child(look.text(model, 10.0, look.tertiary()).flex_none()))
-        .children(helpers)
         .children(tokens.map(|n| look.line(plural(cx, "widgets.agents.tokens", n, &[]), 10.0, look.tertiary())))
         .child(div().flex_1())
         .children(changes);
@@ -292,12 +308,15 @@ pub fn full(
             .flex()
             .flex_col()
             .gap(look.px(if status.is_some() { 5.0 } else { 4.0 }))
-            .child(div().flex().items_center().gap(look.px(6.0)).child(title).child(clock(
-                look,
-                session,
-                settings.then,
-                cx,
-            )))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(look.px(6.0))
+                    .child(title)
+                    .children(helper_badge(look, id, session, cx))
+                    .child(clock(look, session, settings.then, cx)),
+            )
             .children(status)
             .child(meta),
     )
@@ -478,7 +497,7 @@ pub fn header(look: &Look, small: bool, window: &mut Window, cx: &mut App) -> Di
     let (counts, mut agents) = feed::sessions(cx).map(|s| (s.counts(), s.agents())).unwrap_or_default();
     let (working, waiting, done) = counts;
     if agents.is_empty() {
-        agents = vec![Agent::Claude, Agent::Codex];
+        agents = feed::enabled(cx);
     }
     let total = plural(cx, "widgets.agents.sessions", (working + waiting + done) as u64, &[]);
     let stats = [(State::Working, working), (State::Waiting, waiting), (State::Done, done)]

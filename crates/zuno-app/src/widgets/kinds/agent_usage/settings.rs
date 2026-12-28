@@ -227,8 +227,15 @@ fn sources(look: &Look, settings: &AgentUsageSettings, cx: &App) -> Div {
     const LOGS: &str = "widgets.agentUsage.settings.localLogs";
     const DATABASE: &str = "widgets.agentUsage.settings.localDatabase";
     use zuno_core::agent_usage::Agent;
+    let data = super::feed::data(cx);
+    let sdk = data.as_ref().is_some_and(|snapshot| snapshot.antigravity_sdk);
     let source = |agent: Agent, path: &str, detail: &str, on: bool, apply: fn(&mut AgentUsageSettings, bool)| {
         let name = ui::agent_name(agent);
+        let description = match data.as_deref() {
+            Some(snapshot) if on && snapshot.unavailable.contains(&agent) => t(cx, "usage.source.unavailable"),
+            Some(snapshot) if on && snapshot.fallback.contains(&agent) => t(cx, "usage.source.fallback"),
+            _ => t_with(cx, detail, &[("path", &path)]),
+        };
         let corner = look.px(look.theme.corners(6.0));
         let tile = div()
             .flex_none()
@@ -241,7 +248,7 @@ fn sources(look: &Look, settings: &AgentUsageSettings, cx: &App) -> Div {
             .rounded(look.px(8.0))
             .bg(look.ink(0.03))
             .child(tile)
-            .child(label(look, name.into(), Some(t_with(cx, detail, &[("path", &path)]))))
+            .child(label(look, name.into(), Some(description)))
             .child(toggle(SharedString::from(format!("usage-source:{name}")), name.into(), on, apply))
     };
     let telemetry = |id: &'static str, key: &str, enabled, apply| {
@@ -269,9 +276,13 @@ fn sources(look: &Look, settings: &AgentUsageSettings, cx: &App) -> Div {
             |s, v| s.gemini = v,
         ))
         .child(rule(look))
-        .child(source(Agent::Antigravity, "antigravity.jsonl", "usage.import.sdk", settings.antigravity, |s, v| {
-            s.antigravity = v
-        }))
+        .child(source(
+            Agent::Antigravity,
+            if sdk { "antigravity.jsonl" } else { "~/.gemini/antigravity/conversations" },
+            if sdk { "usage.import.sdk" } else { DATABASE },
+            settings.antigravity,
+            |s, v| s.antigravity = v,
+        ))
         .child(note("usage.import.setup"))
         .child(telemetry("usage-claude-telemetry", "usage.import.claude", settings.claude_telemetry, |s, v| {
             s.claude_telemetry = v
