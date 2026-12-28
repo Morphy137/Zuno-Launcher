@@ -520,7 +520,7 @@ pub fn card(snapshot: &Snapshot, place: Place, key: &'static str, window: &mut W
             .items_center()
             .gap(s(4.0))
             .opacity(tally)
-            .text_size(s(9.5))
+            .text_size(s(10.0))
             .font_weight(theme.semibold())
             .text_color(hsla(p.text))
             .child(Glyph::new("checkCircleFilled").size(11.0).color(hsla(p.text)))

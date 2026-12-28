@@ -41,7 +41,7 @@ pub fn panes(window: &mut Window, cx: &mut App) -> Option<(AnyElement, AnyElemen
     let columns = div()
         .flex()
         .flex_wrap()
-        .items_start()
+        .items_stretch()
         .gap(look.px(8.0))
         .child(sources(&look, &settings, cx))
         .child(sections(&look, &settings, cx))

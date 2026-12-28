@@ -311,17 +311,13 @@ pub fn count(look: &Look, count: usize, edge: Hsla, size: f32) -> Div {
         )
 }
 
-/// A grey pill with the project's folder.
+/// The project's folder and name as borderless metadata text.
 pub fn project_chip(look: &Look, project: &str, size: f32) -> Div {
     div()
         .flex_none()
-        .h(look.px(size + 8.0))
-        .px(look.px(6.0))
         .flex()
         .items_center()
-        .gap(look.px(3.0))
-        .rounded_full()
-        .bg(look.ink(0.04))
+        .gap(look.px(4.0))
         .child(icon(look, "folder", size, look.tertiary()))
         .child(look.line(project.to_string(), size, look.secondary()))
 }

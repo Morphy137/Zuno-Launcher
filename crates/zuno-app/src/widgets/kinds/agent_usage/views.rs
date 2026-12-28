@@ -122,17 +122,13 @@ pub fn hero(look: &Look, report: &Report, costs: bool, size: f32, window: &mut W
         .children(partial)
 }
 
-/// A small tinted pill: glyph and value.
+/// Borderless inline status/metric label: optional glyph and tinted text.
 pub fn chip(look: &Look, icon: Option<&str>, text: SharedString, tint: Hsla) -> Div {
     div()
         .flex_none()
-        .h(look.px(20.0))
-        .px(look.px(7.0))
         .flex()
         .items_center()
         .gap(look.px(4.0))
-        .rounded_full()
-        .bg(tint.opacity(0.14))
         .children(icon.map(|icon| ui::icon(look, icon, 11.0, tint)))
         .child(look.text(text, 10.0, tint).numeric().font_weight(look.semibold()))
 }

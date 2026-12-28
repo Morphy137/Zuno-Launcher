@@ -2,10 +2,7 @@
 //! people, and what stays private. Self-contained so the settings view only places it.
 
 use gpui_base::input::InputEvent;
-use zuno_core::{
-    discord::avatar_color,
-    widgets::{DiscordSettings, discord::Keep},
-};
+use zuno_core::widgets::{DiscordSettings, discord::Keep};
 use zuno_shell::gpui::{
     AnyElement, App, Div, ElementId, Entity, Hsla, IntoElement as _, ParentElement as _, SharedString, Styled as _,
     Subscription, Window, div, prelude::FluentBuilder as _, rgb,
@@ -39,7 +36,7 @@ pub fn panes(window: &mut Window, cx: &mut App) -> Option<(AnyElement, AnyElemen
     let columns = div()
         .flex()
         .flex_wrap()
-        .items_start()
+        .items_stretch()
         .gap(paint.px(12.0))
         .child(what(&paint, &settings, window, cx))
         .child(servers(&paint, &settings, window, cx))
@@ -292,11 +289,7 @@ fn add_favourite(cx: &mut App, name: &str) {
 
 fn servers(paint: &Paint, settings: &DiscordSettings, window: &mut Window, cx: &mut App) -> Div {
     let (seen, people) = feed::seen(cx);
-    let header = row(paint)
-        .gap(paint.px(6.0))
-        .child(title(paint, t(cx, "widgets.discord.settings.servers")))
-        .child(paint.text(settings.servers.len().to_string(), 11.0, paint.tertiary()));
-    let mut list = column(paint).child(header);
+    let mut list = column(paint).child(title(paint, t(cx, "widgets.discord.settings.servers")));
     if settings.servers.is_empty() {
         let hint = t(cx, "widgets.discord.settings.servers.empty");
         list = list.child(paint.text(hint, 11.0, paint.tertiary()).whitespace_normal());
@@ -410,16 +403,13 @@ fn servers(paint: &Paint, settings: &DiscordSettings, window: &mut Window, cx: &
                 })
             });
             let (el, i_) = hub_ui::interactive(("discord-suggest", i), who.clone(), Some(handler), window, cx);
-            let dot = div().flex_none().size(paint.px(8.0)).rounded_full().bg(rgb(avatar_color(who)));
             suggestions = suggestions.child(
                 el.flex()
                     .items_center()
-                    .gap(paint.px(5.0))
                     .px(paint.px(8.0))
                     .py(paint.px(3.0))
                     .rounded(paint.theme.radius_control())
                     .bg(paint.ink(0.04 + 0.04 * i_.hover))
-                    .child(dot)
                     .child(paint.text(who.clone(), 11.0, paint.primary()))
                     .when(i_.ring, |el| el.child(focus_ring(&paint.theme, paint.theme.radius_control(), 1.0))),
             );

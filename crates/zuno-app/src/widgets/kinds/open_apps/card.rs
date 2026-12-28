@@ -5,7 +5,6 @@ use std::rc::Rc;
 
 use zuno_core::{
     open_apps::{MemoryAs, Options, SYSTEM_HISTORY, Selection, Snapshot, Sort, Usage, end, format_bytes, percent},
-    tokens::Shadow,
     widgets::{WidgetKind, WidgetSize},
 };
 use zuno_shell::gpui::{
@@ -299,14 +298,6 @@ fn large(data: &Data, window: &mut Window, cx: &mut App) -> AnyElement {
         .child(div().flex_1())
         .child(task_manager_link(surface, theme, window, cx));
 
-    // A faint accent light in the top right corner.
-    let glow = div()
-        .absolute()
-        .top(s(8.0))
-        .right(s(56.0))
-        .size(s(32.0))
-        .rounded_full()
-        .shadow(vec![theme.shadow(&Shadow::new(0.0, 0.0, 64.0, c.accent_glow))]);
     div()
         .relative()
         .w_full()
@@ -319,7 +310,6 @@ fn large(data: &Data, window: &mut Window, cx: &mut App) -> AnyElement {
         .gap(s(14.0))
         // The card pads 16; the design's large card pads 20.
         .p(s(4.0))
-        .child(glow)
         .child(header)
         .child(tiles)
         .child(table)

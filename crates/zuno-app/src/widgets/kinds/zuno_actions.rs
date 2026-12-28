@@ -165,7 +165,7 @@ impl Metrics {
         let base = Self { gap: 6.0, max: f32::MAX, ..Self::BASE };
         match (size, keys) {
             // One row high: a row of keys, then two rows of low ones, then icons alone.
-            (WidgetSize::Small, ..=4) => Self { icon: 20.0, text: 9.5, label_gap: 4.0, tile: 64.0, ..base },
+            (WidgetSize::Small, ..=4) => Self { icon: 20.0, text: 10.0, label_gap: 4.0, tile: 64.0, ..base },
             (WidgetSize::Small, 5..=6) => {
                 Self { icon: 14.0, text: 9.0, label_gap: 4.0, tile: 29.0, columns: 3, label: Label::Beside, ..base }
             }
@@ -257,10 +257,7 @@ fn tile(
             lit.clamp(0.0, 1.0),
         ))
     });
-    let raised = [
-        vec![theme.shadow(&Shadow::new(0.0, 2.0, 8.0, c.accent_glow))],
-        theme.shadows(&theme.tokens().shadows.control),
-    ];
+    let raised = theme.shadows(&theme.tokens().shadows.control);
     let face = div()
         .absolute()
         .inset(s((1.0 - scale) * metrics.icon * 1.4))
@@ -274,7 +271,7 @@ fn tile(
                     .inset_0()
                     .rounded(radius)
                     .bg(theme.gradient(&theme.tokens().gradients.accent))
-                    .shadow(raised.concat())
+                    .shadow(raised)
                     .opacity(filled * (1.0 - 0.08 * i.hover)),
             )
         })

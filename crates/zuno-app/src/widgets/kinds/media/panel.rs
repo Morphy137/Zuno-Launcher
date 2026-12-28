@@ -11,14 +11,7 @@ use zuno_shell::gpui::{
     AnyElement, App, Div, Hsla, IntoElement as _, ParentElement as _, SharedString, Styled as _, Window, div,
     prelude::FluentBuilder as _,
 };
-use zuno_ui::{
-    Theme,
-    components::Glyph,
-    i18n::t,
-    motion::{self, Transition, animate_from},
-    style::Numeric as _,
-    theme::hsla,
-};
+use zuno_ui::{Theme, components::Glyph, i18n::t, style::Numeric as _, theme::hsla};
 
 use super::{
     Artwork, Now, desktop, opens_player,
@@ -311,7 +304,7 @@ fn large(kit: &Kit, now: &Now, played: &Played, art: &mut Artwork, window: &mut 
 }
 
 /// Nothing plays: a silent record, its grooves fading outwards.
-pub fn idle(size: WidgetSize, theme: &Theme, window: &mut Window, cx: &mut App) -> Div {
+pub fn idle(size: WidgetSize, theme: &Theme, _window: &mut Window, cx: &mut App) -> Div {
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let side = match size {
@@ -320,11 +313,9 @@ pub fn idle(size: WidgetSize, theme: &Theme, window: &mut Window, cx: &mut App) 
         WidgetSize::Large => 164.0,
     };
     let ink = hsla(c.glyph);
-    let come = animate_from("music-idle-come", 0.0, 1.0, Transition::data(cx), window, cx);
     let grooves = (0..if size == WidgetSize::Small { 2 } else { 4 }).map(|i| {
         let i = i as f32;
-        // They open out of the note.
-        let across = side * (1.0 - 0.17 * i) * motion::lerp(0.8, 1.0, come);
+        let across = side * (1.0 - 0.17 * i);
         let at = (side - across) / 2.0;
         div().absolute().left(s(at)).top(s(at)).size(s(across)).child(parts::ring(
             s(across),

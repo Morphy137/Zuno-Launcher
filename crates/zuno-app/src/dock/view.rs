@@ -17,7 +17,7 @@ use zuno_ui::{
     Theme,
     components::{Glyph, ItemKind},
     i18n::{t, t_with},
-    motion::{Transition, animate, animate_from},
+    motion::{Transition, animate},
     style::{Numeric as _, mix},
     theme::hsla,
 };
@@ -307,7 +307,7 @@ impl Dock {
             let after = (i + count - self.view.active) % count.max(1) <= count / 2;
             let end = if after { y + DOT_INACTIVE_DIAMETER / 2.0 } else { -y - DOT_INACTIVE_DIAMETER / 2.0 };
             let centre = place.map_or(end, |at| centres[at]);
-            let centre = body_h / 2.0 + u(animate_from(("dot-y", i), end, centre, enter, window, cx));
+            let centre = body_h / 2.0 + u(animate(("dot-y", i), centre, enter, window, cx));
             let d = animate(("dot-d", i), size(i), enter, window, cx);
             let lit = animate(("dot-lit", i), f32::from(u8::from(i == self.view.active)), enter, window, cx);
             let hover = self.touch.hover(control, now);
@@ -535,7 +535,6 @@ impl Render for Dock {
         let u = move |v: f32| v * z;
         let mut pinned_parts: Vec<AnyElement> = Vec::new();
         let mut parts: Vec<AnyElement> = Vec::new();
-        let enter_fast = Transition::enter(cx);
         let glow_color = c.accent_glow;
         let x_of = |kind: PartKind, this: &Self| -> Option<(f32, f32)> {
             let part = this.strip.seen(kind, now)?;
@@ -618,7 +617,6 @@ impl Render for Dock {
             parts.extend(self.render_slots(&place, &mut hits, &theme, now, window, cx));
             if self.view.section().is_none_or(|s| s.items.is_empty()) {
                 let control = Control::Add;
-                let fade = animate_from("add-shown", 0.0, 1.0, enter_fast, window, cx);
                 let t_hover = self.touch.hover(control, now);
                 let g_scale = 1.0 + 0.12 * t_hover;
                 let press = self.touch.scale(control, press::GLYPH, now);
@@ -634,7 +632,6 @@ impl Render for Dock {
                         .left_0()
                         .top_0()
                         .size_full()
-                        .opacity(fade)
                         .child(
                             img(glow)
                                 .absolute()

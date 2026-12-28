@@ -8,9 +8,9 @@ use zuno_core::{
     widgets::{WidgetKind, WidgetSize},
 };
 use zuno_shell::gpui::{
-    AnyElement, App, AppContext as _, BoxShadow, Div, ElementId, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Pixels, Point, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, point, prelude::FluentBuilder as _, px, rgb,
+    AnyElement, App, AppContext as _, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, Pixels, Point, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px, rgb,
 };
 use zuno_ui::{
     Theme,
@@ -324,7 +324,7 @@ fn pill(paint: &Paint, status: Status, short: bool, cx: &App) -> Option<Div> {
             .flex_none()
             .px(paint.px(12.0))
             .py(paint.px(4.0))
-            .rounded_full()
+            .rounded(paint.theme.radius_control())
             .bg(fill)
             .child(paint.text(t(cx, key), 11.0, ink).font_weight(FontWeight::MEDIUM)),
     )
@@ -564,13 +564,6 @@ pub fn rail(cx: &App) -> AnyElement {
     let paint = Paint::of(cx);
     let data = feed::data(cx);
     let c = &paint.theme.tokens().colors;
-    let glow = BoxShadow {
-        color: Hsla { a: 0.35, ..blurple() },
-        offset: point(px(0.0), paint.px(3.0)),
-        blur_radius: paint.px(8.0),
-        spread_radius: px(0.0),
-        inset: false,
-    };
     let count = data.count();
     let badge = LiveBadge {
         id: "discord-rail-count",
@@ -584,7 +577,6 @@ pub fn rail(cx: &App) -> AnyElement {
         .flex_none()
         .size(paint.px(42.0))
         .rounded_full()
-        .shadow(vec![glow])
         .child(paint.app_icon(42.0, Shape::Circle))
         .child(div().absolute().top(paint.px(-4.0)).right(paint.px(-4.0)).child(badge))
         .into_any_element()
