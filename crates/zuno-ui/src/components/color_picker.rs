@@ -2,9 +2,12 @@
 
 use super::Popover;
 use crate::{
-    motion::child_id,
-    style::{bounds_state, focus_handle, measured},
-    theme::Theme,
+    motion::{Transition, animate, child_id},
+    style::{
+        Numeric as _, bounds_state, focus_handle, focus_ring, focus_visible, measured, mix, pointer, presence,
+        track_pointer,
+    },
+    theme::{TextSize, Theme},
 };
 use gpui_base::input::{Input, InputAccessibility, InputEditorStyle, InputEvent, InputState};
 use std::rc::Rc;
@@ -12,7 +15,7 @@ use zuno_shell::gpui::{
     self, Anchor, App, Bounds, DispatchPhase, ElementId, Focusable as _, InteractiveElement as _, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, RenderOnce,
     Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, hsla, linear_color_stop,
-    linear_gradient, point, rgb,
+    linear_gradient, point, prelude::FluentBuilder as _, rgb,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -127,9 +130,21 @@ impl RenderOnce for ColorPicker {
         let key_toggle = state.clone();
         let initial = self.value;
         let trigger_focus = focus_handle(&id, window, cx);
+        let trigger_pointer = pointer(&id, window, cx);
+        let tp = *trigger_pointer.read(cx);
+        let trigger_ring = focus_visible(&trigger_focus, window);
+        let hover = animate(child_id(&id, "hover"), f32::from(u8::from(tp.hovered)), Transition::hover(cx), window, cx);
+        let pressed =
+            animate(child_id(&id, "press"), f32::from(u8::from(tp.pressed)), Transition::hover(cx), window, cx);
+        let radius = theme.radius_control();
+        let mut trigger_shadows = vec![theme.ring(colors.stroke_strong)];
+        trigger_shadows.extend(theme.shadows(&theme.tokens().shadows.control));
         let trigger = div()
             .id(id.clone())
+            .relative()
+            .top(s(pressed))
             .track_focus(&trigger_focus)
+            .key_context(crate::actions::CONTEXT)
             .role(Role::Button)
             .aria_label(self.label.clone())
             .flex()
@@ -138,13 +153,19 @@ impl RenderOnce for ColorPicker {
             .gap(s(7.0))
             .px(s(10.0))
             .h(s(32.0))
-            .rounded(theme.radius_control())
-            .bg(crate::theme::hsla(colors.card_solid))
-            .border_1()
-            .border_color(crate::theme::hsla(colors.stroke_strong))
+            .rounded(radius)
+            .bg(mix(
+                mix(crate::theme::hsla(colors.control), crate::theme::hsla(colors.control_hover), hover),
+                crate::theme::hsla(colors.subtle_pressed),
+                pressed,
+            ))
+            .shadow(trigger_shadows)
+            .text_size(theme.text_size(TextSize::Caption))
+            .text_color(crate::theme::hsla(colors.text_primary))
             .cursor_pointer()
             .child(div().size(s(14.0)).rounded_full().bg(color(shown)))
-            .child(text)
+            .child(div().numeric().child(text))
+            .when(trigger_ring, |el| el.child(focus_ring(&theme, radius, 1.0)))
             .on_click(move |_, _, cx| {
                 toggle.update(cx, |st, cx| {
                     st.open = !st.open;
@@ -167,15 +188,17 @@ impl RenderOnce for ColorPicker {
                     cx.notify();
                 });
             });
-        let trigger = measured(trigger, &anchor);
+        let trigger = measured(track_pointer(trigger, &trigger_pointer), &anchor);
         let Some(rect) = *anchor.read(cx) else { return trigger.into_any_element() };
-        if !current.open {
+        let popup_id = child_id(&id, "popup");
+        // Keep Popover mounted through its exit animation instead of snap-unmounting on close.
+        if presence(&popup_id, current.open, window, cx).is_none() {
             return trigger.into_any_element();
         }
         let close = state.clone();
         let mut popup = Popover::new(
-            child_id(&id, "popup"),
-            true,
+            popup_id,
+            current.open,
             self.label.clone(),
             point(rect.right(), rect.bottom()),
             Anchor::TopRight,
@@ -198,6 +221,7 @@ impl RenderOnce for ColorPicker {
         let plane_focus = focus_handle(&child_id(&id, "plane-control"), window, cx);
         let plane_key = state.clone();
         let plane_commit = self.on_change.clone();
+        let plane_ring = focus_visible(&plane_focus, window);
         let plane = div()
             .id(child_id(&id, "plane-control"))
             .track_focus(&plane_focus)
@@ -208,6 +232,7 @@ impl RenderOnce for ColorPicker {
             .h(s(176.0))
             .rounded(s(7.0))
             .overflow_hidden()
+            .cursor_pointer()
             .bg(linear_gradient(90.0, linear_color_stop(white, 0.0), linear_color_stop(hue_color, 1.0)))
             .child(div().absolute().size_full().bg(linear_gradient(
                 180.0,
@@ -225,6 +250,7 @@ impl RenderOnce for ColorPicker {
                     .border_color(white)
                     .bg(color(shown)),
             )
+            .when(plane_ring, |el| el.child(focus_ring(&theme, s(7.0), -2.0)))
             .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, cx| {
                 plane_focus.focus(window, cx);
                 if let Some(b) = *pb.read(cx) {
@@ -257,6 +283,7 @@ impl RenderOnce for ColorPicker {
         let hue_focus = focus_handle(&child_id(&id, "hue-control"), window, cx);
         let hue_key = state.clone();
         let hue_commit = self.on_change.clone();
+        let hue_ring = focus_visible(&hue_focus, window);
         let mut hue = div()
             .id(child_id(&id, "hue-control"))
             .track_focus(&hue_focus)
@@ -267,7 +294,8 @@ impl RenderOnce for ColorPicker {
             .w(s(200.0))
             .h(s(24.0))
             .overflow_hidden()
-            .rounded(s(6.0));
+            .rounded(s(6.0))
+            .cursor_pointer();
         let shades = [0xff0000, 0xffff00, 0x00ff00, 0x00ffff, 0x0000ff, 0xff00ff, 0xff0000];
         for pair in shades.windows(2) {
             hue = hue.child(div().flex_1().h_full().bg(linear_gradient(
@@ -288,6 +316,7 @@ impl RenderOnce for ColorPicker {
                     .border_color(white)
                     .bg(hue_color),
             )
+            .when(hue_ring, |el| el.child(focus_ring(&theme, s(6.0), -2.0)))
             .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, cx| {
                 hue_focus.focus(window, cx);
                 if let Some(b) = *hb.read(cx) {
@@ -385,7 +414,11 @@ impl RenderOnce for ColorPicker {
         )
         .absolute()
         .size_full();
-        div().child(trigger).child(popup).child(monitor).into_any_element()
+        let mut root = div().child(trigger).child(popup);
+        if current.open {
+            root = root.child(monitor);
+        }
+        root.into_any_element()
     }
 }
 

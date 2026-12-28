@@ -15,9 +15,9 @@ use zuno_shell::gpui::{
 use super::{Glyph, Handler};
 use crate::{
     actions::{Activate, Cancel, FocusNext, FocusPrev, OVERLAY, SelectFirst, SelectLast, SelectNext, SelectPrev},
-    marker::{cascade, marker},
+    marker::{cascade_reset, marker},
     motion::{Transition, child_id},
-    style::{focus_handle, just_opened, presence},
+    style::{PRESSED_OPACITY, focus_handle, just_opened, presence},
     theme::{TextSize, Theme, hsla},
 };
 
@@ -129,7 +129,8 @@ impl RenderOnce for ContextMenu {
         let id = self.id.clone();
         let highlight = window.use_keyed_state(child_id(&id, "highlight"), cx, |_, _| None::<usize>);
         let focus = focus_handle(&id, window, cx);
-        if just_opened(&id, self.open, window, cx) {
+        let fresh = just_opened(&id, self.open, window, cx);
+        if fresh {
             set(&highlight, Some(0), cx);
             let focus = focus.clone();
             window.defer(cx, move |window, cx| focus.focus(window, cx));
@@ -139,14 +140,16 @@ impl RenderOnce for ContextMenu {
         };
         let current = *highlight.read(cx);
         let len = self.entries.len();
-        let entrance = self.open.then(|| cascade(child_id(&id, "items"), Transition::hover(cx), window, cx));
+        let entrance =
+            self.open.then(|| cascade_reset(child_id(&id, "items"), Transition::hover(cx), fresh, window, cx));
         let theme = Theme::for_window(window, cx).clone();
         // The light behind the current entry; it glides to the next one.
         let mut lit = current.map(|i| {
             let wash = div().size_full().rounded(theme.radius_control()).bg(hsla(theme.tokens().colors.subtle_hover));
-            marker(child_id(&id, "lit"), i as u64, wash, window, cx)
+            marker(child_id(&id, "lit"), i as u64, wash, window, cx).appear(fresh)
         });
         let c = &theme.tokens().colors;
+        let pressed_bg = hsla(c.subtle_pressed);
         let s = |v: f32| theme.px(v);
         let on_close = self.on_close.clone();
         let mut panel = div()
@@ -213,15 +216,17 @@ impl RenderOnce for ContextMenu {
                         row.child(div().min_w_0().truncate().child(entry.label))
                     })
                     .when(self.open, |el| {
-                        el.on_hover(move |hovered, _, cx| {
-                            if *hovered {
-                                set(&hover_state, Some(i), cx);
-                            }
-                        })
-                        .on_click(move |_, window, cx| {
-                            close(window, cx);
-                            action(window, cx);
-                        })
+                        el.cursor_pointer()
+                            .active(move |s| s.bg(pressed_bg).opacity(PRESSED_OPACITY))
+                            .on_hover(move |hovered, _, cx| {
+                                if *hovered {
+                                    set(&hover_state, Some(i), cx);
+                                }
+                            })
+                            .on_click(move |_, window, cx| {
+                                close(window, cx);
+                                action(window, cx);
+                            })
                     })
                     .into_any_element(),
             );
