@@ -33,7 +33,7 @@
   "errorInstallHint": "Revisa la carpeta y el espacio libre",
   "errorRemove": "No se pudo quitar Zuno",
   "errorRemoveHint": "Reinicia el equipo y reintenta",
-  "steps": ["Lleva el mouse arriba", "Abre una app", "Cambia de set", "Abre Zuno", "Lleva tus widgets al escritorio"],
+  "steps": ["Lleva el puntero arriba", "Abre una app", "Cambia de conjunto", "Abre Zuno", "Lleva tus widgets al escritorio"],
   "sets": ["Trabajo", "Juegos", "Crear"],
   "apps": [["Navegador", "Correo", "Código", "Notas"], ["Aventura", "Carreras", "Chat"], ["Fotos", "Dibujo", "Video", "Audio", "Tareas"]],
   "song": ["Medianoche", "Luz Norte"],

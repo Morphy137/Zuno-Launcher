@@ -59,7 +59,7 @@ button {
     radial-gradient(520px 400px at 84% 102%, #b2566b 0, #b2566b00 72%),
     radial-gradient(640px 460px at 12% 108%, #4f3c94 0, #4f3c9400 74%),
     radial-gradient(600px 300px at 55% -10%, #2c3560 0, #2c356000 80%), #1d1b33;
-  transition: filter 0.4s;
+  transition: filter 0.24s var(--enter);
 }
 #stage.dim {
   filter: saturate(0.25) brightness(0.62);
@@ -76,8 +76,9 @@ button {
   color: #fff;
   opacity: 0.62;
   transition:
-    background 0.12s,
-    opacity 0.12s;
+    background-color 0.12s var(--enter),
+    opacity 0.12s var(--enter),
+    transform 0.1s var(--enter);
 }
 #x svg {
   width: 14px;
@@ -85,6 +86,9 @@ button {
 #x:hover {
   background: #c9362b;
   opacity: 1;
+}
+#x:not(:disabled):active {
+  transform: scale(0.97);
 }
 #x:disabled {
   opacity: 0.18;
@@ -103,7 +107,7 @@ button {
   background: var(--brand);
   transform-origin: left;
   transform: scaleX(0);
-  transition: opacity 0.5s;
+  transition: opacity 0.22s var(--enter);
 }
 #foot {
   padding: 0 20px 0 22px;
@@ -128,7 +132,7 @@ button {
   transform-origin: 187px 186px;
 }
 #logo.beat circle {
-  animation: beat 0.7s var(--enter);
+  animation: beat 0.28s var(--enter);
 }
 @keyframes beat {
   0% {
@@ -146,10 +150,10 @@ button {
   min-width: 0;
 }
 #txt.swap {
-  animation: swap 0.3s var(--enter);
+  animation: swap 0.2s var(--enter);
 }
 #acts.swap {
-  animation: swap 0.3s 0.04s var(--enter) both;
+  animation: swap 0.2s 0.02s var(--enter) both;
 }
 @keyframes swap {
   from {
@@ -177,9 +181,9 @@ button {
   border-radius: 6px;
   font-size: 13px;
   transition:
-    background 0.14s,
-    color 0.14s,
-    transform 0.1s;
+    background-color 0.12s var(--enter),
+    color 0.12s var(--enter),
+    transform 0.1s var(--enter);
 }
 .b:active {
   transform: scale(0.97);
@@ -217,8 +221,8 @@ button {
   visibility: hidden;
   transform: translateY(8px);
   transition:
-    opacity 0.2s,
-    transform 0.28s var(--enter),
+    opacity 0.16s var(--exit),
+    transform 0.2s var(--exit),
     visibility 0s 0.2s;
 }
 #opt.on {
@@ -226,8 +230,8 @@ button {
   visibility: visible;
   transform: none;
   transition:
-    opacity 0.24s 0.06s,
-    transform 0.32s 0.06s var(--enter),
+    opacity 0.22s 0.04s var(--enter),
+    transform 0.24s 0.04s var(--enter),
     visibility 0s;
 }
 #foot.options #steps {
@@ -257,6 +261,12 @@ button {
   text-decoration: underline;
   text-decoration-color: #ffffff40;
   text-underline-offset: 3px;
+  transition:
+    opacity 0.12s var(--enter),
+    transform 0.1s var(--enter);
+}
+.path button:active {
+  transform: scale(0.97);
 }
 .t {
   flex: none;
@@ -267,6 +277,12 @@ button {
   padding: 0;
   font-size: 12px;
   color: #c9c6d6;
+  transition:
+    color 0.12s var(--enter),
+    transform 0.1s var(--enter);
+}
+.t:active {
+  transform: scale(0.97);
 }
 .t i {
   width: 26px;
@@ -274,7 +290,7 @@ button {
   border-radius: 7px;
   background: #ffffff24;
   position: relative;
-  transition: background 0.16s;
+  transition: background-color 0.16s var(--enter);
 }
 .t i:after {
   content: "";
@@ -327,6 +343,13 @@ body.host {
   padding: 5px 11px;
   border-radius: 6px;
   color: #4a4d5b;
+  transition:
+    background-color 0.12s var(--enter),
+    color 0.12s var(--enter),
+    transform 0.1s var(--enter);
+}
+#states button:active {
+  transform: scale(0.97);
 }
 #states button:hover {
   background: #ffffff80;
@@ -360,7 +383,7 @@ body.host {
   opacity: 0;
 }
 #slab {
-  transition: opacity 0.5s;
+  transition: opacity 0.24s var(--enter);
   filter: drop-shadow(0 8px 14px #0a10203d);
 }
 #dripclip {
@@ -445,15 +468,17 @@ body.host {
   place-items: center;
 }
 .dot i {
-  width: 4.5px;
-  height: 4.5px;
-  border-radius: 50%;
-  background: #2f6beb60;
-  transition: all 0.19s var(--enter);
-}
-.dot.on i {
   width: 6px;
   height: 6px;
+  border-radius: 50%;
+  background: #2f6beb60;
+  transform: scale(0.75);
+  transition:
+    transform 0.19s var(--enter),
+    background-color 0.19s var(--enter);
+}
+.dot.on i {
+  transform: scale(1);
   background: #2f6beb;
   box-shadow: 0 0 6px #2f6beb55;
 }
@@ -495,23 +520,25 @@ body.host {
   left: 50%;
   bottom: 4px;
   height: 3px;
-  width: 0;
-  margin-left: 0;
+  width: 14px;
+  margin-left: -7px;
   border-radius: 2px;
   background: #668495;
+  opacity: 0;
+  transform: scaleX(0);
   transition:
-    width 0.19s var(--enter),
-    margin 0.19s var(--enter),
-    background 0.19s;
+    transform 0.19s var(--enter),
+    opacity 0.19s var(--enter),
+    background-color 0.19s var(--enter);
 }
 .app.run .mk {
-  width: 6px;
-  margin-left: -3px;
+  opacity: 1;
+  transform: scaleX(0.4286);
 }
 .app.act .mk,
 .app.opening .mk {
-  width: 14px;
-  margin-left: -7px;
+  opacity: 1;
+  transform: scaleX(1);
   background: #2f6beb;
 }
 .app.opening .mk {
@@ -644,20 +671,18 @@ body.host {
   background: #f6f7fb;
   box-shadow: 0 18px 44px #0006;
   overflow: hidden;
-}
-#mini {
   transform-origin: 20% -120px;
   transition:
-    transform 0.44s var(--enter),
-    opacity 0.2s,
+    transform 0.36s var(--enter),
+    opacity 0.2s var(--enter),
     visibility 0s;
 }
 #mini.off {
   transform: scale(0.35);
   transition:
-    transform 0.28s var(--exit),
-    opacity 0.22s,
-    visibility 0s 0.3s;
+    transform 0.24s var(--exit),
+    opacity 0.18s var(--exit),
+    visibility 0s 0.24s;
 }
 #mini header {
   height: 28px;
@@ -714,7 +739,7 @@ body.host {
   z-index: 8;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.3s;
+  transition: opacity 0.22s var(--enter);
 }
 #ghost svg {
   position: absolute;
@@ -722,7 +747,7 @@ body.host {
   top: -3px;
   width: 54px;
   transform-origin: 3px 3px;
-  transition: transform 0.3s cubic-bezier(0.22, 1.5, 0.36, 1);
+  transition: transform 0.2s var(--enter);
   filter: drop-shadow(0 5px 7px #0007);
 }
 #ghost.press svg {
@@ -756,8 +781,8 @@ body.host {
   gap: 9px;
   opacity: 0;
   transition:
-    opacity 0.3s,
-    transform 0.3s var(--enter);
+    opacity 0.22s var(--enter),
+    transform 0.22s var(--enter);
   pointer-events: none;
 }
 #steps.on {
@@ -768,24 +793,39 @@ body.host {
   color: #eceaf2;
 }
 #steps span.swap {
-  animation: swap 0.32s var(--enter);
+  animation: swap 0.2s var(--enter);
 }
 #steps div {
+  position: relative;
   display: flex;
-  gap: 5px;
+  gap: 8px;
 }
 #steps b {
-  width: 5px;
+  width: 6px;
   height: 5px;
   border-radius: 3px;
   background: #ffffff2e;
-  transition:
-    width 0.38s var(--enter),
-    background 0.38s;
 }
-#steps b.on {
-  width: 20px;
+#steps div::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 6px;
+  height: 5px;
+  border-radius: 3px;
   background: #f1eff7;
+  opacity: 0;
+  transform: translate3d(calc(var(--step, 0) * 14px), 0, 0);
+  transition: none;
+}
+#steps.on div::after {
+  opacity: 1;
+}
+#steps.on[data-ready="true"] div::after {
+  transition:
+    transform 0.22s var(--enter),
+    opacity 0.16s var(--enter);
 }
 #foot {
   position: relative;
@@ -797,12 +837,8 @@ body.host {
   z-index: 2;
   transition:
     transform 0.28s var(--enter),
-    opacity 0.19s,
-    visibility 0s,
-    width 0.28s var(--enter),
-    height 0.28s var(--enter),
-    left 0.28s var(--enter),
-    top 0.28s var(--enter);
+    opacity 0.19s var(--enter),
+    visibility 0s;
 }
 .win.held {
   transition: none;
@@ -830,19 +866,17 @@ body.host {
   box-shadow:
     0 0 0 1px #102a3930,
     0 22px 54px #05081a7a;
-}
-#hub {
   transition:
-    transform 0.46s var(--enter),
-    opacity 0.2s,
+    transform 0.36s var(--enter),
+    opacity 0.2s var(--enter),
     visibility 0s;
 }
 #hub.off {
   transform: scale(0.3);
   transition:
-    transform 0.3s var(--exit),
-    opacity 0.24s 0.04s,
-    visibility 0s 0.32s;
+    transform 0.26s var(--exit),
+    opacity 0.2s 0.04s var(--exit),
+    visibility 0s 0.26s;
 }
 #hub .g svg {
   display: block;
@@ -901,7 +935,6 @@ body.host {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  transition: right 0.28s var(--enter);
 }
 #views {
   flex: 1;
@@ -1021,7 +1054,6 @@ body.host {
   background: #c4e2ee66;
   border-left: 1px solid #102a3918;
   overflow: hidden;
-  transition: width 0.28s var(--enter);
 }
 #ph {
   position: absolute;
@@ -1135,6 +1167,7 @@ body.host {
   }
 }
 .st {
+  border: 1px solid;
   border-radius: 8px;
   padding: 5px;
   position: relative;
@@ -1143,13 +1176,7 @@ body.host {
   gap: 5px;
   min-width: 0;
   flex: 1;
-  animation: swap 0.28s var(--enter);
-}
-.st.on {
-  border: 1px solid;
-}
-.st {
-  border: 1px solid;
+  animation: swap 0.24s var(--enter);
 }
 .st .hd {
   display: flex;
@@ -1255,9 +1282,9 @@ body.host {
   box-shadow: 0 4px 12px #0a102040;
   cursor: grab;
   transition:
-    box-shadow 0.12s,
-    opacity 0.12s,
-    transform 0.28s cubic-bezier(0.22, 1.22, 0.36, 1),
+    box-shadow 0.12s var(--enter),
+    opacity 0.12s var(--enter),
+    transform 0.22s var(--enter),
     left 0.28s var(--enter),
     top 0.28s var(--enter);
 }
@@ -1317,15 +1344,24 @@ body.host {
   background: #c7356f;
 }
 @media (prefers-reduced-motion: reduce) {
-  .spin {
-    animation: none !important;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
   *,
   *:before,
   *:after {
     transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
     animation: none !important;
+    animation-duration: 0.01ms !important;
+  }
+  .spin {
+    animation: none !important;
+  }
+  #opt,
+  #opt.on,
+  #steps,
+  #foot.options #steps,
+  #txt.swap,
+  #acts.swap,
+  #steps span.swap {
+    transform: none !important;
   }
 }
