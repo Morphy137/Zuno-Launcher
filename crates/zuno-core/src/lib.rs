@@ -5,6 +5,8 @@
 pub mod agent_usage;
 #[cfg(all(windows, feature = "agents"))]
 pub mod agents;
+#[cfg(any(feature = "agent-usage", feature = "agents"))]
+pub mod antigravity;
 #[cfg(windows)]
 pub mod autostart;
 pub mod catalog;
