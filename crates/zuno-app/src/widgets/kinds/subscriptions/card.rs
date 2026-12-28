@@ -6,8 +6,8 @@ use zuno_core::widgets::{
     subs::{Data, Row, report::RUNWAY_DAYS},
 };
 use zuno_shell::gpui::{
-    AnyElement, App, BoxShadow, Div, ElementId, FontWeight, Hsla, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Window, div, point, prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, Div, ElementId, FontWeight, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _,
+    Window, div, prelude::FluentBuilder as _, relative,
 };
 use zuno_ui::{
     Theme,
@@ -145,13 +145,13 @@ fn next_charge(look: &Look, data: &Data, row: &Row, window: &mut Window, cx: &mu
     };
     let plan = if row.plan.is_empty() { String::new() } else { format!("{} · ", row.plan) };
     let sub = format!("{plan}{}", date_text(cx, row.next));
-    let eyebrow = t(cx, "subs.nextChargeCaps").to_uppercase();
+    let label = t(cx, "subs.nextCharge");
     let text = div()
         .flex_1()
         .min_w_0()
         .flex()
         .flex_col()
-        .child(look.text(eyebrow, 9.5, accent).font_weight(BOLD))
+        .child(look.text(label, 10.0, accent).font_weight(theme.semibold()))
         .child(ui::ellipsis(row.name.clone()).flex_none().text_size(look.s(18.0)).font_weight(BOLD))
         .child(look.text(sub, 10.0, hsla(c.text_tertiary)));
     let size = if unit.is_some() { 26.0 } else { 16.0 };
@@ -445,17 +445,6 @@ fn footer(look: &Look, data: &Data, window: &mut Window, cx: &mut App) -> Div {
     div().flex_none().flex().flex_col().gap(look.s(6.0)).child(line).child(bar)
 }
 
-fn glow(theme: &Theme, look: &Look) -> Div {
-    let warm = Hsla { a: 0.16, ..amber(theme) };
-    div().absolute().top(look.s(-20.0)).right(look.s(-20.0)).size(look.s(40.0)).rounded_full().shadow(vec![BoxShadow {
-        color: warm,
-        offset: point(px(0.0), px(0.0)),
-        blur_radius: look.s(70.0),
-        spread_radius: look.s(30.0),
-        inset: false,
-    }])
-}
-
 pub fn desktop_card(data: &Data, size: WidgetSize, on_menu: OnMenu, window: &mut Window, cx: &mut App) -> AnyElement {
     if size == WidgetSize::Small {
         return panel::desktop_small_card(data, on_menu, window, cx);
@@ -473,7 +462,6 @@ pub fn desktop_card(data: &Data, size: WidgetSize, on_menu: OnMenu, window: &mut
         .flex()
         .flex_col()
         .gap(look.s(14.0))
-        .child(glow(&theme, &look))
         .child(header(&look, data, window, cx))
         .child(next_block(&look, data, next, window, cx))
         .child(
@@ -487,7 +475,7 @@ pub fn desktop_card(data: &Data, size: WidgetSize, on_menu: OnMenu, window: &mut
                         .items_center()
                         .justify_between()
                         .child(
-                            look.text(t(cx, "subs.next30"), 10.5, hsla(c.text_tertiary)).font_weight(theme.semibold()),
+                            look.text(t(cx, "subs.next30"), 11.0, hsla(c.text_tertiary)).font_weight(theme.semibold()),
                         )
                         .child(look.text(upcoming_total, 12.0, hsla(c.text_primary)).font_weight(BOLD).numeric()),
                 )

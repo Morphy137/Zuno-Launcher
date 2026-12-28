@@ -557,7 +557,7 @@ fn weeks_ahead(theme: &Theme, data: &Data, width: f32, window: &mut Window, cx: 
             .items_center()
             .justify_center()
             .rounded_full()
-            .text_size(s(10.5))
+            .text_size(s(11.0))
             .text_color(ink)
             .when(day == 0, |el| el.bg(hsla(c.accent)))
             .when(day == 0 || date.day == 1, |el| el.font_weight(FontWeight::BOLD))

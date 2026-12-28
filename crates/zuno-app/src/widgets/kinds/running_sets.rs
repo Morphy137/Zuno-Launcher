@@ -659,7 +659,7 @@ fn rest_tile(
                 .min_w_0()
                 .max_w_full()
                 .truncate()
-                .text_size(s(if h >= 70.0 { 12.0 } else { 10.5 }))
+                .text_size(s(if h >= 70.0 { 12.0 } else { 11.0 }))
                 .line_height(s(if h >= 70.0 { 17.0 } else { 14.0 }))
                 .text_color(mix(hsla(c.text_secondary), hsla(c.text_primary), i.hover))
                 .child(name.clone()),

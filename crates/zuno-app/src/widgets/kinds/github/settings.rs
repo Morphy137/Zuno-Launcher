@@ -46,7 +46,7 @@ pub fn panes(window: &mut Window, cx: &mut App) -> Option<(AnyElement, AnyElemen
     let columns = div()
         .flex()
         .flex_wrap()
-        .items_start()
+        .items_stretch()
         .gap(look.px(8.0))
         .child(account(&look, &settings, window, cx))
         .child(show(&look, &settings, cx))
@@ -204,27 +204,12 @@ fn repos(look: &Look, settings: &GithubSettings, window: &mut Window, cx: &mut A
             names.push((listed.name.clone(), None));
         }
     }
-    let watched = names.iter().filter(|(n, _)| settings.watches(n)).count();
     let search_query = query.clone();
     let mut pane = div()
         .flex()
         .flex_col()
         .gap(look.px(8.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(look.px(8.0))
-                .child(
-                    look.text(t(cx, "widgets.github.settings.repos"), 13.0, look.primary())
-                        .font_weight(look.semibold()),
-                )
-                .child(look.text(
-                    t_with(cx, "widgets.github.settings.watched", &[("watched", &watched), ("total", &names.len())]),
-                    11.0,
-                    look.tertiary(),
-                )),
-        )
+        .child(look.text(t(cx, "widgets.github.settings.repos"), 13.0, look.primary()).font_weight(look.semibold()))
         .child(netui::text_field(
             "github-repo-search",
             "",

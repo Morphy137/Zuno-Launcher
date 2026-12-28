@@ -351,7 +351,7 @@ pub(crate) mod parts {
                 ("failed", look.bad(), failing, "failing", pages.failing),
             ];
             if self.settings.show_issues {
-                tiles.push(("issue", look.ok(), snapshot.issues as usize, "issues", pages.issues));
+                tiles.push(("issue", look.info(), snapshot.issues as usize, "issues", pages.issues));
             }
             let named = self.tiles == Tiles::Named;
             let (gap, pad, glyph_size, figure_size) = match self.tiles {
@@ -359,7 +359,8 @@ pub(crate) mod parts {
                 Tiles::Bare => (6.0, 8.0, 14.0, 16.0),
                 Tiles::Pill => (5.0, 4.0, 12.0, 12.0),
             };
-            let radius = look.px(if self.tiles == Tiles::Pill { 12.0 } else { look.theme.corners(8.0) });
+            let radius =
+                if self.tiles == Tiles::Pill { look.theme.radius_control() } else { look.px(look.theme.corners(8.0)) };
             let mut row = div().flex_none().w_full().flex().gap(look.px(gap));
             for (glyph, color, value, key, page) in tiles {
                 let name = t(cx, &format!("widgets.github.kpi.{key}"));
@@ -389,12 +390,14 @@ pub(crate) mod parts {
                             .flex()
                             .items_center()
                             .gap(look.px(if named { 6.0 } else { 4.0 }))
-                            .child(icon(
-                                look,
-                                glyph,
-                                glyph_size,
-                                mix(look.tertiary(), mix(color, look.primary(), 0.3), lit),
-                            ))
+                            .when(!named, |el| {
+                                el.child(icon(
+                                    look,
+                                    glyph,
+                                    glyph_size,
+                                    mix(look.tertiary(), mix(color, look.primary(), 0.3), lit),
+                                ))
+                            })
                             .child(figure),
                     )
                     .when(named, |el| el.child(look.clipped(name.clone(), 11.0, look.secondary())));
@@ -562,7 +565,16 @@ pub(crate) mod parts {
                 Some(problem) => retry(problem, cx),
                 None => feed::refresh_now(cx),
             };
-            control(el, SharedString::from(format!("{}:go", self.id)), look, look.px(12.0), label, act, window, cx)
+            control(
+                el,
+                SharedString::from(format!("{}:go", self.id)),
+                look,
+                look.theme.radius_control(),
+                label,
+                act,
+                window,
+                cx,
+            )
         }
     }
 

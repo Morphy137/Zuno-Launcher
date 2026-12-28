@@ -178,7 +178,7 @@ fn small(
                 .child(
                     div()
                         .truncate()
-                        .text_size(s(10.5))
+                        .text_size(s(11.0))
                         .line_height(s(15.0))
                         .font_weight(theme.semibold())
                         .text_color(hsla(c.text_secondary))

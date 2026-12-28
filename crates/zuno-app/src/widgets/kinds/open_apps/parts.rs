@@ -132,9 +132,19 @@ pub fn spark(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let step = SharedString::from(format!("{id}:{reading}"));
-    let waiting =
-        if id.starts_with(PANEL) { 0.0 } else { animate_from(step, 1.0, 0.0, Transition::enter(cx), window, cx) };
+    // Only slide when `reading` advances after mount; initial render starts settled at 0.0.
+    let seen = window.use_keyed_state(SharedString::from(format!("{id}:seen-reading")), cx, |_, _| reading);
+    let advanced = seen.update(cx, |last, _| {
+        let changed = *last != reading;
+        *last = reading;
+        changed
+    });
+    let waiting = if id.starts_with(PANEL) || !advanced {
+        animate(SharedString::from(format!("{id}:step-idle")), 0.0, Transition::INSTANT, window, cx)
+    } else {
+        let step = SharedString::from(format!("{id}:{reading}"));
+        animate_from(step, 1.0, 0.0, Transition::enter(cx), window, cx)
+    };
     let max = animate(SharedString::from(format!("{id}:max")), look.max.max(1.0), Transition::data(cx), window, cx);
     let (slots, scale) = (look.slots, theme.tokens().ui_scale);
     // One more than fits: the oldest one leaves while the newest comes in.

@@ -175,21 +175,12 @@ impl RenderOnce for Prs {
         let open = f32::from(u8::from(!prs.is_empty()));
         let open = animate(name("open"), open, Transition::data(cx), window, cx);
         let tall = animate(name("tall"), prs.len() as f32, Transition::data(cx), window, cx);
-        let count = Figure {
-            id: name("count").into(),
-            look: look.clone(),
-            text: prs.len().to_string().into(),
-            size: 11.0,
-            color: look.tertiary(),
-            weight: look.semibold(),
-        };
         let head = div()
             .h(look.px(TITLE))
             .flex()
             .items_center()
             .gap(look.px(8.0))
             .child(look.text(t(cx, title), 11.0, look.secondary()).font_weight(look.semibold()))
-            .child(count)
             .child(div().flex_1().h(look.px(1.0)).bg(look.ink(0.06)));
         let row_look = look.clone();
         let rows = Stack {
