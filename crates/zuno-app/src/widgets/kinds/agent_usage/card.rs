@@ -14,8 +14,8 @@ use zuno_core::{
     },
 };
 use zuno_shell::gpui::{
-    AnyElement, App, BoxShadow, Div, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, SharedString, Styled as _, Window, div, point, prelude::FluentBuilder as _, px, rgb,
+    AnyElement, App, Div, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px, rgb,
 };
 use zuno_ui::{
     actions::{CONTEXT, ShowContextMenu},
@@ -68,9 +68,23 @@ pub fn desktop_card(
 
     let theme = &look.theme;
     let c = &theme.tokens().colors;
+    let tab_index = view_index(view);
+    let dir_state: Entity<(usize, f32)> =
+        window.use_keyed_state(ElementId::from("usage-tab-dir"), cx, |_, _| (tab_index, 0.0));
+    let slide_dir = dir_state.update(cx, |(prev, dir), _| {
+        if *prev != tab_index {
+            *dir = if tab_index > *prev { 1.0 } else { -1.0 };
+            *prev = tab_index;
+        }
+        *dir
+    });
     let key = (view, if view == View::Limits { default } else { range }, data.is_some());
     let shown = swap("usage-body", key, key, window, cx);
     let (drawn, drawn_range, _) = shown.value;
+    let motion = &theme.tokens().motion;
+    // Spatial slide runs only under Full motion; Reduced keeps the brief opacity crossfade, Off is instant.
+    let spatial = motion.enabled && motion.spring != motion.enter;
+    let tab_shift = tab_slide_offset(slide_dir, shown.opacity, shown.leaving, spatial);
     let content = match (drawn, data.as_deref()) {
         (View::Limits, data) => div()
             .size_full()
@@ -110,19 +124,10 @@ pub fn desktop_card(
         .gap(look.px(14.0))
         .child(header(&look, data.as_deref(), range, choice, view, window, cx))
         .child(tabs)
-        .child(div().flex_1().min_h_0().w_full().opacity(shown.opacity).child(content));
+        .child(
+            div().relative().left(look.px(tab_shift)).flex_1().min_h_0().w_full().opacity(shown.opacity).child(content),
+        );
 
-    // A soft clay light in the top right corner.
-    let glow =
-        div().absolute().top(look.px(-20.0)).right(look.px(-20.0)).size(look.px(40.0)).rounded_full().shadow(vec![
-            BoxShadow {
-                color: Hsla { a: 0.20, ..rgb(0xE07A5F).into() },
-                offset: point(px(0.0), px(0.0)),
-                blur_radius: look.px(70.0),
-                spread_radius: look.px(30.0),
-                inset: false,
-            },
-        ]);
     let focus = focus_handle(&ElementId::from("usage-card"), window, cx);
     let ring = focus_visible(&focus, window);
     let radius = look.px(look.theme.corners(14.0));
@@ -147,10 +152,27 @@ pub fn desktop_card(
             on_menu(e.position, window, cx);
         })
         .on_action(move |_: &ShowContextMenu, window, cx| key(window.mouse_position(), window, cx))
-        .child(glow)
         .child(body)
         .when(ring, |el| el.child(focus_ring(theme, radius, -3.0)))
         .into_any_element()
+}
+
+const TAB_SLIDE_PX: f32 = 12.0;
+
+fn view_index(view: View) -> usize {
+    match view {
+        View::Usage => 0,
+        View::Limits => 1,
+        View::Costs => 2,
+    }
+}
+
+fn tab_slide_offset(direction: f32, opacity: f32, leaving: bool, spatial: bool) -> f32 {
+    if !spatial || opacity >= 1.0 || direction == 0.0 {
+        return 0.0;
+    }
+    let sign = if leaving { -1.0 } else { 1.0 };
+    direction * sign * TAB_SLIDE_PX * (1.0 - opacity)
 }
 
 /// The view's figure and providers, then the sections the user keeps.
@@ -601,4 +623,24 @@ fn activity(look: &Look, report: &Report, settings: &AgentUsageSettings, cx: &Ap
         .child(title(look, "widgets.agentUsage.activity", cx))
         .child(div().flex().flex_col().gap(look.px(2.0)).children(rows))
         .child(hours)
+}
+
+#[cfg(test)]
+mod tab_motion_tests {
+    use super::*;
+
+    #[test]
+    fn directional_slide_matches_tab_order_and_respects_reduced_motion() {
+        assert_eq!([View::Usage, View::Limits, View::Costs].map(view_index), [0, 1, 2]);
+        // Forward entering comes from the right; leaving exits left.
+        assert!(tab_slide_offset(1.0, 0.5, false, true) > 0.0);
+        assert!(tab_slide_offset(1.0, 0.5, true, true) < 0.0);
+        // Backward entering comes from the left; leaving exits right.
+        assert!(tab_slide_offset(-1.0, 0.5, false, true) < 0.0);
+        assert!(tab_slide_offset(-1.0, 0.5, true, true) > 0.0);
+        // Settled, cold mount (direction 0), or Reduced/Off motion never translate.
+        assert_eq!(tab_slide_offset(1.0, 1.0, false, true), 0.0);
+        assert_eq!(tab_slide_offset(0.0, 0.5, false, true), 0.0);
+        assert_eq!(tab_slide_offset(1.0, 0.5, false, false), 0.0);
+    }
 }

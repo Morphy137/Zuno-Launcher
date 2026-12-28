@@ -12,8 +12,8 @@ use zuno_core::{
     },
 };
 use zuno_shell::gpui::{
-    AnyElement, App, Div, ElementId, Global, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, rgb,
+    AnyElement, App, Div, ElementId, Global, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use zuno_ui::{
     components::{Button, Dropdown, Tick, Toggle},
@@ -49,7 +49,7 @@ pub fn panes(window: &mut Window, cx: &mut App) -> Option<(AnyElement, AnyElemen
     let columns = div()
         .flex()
         .flex_wrap()
-        .items_start()
+        .items_stretch()
         .gap(look.px(8.0))
         .child(agents(&look, &settings, cx))
         .child(permissions(&look, &settings, cx))
@@ -192,7 +192,7 @@ fn hook_status() -> (Status, Option<String>) {
 }
 
 fn link(look: &Look, id: &'static str, glyph: &str, text: SharedString, action: fn(&mut App)) -> AnyElement {
-    let accent: Hsla = rgb(0x2F6BEB).into();
+    let accent = zuno_ui::theme::hsla(look.theme.tokens().colors.accent);
     div()
         .id(id)
         .flex()

@@ -6,8 +6,9 @@ const T = (key) => STRINGS[LANG][key];
 const SW_ = 1040,
   SH = 556,
   $ = (s) => document.querySelector(s),
-  calm = matchMedia("(prefers-reduced-motion:reduce)").matches,
+  calmQuery = matchMedia("(prefers-reduced-motion: reduce)"),
   stage = $("#stage");
+let calm = calmQuery.matches;
 const bez = (x1, y1, x2, y2) => (t) => {
   let a = 0,
     b = 1,
@@ -173,7 +174,7 @@ function build() {
   x += 7;
   h += `<div class="well" data-c="media" style="left:${x}px;width:${MW}px"><div style="position:absolute;left:-14px;top:-16px;width:84px;height:66px;background:#F0547F;opacity:.35;filter:blur(18px)"></div><div class="art" style="position:absolute;left:4px;top:4px;width:26px;height:26px;border-radius:5px"></div><div class="ln w6" style="left:37px;top:4px;width:98px">${song.t}</div><div class="ln s" style="left:37px;top:17px;width:98px">${song.a}</div>${["previous", "play", "next"].map((k, i) => `<button class="mb ${k == "play" ? "pl" : ""} g" data-c="${k}" data-in="media" style="left:${139 + i * 21}px">${k == "play" ? G[song.on ? "pause" : "playFilled"] : G[k]}</button>`).join("")}</div>`;
   x += MW + 5;
-  h += `<div class="well" data-c="subs" style="left:${x}px;width:${SW}px"><div style="position:absolute;left:7px;top:5px;width:24px;height:24px;border-radius:50%;background:#000;display:grid;place-items:center">${P.netflix.replace("<svg ", '<svg width="15" ')}</div><div class="ln w6" style="left:38px;top:4px">Netflix</div><div class="ln s" style="left:38px;top:17px"><b style="color:#D97706">${T("inDays")}</b> · $15.49</div><div style="position:absolute;left:132px;top:8px;width:1px;height:18px;background:#102A3918"></div><div class="ln w6" style="left:139px;top:4px">$41.47</div><div class="ln s" style="left:139px;top:17px;color:#668495">${T("leftIn").replace("{month}", due({ month: "short" }))}</div></div>`;
+  h += `<div class="well" data-c="subs" style="left:${x}px;width:${SW}px"><div style="position:absolute;left:7px;top:5px;width:24px;height:24px;border-radius:50%;background:#000;display:grid;place-items:center">${P.netflix.replace("<svg ", '<svg width="15" ')}</div><div class="ln w6" style="left:38px;top:4px">Netflix</div><div class="ln s" style="left:38px;top:17px"><b style="color:#A84D06">${T("inDays")}</b> · $15.49</div><div style="position:absolute;left:132px;top:8px;width:1px;height:18px;background:#102A3918"></div><div class="ln w6" style="left:139px;top:4px">$41.47</div><div class="ln s" style="left:139px;top:17px;color:#668495">${T("leftIn").replace("{month}", due({ month: "short" }))}</div></div>`;
   row.innerHTML = h;
 }
 function lean() {
@@ -413,7 +414,7 @@ const BODY = {
     `<div class="ab" style="inset:0;background:linear-gradient(#C7356F20,#C7356F08)"></div><div class="ab vin" style="left:46px;top:22px;width:76px;height:76px;box-shadow:0 3px 6px #1B263B40"><i class="art"></i></div><div class="ab art" style="left:11px;top:22px;width:76px;height:76px;border-radius:5px;box-shadow:0 2px 6px #1B263B30"></div><div class="ab g" style="left:135px;top:33px;width:14px;color:#C7356F">${G.music}</div><div class="ab w6" style="left:135px;top:55px;font-size:13px;line-height:18px">${song.t}</div><div class="ab" style="left:135px;top:73px;font-size:12px;line-height:15px;color:#3C6172">${song.a}</div><div class="ab" style="left:11px;right:11px;top:108px;display:flex;align-items:center;gap:8px;font-size:10px;color:#3C6172"><span class="el"></span>${bar("at", 3)}<span>${fmt(song.len)}</span></div><div class="ab g" style="left:6px;right:11px;top:130px;display:flex;align-items:center;gap:5px">${mb("previous", 30)}${mb("play", 34, "background:#C7356F;color:#fff;box-shadow:0 3px 8px #C7356F50")}${mb("next", 30)}<span style="width:14px;margin:0 2px 0 8px;color:#3C6172">${G.volume}</span>${bar("vol", 3, "background:#3C6172")}</div>`,
   sets: () => `<div class="ab" style="inset:9px;display:flex;gap:6px">${sets()}</div>`,
   subs: () =>
-    `${nf(42, 9, 9)}<div class="ab w6" style="left:61px;top:13px;font-size:12px;line-height:16px">Netflix</div><div class="ab" style="left:61px;top:32px;color:#668495">${due({ weekday: "short", day: "numeric", month: "short" })}</div><div class="ab w6" style="right:10px;top:12px;color:#D97706;font-size:11px"><b style="font-size:19px">2</b> ${T("days")}</div><div class="ab w6" style="right:10px;top:36px;color:#3C6172">$15.49</div><div class="ab" style="left:10px;right:10px;top:67px">${seg(6, 3)}</div>`,
+    `${nf(42, 9, 9)}<div class="ab w6" style="left:61px;top:13px;font-size:12px;line-height:16px">Netflix</div><div class="ab" style="left:61px;top:32px;color:#668495">${due({ weekday: "short", day: "numeric", month: "short" })}</div><div class="ab w6" style="right:10px;top:12px;color:#A84D06;font-size:11px"><b style="font-size:19px">2</b> ${T("days")}</div><div class="ab w6" style="right:10px;top:36px;color:#3C6172">$15.49</div><div class="ab" style="left:10px;right:10px;top:67px">${seg(6, 3)}</div>`,
 };
 const DESK = {
   media: () =>
@@ -421,9 +422,9 @@ const DESK = {
   sets: () =>
     `<div style="width:240px;height:200px;padding:12px;display:flex;flex-direction:column;gap:8px">${sets(1)}</div>`,
   subs: () =>
-    `<div style="width:240px;height:224px">${nf(40, 12, 12)}<div class="ab w6" style="left:63px;top:15px;font-size:13px;line-height:17px">Netflix</div><div class="ab" style="left:63px;top:34px;color:#668495">${due({ weekday: "short", day: "numeric", month: "short" })}</div><div class="ab w6" style="right:12px;top:14px;color:#D97706"><b style="font-size:20px">2</b> ${T("days")}</div><div class="ab" style="right:12px;top:35px;color:#3C6172">$15.49</div><div class="ab" style="left:12px;right:12px;top:64px;border-top:1px solid #102A3918;padding-top:9px">${[
-      ["spotify", "Spotify", "3d", 11.99, "#D97706"],
-      ["youtube", "YouTube", "4d", 13.99, "#D97706"],
+    `<div style="width:240px;height:224px">${nf(40, 12, 12)}<div class="ab w6" style="left:63px;top:15px;font-size:13px;line-height:17px">Netflix</div><div class="ab" style="left:63px;top:34px;color:#668495">${due({ weekday: "short", day: "numeric", month: "short" })}</div><div class="ab w6" style="right:12px;top:14px;color:#A84D06"><b style="font-size:20px">2</b> ${T("days")}</div><div class="ab" style="right:12px;top:35px;color:#3C6172">$15.49</div><div class="ab" style="left:12px;right:12px;top:64px;border-top:1px solid #102A3918;padding-top:9px">${[
+      ["spotify", "Spotify", "3d", 11.99, "#A84D06"],
+      ["youtube", "YouTube", "4d", 13.99, "#A84D06"],
       ["claude", "Claude", "9d", 100, "#3C6172"],
     ]
       .map(
@@ -639,7 +640,7 @@ function drop() {
 }
 
 setInterval(() => {
-  if (song.on) {
+  if (song.on && !calm && tour.on && !document.hidden) {
     song.at = (song.at + 1) % song.len;
     paint();
   }
@@ -710,12 +711,18 @@ const cam_ = (s, x = 520, y = 278) => {
 };
 function step(i) {
   const e = $("#steps");
-  e.classList.toggle("on", i >= 0);
-  if (i < 0) return;
+  if (i < 0) {
+    e.classList.remove("on");
+    delete e.dataset.ready;
+    return;
+  }
+  const opening = !e.classList.contains("on");
+  e.style.setProperty("--step", i);
+  e.classList.add("on");
   const t = e.firstElementChild;
   t.textContent = STEPS[i];
-  swap(t);
-  e.querySelectorAll("b").forEach((b, j) => b.classList.toggle("on", j == i));
+  if (!opening) swap(t);
+  else requestAnimationFrame(() => e.classList.contains("on") && (e.dataset.ready = "true"));
 }
 const tour = {
   id: 0,
@@ -943,3 +950,9 @@ function reset() {
   place();
   draw();
 }
+calmQuery.addEventListener("change", (ev) => {
+  calm = ev.matches;
+  if (!tour.on) return;
+  tour.stop();
+  tour.run();
+});

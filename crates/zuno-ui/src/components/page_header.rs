@@ -11,7 +11,7 @@ use super::{Glyph, Handler};
 use crate::{
     actions::{Activate, CONTEXT},
     motion::{Transition, animate, child_id},
-    style::{focus_handle, focus_ring, focus_visible, mix, pointer, track_pointer},
+    style::{PRESSED_OPACITY, focus_handle, focus_ring, focus_visible, mix, pointer, track_pointer},
     theme::{TextSize, Theme, hsla},
 };
 
@@ -72,8 +72,15 @@ impl RenderOnce for PageHeader {
         let pointer_state = pointer(&id, window, cx);
         let p = *pointer_state.read(cx);
         let focus = focus_handle(&id, window, cx);
-        let ring = focus_visible(&focus, window);
-        let hover = animate(child_id(&id, "hover"), f32::from(u8::from(p.hovered)), Transition::hover(cx), window, cx);
+        let clickable = self.on_back.is_some();
+        let ring = clickable && focus_visible(&focus, window);
+        let hover = animate(
+            child_id(&id, "hover"),
+            f32::from(u8::from(clickable && p.hovered)),
+            Transition::hover(cx),
+            window,
+            cx,
+        );
         let theme = Theme::for_window(window, cx);
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
@@ -83,17 +90,24 @@ impl RenderOnce for PageHeader {
         let mut crumb = div()
             .id(id.clone())
             .relative()
-            .role(Role::Button)
-            .aria_label(self.back_label.clone())
             .rounded(radius)
             .text_color(mix(hsla(c.text_tertiary), hsla(c.text_primary), hover))
             .child(self.parent.clone())
             .when(ring, |el| el.child(focus_ring(theme, radius, 1.0)));
         if let Some(back) = self.on_back {
             let key = back.clone();
-            crumb = track_pointer(crumb.track_focus(&focus).key_context(CONTEXT), &pointer_state)
-                .on_click(move |_, window, cx| back(window, cx))
-                .on_action(move |_: &Activate, window, cx| key(window, cx));
+            crumb = track_pointer(
+                crumb
+                    .cursor_pointer()
+                    .active(|s| s.opacity(PRESSED_OPACITY))
+                    .role(Role::Button)
+                    .aria_label(self.back_label.clone())
+                    .track_focus(&focus)
+                    .key_context(CONTEXT),
+                &pointer_state,
+            )
+            .on_click(move |_, window, cx| back(window, cx))
+            .on_action(move |_: &Activate, window, cx| key(window, cx));
         }
         let mut breadcrumb = Some(
             div()
@@ -119,7 +133,7 @@ impl RenderOnce for PageHeader {
                 div()
                     .text_size(theme.text_size(TextSize::Subtitle))
                     .line_height(s(27.0))
-                    .font_weight(gpui::FontWeight::BOLD)
+                    .font_weight(theme.semibold())
                     .child(self.title),
             )
             .child(div().text_size(small).text_color(hsla(c.text_secondary)).child(self.description));

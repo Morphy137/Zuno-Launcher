@@ -2,7 +2,10 @@
 //! button that opens the colour picker. GPUI has no conic or hard-stop gradients, so the "theme
 //! default" and "custom" faces are small generated SVGs.
 
-use std::{rc::Rc, sync::Arc};
+use std::{
+    rc::Rc,
+    sync::{Arc, LazyLock},
+};
 
 use zuno_core::tokens::{Rgba, Shadow};
 use zuno_shell::gpui::{
@@ -90,6 +93,9 @@ impl Swatch {
     }
 }
 
+static WHEEL_IMAGE: LazyLock<Arc<Image>> =
+    LazyLock::new(|| Arc::new(Image::from_bytes(ImageFormat::Svg, wheel_svg().into_bytes())));
+
 impl RenderOnce for Swatch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
@@ -133,7 +139,7 @@ impl RenderOnce for Swatch {
             SwatchStyle::Plain(color) => dot.bg(hsla(color)),
             SwatchStyle::ThemeDefault(accent) => dot.child(face(diagonal_svg(accent, c.card_solid))),
             SwatchStyle::Custom => dot
-                .child(face(wheel_svg()).absolute().top_0().left_0())
+                .child(img(WHEEL_IMAGE.clone()).size(s(size)).rounded(radius).absolute().top_0().left_0())
                 .child(div().relative().child(Glyph::new("plus").size(12.0).color(white()))),
         };
 
@@ -146,6 +152,7 @@ impl RenderOnce for Swatch {
             .flex()
             .items_center()
             .justify_center()
+            .cursor_pointer()
             .track_focus(&focus)
             .key_context(CONTEXT)
             .aria_label(self.name.clone())

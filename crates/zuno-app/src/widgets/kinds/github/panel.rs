@@ -140,7 +140,7 @@ pub fn blank(look: &Look, disc: f32, column: bool, window: &mut Window, cx: &mut
             face,
             "github-blank-retry",
             look,
-            look.px(13.0),
+            look.theme.radius_control(),
             label,
             move |cx| parts::retry(&problem, cx),
             window,

@@ -26,7 +26,7 @@ use zuno_ui::{
     i18n::{plural, t, t_with},
     motion::{Transition, animate, swap},
     style::{focus_ring, mix},
-    theme::hsla,
+    theme::{TextSize, hsla},
 };
 
 use super::{
@@ -375,7 +375,7 @@ fn pane_surface(theme: &Theme) -> Div {
         .flex_col()
         .gap(theme.px(10.0))
         .p(theme.px(14.0))
-        .rounded(theme.px(8.0))
+        .rounded(theme.px(theme.card_radius()))
         .bg(theme.gradient(&theme.tokens().gradients.card))
         .shadow(shadows)
 }
@@ -394,14 +394,17 @@ fn pane(theme: &Theme, basis: f32) -> Div {
 
 fn caption(theme: &Theme, text: impl Into<SharedString>) -> Div {
     div()
-        .text_size(theme.px(10.0))
+        .text_size(theme.text_size(TextSize::Small))
         .font_weight(theme.semibold())
         .text_color(hsla(theme.tokens().colors.text_secondary))
         .child(text.into())
 }
 
 fn hint(theme: &Theme, text: impl Into<SharedString>) -> Div {
-    div().text_size(theme.px(10.0)).text_color(hsla(theme.tokens().colors.text_tertiary)).child(text.into())
+    div()
+        .text_size(theme.text_size(TextSize::Small))
+        .text_color(hsla(theme.tokens().colors.text_tertiary))
+        .child(text.into())
 }
 
 fn labelled(theme: &Theme, label: SharedString, control: impl IntoElement) -> Div {
@@ -422,7 +425,7 @@ fn switch(
         .items_center()
         .justify_between()
         .gap(theme.px(10.0))
-        .child(div().flex_1().text_size(theme.px(12.0)).child(label.clone()))
+        .child(div().flex_1().text_size(theme.text_size(TextSize::Caption)).child(label.clone()))
         .child(Toggle::new(id, checked, label).on_change(move |value, _, cx| {
             let _ = view.update(cx, |hub, cx| {
                 apply(hub, value, cx);
@@ -520,7 +523,7 @@ fn options_card(options: &Options, theme: &Theme, cx: &mut Context<Hub>) -> AnyE
         .flex()
         .gap(theme.px(16.0))
         .p(theme.px(14.0))
-        .rounded(theme.px(8.0))
+        .rounded(theme.px(theme.card_radius()))
         .bg(theme.gradient(&theme.tokens().gradients.card))
         .shadow(shadows)
         .child(labelled(theme, t(cx, "subs.opt.highlight"), highlight))
@@ -608,14 +611,24 @@ fn list_row(
                 .flex_1()
                 .min_w_0()
                 .when(dim, |el| el.opacity(0.55))
-                .child(ui::ellipsis(entry.name.clone()).flex_none().text_size(s(12.0)).font_weight(theme.semibold()))
-                .child(ui::ellipsis(sub).flex_none().text_size(s(10.0)).text_color(hsla(c.text_tertiary))),
+                .child(
+                    ui::ellipsis(entry.name.clone())
+                        .flex_none()
+                        .text_size(theme.text_size(TextSize::Caption))
+                        .font_weight(theme.semibold()),
+                )
+                .child(
+                    ui::ellipsis(sub)
+                        .flex_none()
+                        .text_size(theme.text_size(TextSize::Small))
+                        .text_color(hsla(c.text_tertiary)),
+                ),
         )
         .child(
             div()
                 .flex_none()
                 .when(dim, |el| el.opacity(0.55))
-                .text_size(s(12.0))
+                .text_size(theme.text_size(TextSize::Caption))
                 .font_weight(FontWeight::BOLD)
                 .child(SharedString::from(money::format(entry.price, &entry.currency))),
         )
@@ -643,12 +656,6 @@ fn list_pane(
         .to_vec();
     let sort_menu =
         choose("subs-sort", t(cx, "subs.sort"), sorts, (sort, 150.0), |hub, v, _| hub.settings.subs.sort = v, cx);
-    let (active, paused) = (entries.iter().filter(|e| !e.paused).count(), entries.iter().filter(|e| e.paused).count());
-    let count = if paused > 0 {
-        t_with(cx, "subs.counts.paused", &[("active", &active), ("paused", &paused)])
-    } else {
-        t_with(cx, "subs.counts", &[("active", &active)])
-    };
     let note = rates::note(entries, options, cx);
     let day = exchange::rates(cx);
     let monthly = options.monthly_total(entries, day);
@@ -665,11 +672,9 @@ fn list_pane(
         .justify_between()
         .child(
             div()
-                .flex()
-                .items_baseline()
-                .gap(s(8.0))
-                .child(div().text_size(s(13.0)).font_weight(FontWeight::BOLD).child(t(cx, "widgets.subscriptions")))
-                .child(hint(theme, count)),
+                .text_size(theme.text_size(TextSize::Body))
+                .font_weight(FontWeight::BOLD)
+                .child(t(cx, "widgets.subscriptions")),
         )
         .child(add);
     let rows: Vec<AnyElement> =
@@ -699,12 +704,15 @@ fn list_pane(
                         .border_color(hsla(c.stroke))
                         .child(
                             div()
-                                .text_size(s(11.0))
+                                .text_size(theme.text_size(TextSize::Small))
                                 .text_color(hsla(c.text_secondary))
                                 .child(t(cx, "subs.monthlyTotal")),
                         )
                         .child(
-                            div().text_size(s(13.0)).font_weight(FontWeight::BOLD).child(SharedString::from(monthly)),
+                            div()
+                                .text_size(theme.text_size(TextSize::Body))
+                                .font_weight(FontWeight::BOLD)
+                                .child(SharedString::from(monthly)),
                         ),
                 )
                 .child(rates_line(note, theme, window, cx)),
@@ -719,7 +727,7 @@ fn rates_line(note: Option<(SharedString, bool)>, theme: &Theme, window: &mut Wi
     let line = swap("subs-rates", note.clone(), note, window, cx);
     div().h(theme.px(height)).overflow_hidden().children(line.value.map(|(text, bad)| {
         let color = if bad { c.text_primary } else { c.text_tertiary };
-        ui::ellipsis(text).text_size(theme.px(10.0)).text_color(hsla(color)).opacity(line.opacity)
+        ui::ellipsis(text).text_size(theme.text_size(TextSize::Small)).text_color(hsla(color)).opacity(line.opacity)
     }))
 }
 
@@ -773,8 +781,8 @@ fn segments(draft: &Subscription, theme: &Theme, window: &mut Window, cx: &mut C
             .flex()
             .items_center()
             .justify_center()
-            .rounded(s(4.0))
-            .text_size(s(11.0))
+            .rounded(theme.radius_control())
+            .text_size(theme.text_size(TextSize::Small))
             .map(|el| {
                 if on {
                     el.font_weight(theme.semibold())
@@ -819,7 +827,7 @@ fn delete_link(id: String, theme: &Theme, window: &mut Window, cx: &mut Context<
         .px(s(6.0))
         .rounded(theme.radius_control())
         .bg(hsla(c.subtle_hover).opacity(i.hover))
-        .text_size(s(12.0))
+        .text_size(theme.text_size(TextSize::Caption))
         .text_color(hsla(c.danger))
         .child(Glyph::new("trash").size(13.0).color(hsla(c.danger)))
         .child(label)
@@ -832,7 +840,12 @@ fn editor_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Context
     let s = |v: f32| theme.px(v);
     let Some(draft) = &ui.draft else {
         return pane(theme, 360.0)
-            .child(div().text_size(s(13.0)).font_weight(FontWeight::BOLD).child(t(cx, "subs.edit.title")))
+            .child(
+                div()
+                    .text_size(theme.text_size(TextSize::Body))
+                    .font_weight(FontWeight::BOLD)
+                    .child(t(cx, "subs.edit.title")),
+            )
             .child(hint(theme, t(cx, "subs.edit.none")));
     };
     let entry = draft.entry.clone();
@@ -862,7 +875,7 @@ fn editor_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Context
                     )
                     .child(
                         Button::secondary("subs-from-catalog", t(cx, "subs.logo.catalog"))
-                            .glyph("wandLine")
+                            .glyph("apps")
                             .on_click(on_hub(cx, |hub, window, cx| hub.settings.subs.catalog.focus(window, cx))),
                     ),
             )
@@ -915,7 +928,7 @@ fn editor_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Context
         );
     let rule = || div().h(s(1.0)).w_full().bg(hsla(c.stroke));
     pane(theme, 360.0)
-        .child(div().text_size(s(13.0)).font_weight(FontWeight::BOLD).child(title))
+        .child(div().text_size(theme.text_size(TextSize::Body)).font_weight(FontWeight::BOLD).child(title))
         .child(logo_row)
         .child(
             div()
@@ -952,14 +965,18 @@ fn editor_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Context
                     theme,
                     t(cx, "subs.every"),
                     ui::field(&every, SharedString::from("1"), 32.0, window, cx).gap(s(6.0)).child(
-                        div().flex_none().text_size(s(11.0)).text_color(hsla(c.text_tertiary)).child(t(
-                            cx,
-                            match entry.repeat {
-                                Repeat::Weekly => "subs.unit.week",
-                                Repeat::Monthly => "subs.unit.month",
-                                Repeat::Yearly => "subs.unit.year",
-                            },
-                        )),
+                        div()
+                            .flex_none()
+                            .text_size(theme.text_size(TextSize::Small))
+                            .text_color(hsla(c.text_tertiary))
+                            .child(t(
+                                cx,
+                                match entry.repeat {
+                                    Repeat::Weekly => "subs.unit.week",
+                                    Repeat::Monthly => "subs.unit.month",
+                                    Repeat::Yearly => "subs.unit.year",
+                                },
+                            )),
                     ),
                 )),
         )
@@ -1038,7 +1055,7 @@ fn editor_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Context
                 div()
                     .id("subs-error")
                     .role(Role::Alert)
-                    .text_size(s(11.0))
+                    .text_size(theme.text_size(TextSize::Small))
                     .text_color(hsla(c.danger))
                     .child(t(cx, "widgets.subscriptions.saveFailed")),
             )
@@ -1068,8 +1085,13 @@ fn catalog_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Contex
                 .shadow(vec![theme.ring(c.stroke_strong)])
                 .child(Glyph::new("plus").size(12.0).color(hsla(c.text_secondary))),
         )
-        .child(div().text_size(s(10.0)).text_color(hsla(c.text_secondary)).child(t(cx, "subs.catalog.custom")))
-        .when(i.ring, |el| el.child(focus_ring(theme, s(8.0), 0.0)));
+        .child(
+            div()
+                .text_size(theme.text_size(TextSize::Small))
+                .text_color(hsla(c.text_secondary))
+                .child(t(cx, "subs.catalog.custom")),
+        )
+        .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 0.0)));
     let custom = ui::measure(&custom_id, custom, window, cx).into_any_element();
     // Only the categories that have services.
     let groups: Vec<Category> =
@@ -1117,7 +1139,9 @@ fn catalog_pane(ui: &SubsUi, theme: &Theme, window: &mut Window, cx: &mut Contex
         }
     };
     card_pane(theme)
-        .child(div().text_size(s(13.0)).font_weight(FontWeight::BOLD).child(t(cx, "subs.catalog")))
+        .child(
+            div().text_size(theme.text_size(TextSize::Body)).font_weight(FontWeight::BOLD).child(t(cx, "subs.catalog")),
+        )
         .child(catalog::grid(&ui.catalog, setup, offers, mark, choose, window, cx))
         .child(hint(theme, t(cx, "subs.catalog.hint")))
 }

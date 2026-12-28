@@ -76,6 +76,8 @@ impl RenderOnce for HotkeyCard {
             window,
             cx,
         );
+        let pressed =
+            animate(child_id(&edit_id, "press"), f32::from(u8::from(p.pressed)), Transition::hover(cx), window, cx);
         let recording_text = t(cx, "settings.hotkey.recording");
         let edit_text = t(cx, "settings.hotkey.edit");
         let theme = Theme::for_window(window, cx);
@@ -117,13 +119,19 @@ impl RenderOnce for HotkeyCard {
         let edit = div()
             .id(edit_id.clone())
             .relative()
+            .top(s(pressed))
             .flex_none()
             .size(s(28.0))
             .flex()
             .items_center()
             .justify_center()
             .rounded(radius)
-            .bg(mix(hsla(c.subtle_hover).opacity(0.0), hsla(c.subtle_hover), hover))
+            .cursor_pointer()
+            .bg(mix(
+                mix(hsla(c.subtle_hover).opacity(0.0), hsla(c.subtle_hover), hover),
+                hsla(c.subtle_pressed),
+                pressed,
+            ))
             .track_focus(&focus)
             .key_context(CONTEXT)
             .role(Role::Button)

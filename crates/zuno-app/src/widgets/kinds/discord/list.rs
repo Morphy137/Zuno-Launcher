@@ -293,7 +293,7 @@ fn talk(
         .flex()
         .items_center()
         .gap(paint.px(6.0))
-        .child(paint.line(thread.who.clone(), 12.5, paint.primary()).font_weight(paint.theme.semibold()))
+        .child(paint.line(thread.who.clone(), 12.0, paint.primary()).font_weight(paint.theme.semibold()))
         .children(place(paint, &thread.place));
     let el = div()
         .id(id)
@@ -366,7 +366,7 @@ fn place(paint: &Paint, place: &Place) -> Option<Div> {
             .items_center()
             .gap(paint.px(2.0))
             .child(paint.icon(glyph, 11.0, paint.tertiary()))
-            .child(paint.line(name.clone(), 10.5, paint.secondary())),
+            .child(paint.line(name.clone(), 11.0, paint.secondary())),
     )
 }
 
@@ -397,16 +397,9 @@ pub fn alone(
     }
     let covered = f32::from(u8::from(data.settings.blur_until_hover && !on));
     let cover = animate(child_id(&id, "cover"), covered, Transition::hover(cx), window, cx);
-    let bubbles: Vec<_> = bubbles
-        .into_iter()
-        .rev()
-        .map(|(key, bubble)| {
-            let shown = ElementId::from(SharedString::from(format!("{id}:{}:{}", key.0, key.1)));
-            let shown = animate_from(shown, 0.0, 1.0, Transition::data(cx), window, cx);
-            message(paint, bubble, cover).flex_none().opacity(shown)
-        })
-        .collect();
-    let place = place(paint, &thread.place).map(|el| el.flex_none().child(paint.text("·", 10.5, paint.tertiary())));
+    let bubbles: Vec<_> =
+        bubbles.into_iter().rev().map(|(_, bubble)| message(paint, bubble, cover).flex_none()).collect();
+    let place = place(paint, &thread.place).map(|el| el.flex_none().child(paint.text("·", 11.0, paint.tertiary())));
     let sub = div()
         .h(paint.px(16.0))
         .max_w_full()
@@ -415,7 +408,7 @@ pub fn alone(
         .justify_center()
         .gap(paint.px(4.0))
         .children(place)
-        .child(paint.text(ui::age(data.now - thread.latest, cx), 10.5, paint.tertiary()).numeric());
+        .child(paint.text(ui::age(data.now - thread.latest, cx), 11.0, paint.tertiary()).numeric());
     let el = div()
         .id(id.clone())
         .relative()

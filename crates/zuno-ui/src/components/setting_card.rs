@@ -94,6 +94,13 @@ impl RenderOnce for SettingCard {
             window,
             cx,
         );
+        let pressed = animate(
+            child_id(&id, "press"),
+            f32::from(u8::from(clickable && p.pressed)),
+            Transition::hover(cx),
+            window,
+            cx,
+        );
 
         let theme = Theme::for_window(window, cx);
         let c = &theme.tokens().colors;
@@ -136,6 +143,7 @@ impl RenderOnce for SettingCard {
         let mut card = div()
             .id(id.clone())
             .relative()
+            .top(s(pressed))
             .w_full()
             .h(s(if self.description.is_some() { 60.0 } else { 48.0 }))
             .flex_none()
@@ -148,12 +156,17 @@ impl RenderOnce for SettingCard {
             .text_color(hsla(c.text_primary))
             .bg(theme.gradient(&gradients.card))
             .shadow(shadows)
-            .when(hover > 0.001, |el| {
-                el.child(div().absolute().inset_0().rounded(radius).bg(mix(
-                    hsla(c.card_top).opacity(0.0),
-                    hsla(c.card_top),
-                    hover,
-                )))
+            .when(hover > 0.001 || pressed > 0.001, |el| {
+                let wash = mix(hsla(c.card_top).opacity(0.0), hsla(c.card_top), hover);
+                let overlay = mix(wash, hsla(c.subtle_pressed), pressed);
+                el.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(radius)
+                        .when(self.attached, |el| el.rounded_bl(px(0.)).rounded_br(px(0.)))
+                        .bg(overlay),
+                )
             })
             .child(Glyph::new(self.glyph.clone()).size(18.0).color(hsla(c.glyph)))
             .child(text)
@@ -162,6 +175,7 @@ impl RenderOnce for SettingCard {
         if let Some(handler) = self.on_click {
             let key = handler.clone();
             card = track_pointer(card, &pointer_state)
+                .cursor_pointer()
                 .track_focus(&focus)
                 .key_context(CONTEXT)
                 .role(Role::Button)

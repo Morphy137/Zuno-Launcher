@@ -78,12 +78,26 @@ impl RenderOnce for PreviewCard {
         let focus = focus_handle(&id, window, cx);
         let ring = focus_visible(&focus, window);
         let more_pointer = pointer(&more_id, window, cx);
-        let more_hovered = more_pointer.read(cx).hovered;
+        let more_p = *more_pointer.read(cx);
         let more_focus = focus_handle(&more_id, window, cx);
         let more_ring = focus_visible(&more_focus, window);
-        let more_hover =
-            animate(child_id(&more_id, "hover"), f32::from(u8::from(more_hovered)), Transition::hover(cx), window, cx);
+        let more_hover = animate(
+            child_id(&more_id, "hover"),
+            f32::from(u8::from(more_p.hovered)),
+            Transition::hover(cx),
+            window,
+            cx,
+        );
+        let more_pressed = animate(
+            child_id(&more_id, "press"),
+            f32::from(u8::from(more_p.pressed)),
+            Transition::hover(cx),
+            window,
+            cx,
+        );
         let hover = animate(child_id(&id, "hover"), f32::from(u8::from(p.hovered)), Transition::hover(cx), window, cx);
+        let pressed =
+            animate(child_id(&id, "press"), f32::from(u8::from(p.pressed)), Transition::hover(cx), window, cx);
         let radio =
             animate(child_id(&id, "radio"), f32::from(u8::from(self.selected)), Transition::enter(cx), window, cx);
         let anchor = bounds_state(&more_id, window, cx);
@@ -128,6 +142,7 @@ impl RenderOnce for PreviewCard {
         let card = div()
             .id(id.clone())
             .relative()
+            .top(s(pressed))
             .w_full()
             .flex()
             .flex_col()
@@ -136,6 +151,7 @@ impl RenderOnce for PreviewCard {
             .px(s(8.0))
             .pb(s(9.0))
             .rounded(radius)
+            .cursor_pointer()
             .bg(theme.gradient(&theme.tokens().gradients.card))
             .shadow(shadows)
             .text_color(hsla(c.text_primary))
@@ -144,10 +160,11 @@ impl RenderOnce for PreviewCard {
             .role(Role::RadioButton)
             .aria_label(self.label.unwrap_or(self.name))
             .aria_toggled(if self.selected { Toggled::True } else { Toggled::False })
-            .when(hover > 0.001, |el| {
+            .when(hover > 0.001 || pressed > 0.001, |el| {
                 // Short of a second fill: the description must stay readable.
                 let lit = hsla(c.card_top.with_opacity(hover * 0.6));
-                el.child(div().absolute().inset_0().rounded(radius).bg(lit))
+                let overlay = mix(lit, hsla(c.subtle_pressed), pressed);
+                el.child(div().absolute().inset_0().rounded(radius).bg(overlay))
             })
             // Only around the card: a shadow would tint its see-through fill, and the text on it.
             .when(radio > 0.001, |el| {
@@ -173,13 +190,19 @@ impl RenderOnce for PreviewCard {
             let button = div()
                 .id(more_id.clone())
                 .relative()
+                .top(s(more_pressed))
                 .size(s(28.0))
                 .flex()
                 .items_center()
                 .justify_center()
                 .block_mouse_except_scroll()
+                .cursor_pointer()
                 .rounded(theme.radius_control())
-                .bg(mix(hsla(c.subtle_hover).opacity(0.0), hsla(c.subtle_hover), more_hover))
+                .bg(mix(
+                    mix(hsla(c.subtle_hover).opacity(0.0), hsla(c.subtle_hover), more_hover),
+                    hsla(c.subtle_pressed),
+                    more_pressed,
+                ))
                 .track_focus(&more_focus)
                 .key_context(CONTEXT)
                 .role(Role::Button)

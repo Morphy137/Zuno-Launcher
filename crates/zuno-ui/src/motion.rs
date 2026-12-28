@@ -426,11 +426,13 @@ mod tests {
 
     #[test]
     fn reduced_motion_shortens_and_drops_overshoot() {
-        let full = Transition::of(&motion(MotionPref::Full), DurationToken::Normal, EasingToken::Spring);
-        let reduced = Transition::of(&motion(MotionPref::Reduced), DurationToken::Normal, EasingToken::Spring);
-        assert!(reduced.duration < full.duration);
-        let peak = (0..300).map(|ms| reduced.progress(MS(ms))).fold(0.0f32, f32::max);
-        assert!(peak <= 1.0 + 1e-4);
+        for easing in [EasingToken::Spring, EasingToken::Bounce] {
+            let full = Transition::of(&motion(MotionPref::Full), DurationToken::Normal, easing);
+            let reduced = Transition::of(&motion(MotionPref::Reduced), DurationToken::Normal, easing);
+            assert!(reduced.duration < full.duration);
+            let peak = (0..300).map(|ms| reduced.progress(MS(ms))).fold(0.0f32, f32::max);
+            assert!(peak <= 1.0 + 1e-4, "{easing:?} overshot under reduced motion ({peak})");
+        }
     }
 
     #[test]

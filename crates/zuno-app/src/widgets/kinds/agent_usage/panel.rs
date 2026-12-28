@@ -326,7 +326,7 @@ fn mix(look: &Look, report: &Report, window: &mut Window, cx: &mut App) -> Div {
             .items_center()
             .gap(look.px(3.5))
             .child(ui::square(look, 6.0, color))
-            .child(look.text(text, 9.5, look.secondary()).numeric())
+            .child(look.text(text, 10.0, look.secondary()).numeric())
     });
     div()
         .flex_none()
@@ -496,7 +496,7 @@ pub fn rail(shows: RailShows, cx: &App) -> AnyElement {
     let (circle, offset) = match agents.len() {
         0 | 1 => (20.0, 12.0),
         2 => (18.0, 11.0),
-        3 => (16.0, 9.5),
+        3 => (16.0, 10.0),
         _ => (15.0, 7.5),
     };
     div()

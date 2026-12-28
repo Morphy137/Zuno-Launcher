@@ -551,7 +551,7 @@ impl WidgetWindow {
         menu.open = false;
         cx.notify();
         // Shrink back once the menu's exit has played.
-        let exit = Theme::widget(cx).tokens().motion.fast;
+        let exit = motion(cx).duration(DurationToken::Faster);
         if exit.is_zero() {
             self.menu = None;
             self.menu_task = None;

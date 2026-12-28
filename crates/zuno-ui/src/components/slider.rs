@@ -158,6 +158,7 @@ impl RenderOnce for Slider {
         let (down_bounds, down_drag, down_input) = (bounds.clone(), dragging.clone(), self.on_input.clone());
         let (key_commit, current) = (self.on_commit.clone(), value);
         el = track_pointer(el, &pointer_state)
+            .cursor_pointer()
             .track_focus(&focus)
             .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, cx| {
                 let Some(b) = *down_bounds.read(cx) else { return };

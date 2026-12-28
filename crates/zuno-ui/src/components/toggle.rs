@@ -109,6 +109,7 @@ impl RenderOnce for Toggle {
             .id(id.clone())
             .relative()
             .flex_none()
+            .cursor_pointer()
             .track_focus(&focus)
             .key_context(CONTEXT)
             .role(Role::Switch)
