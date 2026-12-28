@@ -17,7 +17,7 @@ use zuno_core::{
         alerts::{self, Alert, Sent},
         cache::{self, Basis},
         limits::{self, Limit},
-        report::{self, Snapshot},
+        report::Snapshot,
         store::{Roots, Store as Logs, local_seconds, unix_now},
     },
     widgets::{AgentUsageSettings, WidgetKind},
@@ -297,9 +297,7 @@ fn refresh(cx: &mut App) {
             let mut logs = logs.lock().unwrap_or_else(|e| e.into_inner());
             let now = unix_now();
             logs.scan(&Roots::of_user(&settings), now);
-            let mut snapshot = report::snapshot(logs.records(), logs.names(), &settings, now, local_seconds(now));
-            snapshot.limits = logs.limits(unix_now(), &settings);
-            snapshot
+            logs.snapshot(&settings, now)
         });
         let snapshot = read.await;
         cx.update(|cx| finish(snapshot, generation, cx));

@@ -1,4 +1,11 @@
 //! Local per-turn exports. Only request accounting fields are accepted.
+use std::{
+    fs::File,
+    io::{BufRead, BufReader, Seek, SeekFrom},
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
+
 use serde::Deserialize;
 
 use super::{
@@ -36,7 +43,7 @@ struct Usage {
     cache_creation_input_tokens: u64,
 }
 
-pub(super) fn line(agent: Agent, text: &str) -> Option<Entry> {
+fn line(agent: Agent, text: &str) -> Option<Entry> {
     let turn: Turn = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
     if turn.id.trim().is_empty() || turn.session.trim().is_empty() {
         return None;
@@ -78,4 +85,71 @@ pub(super) fn line(agent: Agent, text: &str) -> Option<Entry> {
         cost: turn.cost_usd.unwrap_or_default().max(0.0),
         identity: (turn.id, String::new()),
     })
+}
+
+/// Exports can disappear, rotate or contain only partial turns. Stage new records before
+/// switching providers so a failed read never mixes native and exported request IDs.
+#[derive(Default)]
+pub(super) struct Cursor {
+    path: PathBuf,
+    created: Option<SystemTime>,
+    modified: Option<SystemTime>,
+    len: u64,
+    offset: u64,
+    latest: Option<i64>,
+}
+
+impl Cursor {
+    pub fn active(&self) -> bool {
+        self.latest.is_some()
+    }
+
+    pub fn read(
+        &mut self,
+        agent: Agent,
+        path: &Path,
+        since: i64,
+        stats: &mut super::store::ScanStats,
+    ) -> std::io::Result<(bool, Vec<Entry>)> {
+        let mut file = File::open(path)?;
+        let meta = file.metadata()?;
+        let created = meta.created().ok();
+        let modified = meta.modified().ok();
+        let len = meta.len();
+        let reset = (self.latest.is_none() && len != self.len)
+            || path != self.path
+            || created != self.created
+            || len < self.len
+            || (len == self.len && modified != self.modified);
+        if reset {
+            *self = Self { path: path.to_owned(), created, ..Self::default() };
+        }
+        self.latest = self.latest.filter(|at| *at >= since);
+        let mut entries = Vec::new();
+        if len > self.len {
+            file.seek(SeekFrom::Start(self.offset))?;
+            stats.files_read += 1;
+            let mut reader = BufReader::new(file);
+            let mut bytes = Vec::new();
+            loop {
+                bytes.clear();
+                let read = reader.read_until(b'\n', &mut bytes)?;
+                if bytes.last() != Some(&b'\n') {
+                    break;
+                }
+                self.offset += read as u64;
+                stats.bytes_read += read as u64;
+                if let Ok(text) = std::str::from_utf8(&bytes)
+                    && let Some(entry) = line(agent, text)
+                    && entry.at >= since
+                {
+                    self.latest = self.latest.max(Some(entry.at));
+                    entries.push(entry);
+                }
+            }
+        }
+        self.len = len;
+        self.modified = modified;
+        Ok((reset, entries))
+    }
 }

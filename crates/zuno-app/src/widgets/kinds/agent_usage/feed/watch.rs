@@ -28,7 +28,7 @@ fn sources(roots: Roots, claude: Option<PathBuf>) -> Sources {
     let mut dirs = Sources::new();
     let (databases, logs): (Vec<_>, Vec<_>) =
         roots.others.into_iter().partition(|(agent, _)| others::is_database(*agent));
-    let native = [roots.claude, roots.codex, roots.gemini].into_iter().flatten();
+    let native = [roots.claude, roots.codex, roots.gemini, roots.conversations].into_iter().flatten();
     for dir in native.chain(logs.into_iter().map(|(_, dir)| dir)) {
         dirs.entry(dir).or_default().recursive = true;
     }
@@ -61,6 +61,26 @@ mod tests {
 
     use super::*;
     use crate::watch::trees::Directory;
+
+    #[test]
+    fn watches_native_and_export_paths_across_source_changes() {
+        let root = std::env::temp_dir();
+        let usage = root.join("usage");
+        let roots = Roots {
+            claude: Some(root.join("projects")),
+            gemini: Some(root.join("tmp")),
+            conversations: Some(root.join("conversations")),
+            claude_telemetry: Some(usage.join("claude.jsonl")),
+            gemini_telemetry: Some(usage.join("gemini.jsonl")),
+            antigravity: Some(usage.join("antigravity.jsonl")),
+            ..Roots::default()
+        };
+        let watched = sources(roots, None);
+        for tree in ["projects", "tmp", "conversations"] {
+            assert!(watched[&root.join(tree)].recursive);
+        }
+        assert_eq!(watched[&usage].files.len(), 3);
+    }
 
     #[test]
     fn notifications_filter_cache_files_and_include_wal_and_nested_logs() {

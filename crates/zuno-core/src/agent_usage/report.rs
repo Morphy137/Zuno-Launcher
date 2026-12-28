@@ -157,6 +157,11 @@ pub struct Snapshot {
     pub reports: Vec<Report>,
     /// Agents with usage, most tokens first.
     pub agents: Vec<Agent>,
+    /// Native logs used while the requested export has no usable turns.
+    pub fallback: Vec<Agent>,
+    pub antigravity_sdk: bool,
+    /// Enabled sources with no usable turns in the retained history.
+    pub unavailable: Vec<Agent>,
     /// Day of `now`, days since 1970-01-01.
     pub ordinal: i64,
     /// Average cost of an hour with usage in the 14 days before today (spike alert).
@@ -170,6 +175,9 @@ impl Default for Snapshot {
             today: Today::default(),
             reports: vec![Report::default(); Range::ALL.len()],
             agents: Vec::new(),
+            fallback: Vec::new(),
+            antigravity_sdk: false,
+            unavailable: Vec::new(),
             ordinal: 0,
             usual_hour: 0.0,
         }
@@ -403,6 +411,12 @@ pub fn snapshot(
         limits: Vec::new(),
         today,
         reports: Range::ALL.into_iter().map(|range| report(&priced, names, range, ordinal)).collect(),
+        fallback: Vec::new(),
+        antigravity_sdk: false,
+        unavailable: [Agent::ClaudeCode, Agent::GeminiCli, Agent::Antigravity]
+            .into_iter()
+            .filter(|agent| agent.is_on(settings) && !records.iter().any(|record| record.agent == *agent))
+            .collect(),
         agents: agents.into_iter().map(|a| a.0).collect(),
         ordinal,
         usual_hour: super::alerts::usual_hour(priced.iter().map(|p| (p.record.local, p.cost)), ordinal),
