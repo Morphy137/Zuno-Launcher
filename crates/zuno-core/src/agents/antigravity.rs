@@ -27,7 +27,10 @@ impl Reader {
                 .get(&log.id)
                 .filter(|(_, end)| end.is_none_or(|at| at == log.updated))
                 .map_or(log.updated, |(start, _)| *start);
-            let mut session = Session::new(Agent::Antigravity, &log.id, &log.project, start);
+            let mut session = Session::new(Agent::Antigravity, &log.id, "", start);
+            session.project = log.project;
+            session.title =
+                if session.project.is_empty() { Agent::Antigravity.name().to_owned() } else { session.project.clone() };
             session.model = log.model;
             session.updated = log.updated;
             if log.completed {

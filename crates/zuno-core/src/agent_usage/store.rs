@@ -901,7 +901,7 @@ mod tests {
             store.scan(&roots, NOW);
             let snapshot = store.snapshot(&settings, NOW);
             assert_eq!(snapshot.fallback, [Agent::ClaudeCode]);
-            assert_eq!(snapshot.unavailable, [Agent::GeminiCli, Agent::Antigravity]);
+            assert_eq!(snapshot.unavailable, [Agent::Codex, Agent::OpenCode, Agent::GeminiCli, Agent::Antigravity]);
             assert!(!snapshot.antigravity_sdk);
             assert_eq!(snapshot.today.totals.tokens, 5);
         }

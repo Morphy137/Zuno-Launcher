@@ -117,6 +117,13 @@ fn migrate(mut value: serde_json::Value) -> Result<serde_json::Value, ConfigErro
     if found < 12 {
         migrate_v11_to_v12(&mut value);
     }
+    // Older profiles could only opt into Antigravity through Agent usage.
+    if let Some(widgets) = value.get_mut("widgets").and_then(|w| w.as_array_mut())
+        && widgets.iter().any(|w| w["kind"] == "agentUsage" && w["antigravity"] == true)
+        && let Some(agents) = widgets.iter_mut().find(|w| w["kind"] == "agents").and_then(|w| w.as_object_mut())
+    {
+        agents.entry("antigravity").or_insert(true.into());
+    }
     // Future steps go here as `if found < N { ... }`, each rewriting `value` from N-1 to N.
     if let Some(obj) = value.as_object_mut() {
         obj.insert("version".into(), CURRENT_VERSION.into());
@@ -852,6 +859,22 @@ mod tests {
         // Store apps travel by AUMID, untouched.
         assert_eq!(imported.pinned[1], sample().pinned[1]);
         assert_eq!(imported.sets[0].items[0].target, Target::Folder { path: r"E:\Home\bob\Documents".into() });
+    }
+
+    #[test]
+    fn agents_inherits_only_a_missing_antigravity_preference() {
+        for (usage, live, expected) in [(true, None, true), (false, None, false), (true, Some(false), false)] {
+            let mut json = serde_json::json!({
+                "version": CURRENT_VERSION,
+                "widgets": [{"kind": "agents"}, {"kind": "agentUsage", "antigravity": usage}]
+            });
+            if let Some(enabled) = live {
+                json["widgets"][0]["antigravity"] = enabled.into();
+            }
+            let config = parse(&json.to_string()).unwrap();
+            assert_eq!(config.agents().unwrap().antigravity, expected);
+            assert_eq!(parse(&serde_json::to_string(&config).unwrap()).unwrap(), config);
+        }
     }
 
     #[test]

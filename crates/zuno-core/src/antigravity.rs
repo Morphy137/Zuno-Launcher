@@ -1,7 +1,7 @@
 //! Antigravity desktop conversation metadata. No step payloads, rendered messages or account state.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -55,13 +55,17 @@ impl Reader {
     /// Usage returns changed databases only. Live sessions stay visible until they age out.
     pub fn read(&mut self, root: &Path, since: i64, now: i64, usage: bool) -> Vec<Conversation> {
         let Ok(files) = std::fs::read_dir(root) else { return Vec::new() };
-        let mut stamps = HashMap::new();
+        // Keep attribution deterministic when a fork repeats a response from another database.
+        let mut stamps = BTreeMap::new();
         for entry in files.flatten() {
             let path = entry.path();
             if !matches!(path.extension().and_then(|s| s.to_str()), Some("db" | "db-wal")) {
                 continue;
             }
-            if let Ok(meta) = entry.metadata()
+            // Windows can keep reporting the old size in directory listings while SQLite holds the WAL open.
+            let meta =
+                if path.extension().is_some_and(|ext| ext == "db-wal") { path.metadata() } else { entry.metadata() };
+            if let Ok(meta) = meta
                 && meta.is_file()
                 && let Ok(time) = meta.modified()
             {
@@ -129,10 +133,11 @@ fn open(path: &Path, journal: bool) -> rusqlite::Result<Connection> {
 fn query(path: &Path, stamp: (Stamp, Option<Stamp>), usage: bool) -> rusqlite::Result<Snapshot> {
     let db = open(path, stamp.1.is_some())?;
     let db = db.unchecked_transaction()?;
-    let (kind, status, metadata): (i64, i64, Vec<u8>) =
-        db.query_row("SELECT step_type, status, metadata FROM steps ORDER BY idx DESC LIMIT 1", [], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })?;
+    let (kind, status, metadata): (i64, i64, Vec<u8>) = db.query_row(
+        "SELECT step_type, status, metadata FROM steps WHERE metadata IS NOT NULL ORDER BY idx DESC LIMIT 1",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
     let updated = timestamp(&metadata).ok_or(rusqlite::Error::QueryReturnedNoRows)?;
     let active_until = match status {
         1 | 2 | 8 | 9 | 11 => updated.saturating_add(1800),
@@ -159,14 +164,15 @@ fn query(path: &Path, stamp: (Stamp, Option<Stamp>), usage: bool) -> rusqlite::R
     let mut names = HashMap::new();
     let mut codes = Vec::new();
     while let Some(row) = rows.next()? {
-        let step = row.get_ref(1)?.as_blob()?;
+        let Ok(step) = row.get_ref(1)?.as_blob() else { continue };
         let Some(tokens) = bytes(step, 9) else { continue };
         let Some(at) = timestamp(step) else { continue };
         // StepMetadata.model_usage (9) counts each response once. The nested thinking
         // count (9) is a subset of output (3), and response_id (11) survives replays.
         let code = number(tokens, 1);
         let index = bytes(step, 20).map(|link| number(link, 3)).unwrap_or_default();
-        if let Some(statement) = &mut models
+        if !names.contains_key(&code)
+            && let Some(statement) = &mut models
             && let Ok(index) = i64::try_from(index)
             && let Ok(Some(model)) = statement.query_row([index], |r| Ok(model_name(r.get_ref(0)?.as_blob()?, code)))
         {
@@ -182,13 +188,14 @@ fn query(path: &Path, stamp: (Stamp, Option<Stamp>), usage: bool) -> rusqlite::R
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("{}:{}", c.id, row.get::<_, i64>(0).unwrap_or_default()));
+            let output = number(tokens, 3);
             c.generations.push(Generation {
                 id,
                 at,
                 model: name,
                 input: number(tokens, 2),
-                output: number(tokens, 3),
-                reasoning: number(tokens, 9),
+                output,
+                reasoning: number(tokens, 9).min(output),
                 cache_read: number(tokens, 5),
                 cache_write: number(tokens, 4),
             });

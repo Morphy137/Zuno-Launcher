@@ -137,6 +137,7 @@ pub enum Then {
 pub struct AgentsSettings {
     pub claude: bool,
     pub codex: bool,
+    pub antigravity: bool,
     pub gemini: bool,
     pub open_code: bool,
     pub requests: Requests,
@@ -161,6 +162,7 @@ impl Default for AgentsSettings {
         Self {
             claude: true,
             codex: true,
+            antigravity: false,
             gemini: false,
             open_code: true,
             requests: Requests::Widget,

@@ -413,7 +413,7 @@ pub fn snapshot(
         reports: Range::ALL.into_iter().map(|range| report(&priced, names, range, ordinal)).collect(),
         fallback: Vec::new(),
         antigravity_sdk: false,
-        unavailable: [Agent::ClaudeCode, Agent::GeminiCli, Agent::Antigravity]
+        unavailable: [Agent::ClaudeCode, Agent::Codex, Agent::OpenCode, Agent::GeminiCli, Agent::Antigravity]
             .into_iter()
             .filter(|agent| agent.is_on(settings) && !records.iter().any(|record| record.agent == *agent))
             .collect(),

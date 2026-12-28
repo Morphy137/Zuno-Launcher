@@ -78,6 +78,11 @@ impl Processes {
         self.0.iter().find(|(_, (_, name))| name == exe).map(|(pid, _)| *pid)
     }
 
+    /// An Electron editor can own its window in any of its processes.
+    pub fn matching(&self, exe: &str) -> Vec<u32> {
+        self.0.iter().filter_map(|(&pid, (_, name))| (name == exe).then_some(pid)).collect()
+    }
+
     /// `pid`'s ancestors, nearest first.
     pub fn ancestors(&self, mut pid: u32) -> Vec<u32> {
         let mut chain = Vec::new();
