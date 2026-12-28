@@ -180,7 +180,8 @@ impl Thread {
             }
             let spawn = &payload["source"]["subagent"];
             if !spawn.is_null() {
-                let parent = [&payload["session_id"], &spawn["thread_spawn"]["parent_thread_id"]];
+                let parent =
+                    [&payload["session_id"], &spawn["thread_spawn"]["parent_thread_id"], &payload["parent_thread_id"]];
                 self.root = parent.iter().filter_map(|v| v.as_str()).find(|root| *root != id).map(str::to_string);
             }
             let mut session = Session::new(Agent::Codex, &id, &text(payload, "cwd"), now);
@@ -459,10 +460,19 @@ mod tests {
                 &usage("child"),
             ],
         );
+        logs.say(
+            "2026/12/12",
+            "c",
+            &[
+                r#"{"type":"session_meta","payload":{"id":"child2","session_id":"child2","parent_thread_id":"root","source":{"subagent":{}}}}"#,
+                started,
+                &usage("child2"),
+            ],
+        );
         let found = Reader::default().read(&logs.0.0, 1);
         assert_eq!(found.all().len(), 1);
         let s = found.get(Agent::Codex, "root").unwrap();
-        assert_eq!((s.helpers, s.tokens, s.state), (1, Some(22), State::Working));
+        assert_eq!((s.helpers, s.tokens, s.state), (2, Some(33), State::Working));
     }
 
     #[test]
