@@ -35,12 +35,20 @@ impl Basis {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Saved {
     format: u32,
     basis: Basis,
     snapshot: Snapshot,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedRef<'a> {
+    format: u32,
+    basis: &'a Basis,
+    snapshot: &'a Snapshot,
 }
 
 pub fn file() -> Option<PathBuf> {
@@ -63,7 +71,7 @@ pub fn load(file: &Path, basis: &Basis, today: i64, hour: usize) -> Option<Snaps
 
 /// Replaces the file whole, so a crash never leaves half a snapshot.
 pub fn save(file: &Path, basis: &Basis, snapshot: &Snapshot) {
-    let saved = Saved { format: FORMAT, basis: basis.clone(), snapshot: snapshot.clone() };
+    let saved = SavedRef { format: FORMAT, basis, snapshot };
     let Ok(json) = serde_json::to_vec(&saved) else { return };
     if let Some(dir) = file.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -124,6 +132,54 @@ mod tests {
         std::fs::write(&file, r#"{"format":0}"#).unwrap();
         assert_eq!(load(&file, &basis, 0, 0), None);
         assert_eq!(load(&temp("missing"), &basis, 0, 0), None);
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn snapshot_stays_compact_and_round_trips_on_a_small_stack() {
+        assert!(std::mem::size_of::<Today>() <= 512, "Today grew to {} bytes", std::mem::size_of::<Today>());
+        assert!(std::mem::size_of::<Snapshot>() <= 1024, "Snapshot grew to {} bytes", std::mem::size_of::<Snapshot>());
+
+        let handle = std::thread::Builder::new()
+            .name("small-stack-snapshot".into())
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let file = temp("small-stack");
+                let settings = AgentUsageSettings::default();
+                let basis = Basis::of(&settings);
+                let snap = crate::agent_usage::report::snapshot(
+                    &[],
+                    &crate::agent_usage::store::Names::default(),
+                    &settings,
+                    20_798 * 86_400 + 12 * 3600,
+                    20_798 * 86_400 + 12 * 3600,
+                );
+                save(&file, &basis, &snap);
+                let loaded = load(&file, &basis, 20_798, 12);
+                let _ = std::fs::remove_file(file);
+                assert_eq!(loaded, Some(snap));
+            })
+            .expect("spawn small-stack thread");
+        handle.join().expect("small-stack thread panicked or overflowed");
+    }
+
+    #[test]
+    fn invalid_hours_or_reports_lengths_are_rejected() {
+        let file = temp("bad-lengths");
+        let basis = Basis::of(&AgentUsageSettings::default());
+        save(&file, &basis, &snapshot());
+        let raw = std::fs::read_to_string(&file).unwrap();
+
+        let mut value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        value["snapshot"]["today"]["hours"].as_array_mut().unwrap().pop();
+        std::fs::write(&file, serde_json::to_vec(&value).unwrap()).unwrap();
+        assert_eq!(load(&file, &basis, 20_798, 12), None);
+
+        let mut value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        value["snapshot"]["reports"].as_array_mut().unwrap().pop();
+        std::fs::write(&file, serde_json::to_vec(&value).unwrap()).unwrap();
+        assert_eq!(load(&file, &basis, 20_798, 12), None);
+
         let _ = std::fs::remove_file(file);
     }
 }
