@@ -242,7 +242,26 @@ impl Cascade {
 
 /// The entrance of the list `id` from the first frame that draws it, `enter` for each entry.
 pub fn cascade(id: impl Into<ElementId>, enter: Transition, window: &mut Window, cx: &mut App) -> Cascade {
-    let start = *window.use_keyed_state(id.into(), cx, |_, _| Instant::now()).read(cx);
+    cascade_reset(id, enter, false, window, cx)
+}
+
+/// Like [`cascade`], restarting the entrance clock when `reset` is true (e.g. a menu or dropdown
+/// reopening while its keyed state is still alive).
+pub fn cascade_reset(
+    id: impl Into<ElementId>,
+    enter: Transition,
+    reset: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Cascade {
+    let state = window.use_keyed_state(id.into(), cx, |_, _| Instant::now());
+    let start = if reset {
+        let now = Instant::now();
+        state.update(cx, |s, _| *s = now);
+        now
+    } else {
+        *state.read(cx)
+    };
     let cascade = Cascade::new(start.elapsed(), enter);
     if !cascade.enter.duration.is_zero() && cascade.running() {
         motion::frame(window, cx);
@@ -288,5 +307,62 @@ mod tests {
         assert_eq!(cascade(90).at(CASCADE), cascade(90).at(200));
         assert!(!cascade(200).running() && cascade(200).at(200) == 1.0);
         assert_eq!(Cascade::new(Duration::ZERO, Transition { duration: Duration::ZERO, ..LINEAR }).at(9), 1.0);
+    }
+
+    #[gpui::test]
+    fn cascade_reset_restarts_entrance_clock(cx: &mut gpui::TestAppContext) {
+        use std::{cell::Cell, rc::Rc};
+        use zuno_shell::gpui::{AnyWindowHandle, Context, Render, VisualTestContext, div, px, size};
+
+        struct View {
+            reset: Rc<Cell<bool>>,
+            last: Rc<Cell<Option<Cascade>>>,
+        }
+        impl Render for View {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let c = cascade_reset("menu-items", LINEAR, self.reset.replace(false), window, cx);
+                self.last.set(Some(c));
+                div()
+            }
+        }
+
+        let reset = Rc::new(Cell::new(false));
+        let last = Rc::new(Cell::new(None));
+        let window = cx.add_window(|_, _| View { reset: reset.clone(), last: last.clone() });
+        let handle: AnyWindowHandle = window.into();
+        let mut vcx = VisualTestContext::from_window(handle, cx);
+        vcx.simulate_resize(size(px(200.), px(100.)));
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        let first = last.get().unwrap();
+        assert!(first.running());
+
+        std::thread::sleep(MS(60));
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        let advanced = last.get().unwrap();
+        assert!(advanced.elapsed >= MS(50), "expected elapsed >= 50ms, got {:?}", advanced.elapsed);
+
+        reset.set(true);
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        let restarted = last.get().unwrap();
+        assert!(restarted.elapsed < MS(50), "expected reset elapsed < 50ms, got {:?}", restarted.elapsed);
+        assert!(restarted.running());
+    }
+
+    #[test]
+    fn track_snaps_on_first_render_and_resize() {
+        let start = Instant::now();
+        let mut track = Track::default();
+        // First render snaps silently with zero motion.
+        let (b, running) = track.step(1, at(12.0, 24.0, 80.0), true, LINEAR, start);
+        assert_eq!(b, at(12.0, 24.0, 80.0));
+        assert!(!running);
+        // Resize (same item, new position and width) snaps silently with zero motion.
+        let (b, running) = track.step(1, at(12.0, 24.0, 140.0), true, LINEAR, start + MS(16));
+        assert_eq!(b, at(12.0, 24.0, 140.0));
+        assert!(!running);
+        // Switching items with motion off snaps immediately.
+        let (b, running) = track.step(2, at(200.0, 24.0, 60.0), true, Transition::INSTANT, start + MS(32));
+        assert_eq!(b, at(200.0, 24.0, 60.0));
+        assert!(!running);
     }
 }
