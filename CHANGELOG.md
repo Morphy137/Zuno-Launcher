@@ -2,15 +2,29 @@
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-28
+
 ### Features
-- **Materials everywhere**: the background you choose now also covers the dock and the desktop widgets, and changes on all of them at once.
-- **Moving background**: soft lights drift slowly over the background. It stops when nobody can see it, and Settings › Personalization › Material turns it off.
+- Agents and Agent usage now track Claude Code, Codex and Antigravity together.
+- Zuno reads Antigravity sessions and token counts locally without an SDK export.
+- Active subagents appear beside their parent session and share its usage total.
+- Agent settings show missing sources and when Zuno falls back to local logs.
+- The selected material now applies to the hub, dock and desktop widgets.
+- Optional background lights pause when hidden.
 
 ### Changes
-- **Material settings**: materials open in a gallery of their own, like themes, with names that are easy to read.
+- Choose window materials from a new gallery in Personalization.
+- The hub, dock and widgets have clearer controls and smoother transitions.
+- The installer tour shows progress more clearly and respects reduced motion.
 
 ### Fixes
-- **Desktop widgets**: a widget covered by another window stops updating until it can be seen again, as intended.
+- Claude Code sessions appear even without hooks or a session list.
+- Missing or invalid telemetry exports no longer hide local usage.
+- Codex logs with missing session details stay separate.
+- Completion alerts arrive promptly and skip past turns.
+- Agent usage avoids a stack overflow when loading reports.
+- Covered desktop widgets pause updates until visible again.
+- Warning text is easier to read in light themes.
 
 ## [0.6.0] - 2026-12-26
 
