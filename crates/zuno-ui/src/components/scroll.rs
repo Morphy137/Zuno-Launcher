@@ -9,7 +9,7 @@ use zuno_shell::gpui::{
 };
 
 use crate::{
-    motion::child_id,
+    motion::{Transition, animate, child_id},
     style::{bounds_state, measured, mix, pointer, track_pointer},
     theme::{Theme, hsla},
 };
@@ -110,6 +110,13 @@ impl RenderOnce for ScrollArea {
         let dragging = window.use_keyed_state(child_id(&self.id, "drag"), cx, |_, _| None::<f32>);
         let hovered = bar_pointer.read(cx).hovered;
         let drag_grab = *dragging.read(cx);
+        let thumb_hover = animate(
+            child_id(&bar_id, "hover"),
+            f32::from(u8::from(hovered || drag_grab.is_some())),
+            Transition::hover(cx),
+            window,
+            cx,
+        );
         let theme = Theme::for_window(window, cx);
         let c = &theme.tokens().colors;
         let view = f32::from(handle.bounds().size.height);
@@ -117,7 +124,13 @@ impl RenderOnce for ScrollArea {
         let offset = -f32::from(handle.offset().y);
         let min_thumb = f32::from(theme.px(MIN_THUMB));
         let bar = thumb(view, max, offset, min_thumb).map(|(top, height)| {
-            let color = hsla(if hovered || drag_grab.is_some() { c.text_tertiary } else { c.stroke_strong });
+            let color = if drag_grab.is_some() {
+                hsla(c.text_secondary)
+            } else {
+                // Blend a quarter of text_tertiary into stroke_strong so dark and light thumbs stay legible at rest.
+                let rest = mix(hsla(c.stroke_strong), hsla(c.text_tertiary), 0.25);
+                mix(rest, hsla(c.text_tertiary), thumb_hover)
+            };
             let (thumb_track, thumb_drag, thumb_handle) = (track_bounds.clone(), dragging.clone(), handle.clone());
             let thumb_el = track_pointer(
                 div()

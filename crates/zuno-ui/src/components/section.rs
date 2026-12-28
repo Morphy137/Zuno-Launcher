@@ -14,7 +14,9 @@ use crate::{
     actions::{Activate, CONTEXT},
     i18n::t_with,
     motion::{Transition, animate, child_id, lerp},
-    style::{bounds_state, focus_handle, focus_ring, focus_visible, measured},
+    style::{
+        PRESSED_OPACITY, bounds_state, focus_handle, focus_ring, focus_visible, measured, mix, pointer, track_pointer,
+    },
     theme::{TextSize, Theme, hsla},
 };
 
@@ -70,8 +72,18 @@ impl RenderOnce for Section {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
         let open = !self.collapsed;
+        let interactive = self.on_toggle.is_some();
+        let pointer_state = pointer(&id, window, cx);
+        let p = *pointer_state.read(cx);
         let focus = focus_handle(&id, window, cx);
-        let ring = focus_visible(&focus, window);
+        let ring = interactive && focus_visible(&focus, window);
+        let hover = animate(
+            child_id(&id, "hover"),
+            f32::from(u8::from(interactive && p.hovered)),
+            Transition::hover(cx),
+            window,
+            cx,
+        );
         let chevron = animate(child_id(&id, "chevron"), f32::from(u8::from(open)), Transition::enter(cx), window, cx);
         // Opening eases the height smoothly; closing is quicker on the standard curve and fades faster.
         let (fold_t, fade_t) = if open {
@@ -87,6 +99,7 @@ impl RenderOnce for Section {
         let theme = Theme::for_window(window, cx);
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
+        let pressed_bg = hsla(c.subtle_pressed);
         let mut toggle = div()
             .id(id.clone())
             .relative()
@@ -97,13 +110,12 @@ impl RenderOnce for Section {
             .items_center()
             .gap(s(6.0))
             .rounded(theme.radius_control())
-            .track_focus(&focus)
-            .key_context(CONTEXT)
-            .role(Role::Button)
-            .aria_label(label)
-            .aria_expanded(open)
+            .bg(mix(hsla(c.subtle_hover).opacity(0.0), hsla(c.subtle_hover), hover))
             .child(
-                Glyph::new("chevronDown").size(12.0).color(hsla(c.text_secondary)).rotated(lerp(-90.0, 0.0, chevron)),
+                Glyph::new("chevronDown")
+                    .size(12.0)
+                    .color(mix(hsla(c.text_secondary), hsla(c.text_primary), hover))
+                    .rotated(lerp(-90.0, 0.0, chevron)),
             )
             .child(
                 div()
@@ -114,12 +126,26 @@ impl RenderOnce for Section {
                     .child(self.title.clone()),
             )
             .when_some(self.hint.filter(|_| !open), |el, hint| {
-                el.child(div().text_color(hsla(c.text_tertiary)).whitespace_nowrap().child(format!("· {hint}")))
+                el.child(
+                    div()
+                        .ml(s(2.0))
+                        .text_size(theme.text_size(TextSize::Caption))
+                        .text_color(hsla(c.text_tertiary))
+                        .whitespace_nowrap()
+                        .child(hint),
+                )
             })
             .when(ring, |el| el.child(focus_ring(theme, theme.radius_control(), 2.0)));
         if let Some(handler) = self.on_toggle {
             let key = handler.clone();
-            toggle = toggle
+            toggle = track_pointer(toggle, &pointer_state)
+                .cursor_pointer()
+                .active(move |s| s.bg(pressed_bg).opacity(PRESSED_OPACITY))
+                .track_focus(&focus)
+                .key_context(CONTEXT)
+                .role(Role::Button)
+                .aria_label(label)
+                .aria_expanded(open)
                 .on_click(move |_, window, cx| handler(window, cx))
                 .on_action(move |_: &Activate, window, cx| key(window, cx));
         }

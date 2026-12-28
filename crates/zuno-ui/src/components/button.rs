@@ -233,12 +233,16 @@ impl RenderOnce for Button {
                 glyph_color = hsla(c.glyph);
                 let rest = if self.on { hsla(c.card) } else { hsla(c.subtle_hover).opacity(0.0) };
                 let hovered = if self.on { hsla(c.card) } else { hsla(c.subtle_hover) };
-                el =
-                    el.size(theme.px(34.0)).text_color(glyph_color).bg(mix(rest, hovered, hover)).when(self.on, |el| {
-                        let mut shadows = vec![theme.ring(c.stroke)];
-                        shadows.extend(theme.shadows(&s.card));
-                        el.shadow(shadows)
-                    });
+                let bg = if self.on {
+                    mix(rest, hovered, hover)
+                } else {
+                    mix(mix(rest, hovered, hover), hsla(c.subtle_pressed), pressed)
+                };
+                el = el.size(theme.px(34.0)).text_color(glyph_color).bg(bg).when(self.on, |el| {
+                    let mut shadows = vec![theme.ring(c.stroke)];
+                    shadows.extend(theme.shadows(&s.card));
+                    el.shadow(shadows)
+                });
             }
         }
         // It gives under the pointer.
@@ -260,7 +264,7 @@ impl RenderOnce for Button {
             el = el.child(focus_ring(theme, radius, if self.variant == ButtonVariant::Icon { 1.0 } else { 2.0 }));
         }
         let el = if active {
-            let el = track_pointer(el, &pointer_state);
+            let el = track_pointer(el, &pointer_state).cursor_pointer();
             match self.on_click {
                 Some(handler) => {
                     let on_key = handler.clone();

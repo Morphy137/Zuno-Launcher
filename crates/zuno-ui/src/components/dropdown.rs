@@ -16,11 +16,11 @@ use crate::{
     actions::{
         Activate, CONTEXT, Cancel, FocusNext, FocusPrev, OVERLAY, SelectFirst, SelectLast, SelectNext, SelectPrev,
     },
-    marker::{cascade, marker},
+    marker::{cascade_reset, marker},
     motion::{Transition, animate, child_id},
     style::{
-        bounds_state, focus_handle, focus_ring, focus_visible, just_opened, measured, mix, pointer, presence,
-        track_pointer,
+        PRESSED_OPACITY, bounds_state, focus_handle, focus_ring, focus_visible, just_opened, measured, mix, pointer,
+        presence, track_pointer,
     },
     theme::{TextSize, Theme, hsla},
 };
@@ -165,24 +165,34 @@ impl RenderOnce for Dropdown {
             window,
             cx,
         );
+        let pressed = animate(
+            child_id(&id, "press"),
+            f32::from(u8::from(p.pressed && !self.disabled)),
+            Transition::hover(cx),
+            window,
+            cx,
+        );
         let bounds = bounds_state(&id, window, cx);
-        if just_opened(&list_id, open, window, cx) {
+        let fresh = just_opened(&list_id, open, window, cx);
+        if fresh {
             let focus = list_focus.clone();
             window.defer(cx, move |window, cx| focus.focus(window, cx));
         }
         let list_t = presence(&list_id, open, window, cx);
         let current = *highlight.read(cx);
-        let entrance = open.then(|| cascade(child_id(&list_id, "options"), Transition::hover(cx), window, cx));
+        let entrance =
+            open.then(|| cascade_reset(child_id(&list_id, "options"), Transition::hover(cx), fresh, window, cx));
         let ctl = Rc::new(Ctl { open: open_state.clone(), highlight: highlight.clone(), button: button_focus.clone() });
 
         let theme = &Theme::for_window(window, cx).clone();
         let c = &theme.tokens().colors;
+        let pressed_bg = hsla(c.subtle_pressed);
         let s = |v: f32| theme.px(v);
         let radius = theme.radius_control();
         // The light behind the current option; it glides to the next one.
         let mut lit = current.filter(|_| list_t.is_some()).map(|i| {
             let wash = div().size_full().rounded(radius).bg(hsla(c.subtle_hover));
-            marker(child_id(&list_id, "lit"), i as u64, wash, window, cx)
+            marker(child_id(&list_id, "lit"), i as u64, wash, window, cx).appear(fresh)
         });
         let value = self.options.get(self.selected).cloned().unwrap_or_default();
         let width = self.width.max(longest_option(&self.options, theme, window));
@@ -191,6 +201,7 @@ impl RenderOnce for Dropdown {
         let mut button = div()
             .id(id.clone())
             .relative()
+            .top(s(pressed))
             .flex_none()
             .w(s(width))
             .h(s(32.0))
@@ -202,9 +213,9 @@ impl RenderOnce for Dropdown {
             .rounded(radius)
             .text_size(theme.text_size(TextSize::Caption))
             .text_color(hsla(c.text_primary))
-            .bg(mix(hsla(c.control), hsla(c.control_hover), hover))
+            .bg(mix(mix(hsla(c.control), hsla(c.control_hover), hover), pressed_bg, pressed))
             .shadow(shadows)
-            .when(!self.disabled, |el| el.track_focus(&button_focus).key_context(CONTEXT))
+            .when(!self.disabled, |el| el.cursor_pointer().track_focus(&button_focus).key_context(CONTEXT))
             .role(Role::ComboBox)
             .aria_label(self.name.clone())
             .aria_expanded(open)
@@ -303,22 +314,24 @@ impl RenderOnce for Dropdown {
                         )
                         .when(selected, |el| el.child(Glyph::new("check").size(12.0).color(hsla(c.accent))))
                         .when(open, |el| {
-                            el.on_hover(move |hovered, _, cx| {
-                                if *hovered {
-                                    hl.update(cx, |h, cx| {
-                                        *h = Some(i);
-                                        cx.notify();
-                                    });
-                                }
-                            })
-                            .on_click(move |_, window, cx| {
-                                ctl.close(window, cx);
-                                if i != current_value
-                                    && let Some(f) = &on_change
-                                {
-                                    f(i, window, cx);
-                                }
-                            })
+                            el.cursor_pointer()
+                                .active(move |s| s.bg(pressed_bg).opacity(PRESSED_OPACITY))
+                                .on_hover(move |hovered, _, cx| {
+                                    if *hovered {
+                                        hl.update(cx, |h, cx| {
+                                            *h = Some(i);
+                                            cx.notify();
+                                        });
+                                    }
+                                })
+                                .on_click(move |_, window, cx| {
+                                    ctl.close(window, cx);
+                                    if i != current_value
+                                        && let Some(f) = &on_change
+                                    {
+                                        f(i, window, cx);
+                                    }
+                                })
                         })
                 }));
             if open {

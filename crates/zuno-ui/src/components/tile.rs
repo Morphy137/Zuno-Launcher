@@ -218,6 +218,7 @@ impl RenderOnce for Tile {
         if let Some(open) = self.on_open {
             let (open_key, clock_key, clock_click) = (open.clone(), clock.clone(), clock.clone());
             tile = tile
+                .cursor_pointer()
                 .on_click(move |_, window, cx| {
                     press(&clock_click, cx);
                     open(window, cx)
