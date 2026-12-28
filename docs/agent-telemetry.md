@@ -1,8 +1,10 @@
 # Optional local usage imports
 
-Zuno can use Claude Code and Gemini CLI session files directly. Keep those defaults unless you want a separate telemetry feed. There is no Zuno listener, background service, sign-in or Python dependency for normal use. The optional bridge needs Python 3.11+ and its standard library. Run the examples from this checkout in PowerShell.
+Zuno reads Claude Code, Codex and Gemini CLI session files directly. For Antigravity, enable the provider to read conversation metadata from `~/.gemini/antigravity/conversations/*.db`. The reader opens SQLite databases read-only and uses local step timestamps, model identifiers and token counts. It skips message payloads and credentials. The local format can change between versions. Unrecognized formats may leave some sessions or models unavailable.
 
-In Agent usage settings, enable the provider. For Claude or Gemini, **also enable its telemetry source** after importing. Each telemetry switch replaces that provider's native session history, including for periods before the first export. It does not combine the two histories. To go back, switch off telemetry and leave the provider enabled. Antigravity has its own switch.
+In Agent usage settings, enable the provider. For Claude or Gemini, **also enable its telemetry source** after importing. Antigravity automatically detects its SDK export. When an export contains a valid turn within the 62-day history window it replaces that provider's native history, including periods before the first export. This prevents double counting. If the export is missing, unreadable or has no usable turns, Zuno returns to local records. The source rows show when that happens or when no usable history was found.
+
+To keep using native records, turn off the Claude or Gemini import, or move `antigravity.jsonl` outside the import folder. Live sessions in **Agents** always use native sources. Neither widget requires Python for normal use. The optional bridge needs Python 3.11+ and its standard library. Run the examples from this checkout in PowerShell.
 
 ## Antigravity SDK
 
@@ -20,7 +22,7 @@ async def run_turn(agent, prompt, session_id, turn_id, model_id):
 
 For streaming, call the helper once after consuming the complete response. A missing or zero usage object writes nothing. Reuse the same IDs on retry. The SDK aggregates calls in a turn. Adding session totals, steps or subagent trajectories would double-count work. A turn across several models has only one price attribution here.
 
-This integration covers SDK code you instrument. It cannot recover Antigravity IDE history, desktop conversations, uninstrumented CLI activity or account-wide quotas. It never reads private IDE databases or credentials.
+The optional bridge covers only SDK calls you instrument. Use the native reader for desktop activity. Neither source reports account-wide quotas.
 
 ## Gemini CLI file export
 

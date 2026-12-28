@@ -618,9 +618,14 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     per enabled provider, with a ring around the app icon. Its 300 × 205 px preview lists up to two
     windows per provider with renewal times. Missing observations stay unavailable.
   - **[Local telemetry](agent-telemetry.md)**. The optional bridge writes per-turn counts under
-    `%LOCALAPPDATA%/Zuno/usage`. Claude Code or Gemini CLI imports replace that provider’s entire native
-    log source while enabled, preventing duplicates. Antigravity covers instrumented SDK turns only.
-    The bridge and all three import switches are optional. Zuno leaves provider configurations untouched.
+    `%LOCALAPPDATA%/Zuno/usage`. A selected Claude Code or Gemini CLI import or a detected Antigravity SDK
+    export replaces that provider's native history only while it has valid turns within the 62-day window.
+    Missing, empty or unreadable exports fall back to local logs. Switching sources retires the previous
+    records to avoid duplicates. Settings report fallback and missing data. Zuno leaves provider configurations untouched.
+  - **Native Antigravity** (2026-12-28). Both widgets share a read-only SQLite reader for
+    `~/.gemini/antigravity/conversations/*.db`. It tracks database and WAL changes, reads step metadata,
+    model IDs and project folder names, and skips message payloads and credentials. Each generation counts once
+    by response ID, with a conversation and step fallback. Unknown models stay unpriced.
   - **Sizes:** desktop Small is a 224 px card, Medium the designed 500 px card, Large the same at 120 %.
     **Usage**, **Limits** and **Costs** are local views of the desktop card, initially Usage. Usage and Costs
     cover seven days on the Small card. Medium and Large use the default range from Settings
@@ -662,7 +667,7 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
       project, `session-*.jsonl` (header line, then messages, a reply written again whole once its tokens
       arrive) and the older whole-file `session-*.json`; both count each message once by session and id.
       `input` includes `cached`, `tool` counts as input, `thoughts` as output. The project name comes from the
-      folder's `.project_root`. Private Antigravity IDE databases stay out of scope. Format
+      folder's `.project_root`. Format
       checked against Gemini CLI's source (`chatRecordingService.ts`); not installed on the owner's PC, so
       verified with fixtures only.
     - **Families:** one Gemini family (its model names no longer say Pro or Flash). Model ids routed through a
@@ -840,7 +845,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 - **Agents widget** (2026-12-12): live coding-agent sessions and their permission requests (feature `agents`;
   nothing starts until the widget is placed).
   - **Claude Code sessions come from its own files** (2026-12-24): `~/.claude/sessions` lists the open ones and their
-    transcripts say what they do, appended bytes only. Hooks are only needed for permission requests. A session whose
+    transcripts say what they do, appended bytes only. Clients without a session list are followed from up to
+    16 recent primary project logs, initially reading the last MiB of each. Listed sessions and hooks take
+    precedence. Five minutes of silence in an unfinished unlisted session ends tracking without a completion
+    notification. Hooks are only needed for permission requests. A session whose
     process is gone ends as interrupted.
   - **The end of a turn is told at once** (2026-12-27; before, up to 30 s later, the period of the reads). Windows tells
     of what Claude Code (its session list) and Codex (its logs) write, and only that agent is read, with a rest
@@ -870,8 +878,12 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     touched. Remove hooks takes out only Zuno's handlers (and the groups/events they leave empty). Status:
     installed / outdated (another exe path) / missing. Risk: a Claude Code too old to read `args` would run
     `zuno.exe` bare (it just opens or focuses Zuno).
-  - **Codex: read-only session files** (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl`, the two newest days,
-    appended bytes only). Codex has hooks too, but Zuno does
+  - **Antigravity sessions** (2026-12-28). A missing live toggle inherits the prior Agent usage opt-in.
+    The two settings can then change independently. Recent steps determine activity. Timeouts do not send
+    completion notifications. Opening a session focuses the editor when available.
+  - **Codex: read-only session files** (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl`, the two newest days
+    plus periodic checks of older folders, appended bytes only). Active subagents have a separate count on
+    their parent card. Usage totals keep the parent session ID. Codex has hooks too, but Zuno does
     not install them (Windows shell and args unverified); no permission answers for Codex.
   - **Gemini CLI** is "Not installed" unless `gemini` is on PATH (`~/.gemini` alone is not a signal); its
     sessions are not followed yet.
