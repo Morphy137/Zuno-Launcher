@@ -25,6 +25,18 @@ use crate::net::time::parse_iso8601;
 /// whether the user stopped it. They are waited for this long (seconds).
 const SETTLE: i64 = 2;
 
+/// Without a session list or hooks, silence is not proof of completion.
+const ACTIVE_FOR: i64 = 5 * 60;
+const MAX_LOGS: usize = 16;
+const INITIAL_BYTES: u64 = 1 << 20;
+
+#[derive(Default)]
+struct Unlisted {
+    tail: Tail,
+    transcript: Transcript,
+    cwd: String,
+}
+
 /// Claude Code's folder (`CLAUDE_CONFIG_DIR` relocates it).
 pub fn root() -> Option<PathBuf> {
     match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()) {
@@ -89,6 +101,9 @@ pub struct Reader {
     /// The open sessions of the last read, with their processes.
     open: HashMap<String, (Session, Vec<u32>)>,
     settling: bool,
+    unlisted: HashMap<PathBuf, Unlisted>,
+    candidates: Vec<PathBuf>,
+    searched: Option<i64>,
 }
 
 /// The folder where Claude Code lists its open sessions: written as each one starts and ends a turn.
@@ -167,7 +182,76 @@ impl Reader {
             found.push(session);
         }
         self.transcripts.retain(|id, _| seen.contains(id));
+        self.read_unlisted(&root.join("projects"), now, seen, &mut found);
         found
+    }
+
+    /// Some clients write project logs without registering a PID. Only look at top-level logs,
+    /// never the subagent trees. Keep following known logs between directory scans.
+    fn read_unlisted(&mut self, projects: &Path, now: i64, mut seen: HashSet<String>, found: &mut Sessions) {
+        if self.searched.is_none_or(|last| now - last >= 4) {
+            self.searched = Some(now);
+            let folders = std::fs::read_dir(projects).into_iter().flatten().flatten();
+            let mut logs = Vec::new();
+            for folder in folders.filter(|f| f.file_type().is_ok_and(|t| t.is_dir())) {
+                for entry in std::fs::read_dir(folder.path()).into_iter().flatten().flatten() {
+                    let path = entry.path();
+                    if path.extension().is_none_or(|e| e != "jsonl") {
+                        continue;
+                    }
+                    let Ok(changed) = entry.metadata().and_then(|m| m.modified()) else { continue };
+                    let Ok(stamp) = changed.duration_since(std::time::UNIX_EPOCH) else { continue };
+                    if stamp.as_secs() as i64 >= now - ACTIVE_FOR - 30 {
+                        logs.push((changed, path));
+                    }
+                }
+            }
+            logs.sort_unstable_by(|a, b| b.cmp(a));
+            self.candidates = logs.into_iter().take(MAX_LOGS).map(|(_, path)| path).collect();
+            self.unlisted.retain(|path, _| self.candidates.contains(path));
+        }
+        for path in &self.candidates {
+            let Some(id) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+            if seen.contains(id) {
+                self.unlisted.remove(path);
+                continue;
+            }
+            let log = match self.unlisted.entry(path.clone()) {
+                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    let Some(tail) = Tail::recent(path, INITIAL_BYTES) else { continue };
+                    e.insert(Unlisted { tail, ..Unlisted::default() })
+                }
+            };
+            let Unlisted { tail, transcript, cwd } = log;
+            if !tail.read(path, |line| transcript.parse(line, true, Some((id, cwd)))) {
+                self.unlisted.remove(path);
+                continue;
+            }
+            if transcript.at <= 0 || transcript.at > now + 5 || now - transcript.at > ACTIVE_FOR + 30 {
+                continue;
+            }
+            if !seen.insert(id.to_owned()) {
+                continue;
+            }
+            let started = if transcript.turn > 0 { transcript.turn } else { transcript.at };
+            let mut session = Session::new(Agent::Claude, id, cwd, started);
+            session.updated = transcript.at;
+            transcript.fill(&mut session, "");
+            if transcript.stopped || (!transcript.answered && now - transcript.at > ACTIVE_FOR) {
+                session.interrupt(transcript.at);
+            } else if transcript.answered {
+                // An answer without a prompt in the bounded tail may be historical.
+                if transcript.turn == 0 {
+                    session.rest(transcript.at);
+                } else {
+                    session.finish(transcript.at);
+                }
+            } else {
+                session.doing = transcript.doing.clone().map(|(doing, text)| (doing, sessions::relative(&text, cwd)));
+            }
+            found.push(session);
+        }
     }
 
     /// Whether the last read left a turn that ended waiting for its last lines: read again soon.
@@ -217,9 +301,21 @@ impl Transcript {
 
     /// `own`: a line of the session itself, not of one of its sub-agents.
     fn line(&mut self, text: &str, own: bool) {
+        self.parse(text, own, None);
+    }
+
+    fn parse(&mut self, text: &str, own: bool, unlisted: Option<(&str, &mut String)>) {
         // The kind comes after a few short fields; most lines are of no interest and some are huge.
         let relevant = ["\"assistant\"", "\"user\"", "\"custom-title\""].iter().any(|kind| text.contains(kind));
         let Some(value) = relevant.then(|| serde_json::from_str::<Value>(text).ok()).flatten() else { return };
+        if let Some((id, cwd)) = unlisted {
+            if value["sessionId"] != id || value["isSidechain"] == true {
+                return;
+            }
+            if let Some(dir) = value["cwd"].as_str() {
+                *cwd = dir.to_owned();
+            }
+        }
         let at = value["timestamp"].as_str().and_then(parse_iso8601).unwrap_or(0);
         match value["type"].as_str() {
             Some("custom-title") if own => {
@@ -402,6 +498,50 @@ mod tests {
         json!({ "type": "assistant", "timestamp": "2026-12-20T10:00:05Z", "message": { "id": id,
             "model": "claude-opus-5-6", "content": [content], "usage": { "input_tokens": 10,
             "output_tokens": output, "cache_read_input_tokens": 900, "cache_creation_input_tokens": 20 } } })
+    }
+
+    #[test]
+    fn unlisted_activity_is_followed_once_and_silence_is_not_a_completion() {
+        let files = Fixture::new("claude-unlisted");
+        let now = crate::agents::unix_now();
+        let message = |id: &str, mut line: Value, at: i64| {
+            line["sessionId"] = json!(id);
+            line["timestamp"] = json!(iso(at));
+            line["cwd"] = json!("C:\\w\\demo");
+            line
+        };
+        let prompt = |id, at| message(id, user("Go"), at);
+        files.say("a.jsonl", &[prompt("a", now)]);
+        files.say("b.jsonl", &[prompt("b", now)]);
+        files.say("old.jsonl", &[prompt("old", now - 3600)]);
+        files.say("side.jsonl", &[json!({"type":"user","sessionId":"side","timestamp":iso(now),"isSidechain":true})]);
+        files.say("b/subagents/nested.jsonl", &[prompt("nested", now)]);
+        let mut reader = Reader::default();
+        let mut sessions = reader.read(&files.0.0, &[], now);
+        assert_eq!(sessions.all().len(), 2);
+        assert_eq!(sessions.get(Agent::Claude, "a").unwrap().project, "demo");
+
+        let mut end = answer("m1", 5, json!({"type":"text"}));
+        end["message"]["stop_reason"] = json!("end_turn");
+        files.say("a.jsonl", &[message("a", end, now + 1)]);
+        let found = reader.read(&files.0.0, sessions.all(), now + 1);
+        assert_eq!(sessions.merge(&found, Agent::Claude, Some(now)), ["a"]);
+        assert!(sessions.merge(&found, Agent::Claude, Some(now)).is_empty());
+        let stale = reader.read(&files.0.0, sessions.all(), now + ACTIVE_FOR + 1);
+        assert!(sessions.merge(&stale, Agent::Claude, Some(now)).is_empty());
+        assert!(sessions.get(Agent::Claude, "b").unwrap().interrupted);
+        assert!(!sessions.get(Agent::Claude, "a").unwrap().interrupted);
+    }
+
+    #[test]
+    fn a_registered_session_supersedes_its_recent_log() {
+        let files = Fixture::new("claude-listed");
+        let now = crate::agents::unix_now();
+        files.say("s.jsonl", &[json!({"type":"user","sessionId":"s","timestamp":iso(now),"message":{"content":"Go"}})]);
+        files.list(std::process::id(), "s", "waiting", now);
+        let found = Reader::default().read(&files.0.0, &[], now);
+        assert_eq!(found.all().len(), 1);
+        assert_eq!(found.all()[0].state, State::Waiting);
     }
 
     #[test]

@@ -12,6 +12,17 @@ pub struct Tail {
 }
 
 impl Tail {
+    /// Start a large, previously unknown log at a whole line near its end.
+    pub fn recent(path: &Path, limit: u64) -> Option<Self> {
+        let mut file = std::fs::File::open(path).ok()?;
+        let mut offset = file.metadata().ok()?.len().saturating_sub(limit);
+        if offset > 0 {
+            file.seek(SeekFrom::Start(offset - 1)).ok()?;
+            offset = offset - 1 + BufReader::new(file).skip_until(b'\n').ok()? as u64;
+        }
+        Some(Self { offset })
+    }
+
     /// Passes each new whole line to `line`. False when the file shrank: it was rewritten, nothing
     /// is read and the next call starts over.
     pub fn read(&mut self, path: &Path, mut line: impl FnMut(&str)) -> bool {
@@ -44,6 +55,18 @@ mod tests {
     use std::io::Write as _;
 
     use super::*;
+
+    #[test]
+    fn a_bounded_start_reads_only_complete_lines() {
+        let dir = crate::fsutil::TempDir::new("agents-recent-tail");
+        let path = dir.0.join("log.jsonl");
+        std::fs::write(&path, "first\nsecond\nlast\n").unwrap();
+        for limit in [5, 7] {
+            let mut lines = Vec::new();
+            Tail::recent(&path, limit).unwrap().read(&path, |line| lines.push(line.to_owned()));
+            assert_eq!(lines, ["last"]);
+        }
+    }
 
     #[test]
     fn only_whole_new_lines_are_read() {
