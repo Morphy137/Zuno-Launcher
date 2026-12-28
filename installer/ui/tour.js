@@ -717,10 +717,10 @@ function step(i) {
     return;
   }
   const opening = !e.classList.contains("on");
-  e.style.setProperty("--step", i);
   e.classList.add("on");
   const t = e.firstElementChild;
   t.textContent = STEPS[i];
+  e.querySelectorAll("b").forEach((b, j) => b.classList.toggle("on", j == i));
   if (!opening) swap(t);
   else requestAnimationFrame(() => e.classList.contains("on") && (e.dataset.ready = "true"));
 }

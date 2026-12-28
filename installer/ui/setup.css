@@ -796,36 +796,24 @@ body.host {
   animation: swap 0.2s var(--enter);
 }
 #steps div {
-  position: relative;
   display: flex;
-  gap: 8px;
+  gap: 5px;
 }
 #steps b {
-  width: 6px;
+  width: 5px;
   height: 5px;
   border-radius: 3px;
   background: #ffffff2e;
+  transition:
+    width 0.22s var(--enter),
+    background-color 0.22s var(--enter);
 }
-#steps div::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 6px;
-  height: 5px;
-  border-radius: 3px;
-  background: #f1eff7;
-  opacity: 0;
-  transform: translate3d(calc(var(--step, 0) * 14px), 0, 0);
+#steps:not([data-ready="true"]) b {
   transition: none;
 }
-#steps.on div::after {
-  opacity: 1;
-}
-#steps.on[data-ready="true"] div::after {
-  transition:
-    transform 0.22s var(--enter),
-    opacity 0.16s var(--enter);
+#steps b.on {
+  width: 20px;
+  background: #f1eff7;
 }
 #foot {
   position: relative;
