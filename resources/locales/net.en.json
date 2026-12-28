@@ -122,7 +122,6 @@
   "widgets.github.settings.useCli": "Use my GitHub CLI login",
   "widgets.github.settings.viaCli": "GitHub CLI login",
   "widgets.github.settings.viaToken": "Token in Windows Credential Manager",
-  "widgets.github.settings.watched": "{watched} of {total}",
   "widgets.github.signIn": "Sign in from settings",
   "widgets.github.stale": "{why} · data is {when} old",
   "widgets.github.stale.forbidden": "Missing permission",
