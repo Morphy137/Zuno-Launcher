@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
 
 use super::{Agent, Family, Record, Tokens, pricing, store::Names};
 use crate::widgets::agent_usage::{AgentUsageSettings, Range};
@@ -102,10 +102,28 @@ pub struct Hour {
     pub tokens: u64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+fn de_hours<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Hour>, D::Error> {
+    let hours = Vec::<Hour>::deserialize(deserializer)?;
+    if hours.len() != 24 {
+        return Err(de::Error::invalid_length(hours.len(), &"24 hours"));
+    }
+    Ok(hours)
+}
+
+fn de_reports<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Report>, D::Error> {
+    let reports = Vec::<Report>::deserialize(deserializer)?;
+    if reports.len() != Range::ALL.len() {
+        return Err(de::Error::invalid_length(reports.len(), &"4 reports"));
+    }
+    Ok(reports)
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Today {
-    pub hours: [Hour; 24],
+    /// Heap-allocated (24 entries) so unoptimized debug builds stay well under Windows' 1 MB worker stack.
+    #[serde(deserialize_with = "de_hours")]
+    pub hours: Vec<Hour>,
     pub totals: Totals,
     pub mix: Tokens,
     pub models: Vec<ModelUse>,
@@ -115,20 +133,47 @@ pub struct Today {
     pub hour: usize,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+impl Default for Today {
+    fn default() -> Self {
+        Self {
+            hours: vec![Hour::default(); 24],
+            totals: Totals::default(),
+            mix: Tokens::default(),
+            models: Vec::new(),
+            last_hour: 0.0,
+            hour: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     #[serde(default)]
     pub limits: Vec<super::limits::Limit>,
     pub today: Today,
-    /// In [`Range::ALL`] order.
-    pub reports: [Report; 4],
+    /// In [`Range::ALL`] order (heap-allocated to keep stack frames small).
+    #[serde(deserialize_with = "de_reports")]
+    pub reports: Vec<Report>,
     /// Agents with usage, most tokens first.
     pub agents: Vec<Agent>,
     /// Day of `now`, days since 1970-01-01.
     pub ordinal: i64,
     /// Average cost of an hour with usage in the 14 days before today (spike alert).
     pub usual_hour: f64,
+}
+
+impl Default for Snapshot {
+    fn default() -> Self {
+        Self {
+            limits: Vec::new(),
+            today: Today::default(),
+            reports: vec![Report::default(); Range::ALL.len()],
+            agents: Vec::new(),
+            ordinal: 0,
+            usual_hour: 0.0,
+        }
+    }
 }
 
 impl Snapshot {
@@ -326,8 +371,8 @@ pub fn snapshot(
     let priced = price(records, names, settings);
     let ordinal = day_of(local_now);
     let records_today: Vec<&Priced> = priced.iter().filter(|p| day_of(p.record.local) == ordinal).collect();
-    let mut hours: [Hour; 24] = std::array::from_fn(|_| Hour::default());
-    let mut hourly_records: [Vec<&Priced>; 24] = std::array::from_fn(|_| Vec::new());
+    let mut hours = vec![Hour::default(); 24];
+    let mut hourly_records: Vec<Vec<&Priced>> = vec![Vec::new(); 24];
     for p in &records_today {
         let index = hour_of(p.record.local);
         hourly_records[index].push(p);
@@ -357,7 +402,7 @@ pub fn snapshot(
     Snapshot {
         limits: Vec::new(),
         today,
-        reports: Range::ALL.map(|range| report(&priced, names, range, ordinal)),
+        reports: Range::ALL.into_iter().map(|range| report(&priced, names, range, ordinal)).collect(),
         agents: agents.into_iter().map(|a| a.0).collect(),
         ordinal,
         usual_hour: super::alerts::usual_hour(priced.iter().map(|p| (p.record.local, p.cost)), ordinal),
