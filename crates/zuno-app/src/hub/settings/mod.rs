@@ -22,7 +22,7 @@ mod usage_agents;
 #[cfg_attr(not(feature = "zuno-actions"), path = "zuno_actions_off.rs")]
 mod zuno_actions;
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Instant};
 
 use gpui_base::input::InputEvent;
 use zuno_core::{
@@ -44,11 +44,12 @@ use zuno_shell::{
 };
 use zuno_ui::{
     InputState, Theme,
+    actions::{Activate, CONTEXT},
     components::{Button, Dropdown, Glyph, PageHeader, ScrollArea, SearchInput, Toggle},
     i18n::{t, t_with},
-    marker::{cascade, marker},
+    marker::marker,
     motion::{Transition, animate, child_id},
-    style::{focus_ring, mix, pointer, track_pointer},
+    style::{focus_handle, focus_ring, focus_visible, mix, pointer, track_pointer},
     theme::{TextSize, hsla},
 };
 
@@ -741,6 +742,8 @@ impl RenderOnce for SurfacePill {
         let id = self.id;
         let state = pointer(&id, window, cx);
         let p = *state.read(cx);
+        let focus = focus_handle(&id, window, cx);
+        let ring = focus_visible(&focus, window);
         let bit = |on: bool| f32::from(u8::from(on));
         let on = animate(child_id(&id, "on"), bit(self.on), Transition::enter(cx), window, cx);
         let hover = animate(child_id(&id, "hover"), bit(p.hovered), Transition::hover(cx), window, cx);
@@ -748,12 +751,17 @@ impl RenderOnce for SurfacePill {
         let theme = Theme::for_window(window, cx);
         let c = &theme.tokens().colors;
         let s = |v: f32| theme.px(v);
+        let radius = theme.radius_control();
         let accent = hsla(c.accent);
         let idle = mix(hsla(c.control), hsla(c.control_hover), hover);
+        let on_click = self.on_toggle.clone();
+        let on_key = self.on_toggle;
         let el = div()
             .id(id)
             .relative()
             .top(s(press))
+            .track_focus(&focus)
+            .key_context(CONTEXT)
             .role(Role::Switch)
             .aria_label(self.label.clone())
             .aria_toggled(if self.on { gpui::Toggled::True } else { gpui::Toggled::False })
@@ -763,10 +771,10 @@ impl RenderOnce for SurfacePill {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(s(theme.corners(6.0)))
+            .rounded(radius)
             .border_1()
             .cursor_pointer()
-            .text_size(s(11.0))
+            .text_size(theme.text_size(TextSize::Small))
             .whitespace_nowrap()
             .bg(mix(idle, accent.opacity(0.14 + 0.06 * hover), on))
             .border_color(mix(hsla(c.stroke), accent.opacity(0.45), on))
@@ -774,8 +782,10 @@ impl RenderOnce for SurfacePill {
             .font_weight(if self.on { theme.semibold() } else { gpui::FontWeight::MEDIUM });
         track_pointer(el, &state)
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, _, cx| (self.on_toggle)(cx))
+            .on_click(move |_, _, cx| (on_click)(cx))
+            .on_action(move |_: &Activate, _, cx| (on_key)(cx))
             .child(self.label)
+            .when(ring, |el| el.child(focus_ring(theme, radius, 1.0)))
     }
 }
 
@@ -967,21 +977,37 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         Page::About => pages::about(window, cx),
     };
     // A page comes from where it is in the list, a drill-in from the right and the way back from the
-    // left; its groups follow one after the other. Its scroll starts at the top.
+    // left; its groups follow one after the other. Initial open starts settled (zero mount-flash).
     let key = format!("settings-page:{}:{sections}:{}", page.title_key(), widget.is_some());
     let place = (Page::ALL.iter().position(|p| *p == page).unwrap_or(0), sections || widget.is_some());
-    let way = window.use_keyed_state("settings-way", cx, |_, _| (place, (0.0, 0.0)));
-    let (from, mut toward) = *way.read(cx);
+    let way = window.use_keyed_state("settings-way", cx, |_, _| (place, (0.0_f32, 0.0_f32), None::<Instant>));
+    let (from, mut toward, mut started) = *way.read(cx);
     if from != place {
         toward = if from.0 != place.0 {
             (0.0, if place.0 > from.0 { 1.0 } else { -1.0 })
         } else {
             (if place.1 { 1.0 } else { -1.0 }, 0.0)
         };
-        way.update(cx, |way, _| *way = (place, toward));
+        started = Some(Instant::now());
+        way.update(cx, |way, _| *way = (place, toward, started));
     }
-    let come = cascade(SharedString::from(key.clone()), Transition::enter(cx), window, cx);
-    let enter = come.at(0);
+    let enter_t = Transition::enter(cx);
+    let step = enter_t.duration / 8;
+    let progress_at = |index: usize| {
+        if enter_t.duration.is_zero() {
+            return 1.0;
+        }
+        let Some(start) = started else { return 1.0 };
+        let wait = step * index.min(6) as u32;
+        start.elapsed().checked_sub(wait).map_or(0.0, |elapsed| enter_t.progress(elapsed))
+    };
+    if !enter_t.duration.is_zero()
+        && let Some(start) = started
+        && start.elapsed() < enter_t.duration + step * 6
+    {
+        zuno_ui::motion::frame(window, cx);
+    }
+    let enter = progress_at(0);
     let c = &theme.tokens().colors;
     let header = div()
         .flex_none()
@@ -1003,7 +1029,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
         .pb(s(16.0))
         .when(own_header, |el| el.pt(s(24.0)).pl(s(16.0)))
         .children(body.into_iter().enumerate().map(|(index, group)| {
-            let left = 1.0 - come.at(index);
+            let left = 1.0 - progress_at(index);
             div()
                 .flex_none()
                 .relative()

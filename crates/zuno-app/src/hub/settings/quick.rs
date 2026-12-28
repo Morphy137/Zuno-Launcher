@@ -1,6 +1,8 @@
 //! The gear's quick flyout (`QuickSettings.svelte`, 300 px above the gear): Start with Windows,
 //! Auto-hide dock, Language (swaps the rows for the list) and All settings.
 
+use std::time::Instant;
+
 use zuno_core::i18n::LanguagePref;
 use zuno_shell::gpui::{
     Anchor, AnyElement, App, Context, ElementId, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -12,7 +14,8 @@ use zuno_ui::{
     actions::{Cancel, SelectNext, SelectPrev},
     components::{Glyph, Popover, Toggle},
     i18n::t,
-    motion::{Transition, animate_from},
+    marker::marker,
+    motion::{Transition, animate},
     style::{focus_ring, presence},
     theme::{TextSize, hsla},
 };
@@ -85,6 +88,10 @@ enum Lead {
 #[allow(clippy::too_many_arguments)]
 fn row(
     id: &'static str,
+    index: usize,
+    lit: &mut Option<usize>,
+    last_lit: Option<usize>,
+    shown: f32,
     lead: Lead,
     label: SharedString,
     trailing: Option<AnyElement>,
@@ -95,7 +102,10 @@ fn row(
 ) -> AnyElement {
     let id: ElementId = id.into();
     let (el, i) = interactive(id.clone(), label.clone(), Some(handler(on_hub(cx, run))), window, cx);
-    let theme = Theme::of(cx);
+    if (i.hovered || i.ring) && lit.is_none() {
+        *lit = Some(index);
+    }
+    let theme = Theme::of(cx).clone();
     let c = &theme.tokens().colors;
     let s = |v: f32| theme.px(v);
     let radius = theme.radius_control();
@@ -104,7 +114,10 @@ fn row(
         Lead::Check(true) => Glyph::new("check").size(16.0).color(hsla(c.accent)).into_any_element(),
         Lead::Check(false) => div().flex_none().size(s(16.0)).into_any_element(),
     };
-    let highlight = i.hover.max(f32::from(u8::from(i.ring)));
+    let light = (last_lit == Some(index) && shown > 0.001).then(|| {
+        let wash = div().size_full().rounded(radius).bg(hsla(c.subtle).opacity(shown));
+        marker("quick-light", index as u64, wash, window, cx)
+    });
     let el = el
         .when_some(checked, |el, on| el.aria_toggled(if on { Toggled::True } else { Toggled::False }))
         .flex_none()
@@ -115,11 +128,11 @@ fn row(
         .px(s(10.0))
         .rounded(radius)
         .text_size(theme.text_size(TextSize::Control))
-        .bg(hsla(c.subtle).opacity(highlight))
+        .children(light)
         .child(lead)
         .child(ui::ellipsis(label))
         .children(trailing)
-        .when(i.ring, |el| el.child(focus_ring(theme, radius, -2.0)));
+        .when(i.ring, |el| el.child(focus_ring(&theme, radius, -2.0)));
     ui::measure(&id, el, window, cx).flex_none().into_any_element()
 }
 
@@ -138,10 +151,19 @@ fn rows(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement
         LanguagePref::Es => "settings.language.es",
     };
     let rule = |cx: &App| div().flex_none().h(px(1.)).bg(hsla(Theme::of(cx).tokens().colors.stroke)).into_any_element();
-    if hub.settings.quick.languages {
+    let light_last = window.use_keyed_state("quick-light-last", cx, |_, _| None::<usize>);
+    let last_lit = *light_last.read(cx);
+    let shown =
+        animate("quick-light-shown", f32::from(u8::from(last_lit.is_some())), Transition::hover(cx), window, cx);
+    let mut lit = None;
+    let items = if hub.settings.quick.languages {
         let mut items = vec![
             row(
                 "quick-back",
+                0,
+                &mut lit,
+                last_lit,
+                shown,
                 Lead::Glyph("chevronLeft", false),
                 t(cx, "quick.language"),
                 None,
@@ -152,11 +174,17 @@ fn rows(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement
             ),
             rule(cx),
         ];
-        for (id, pref) in
+        for (idx, (id, pref)) in
             [("quick-system", LanguagePref::System), ("quick-en", LanguagePref::En), ("quick-es", LanguagePref::Es)]
+                .into_iter()
+                .enumerate()
         {
             items.push(row(
                 id,
+                idx + 1,
+                &mut lit,
+                last_lit,
+                shown,
                 Lead::Check(language == pref),
                 t(cx, language_name(pref)),
                 None,
@@ -169,71 +197,94 @@ fn rows(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement
                 cx,
             ));
         }
-        return items;
-    }
-    let switch = |id: &'static str, on: bool, key: &str, cx: &App| {
-        Toggle::new(id, on, t(cx, key)).decorative().into_any_element()
+        items
+    } else {
+        let switch = |id: &'static str, on: bool, key: &str, cx: &App| {
+            Toggle::new(id, on, t(cx, key)).decorative().into_any_element()
+        };
+        let startup_switch = switch("quick-startup-switch", startup, "quick.startup", cx);
+        let hide_switch = switch("quick-autohide-switch", auto_hide, "quick.autoHide", cx);
+        let theme = Theme::of(cx).clone();
+        let value = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(theme.px(12.0))
+            .child(
+                div()
+                    .text_size(theme.text_size(TextSize::Caption))
+                    .text_color(hsla(theme.tokens().colors.text_secondary))
+                    .child(t(cx, language_name(language))),
+            )
+            .child(chevron(cx))
+            .into_any_element();
+        let all_chevron = chevron(cx);
+        vec![
+            row(
+                "quick-startup",
+                0,
+                &mut lit,
+                last_lit,
+                shown,
+                Lead::Glyph("power", startup),
+                t(cx, "quick.startup"),
+                Some(startup_switch),
+                Some(startup),
+                move |hub, _, cx| hub.set_startup(!startup, cx),
+                window,
+                cx,
+            ),
+            row(
+                "quick-autohide",
+                1,
+                &mut lit,
+                last_lit,
+                shown,
+                Lead::Glyph("eyeOff", auto_hide),
+                t(cx, "quick.autoHide"),
+                Some(hide_switch),
+                Some(auto_hide),
+                move |_, _, cx| edit(cx, |c| c.dock.auto_hide = !auto_hide),
+                window,
+                cx,
+            ),
+            row(
+                "quick-language",
+                2,
+                &mut lit,
+                last_lit,
+                shown,
+                Lead::Glyph("language", false),
+                t(cx, "quick.language"),
+                Some(value),
+                None,
+                |hub, window, cx| hub.show_languages(true, window, cx),
+                window,
+                cx,
+            ),
+            rule(cx),
+            row(
+                "quick-all",
+                3,
+                &mut lit,
+                last_lit,
+                shown,
+                Lead::Glyph("settings", false),
+                t(cx, "quick.all"),
+                Some(all_chevron),
+                None,
+                |hub, window, cx| hub.open_settings(window, cx),
+                window,
+                cx,
+            ),
+        ]
     };
-    let startup_switch = switch("quick-startup-switch", startup, "quick.startup", cx);
-    let hide_switch = switch("quick-autohide-switch", auto_hide, "quick.autoHide", cx);
-    let theme = Theme::of(cx).clone();
-    let value = div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(theme.px(12.0))
-        .child(
-            div()
-                .text_size(theme.text_size(TextSize::Caption))
-                .text_color(hsla(theme.tokens().colors.text_secondary))
-                .child(t(cx, language_name(language))),
-        )
-        .child(chevron(cx))
-        .into_any_element();
-    let all_chevron = chevron(cx);
-    vec![
-        row(
-            "quick-startup",
-            Lead::Glyph("power", startup),
-            t(cx, "quick.startup"),
-            Some(startup_switch),
-            Some(startup),
-            move |hub, _, cx| hub.set_startup(!startup, cx),
-            window,
-            cx,
-        ),
-        row(
-            "quick-autohide",
-            Lead::Glyph("eyeOff", auto_hide),
-            t(cx, "quick.autoHide"),
-            Some(hide_switch),
-            Some(auto_hide),
-            move |_, _, cx| edit(cx, |c| c.dock.auto_hide = !auto_hide),
-            window,
-            cx,
-        ),
-        row(
-            "quick-language",
-            Lead::Glyph("language", false),
-            t(cx, "quick.language"),
-            Some(value),
-            None,
-            |hub, window, cx| hub.show_languages(true, window, cx),
-            window,
-            cx,
-        ),
-        rule(cx),
-        row(
-            "quick-all",
-            Lead::Glyph("settings", false),
-            t(cx, "quick.all"),
-            Some(all_chevron),
-            None,
-            |hub, window, cx| hub.open_settings(window, cx),
-            window,
-            cx,
-        ),
-    ]
+    if lit.is_some() {
+        light_last.update(cx, |last, _| *last = lit);
+    } else if shown <= 0.001 && last_lit.is_some() {
+        light_last.update(cx, |last, _| *last = None);
+    }
+    items
 }
 
 /// The flyout, anchored above the gear.
@@ -254,10 +305,25 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
     let present = presence(&"quick-rows-presence".into(), open, window, cx).is_some();
     let items = if present { rows(hub, window, cx) } else { Vec::new() };
     let languages = hub.settings.quick.languages;
-    // The rows slide in from the side they come from.
-    let key = if languages { "quick-rows-languages" } else { "quick-rows" };
-    let enter = animate_from(key, 0.0, 1.0, Transition::enter(cx), window, cx);
-    let dx = Theme::of(cx).px(if languages { 14.0 } else { -14.0 } * (1.0 - enter));
+    // Slide horizontally only when swapping between main rows and languages, never on initial mount.
+    let swap_state = window.use_keyed_state("quick-rows-state", cx, |_, _| (open, languages, 0.0_f32, None::<Instant>));
+    let (was_open, was_languages, mut dir, mut started) = *swap_state.read(cx);
+    if open && !was_open {
+        dir = 0.0;
+        started = None;
+        swap_state.update(cx, |state, _| *state = (open, languages, dir, started));
+    } else if open && languages != was_languages {
+        dir = if languages { 1.0 } else { -1.0 };
+        started = Some(Instant::now());
+        swap_state.update(cx, |state, _| *state = (open, languages, dir, started));
+    } else if !open && was_open {
+        swap_state.update(cx, |state, _| *state = (open, languages, dir, started));
+    }
+    let enter = started.map_or(1.0, |since| Transition::enter(cx).progress(since.elapsed()));
+    if enter < 1.0 {
+        zuno_ui::motion::frame(window, cx);
+    }
+    let dx = Theme::of(cx).px(14.0 * dir * (1.0 - enter));
     let gap = Theme::of(cx).px(2.0);
     let body = div()
         .id("quick-settings")

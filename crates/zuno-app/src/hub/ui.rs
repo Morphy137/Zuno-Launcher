@@ -119,7 +119,7 @@ pub fn interactive(
         .relative()
         .role(Role::Button)
         .aria_label(label.into())
-        .when(enabled, |el| el.track_focus(&focus).key_context(CONTEXT));
+        .when(enabled, |el| el.cursor_pointer().track_focus(&focus).key_context(CONTEXT));
     if let Some(handler) = on {
         nav(&id, cx);
         let key = handler.clone();

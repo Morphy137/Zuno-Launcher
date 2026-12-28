@@ -22,7 +22,7 @@ use zuno_ui::{
     components::{AppIcon, Dropdown, Glyph, ItemKind, Tick, Toggle},
     i18n::t,
     style::{bounds_state, focus_ring, measured, mix},
-    theme::hsla,
+    theme::{TextSize, hsla},
 };
 
 use super::{Hub, edit};
@@ -63,18 +63,18 @@ fn card(theme: &Theme) -> zuno_shell::gpui::Div {
         .flex_col()
         .gap(theme.px(12.0))
         .p(theme.px(14.0))
-        .rounded(theme.px(10.0))
+        .rounded(theme.px(theme.card_radius()))
         .bg(theme.gradient(&theme.tokens().gradients.card))
         .shadow(shadows)
 }
 
 fn title(theme: &Theme, text: SharedString) -> zuno_shell::gpui::Div {
-    div().text_size(theme.px(13.0)).font_weight(zuno_shell::gpui::FontWeight::BOLD).child(text)
+    div().text_size(theme.text_size(TextSize::Body)).font_weight(zuno_shell::gpui::FontWeight::BOLD).child(text)
 }
 
 fn label(theme: &Theme, text: SharedString) -> zuno_shell::gpui::Div {
     div()
-        .text_size(theme.px(10.0))
+        .text_size(theme.text_size(TextSize::Small))
         .font_weight(theme.semibold())
         .text_color(hsla(theme.tokens().colors.text_secondary))
         .child(text)
@@ -100,7 +100,7 @@ fn switch_row(
         .justify_between()
         .gap(theme.px(8.0))
         .min_h(theme.px(22.0))
-        .text_size(theme.px(12.0))
+        .text_size(theme.text_size(TextSize::Caption))
         .child(div().min_w_0().child(name.clone()))
         .child(Toggle::new(id, checked, name).on_change(move |value, _, cx| change(cx, |s| set(s, value))))
 }
@@ -156,7 +156,7 @@ fn options(settings: &MediaSettings, cx: &App) -> AnyElement {
                 .flex()
                 .items_center()
                 .gap(theme.px(8.0))
-                .text_size(theme.px(11.0))
+                .text_size(theme.text_size(TextSize::Small))
                 .child(
                     Toggle::new("music-hide", settings.hide_when_idle, hide.clone())
                         .on_change(|value, _, cx| change(cx, |s| s.hide_when_idle = value)),
@@ -224,58 +224,62 @@ fn player_row(
     let included = settings.includes(player);
     let toggle = Toggle::new(SharedString::from(format!("music-include:{index}")), included, name.clone())
         .on_change(move |value, _, cx| change(cx, |s| s.set_included(player, value)));
-    let row =
-        row.role(Role::ListItem)
-            .h(s(ROW_H))
-            .flex()
-            .items_center()
-            .gap(s(10.0))
-            .px(s(6.0))
-            .rounded(theme.radius_control())
-            .bg(hsla(c.subtle_hover).opacity(if dragged { 1.0 } else { 0.6 * i.hover }))
-            .child(
-                div()
-                    .flex_none()
-                    .cursor_grab()
-                    .child(Glyph::new("dragHandle").size(12.0).color(hsla(c.text_tertiary)))
-                    .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
-                        let _ = view.update(cx, |hub, cx| {
-                            hub.settings.music.drag = Some((player, index));
-                            cx.notify();
-                        });
-                    }),
-            )
-            .child(tile)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        ui::ellipsis(name)
-                            .text_size(s(12.0))
-                            .font_weight(theme.semibold())
-                            .text_color(hsla(if missing { c.text_tertiary } else { c.text_primary })),
-                    )
-                    .child(ui::ellipsis(t(cx, status)).text_size(s(10.0)).text_color(hsla(c.text_tertiary))),
-            )
-            .child(toggle)
-            // Alt+Up / Alt+Down is the keyboard way to reorder.
-            .on_key_down(move |e: &KeyDownEvent, _, cx| {
-                let to = match e.keystroke.key.as_str() {
-                    "up" => index.checked_sub(1),
-                    "down" => Some(index + 1),
-                    _ => None,
-                };
-                if let Some(to) = to.filter(|_| e.keystroke.modifiers.alt) {
-                    cx.stop_propagation();
-                    change(cx, |s| {
-                        s.move_player(player, to);
+    let row = row
+        .role(Role::ListItem)
+        .h(s(ROW_H))
+        .flex()
+        .items_center()
+        .gap(s(10.0))
+        .px(s(6.0))
+        .rounded(theme.radius_control())
+        .bg(hsla(c.subtle_hover).opacity(if dragged { 1.0 } else { 0.6 * i.hover }))
+        .child(
+            div()
+                .flex_none()
+                .cursor_grab()
+                .child(Glyph::new("dragHandle").size(12.0).color(hsla(c.text_tertiary)))
+                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                    let _ = view.update(cx, |hub, cx| {
+                        hub.settings.music.drag = Some((player, index));
+                        cx.notify();
                     });
-                }
-            })
-            .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 1.0)));
+                }),
+        )
+        .child(tile)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    ui::ellipsis(name)
+                        .text_size(theme.text_size(TextSize::Caption))
+                        .font_weight(theme.semibold())
+                        .text_color(hsla(if missing { c.text_tertiary } else { c.text_primary })),
+                )
+                .child(
+                    ui::ellipsis(t(cx, status))
+                        .text_size(theme.text_size(TextSize::Small))
+                        .text_color(hsla(c.text_tertiary)),
+                ),
+        )
+        .child(toggle)
+        // Alt+Up / Alt+Down is the keyboard way to reorder.
+        .on_key_down(move |e: &KeyDownEvent, _, cx| {
+            let to = match e.keystroke.key.as_str() {
+                "up" => index.checked_sub(1),
+                "down" => Some(index + 1),
+                _ => None,
+            };
+            if let Some(to) = to.filter(|_| e.keystroke.modifiers.alt) {
+                cx.stop_propagation();
+                change(cx, |s| {
+                    s.move_player(player, to);
+                });
+            }
+        })
+        .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 1.0)));
     ui::measure(&id, row, window, cx).into_any_element()
 }
 
@@ -409,7 +413,7 @@ fn look_tiles(settings: &MediaSettings, window: &mut Window, cx: &mut Context<Hu
             .child(
                 ui::ellipsis(name)
                     .max_w_full()
-                    .text_size(s(10.0))
+                    .text_size(theme.text_size(TextSize::Small))
                     .text_color(mix(hsla(c.text_secondary), hsla(c.accent), on))
                     .when(selected, |el| el.font_weight(theme.semibold())),
             )
@@ -445,7 +449,7 @@ fn accent_segments(settings: &MediaSettings, window: &mut Window, cx: &mut Conte
             .items_center()
             .justify_center()
             .rounded(s(5.0))
-            .text_size(s(11.0))
+            .text_size(theme.text_size(TextSize::Small))
             .map(|el| {
                 if selected {
                     el.font_weight(theme.semibold())
@@ -515,7 +519,12 @@ fn swatches(settings: &MediaSettings, window: &mut Window, cx: &mut Context<Hub>
         .items_center()
         .gap(s(8.0))
         .children(dots)
-        .child(div().text_size(s(10.0)).text_color(hsla(c.text_tertiary)).child(t(cx, "settings.music.accent.hint")))
+        .child(
+            div()
+                .text_size(theme.text_size(TextSize::Small))
+                .text_color(hsla(c.text_tertiary))
+                .child(t(cx, "settings.music.accent.hint")),
+        )
         .into_any_element()
 }
 
@@ -572,12 +581,12 @@ fn controls(settings: &MediaSettings, window: &mut Window, cx: &mut Context<Hub>
             .flex()
             .items_center()
             .gap(s(8.0))
-            .rounded(s(4.0))
-            .text_size(s(11.0))
+            .rounded(theme.radius_control())
+            .text_size(theme.text_size(TextSize::Small))
             .opacity(1.0 - 0.15 * i.hover)
             .child(tick)
             .child(name)
-            .when(i.ring, |el| el.child(focus_ring(&theme, s(4.0), 1.0)));
+            .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 1.0)));
         checks.push(ui::measure(&id, el, window, cx));
     }
     card(&theme)

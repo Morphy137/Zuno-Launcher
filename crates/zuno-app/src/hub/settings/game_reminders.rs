@@ -682,13 +682,16 @@ fn panel(theme: &Theme) -> Div {
         .flex_col()
         .gap(theme.px(10.0))
         .p(theme.px(12.0))
-        .rounded(theme.px(10.0))
+        .rounded(theme.px(theme.card_radius()))
         .bg(theme.gradient(&theme.tokens().gradients.card))
         .shadow(shadows)
 }
 
 fn caption(theme: &Theme, text: impl Into<SharedString>) -> Div {
-    div().text_size(theme.px(11.0)).text_color(hsla(theme.tokens().colors.text_tertiary)).child(text.into())
+    div()
+        .text_size(theme.text_size(zuno_ui::theme::TextSize::Small))
+        .text_color(hsla(theme.tokens().colors.text_tertiary))
+        .child(text.into())
 }
 
 fn labelled(theme: &Theme, label: SharedString, control: impl IntoElement) -> Div {
@@ -700,7 +703,7 @@ fn labelled(theme: &Theme, label: SharedString, control: impl IntoElement) -> Di
         .gap(theme.px(5.0))
         .child(
             div()
-                .text_size(theme.px(11.0))
+                .text_size(theme.text_size(zuno_ui::theme::TextSize::Small))
                 .font_weight(theme.semibold())
                 .text_color(hsla(theme.tokens().colors.text_secondary))
                 .child(label),
@@ -743,7 +746,7 @@ fn link(
         } else {
             hsla(c.subtle_hover).opacity(i.hover)
         })
-        .text_size(s(11.0))
+        .text_size(theme.text_size(zuno_ui::theme::TextSize::Small))
         .font_weight(theme.semibold())
         .text_color(color)
         .child(Glyph::new(glyph).size(13.0).color(color))
@@ -789,7 +792,7 @@ fn rotation_card(data: &GameReminders, cx: &mut Context<Hub>) -> AnyElement {
                     true
                 })
             }))
-            .child(div().text_size(theme.px(11.0)).child(name))
+            .child(div().text_size(theme.text_size(zuno_ui::theme::TextSize::Small)).child(name))
     };
     let toggles = div()
         .flex()
@@ -862,11 +865,11 @@ fn games_column(hub: &mut Hub, data: &GameReminders, window: &mut Window, cx: &m
                         .child(
                             div()
                                 .truncate()
-                                .text_size(s(12.0))
+                                .text_size(theme.text_size(zuno_ui::theme::TextSize::Caption))
                                 .font_weight(theme.semibold())
                                 .child(SharedString::from(game.name.clone())),
                         )
-                        .child(caption(&theme, format!("{origin} · {count}")).text_size(s(10.0))),
+                        .child(caption(&theme, format!("{origin} · {count}"))),
                 )
                 .when(i.ring, |el| el.child(focus_ring(&theme, s(8.0), 1.0)));
             ui::measure(&id, el, window, cx).into_any_element()
@@ -880,7 +883,12 @@ fn games_column(hub: &mut Hub, data: &GameReminders, window: &mut Window, cx: &m
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(div().text_size(s(13.0)).font_weight(BOLD).child(t(cx, "games.settings.games")))
+                .child(
+                    div()
+                        .text_size(theme.text_size(zuno_ui::theme::TextSize::Body))
+                        .font_weight(BOLD)
+                        .child(t(cx, "games.settings.games")),
+                )
                 .child(add),
         )
         .children(rows)
@@ -924,9 +932,14 @@ fn catalog_panel(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyEl
     panel(&theme)
         .w_full()
         .mt(theme.px(12.0))
-        .child(div().text_size(theme.px(13.0)).font_weight(BOLD).child(t(cx, "games.catalog")))
+        .child(
+            div()
+                .text_size(theme.text_size(zuno_ui::theme::TextSize::Body))
+                .font_weight(BOLD)
+                .child(t(cx, "games.catalog")),
+        )
         .child(catalog::grid(catalog, setup, offers, mark, choose, window, cx))
-        .child(caption(&theme, t(cx, "games.settings.presetsNote")).text_size(theme.px(10.0)))
+        .child(caption(&theme, t(cx, "games.settings.presetsNote")))
         .into_any_element()
 }
 
@@ -983,8 +996,13 @@ fn slot(
         .child(
             div()
                 .min_w_0()
-                .child(div().text_size(s(11.0)).font_weight(theme.semibold()).child(title))
-                .child(caption(&theme, note).truncate().text_size(s(10.0))),
+                .child(
+                    div()
+                        .text_size(theme.text_size(zuno_ui::theme::TextSize::Small))
+                        .font_weight(theme.semibold())
+                        .child(title),
+                )
+                .child(caption(&theme, note).truncate()),
         )
         .when(i.ring, |el| el.child(focus_ring(&theme, s(8.0), 1.0)))
         .when_some(image, |el, image| {
@@ -1089,7 +1107,7 @@ fn banner(game: &Game, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                         .child(
                             div()
                                 .truncate()
-                                .text_size(s(15.0))
+                                .text_size(theme.text_size(zuno_ui::theme::TextSize::Control))
                                 .font_weight(BOLD)
                                 .child(SharedString::from(game.name.clone())),
                         )
@@ -1098,7 +1116,7 @@ fn banner(game: &Game, window: &mut Window, cx: &mut Context<Hub>) -> AnyElement
                                 .flex()
                                 .items_center()
                                 .gap(s(4.0))
-                                .text_size(s(10.0))
+                                .text_size(theme.text_size(zuno_ui::theme::TextSize::Small))
                                 .child(Glyph::new("clockLine").size(10.0).color(hsla(ink)))
                                 .child(div().truncate().child(server_line(game, cx)))
                                 .child(Glyph::new("edit").size(10.0).color(hsla(ink))),
@@ -1198,7 +1216,7 @@ fn game_column(
         .items_center()
         .gap(s(6.0))
         .child(Glyph::new("uploadLine").size(12.0).color(hsla(c.text_tertiary)))
-        .child(caption(&theme, t(cx, "games.settings.dropHint")).text_size(s(10.0)));
+        .child(caption(&theme, t(cx, "games.settings.dropHint")));
 
     // Server and reset rules.
     let inputs = &hub.settings.games.inputs;
@@ -1313,11 +1331,11 @@ fn game_column(
                         .child(
                             div()
                                 .truncate()
-                                .text_size(s(12.0))
+                                .text_size(theme.text_size(zuno_ui::theme::TextSize::Caption))
                                 .font_weight(theme.semibold())
                                 .child(SharedString::from(r.name.clone())),
                         )
-                        .child(caption(&theme, summary).truncate().text_size(s(10.0))),
+                        .child(caption(&theme, summary).truncate()),
                 )
                 .child(
                     // The switch is its own control inside the row.
@@ -1348,11 +1366,9 @@ fn game_column(
                 .justify_between()
                 .child(
                     div()
-                        .flex()
-                        .gap(s(6.0))
-                        .text_size(s(13.0))
-                        .child(div().font_weight(BOLD).child(t(cx, "games.settings.list")))
-                        .child(div().text_color(hsla(c.text_tertiary)).child(game.reminders.len().to_string())),
+                        .text_size(theme.text_size(zuno_ui::theme::TextSize::Body))
+                        .font_weight(BOLD)
+                        .child(t(cx, "games.settings.list")),
                 )
                 .child(add),
         )
@@ -1457,7 +1473,7 @@ fn segmented<T: Copy + PartialEq + 'static>(
                 .items_center()
                 .justify_center()
                 .rounded(theme.radius_control())
-                .text_size(s(11.0))
+                .text_size(theme.text_size(zuno_ui::theme::TextSize::Small))
                 .map(|el| {
                     if on {
                         el.font_weight(theme.semibold())
@@ -1519,7 +1535,7 @@ fn type_grid(current: Kind, window: &mut Window, cx: &mut Context<Hub>) -> AnyEl
                     .rounded(s(8.0))
                     .bg(mix(hsla(c.subtle_hover).opacity(i.hover), hsla(c.accent_glow), on))
                     .shadow(vec![theme.ring(c.accent.mix(on, c.stroke))])
-                    .text_size(s(10.0))
+                    .text_size(theme.text_size(zuno_ui::theme::TextSize::Small))
                     .font_weight(theme.semibold())
                     .text_color(ink)
                     .child(Glyph::new(widget::type_glyph(&schedule)).size(15.0).color(ink))
@@ -1548,7 +1564,12 @@ fn switch_line(
             cx.notify();
         }
     }));
-    div().flex().items_center().justify_between().child(div().text_size(theme.px(12.0)).child(label)).child(toggle)
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(div().text_size(theme.text_size(zuno_ui::theme::TextSize::Caption)).child(label))
+        .child(toggle)
 }
 
 fn schedule_fields(
@@ -1632,7 +1653,7 @@ fn editor(hub: &mut Hub, game: &Game, window: &mut Window, cx: &mut Context<Hub>
         .gap(s(8.0))
         .child(
             div()
-                .text_size(s(13.0))
+                .text_size(theme.text_size(zuno_ui::theme::TextSize::Body))
                 .font_weight(BOLD)
                 .child(t(cx, if new { "games.form.new" } else { "games.form.edit" })),
         )
