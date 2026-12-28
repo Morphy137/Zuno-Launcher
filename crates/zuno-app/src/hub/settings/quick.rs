@@ -91,6 +91,7 @@ fn row(
     index: usize,
     lit: &mut Option<usize>,
     last_lit: Option<usize>,
+    fresh: bool,
     shown: f32,
     lead: Lead,
     label: SharedString,
@@ -116,7 +117,7 @@ fn row(
     };
     let light = (last_lit == Some(index) && shown > 0.001).then(|| {
         let wash = div().size_full().rounded(radius).bg(hsla(c.subtle).opacity(shown));
-        marker("quick-light", index as u64, wash, window, cx)
+        marker("quick-light", index as u64, wash, window, cx).appear(fresh)
     });
     let el = el
         .when_some(checked, |el, on| el.aria_toggled(if on { Toggled::True } else { Toggled::False }))
@@ -151,18 +152,28 @@ fn rows(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement
         LanguagePref::Es => "settings.language.es",
     };
     let rule = |cx: &App| div().flex_none().h(px(1.)).bg(hsla(Theme::of(cx).tokens().colors.stroke)).into_any_element();
-    let light_last = window.use_keyed_state("quick-light-last", cx, |_, _| None::<usize>);
-    let last_lit = *light_last.read(cx);
-    let shown =
-        animate("quick-light-shown", f32::from(u8::from(last_lit.is_some())), Transition::hover(cx), window, cx);
+    let open = hub.settings.quick.open;
+    let languages = hub.settings.quick.languages;
+    let light_state = window.use_keyed_state("quick-light-state", cx, |_, _| (None::<usize>, false, languages, true));
+    let (mut last_lit, mut active, was_languages, mut fresh) = *light_state.read(cx);
+    let reset = !open || was_languages != languages;
+    if reset {
+        last_lit = None;
+        active = false;
+        fresh = true;
+        light_state.update(cx, |s, _| *s = (None, false, languages, true));
+    }
+    let transition = if reset { Transition::INSTANT } else { Transition::hover(cx) };
+    let shown = animate("quick-light-shown", f32::from(u8::from(active)), transition, window, cx);
     let mut lit = None;
-    let items = if hub.settings.quick.languages {
+    let items = if languages {
         let mut items = vec![
             row(
                 "quick-back",
                 0,
                 &mut lit,
                 last_lit,
+                fresh,
                 shown,
                 Lead::Glyph("chevronLeft", false),
                 t(cx, "quick.language"),
@@ -184,6 +195,7 @@ fn rows(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement
                 idx + 1,
                 &mut lit,
                 last_lit,
+                fresh,
                 shown,
                 Lead::Check(language == pref),
                 t(cx, language_name(pref)),
@@ -225,6 +237,7 @@ fn rows(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement
                 0,
                 &mut lit,
                 last_lit,
+                fresh,
                 shown,
                 Lead::Glyph("power", startup),
                 t(cx, "quick.startup"),
@@ -239,6 +252,7 @@ fn rows(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement
                 1,
                 &mut lit,
                 last_lit,
+                fresh,
                 shown,
                 Lead::Glyph("eyeOff", auto_hide),
                 t(cx, "quick.autoHide"),
@@ -253,6 +267,7 @@ fn rows(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement
                 2,
                 &mut lit,
                 last_lit,
+                fresh,
                 shown,
                 Lead::Glyph("language", false),
                 t(cx, "quick.language"),
@@ -268,6 +283,7 @@ fn rows(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement
                 3,
                 &mut lit,
                 last_lit,
+                fresh,
                 shown,
                 Lead::Glyph("settings", false),
                 t(cx, "quick.all"),
@@ -279,10 +295,14 @@ fn rows(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement
             ),
         ]
     };
-    if lit.is_some() {
-        light_last.update(cx, |last, _| *last = lit);
-    } else if shown <= 0.001 && last_lit.is_some() {
-        light_last.update(cx, |last, _| *last = None);
+    if open {
+        let next_active = lit.is_some();
+        let next_last = lit.or_else(|| (shown > 0.001).then_some(last_lit).flatten());
+        let next_fresh = next_last.is_none() || last_lit.is_none();
+        if next_last != last_lit || next_active != active || next_fresh != fresh {
+            light_state.update(cx, |s, _| *s = (next_last, next_active, languages, next_fresh));
+            zuno_ui::motion::frame(window, cx);
+        }
     }
     items
 }
@@ -301,10 +321,17 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Opti
         }
         let _ = view.update(cx, |hub, cx| hub.dismiss_quick_settings(window, cx));
     };
+    let languages = hub.settings.quick.languages;
+    if !open {
+        let light_state =
+            window.use_keyed_state("quick-light-state", cx, |_, _| (None::<usize>, false, languages, true));
+        if light_state.read(cx).1 || light_state.read(cx).0.is_some() {
+            light_state.update(cx, |s, _| *s = (None, false, languages, true));
+        }
+    }
     // Rows stay while the flyout plays its exit.
     let present = presence(&"quick-rows-presence".into(), open, window, cx).is_some();
     let items = if present { rows(hub, window, cx) } else { Vec::new() };
-    let languages = hub.settings.quick.languages;
     // Slide horizontally only when swapping between main rows and languages, never on initial mount.
     let swap_state = window.use_keyed_state("quick-rows-state", cx, |_, _| (open, languages, 0.0_f32, None::<Instant>));
     let (was_open, was_languages, mut dir, mut started) = *swap_state.read(cx);

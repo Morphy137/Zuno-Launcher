@@ -1532,7 +1532,7 @@ fn type_grid(current: Kind, window: &mut Window, cx: &mut Context<Hub>) -> AnyEl
                     .items_center()
                     .justify_center()
                     .gap(s(4.0))
-                    .rounded(s(8.0))
+                    .rounded(theme.radius_control())
                     .bg(mix(hsla(c.subtle_hover).opacity(i.hover), hsla(c.accent_glow), on))
                     .shadow(vec![theme.ring(c.accent.mix(on, c.stroke))])
                     .text_size(theme.text_size(zuno_ui::theme::TextSize::Small))
@@ -1540,7 +1540,7 @@ fn type_grid(current: Kind, window: &mut Window, cx: &mut Context<Hub>) -> AnyEl
                     .text_color(ink)
                     .child(Glyph::new(widget::type_glyph(&schedule)).size(15.0).color(ink))
                     .child(label)
-                    .when(i.ring, |el| el.child(focus_ring(&theme, s(8.0), 1.0)));
+                    .when(i.ring, |el| el.child(focus_ring(&theme, theme.radius_control(), 1.0)));
                 ui::measure(&id, el, window, cx).flex_1().into_any_element()
             })
             .collect();
