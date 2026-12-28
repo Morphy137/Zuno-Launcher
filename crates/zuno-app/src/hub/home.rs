@@ -112,7 +112,6 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
             .child(ScrollArea::new("hub-home-scroll").size_full().child(content.opacity(layer_t)))
     };
     let apps_layer = (page_t > 0.001).then(|| {
-        let count = hub.model.apps.len() as u64;
         let back = ui::square(
             "hub-apps-back",
             "back",
@@ -123,16 +122,8 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
             window,
             cx,
         );
-        let head = div()
-            .w_full()
-            .min_w_0()
-            .overflow_hidden()
-            .h(s(32.0))
-            .flex()
-            .items_center()
-            .gap(s(8.0))
-            .child(back)
-            .child(
+        let head =
+            div().w_full().min_w_0().overflow_hidden().h(s(32.0)).flex().items_center().gap(s(8.0)).child(back).child(
                 div()
                     .min_w_0()
                     .overflow_hidden()
@@ -141,19 +132,7 @@ pub fn render(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyE
                     .text_size(theme.text_size(TextSize::Body))
                     .font_weight(theme.semibold())
                     .child(t(cx, "section.allApps")),
-            )
-            .when(count > 0, |el| {
-                el.child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(theme.text_size(TextSize::Caption))
-                        .text_color(hsla(c.text_tertiary))
-                        .child(format!("· {}", plural(cx, "section.items", count, &[]))),
-                )
-            });
+            );
         let list = app_list(hub, "apps", window, cx);
         div()
             .relative()
@@ -242,7 +221,7 @@ fn home(hub: &mut Hub, config: &zuno_core::config::HubConfig, window: &mut Windo
         let count = hub.model.apps.len() as u64;
         let mut section = Section::new("hub-all-apps-section", t(cx, "section.allApps"), collapsed)
             .on_toggle(on_hub(cx, move |hub, _, cx| hub.set_section(false, |p| p.collapsed = !collapsed, cx)));
-        if count > 0 {
+        if collapsed && count > 0 {
             section = section.hint(plural(cx, "section.items", count, &[]));
         }
         content = content.child(
@@ -472,8 +451,7 @@ fn set_tile(
 fn results(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Div {
     if hub.results.is_empty() {
         let query = hub.query.trim().to_string();
-        let come = animate_from("hub-no-results", 0.0, 1.0, Transition::enter(cx), window, cx);
-        return div().opacity(come).child(empty(t_with(cx, "search.empty", &[("query", &query)]), true, cx));
+        return div().child(empty(t_with(cx, "search.empty", &[("query", &query)]), true, cx));
     }
     // Another query: the ones that stay glide along their row and the new ones come in. One that
     // changes row comes in there rather than fly across the grid.
@@ -788,7 +766,7 @@ fn footer(
 fn update_button(window: &mut Window, cx: &mut Context<Hub>) -> Option<AnyElement> {
     let offer = crate::update::offer(cx);
     let target = f32::from(u8::from(offer.is_some()));
-    let shown = animate_from("hub-update-shown", 0.0, target, Transition::enter(cx), window, cx);
+    let shown = animate("hub-update-shown", target, Transition::enter(cx), window, cx);
     if offer.is_none() && shown < 0.01 {
         return None;
     }

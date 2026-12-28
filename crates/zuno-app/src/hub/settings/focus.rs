@@ -170,11 +170,11 @@ fn pane(theme: &Theme, title: SharedString) -> Div {
         .flex_col()
         .gap(theme.px(12.0))
         .p(theme.px(14.0))
-        .rounded(theme.px(10.0))
+        .rounded(theme.px(theme.card_radius()))
         .bg(theme.gradient(&theme.tokens().gradients.card))
         .shadow(shadows)
         .when(!title.is_empty(), |el| {
-            el.child(div().text_size(theme.px(13.0)).font_weight(theme.semibold()).child(title))
+            el.child(div().text_size(theme.text_size(TextSize::Body)).font_weight(theme.semibold()).child(title))
         })
 }
 
@@ -428,7 +428,7 @@ impl Page<'_> {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(s(13.0))
+                            .text_size(theme.text_size(TextSize::Body))
                             .font_weight(theme.semibold())
                             .child(t(cx, "settings.focus.scenes")),
                     )

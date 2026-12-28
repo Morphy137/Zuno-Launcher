@@ -11,7 +11,7 @@ use zuno_ui::{
     components::{Dropdown, Glyph, SearchInput, Tick, Toggle},
     i18n::{plural, t, t_with},
     style::focus_ring,
-    theme::hsla,
+    theme::{TextSize, hsla},
 };
 
 use super::{Hub, edit};
@@ -47,20 +47,19 @@ fn pane(theme: &Theme, width: f32) -> Div {
         .flex_col()
         .gap(theme.px(12.0))
         .p(theme.px(14.0))
-        .rounded(theme.px(8.0))
+        .rounded(theme.px(theme.card_radius()))
         .bg(theme.gradient(&theme.tokens().gradients.card))
         .shadow(shadows)
 }
 
 fn title(theme: &Theme, content: SharedString) -> Div {
-    div().text_size(theme.px(13.0)).font_weight(FontWeight::BOLD).child(content)
+    div().text_size(theme.text_size(TextSize::Body)).font_weight(FontWeight::BOLD).child(content)
 }
 
-fn line(theme: &Theme, content: SharedString, size: f32, tertiary: bool) -> Div {
+fn line(theme: &Theme, content: SharedString, size: TextSize, tertiary: bool) -> Div {
     let c = &theme.tokens().colors;
     div()
-        .text_size(theme.px(size))
-        .line_height(theme.px((size * 1.4).round()))
+        .text_size(theme.text_size(size))
         .text_color(hsla(if tertiary { c.text_tertiary } else { c.text_secondary }))
         .child(content)
 }
@@ -100,12 +99,13 @@ fn checkbox(
         .rounded(theme.radius_control())
         .bg(hsla(c.subtle_hover).opacity(i.hover))
         .child(mark)
-        .child(div().flex_1().min_w_0().child(div().text_size(s(12.0)).child(name)).child(line(
-            theme,
-            t(cx, description),
-            10.0,
-            true,
-        )))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_size(theme.text_size(TextSize::Caption)).child(name))
+                .child(line(theme, t(cx, description), TextSize::Small, true)),
+        )
         .when(i.ring, |el| el.child(focus_ring(theme, theme.radius_control(), 2.0)));
     ui::measure(&element, el, window, cx).into_any_element()
 }
@@ -141,8 +141,8 @@ fn segmented<T: Copy + PartialEq + 'static>(
             .flex()
             .items_center()
             .justify_center()
-            .rounded(s(4.0))
-            .text_size(s(11.0))
+            .rounded(theme.radius_control())
+            .text_size(theme.text_size(TextSize::Small))
             .map(|el| {
                 if selected {
                     el.font_weight(theme.semibold())
@@ -185,7 +185,7 @@ fn dropdown<T: Copy + PartialEq + 'static>(
         .flex()
         .flex_col()
         .gap(theme.px(6.0))
-        .child(line(theme, name.clone(), 10.0, false).font_weight(theme.semibold()))
+        .child(line(theme, name.clone(), TextSize::Small, false).font_weight(theme.semibold()))
         .child(Dropdown::new(id, labels, selected, name).on_change(move |index, _, cx| {
             if let Some((value, _)) = choices.get(index) {
                 let value = *value;
@@ -214,7 +214,7 @@ fn header(options: &Options, theme: &Theme, cx: &mut Context<Hub>) -> AnyElement
         .flex()
         .gap(s(16.0))
         .p(s(14.0))
-        .rounded(s(8.0))
+        .rounded(theme.px(theme.card_radius()))
         .bg(theme.gradient(&theme.tokens().gradients.card))
         .shadow(shadows)
         .child(dropdown(
@@ -272,7 +272,7 @@ fn measure_pane(options: &Options, theme: &Theme, window: &mut Window, cx: &mut 
         (MemoryAs::Percent, t(cx, "settings.openApps.memoryPercent")),
     ];
     pane.child(separator(theme))
-        .child(line(theme, t(cx, "settings.openApps.memoryAs"), 10.0, false).font_weight(theme.semibold()))
+        .child(line(theme, t(cx, "settings.openApps.memoryAs"), TextSize::Small, false).font_weight(theme.semibold()))
         .child(segmented("open-apps-unit", &units, options.memory_as, |o, v| o.memory_as = v, theme, window, cx))
 }
 
@@ -305,7 +305,7 @@ fn background_pane(
         .items_center()
         .justify_between()
         .gap(s(10.0))
-        .child(div().flex_1().text_size(s(12.0)).child(label.clone()))
+        .child(div().flex_1().text_size(theme.text_size(TextSize::Caption)).child(label.clone()))
         .child(
             Toggle::new("open-apps-background", options.background, label)
                 .on_change(|v, _, cx| set(cx, |o| o.background = v)),
@@ -315,12 +315,13 @@ fn background_pane(
         .flex()
         .items_center()
         .gap(s(10.0))
-        .child(div().flex_1().min_w_0().child(div().text_size(s(12.0)).child(label.clone())).child(line(
-            theme,
-            t(cx, "settings.openApps.system.desc"),
-            10.0,
-            true,
-        )))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_size(theme.text_size(TextSize::Caption)).child(label.clone()))
+                .child(line(theme, t(cx, "settings.openApps.system.desc"), TextSize::Small, true)),
+        )
         .child(
             Toggle::new("open-apps-system", options.show_system, label)
                 .on_change(|v, _, cx| set(cx, |o| o.show_system = v)),
@@ -329,7 +330,10 @@ fn background_pane(
     let mut pane = pane(theme, 360.0)
         .child(title(theme, t(cx, "settings.openApps.background")))
         .child(show)
-        .child(line(theme, t(cx, "settings.openApps.background.count"), 10.0, false).font_weight(theme.semibold()))
+        .child(
+            line(theme, t(cx, "settings.openApps.background.count"), TextSize::Small, false)
+                .font_weight(theme.semibold()),
+        )
         .child(segmented(
             "open-apps-howmany",
             &counts,
@@ -348,8 +352,13 @@ fn background_pane(
                 .items_center()
                 .justify_between()
                 .gap(s(10.0))
-                .child(div().text_size(s(12.0)).font_weight(theme.semibold()).child(t(cx, "settings.openApps.never")))
-                .child(line(theme, t(cx, "settings.openApps.never.desc"), 10.0, true)),
+                .child(
+                    div()
+                        .text_size(theme.text_size(TextSize::Caption))
+                        .font_weight(theme.semibold())
+                        .child(t(cx, "settings.openApps.never")),
+                )
+                .child(line(theme, t(cx, "settings.openApps.never.desc"), TextSize::Small, true)),
         );
     for name in &options.never {
         let (glyph, shown, note) = never_entry(name, cx);
@@ -386,8 +395,13 @@ fn background_pane(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(div().text_size(s(11.0)).font_weight(theme.semibold()).child(shown))
-                        .child(line(theme, note, 10.0, true)),
+                        .child(
+                            div()
+                                .text_size(theme.text_size(TextSize::Small))
+                                .font_weight(theme.semibold())
+                                .child(shown),
+                        )
+                        .child(line(theme, note, TextSize::Small, true)),
                 )
                 .child(ui::measure(&id, remove, window, cx)),
         );
@@ -399,7 +413,7 @@ fn background_pane(
             .items_center()
             .gap(s(8.0))
             .child(Glyph::new("plus").size(14.0).color(hsla(c.accent_glyph)))
-            .child(field.flex_1().min_w_0().text_size(s(11.0))),
+            .child(field.flex_1().min_w_0().text_size(theme.text_size(TextSize::Small))),
     )
 }
 
@@ -413,7 +427,7 @@ fn end_pane(options: &Options, theme: &Theme, window: &mut Window, cx: &mut Cont
             .items_center()
             .justify_between()
             .gap(s(10.0))
-            .child(div().flex_1().text_size(s(12.0)).child(label.clone()))
+            .child(div().flex_1().text_size(theme.text_size(TextSize::Caption)).child(label.clone()))
             .child(Toggle::new(id, checked, label).on_change(move |v, _, cx| set(cx, |o| apply(o, v))))
     };
     let ask =
@@ -426,7 +440,7 @@ fn end_pane(options: &Options, theme: &Theme, window: &mut Window, cx: &mut Cont
             .items_center()
             .gap(s(8.0))
             .child(Glyph::new("lock").size(13.0).color(hsla(c.text_tertiary)))
-            .child(line(theme, name.into(), 11.0, false))
+            .child(line(theme, name.into(), TextSize::Small, false))
     });
     let link = task_manager_link("settings-apps", theme, window, cx);
     pane(theme, 260.0)
@@ -440,9 +454,9 @@ fn end_pane(options: &Options, theme: &Theme, window: &mut Window, cx: &mut Cont
         )
         .child(ask)
         .child(polite)
-        .child(line(theme, t(cx, "settings.openApps.polite.desc"), 10.0, true))
+        .child(line(theme, t(cx, "settings.openApps.polite.desc"), TextSize::Small, true))
         .child(separator(theme))
-        .child(line(theme, t(cx, "settings.openApps.protected"), 11.0, false).font_weight(theme.semibold()))
+        .child(line(theme, t(cx, "settings.openApps.protected"), TextSize::Small, false).font_weight(theme.semibold()))
         .children(protected)
         .child(div().flex().child(link))
 }

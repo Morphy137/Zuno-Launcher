@@ -8,11 +8,11 @@ use zuno_shell::gpui::{
 };
 use zuno_ui::{
     InputState, Theme,
-    components::{Glyph, SearchInput},
+    components::{Dropdown, Glyph, SearchInput},
     i18n::{t, t_with},
     motion::{Transition, animate, animate_from, child_id},
-    style::{bounds_state, focus_ring, mix},
-    theme::hsla,
+    style::{bounds_state, focus_ring},
+    theme::{TextSize, hsla},
 };
 
 use super::Hub;
@@ -102,9 +102,10 @@ pub fn grid(
     let mut tiles: Vec<AnyElement> = Vec::new();
     for (index, offer) in shown.take(if all { usize::MAX } else { setup.first }) {
         let id: ElementId = SharedString::from(format!("{key}:{}", offer.id)).into();
-        // Tiles come in one after another, the ones already there stay.
+        // Only newly unfolded tiles animate in; initially visible tiles start at rest (zero mount-flash).
+        let initial = if index < setup.first { 1.0 } else { 0.0 };
         let delay = if index < setup.first { 0.0 } else { ((index - setup.first) as f32 * 0.02).min(0.6) };
-        let arrived = animate_from(child_id(&id, "in"), 0.0, 1.0, Transition::data(cx), window, cx);
+        let arrived = animate_from(child_id(&id, "in"), initial, 1.0, Transition::data(cx), window, cx);
         let arrived = ((arrived - delay) / (1.0 - delay)).clamp(0.0, 1.0);
         let on = animate_from(
             child_id(&id, "on"),
@@ -122,6 +123,7 @@ pub fn grid(
             window,
             cx,
         );
+        let radius = theme.radius_control();
         let el = tile(el, setup.tile_width, i.hover, &theme)
             .opacity(arrived)
             .when(offer.on, |el| el.aria_toggled(Toggled::True))
@@ -131,30 +133,35 @@ pub fn grid(
                 ui::ellipsis(offer.label)
                     .flex_none()
                     .max_w(s(setup.tile_width - 8.0))
-                    .text_size(s(10.0))
+                    .text_size(theme.text_size(TextSize::Small))
                     .text_color(hsla(c.text_secondary)),
             )
-            .when(i.ring, |el| el.child(focus_ring(&theme, s(8.0), 0.0)));
+            .when(i.ring, |el| el.child(focus_ring(&theme, radius, 0.0)));
         tiles.push(ui::measure(&id, el, window, cx).into_any_element());
     }
     let nothing = tiles.is_empty().then(|| {
-        div().w_full().text_size(s(11.0)).text_color(hsla(c.text_tertiary)).child(t(cx, "settings.catalog.none"))
+        div()
+            .w_full()
+            .text_size(theme.text_size(TextSize::Small))
+            .text_color(hsla(c.text_tertiary))
+            .child(t(cx, "settings.catalog.none"))
     });
     tiles.extend(setup.extra);
+    let view = cx.entity().downgrade();
     let filter = (!setup.groups.is_empty() && !searching).then(|| {
-        let names = std::iter::once((None, t(cx, "settings.catalog.all")))
-            .chain(setup.groups.iter().cloned().enumerate().map(|(i, name)| (Some(i), name)));
-        let chips: Vec<_> = names
-            .map(|(target, name)| {
-                let id = SharedString::from(format!("{key}-group:{}", target.map_or(-1, |i| i as i32)));
-                let pick = move |hub: &mut Hub, _: &mut Window, cx: &mut Context<Hub>| {
+        let mut labels = vec![t(cx, "settings.catalog.all")];
+        labels.extend(setup.groups.iter().cloned());
+        let selected = catalog.group.map_or(0, |i| i + 1);
+        let id = SharedString::from(format!("{key}-group"));
+        Dropdown::new(id, labels, selected, t(cx, "settings.catalog.all")).width(120.0).on_change(
+            move |index, _, cx| {
+                let target = index.checked_sub(1);
+                let _ = view.update(cx, |hub, cx| {
                     of(hub).group = target;
                     cx.notify();
-                };
-                chip(id.into(), name, catalog.group == target, pick, &theme, window, cx)
-            })
-            .collect();
-        div().flex().flex_wrap().gap(s(4.0)).children(chips)
+                });
+            },
+        )
     });
     let fold = (!searching && group.is_none() && total > setup.first).then(|| {
         let unfolded = catalog.unfolded;
@@ -171,6 +178,7 @@ pub fn grid(
         });
         let (el, i) = interactive(id.clone(), label.clone(), Some(handler(on)), window, cx);
         let turn = animate(child_id(&id, "turn"), f32::from(u8::from(unfolded)), Transition::data(cx), window, cx);
+        let radius = theme.radius_control();
         let el = el
             .h(s(30.0))
             .w_full()
@@ -178,22 +186,32 @@ pub fn grid(
             .items_center()
             .justify_center()
             .gap(s(6.0))
-            .rounded(s(8.0))
+            .rounded(radius)
             .bg(hsla(c.subtle_hover).opacity(i.hover))
-            .text_size(s(11.0))
+            .text_size(theme.text_size(TextSize::Small))
             .font_weight(theme.semibold())
             .text_color(hsla(c.text_secondary))
             .child(label)
             .child(Glyph::new("chevronDown").size(12.0).rotated(turn * 180.0).color(hsla(c.text_secondary)))
-            .when(i.ring, |el| el.child(focus_ring(&theme, s(8.0), 0.0)));
+            .when(i.ring, |el| el.child(focus_ring(&theme, radius, 0.0)));
         ui::measure(&id, el, window, cx)
     });
     div()
         .flex()
         .flex_col()
         .gap(s(10.0))
-        .child(div().flex().child(SearchInput::new(format!("{key}-search"), &catalog.query, setup.search)))
-        .children(filter)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(s(8.0))
+                .child(div().flex_1().min_w_0().flex().child(SearchInput::new(
+                    format!("{key}-search"),
+                    &catalog.query,
+                    setup.search,
+                )))
+                .children(filter),
+        )
         .child(unrolled(
             SharedString::from(format!("{key}-grid")).into(),
             div().flex().flex_wrap().gap(s(8.0)).children(nothing).children(tiles),
@@ -220,7 +238,8 @@ fn badge(on: f32, theme: &Theme) -> Div {
         .rounded(s(side / 2.0))
         .bg(accent)
         .child(Glyph::new("check").size(10.0 * on).color(hsla(c.text_on_accent)));
-    let outline = div().absolute().inset_0().rounded(s(8.0)).border(px(1.5)).border_color(accent).opacity(on);
+    let outline =
+        div().absolute().inset_0().rounded(theme.radius_control()).border(px(1.5)).border_color(accent).opacity(on);
     div().absolute().inset_0().child(outline).child(tick)
 }
 
@@ -235,37 +254,9 @@ pub fn tile<E: Styled>(el: E, width: f32, hover: f32, theme: &Theme) -> E {
         .items_center()
         .justify_center()
         .gap(s(6.0))
-        .rounded(s(8.0))
+        .rounded(theme.radius_control())
         .bg(hsla(c.subtle_hover).opacity(0.5 + 0.5 * hover))
         .shadow(vec![theme.ring(c.stroke)])
-}
-
-fn chip(
-    id: ElementId,
-    name: SharedString,
-    on: bool,
-    pick: impl Fn(&mut Hub, &mut Window, &mut Context<Hub>) + 'static,
-    theme: &Theme,
-    window: &mut Window,
-    cx: &mut Context<Hub>,
-) -> Div {
-    let c = &theme.tokens().colors;
-    let s = |v: f32| theme.px(v);
-    let (el, i) = interactive(id.clone(), name.clone(), Some(handler(on_hub(cx, pick))), window, cx);
-    let lit = ui::chosen(&id, on, window, cx);
-    let el = el
-        .aria_toggled(if on { Toggled::True } else { Toggled::False })
-        .h(s(24.0))
-        .px(s(9.0))
-        .flex()
-        .items_center()
-        .rounded(s(12.0))
-        .bg(mix(hsla(c.subtle_hover).opacity(0.5 + 0.5 * i.hover), hsla(c.accent), lit))
-        .text_size(s(11.0))
-        .text_color(mix(hsla(c.text_secondary), hsla(c.text_on_accent), lit))
-        .child(name)
-        .when(i.ring, |el| el.child(focus_ring(theme, s(12.0), 1.0)));
-    ui::measure(&id, el, window, cx)
 }
 
 /// `content` in a box whose height follows it smoothly.

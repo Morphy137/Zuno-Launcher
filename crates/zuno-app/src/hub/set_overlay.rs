@@ -6,6 +6,8 @@
 //! GPUI 0.3 has no element transforms, so the growth is a clip box moving from the tile's rect
 //! to the popup's with the popup's content centred in it (no scaling).
 
+use std::time::Instant;
+
 use zuno_core::{
     dialog::PickKind,
     hub::{self as model, ItemLayoutView, SetView},
@@ -20,11 +22,11 @@ use zuno_shell::gpui::{
 use zuno_ui::{
     Theme,
     actions::ShowContextMenu,
-    components::{AppIcon, Button, Dialog, Glyph, ItemKind, Tile, TileStatus},
+    components::{AppIcon, Button, Dialog, Glyph, ItemKind, ScrollArea, Tile, TileStatus},
     i18n::{t, t_with},
     marker::cascade,
     motion::{Transition, animate, animate_from, lerp, swap},
-    style::{bounds_state, focus_ring, measured, mix},
+    style::{bounds_state, focus_ring, measured, mix, presence},
     theme::{TextSize, hsla},
 };
 
@@ -260,12 +262,27 @@ fn popup(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hub
         SetMode::Picker => picker(hub, set, window, cx),
         SetMode::Layout => layout(hub, set, window, cx),
     };
-    // The picker and the layout come in from the right.
-    let body = if hub.set.mode == SetMode::Items {
-        body
+    // Directional slide only on deliberate mode switches within the same opening (zero mount-flash).
+    let mode_state = window
+        .use_keyed_state("hub-set-mode-state", cx, |_, _| (hub.set.mode, hub.set.opening, 0.0_f32, None::<Instant>));
+    let (prev_mode, prev_opening, mut dir, mut started) = *mode_state.read(cx);
+    if prev_opening != hub.set.opening {
+        dir = 0.0;
+        started = None;
+        mode_state.update(cx, |state, _| *state = (hub.set.mode, hub.set.opening, dir, started));
+    } else if prev_mode != hub.set.mode {
+        dir = if hub.set.mode == SetMode::Items { -1.0 } else { 1.0 };
+        started = Some(Instant::now());
+        mode_state.update(cx, |state, _| *state = (hub.set.mode, hub.set.opening, dir, started));
+    }
+    let come = started.map_or(1.0, |since| Transition::enter(cx).progress(since.elapsed()));
+    if come < 1.0 {
+        zuno_ui::motion::frame(window, cx);
+    }
+    let body = if come < 1.0 && dir != 0.0 {
+        div().w_full().relative().left(s(18.0 * dir * (1.0 - come))).opacity(come).child(body).into_any_element()
     } else {
-        let come = animate_from("hub-set-mode", 0.0, 1.0, Transition::enter(cx), window, cx);
-        div().w_full().relative().left(s(18.0 * (1.0 - come))).opacity(come).child(body).into_any_element()
+        body
     };
     div()
         .w(s(POPUP_WIDTH))
@@ -406,16 +423,12 @@ fn items(
         .child(Glyph::new("plus").size(36.0 * grow).color(mix(hsla(c.text_secondary), hsla(c.text_primary), i.hover)))
         .when(i.ring, |el| el.bg(hsla(c.card_solid)).shadow(vec![theme.ring(c.text_primary)]));
     tiles.push(enter(set.items.len(), ui::measure(&add_id, add, window, cx).into_any_element()));
-    let grid = div()
-        .id("set-grid")
-        .w(s(4.0 * ITEM_TILE.width + 3.0 * ITEM_TILE.gap))
-        .max_h(s(176.0))
-        .overflow_y_scroll()
-        .flex()
-        .flex_wrap()
-        .gap(s(ITEM_TILE.gap))
-        .role(Role::List)
-        .children(tiles);
+    let rows = tiles.len().div_ceil(4).max(1);
+    let natural_h = rows as f32 * ITEM_TILE.height + (rows - 1) as f32 * ITEM_TILE.gap;
+    let grid_h = natural_h.min(176.0);
+    let grid = ScrollArea::new("set-grid").w(s(4.0 * ITEM_TILE.width + 3.0 * ITEM_TILE.gap)).h(s(grid_h)).child(
+        div().id("set-grid-list").w_full().flex().flex_wrap().gap(s(ITEM_TILE.gap)).role(Role::List).children(tiles),
+    );
 
     grid.into_any_element()
 }
@@ -478,7 +491,7 @@ fn picker(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hu
             })
             .collect()
     };
-    let list = div().id("picker-list").w_full().h(s(150.0)).overflow_y_scroll().flex().flex_col().children(rows);
+    let list = ScrollArea::new("picker-list").w_full().h(s(150.0)).child(div().flex().flex_col().children(rows));
     let folder_set = set.id.clone();
     let script_set = set.id.clone();
     let actions = div()
@@ -600,7 +613,7 @@ fn layout(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hu
                 .into_any_element()
         })
         .collect();
-    let list = div().id("layout-list").w_full().h(s(150.0)).overflow_y_scroll().flex().flex_col().children(rows);
+    let list = ScrollArea::new("layout-list").w_full().h(s(150.0)).child(div().flex().flex_col().children(rows));
     let note = hub.set.save_note.clone().unwrap_or_else(|| t(cx, "layout.hint"));
     let hint = div()
         .max_w_full()
@@ -629,17 +642,30 @@ fn layout(hub: &mut Hub, set: &SetView, window: &mut Window, cx: &mut Context<Hu
         .into_any_element()
 }
 
-pub fn deletion(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option<AnyElement> {
-    if let Some(id) = &hub.set.deleting {
-        let set = hub.model.sets.iter().find(|s| &s.id == id)?;
+pub fn deletion(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<AnyElement> {
+    let mut out = Vec::new();
+    let open = hub.set.deleting.is_some();
+    let last_state = window.use_keyed_state("set-delete-shown", cx, |_, _| None::<(String, String)>);
+    if let Some(id) = &hub.set.deleting
+        && let Some(set) = hub.model.sets.iter().find(|s| &s.id == id)
+    {
+        last_state.update(cx, |last, _| *last = Some((set.id.clone(), set.name.clone())));
+    }
+    let dialog_active = presence(&"set-delete".into(), open, window, cx).is_some();
+    if !open && !dialog_active {
+        last_state.update(cx, |last, _| *last = None);
+    }
+    if (open || dialog_active)
+        && let Some((_, name)) = last_state.read(cx).clone()
+    {
         let cancel = |hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>| {
             hub.set.deleting = None;
             window.focus(&hub.root_focus, cx);
             cx.notify();
         };
-        return Some(
-            Dialog::new("set-delete", true, t(cx, "menu.deleteSet"), on_hub(cx, cancel))
-                .description(t_with(cx, "set.confirm", &[("name", &set.name)]))
+        out.push(
+            Dialog::new("set-delete", open, t(cx, "menu.deleteSet"), on_hub(cx, cancel))
+                .description(t_with(cx, "set.confirm", &[("name", &name)]))
                 .actions([
                     Button::secondary("set-delete-cancel", t(cx, "set.cancel"))
                         .wide()
@@ -662,13 +688,13 @@ pub fn deletion(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option
         || hub.settings.open
         || hub.menu.as_ref().is_some_and(|m| m.open)
         || hub.settings.quick.open;
-    let name = hub.set.deleted.as_ref().filter(|_| !covered).map(|deleted| deleted.set.name.clone());
+    let name = hub.set.deleted.as_ref().filter(|_| !covered && !open).map(|deleted| deleted.set.name.clone());
     let bar = swap("set-deleted", name.is_some(), name, window, cx);
-    let name = bar.value?;
+    let Some(name) = bar.value else { return out };
     let theme = Theme::of(cx);
     let s = |v| theme.px(v);
     let c = &theme.tokens().colors;
-    Some(
+    out.push(
         div()
             .absolute()
             .bottom(s(footer_overlay_bottom(1.0) - 8.0 * (1.0 - bar.opacity)))
@@ -695,5 +721,6 @@ pub fn deletion(hub: &Hub, window: &mut Window, cx: &mut Context<Hub>) -> Option
                 cx.notify();
             })))
             .into_any_element(),
-    )
+    );
+    out
 }

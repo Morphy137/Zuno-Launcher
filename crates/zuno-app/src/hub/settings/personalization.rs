@@ -19,7 +19,7 @@ use zuno_ui::{
     },
     i18n::{t, t_with},
     style::{bounds_state, measured},
-    theme::hsla,
+    theme::{TextSize, hsla},
 };
 
 use super::{
@@ -450,7 +450,7 @@ pub fn page(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<An
         .disabled(selected)
         .on_click(move |_, cx| edit(cx, |c| c.appearance.icons = style));
         items.push(
-            SettingCard::new(id, "sparkle", t(cx, key))
+            SettingCard::new(id, "widgetsLine", t(cx, key))
                 .description(t(cx, description))
                 .control(
                     div()
@@ -821,7 +821,7 @@ fn decoration(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> Vec<
                     .child(measured(preview, &bounds))
                     .child(
                         div()
-                            .text_size(theme.px(12.0))
+                            .text_size(theme.text_size(TextSize::Caption))
                             .text_color(hsla(colors.text_secondary))
                             .child(t(cx, "settings.decoration.previewHint")),
                     )
@@ -950,7 +950,7 @@ fn background_motion(appearance: &Appearance, cx: &mut Context<Hub>) -> AnyEleme
     let held = !personalize::background_moves(&on, platform::animations_enabled());
     card(
         "settings-background-motion",
-        "sparkle",
+        "motion",
         "settings.backgroundMotion",
         if held { "settings.backgroundMotion.held" } else { "settings.backgroundMotion.desc" },
         cx,

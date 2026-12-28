@@ -419,9 +419,7 @@ pub fn apps(hub: &Hub, cx: &mut Context<Hub>) -> Vec<AnyElement> {
         .role(Role::Group)
         .aria_label(t(cx, "settings.apps.hidden"))
         .child(
-            card("settings-hidden-card", "eyeOff", "settings.apps.hidden", "settings.apps.hidden.desc", cx)
-                .attached()
-                .control(summary(hub.model.hidden.len().to_string(), cx)),
+            card("settings-hidden-card", "eyeOff", "settings.apps.hidden", "settings.apps.hidden.desc", cx).attached(),
         )
         .child(
             div()

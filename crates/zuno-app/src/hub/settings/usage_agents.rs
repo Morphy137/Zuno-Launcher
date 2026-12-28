@@ -4,7 +4,11 @@ use zuno_core::agent_usage::{Agent, others};
 use zuno_shell::gpui::{
     AnyElement, App, Context, FontWeight, IntoElement as _, ParentElement as _, Styled as _, Window, div,
 };
-use zuno_ui::{Theme, i18n::t, theme::hsla};
+use zuno_ui::{
+    Theme,
+    i18n::t,
+    theme::{TextSize, hsla},
+};
 
 use super::{
     Hub,
@@ -76,11 +80,21 @@ pub fn panel(hub: &mut Hub, window: &mut Window, cx: &mut Context<Hub>) -> AnyEl
         .flex_col()
         .gap(s(10.0))
         .p(s(14.0))
-        .rounded(s(8.0))
+        .rounded(s(theme.card_radius()))
         .bg(theme.gradient(&theme.tokens().gradients.card))
         .shadow(vec![theme.ring(c.card_stroke)])
-        .child(div().text_size(s(13.0)).font_weight(FontWeight::BOLD).child(t(cx, "usage.agents.title")))
+        .child(
+            div()
+                .text_size(theme.text_size(TextSize::Body))
+                .font_weight(FontWeight::BOLD)
+                .child(t(cx, "usage.agents.title")),
+        )
         .child(catalog::grid(&hub.settings.usage_agents.catalog, setup, offers, mark, choose, window, cx))
-        .child(div().text_size(s(11.0)).text_color(hsla(c.text_tertiary)).child(t(cx, "usage.agents.hint")))
+        .child(
+            div()
+                .text_size(theme.text_size(TextSize::Small))
+                .text_color(hsla(c.text_tertiary))
+                .child(t(cx, "usage.agents.hint")),
+        )
         .into_any_element()
 }

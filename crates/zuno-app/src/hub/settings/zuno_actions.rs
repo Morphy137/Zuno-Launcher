@@ -24,7 +24,7 @@ use zuno_ui::{
     components::{Button, Dropdown, ScrollArea, SearchInput, Toggle},
     i18n::{t, t_with},
     style::{focus_ring, mix},
-    theme::hsla,
+    theme::{TextSize, hsla},
 };
 
 use super::super::{
@@ -313,17 +313,17 @@ fn panel(theme: &Theme) -> Div {
         .flex_col()
         .gap(theme.px(12.0))
         .p(theme.px(14.0))
-        .rounded(theme.px(10.0))
+        .rounded(theme.px(theme.card_radius()))
         .bg(theme.gradient(&theme.tokens().gradients.card))
         .shadow(shadows)
 }
 
 fn heading(text: SharedString, theme: &Theme) -> Div {
-    div().text_size(theme.px(13.0)).font_weight(gpui::FontWeight::BOLD).child(text)
+    div().text_size(theme.text_size(TextSize::Body)).font_weight(gpui::FontWeight::BOLD).child(text)
 }
 
 fn caption(text: SharedString, theme: &Theme) -> Div {
-    div().text_size(theme.px(10.0)).text_color(hsla(theme.tokens().colors.text_tertiary)).child(text)
+    div().text_size(theme.text_size(TextSize::Small)).text_color(hsla(theme.tokens().colors.text_tertiary)).child(text)
 }
 
 fn divider(theme: &Theme) -> Div {
@@ -343,7 +343,7 @@ fn switch(
         .items_center()
         .justify_between()
         .gap(theme.px(12.0))
-        .child(div().min_w_0().text_size(theme.px(11.0)).child(text.clone()))
+        .child(div().min_w_0().text_size(theme.text_size(TextSize::Small)).child(text.clone()))
         .child(Toggle::new(id, checked, text).on_change(on_change))
 }
 
@@ -368,7 +368,7 @@ fn link(
         .items_center()
         .gap(theme.px(5.0))
         .rounded(radius)
-        .text_size(theme.px(11.0))
+        .text_size(theme.text_size(TextSize::Small))
         .text_color(color)
         .opacity(1.0 - 0.25 * i.hover)
         .children(icon.map(|name| glyph(name, 13.0, color, theme)))
@@ -378,7 +378,7 @@ fn link(
 }
 
 fn field_title(text: SharedString, theme: &Theme) -> Div {
-    div().text_size(theme.px(10.0)).text_color(hsla(theme.tokens().colors.text_secondary)).child(text)
+    div().text_size(theme.text_size(TextSize::Small)).text_color(hsla(theme.tokens().colors.text_secondary)).child(text)
 }
 
 fn labelled(text: SharedString, control: impl IntoElement, theme: &Theme) -> Div {
@@ -450,7 +450,15 @@ fn keys_panel(
                 .bg(mix(hsla(c.subtle_hover).opacity(i.hover), tint(c.accent, 0x0F), lit))
                 .when(lit > 0.0, |el| el.shadow(vec![theme.ring(Rgba { a: (64.0 * lit) as u8, ..c.accent })]))
                 .child(glyph(key.glyph(), 22.0, ink, theme))
-                .child(div().max_w_full().px(s(4.0)).truncate().text_size(s(10.0)).text_color(ink).child(name))
+                .child(
+                    div()
+                        .max_w_full()
+                        .px(s(4.0))
+                        .truncate()
+                        .text_size(theme.text_size(TextSize::Small))
+                        .text_color(ink)
+                        .child(name),
+                )
                 .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
                 .drag_over::<Dragged>({
                     let over = tint(c.accent, 0x1F);
@@ -482,12 +490,6 @@ fn keys_panel(
                 .items_center()
                 .gap(s(8.0))
                 .child(heading(t(cx, "widgets.zunoActions.keys"), theme))
-                .child(
-                    div()
-                        .text_size(s(13.0))
-                        .text_color(hsla(c.text_tertiary))
-                        .child(SharedString::from(count.to_string())),
-                )
                 .child(div().ml_auto().child(caption(t(cx, "widgets.zunoActions.preview"), theme))),
         )
         .child(
@@ -609,7 +611,7 @@ fn target_fields(
     let input = ui::field(&hub.settings.zuno_actions.target, title.clone(), 30.0, window, cx)
         .flex_1()
         .min_w_0()
-        .text_size(s(11.0));
+        .text_size(theme.text_size(TextSize::Small));
     let browse = pick.map(|pick| {
         Button::secondary("za-browse", t(cx, "widgets.zunoActions.browse"))
             .caption()
@@ -672,14 +674,17 @@ fn editor(
     // The box shows the automatic label while empty.
     let label_field = div()
         .relative()
-        .child(ui::field(&ui_state.label, label_name.clone(), 30.0, window, cx).text_size(s(11.0)))
+        .child(
+            ui::field(&ui_state.label, label_name.clone(), 30.0, window, cx)
+                .text_size(theme.text_size(TextSize::Small)),
+        )
         .when(label_empty, |el| {
             el.child(
                 div()
                     .absolute()
                     .left(s(10.0))
                     .top(s(8.0))
-                    .text_size(s(11.0))
+                    .text_size(theme.text_size(TextSize::Small))
                     .line_height(s(14.0))
                     .text_color(hsla(c.text_tertiary))
                     .child(automatic),
@@ -714,7 +719,7 @@ fn editor(
         .rounded(radius)
         .bg(hsla(c.subtle))
         .shadow(vec![theme.ring(if recording { c.accent } else { c.stroke_strong })])
-        .text_size(s(11.0))
+        .text_size(theme.text_size(TextSize::Small))
         .when(draft.hotkey.is_none() || recording, |el| el.text_color(hsla(c.text_tertiary)))
         .child(div().min_w_0().truncate().child(shortcut))
         .child(glyph("keyboard", 16.0, hsla(c.text_secondary), theme))
@@ -773,7 +778,9 @@ fn editor(
                 .child(labelled(t(cx, "widgets.zunoActions.hotkeyField"), hotkey_button, theme).flex_1().min_w_0()),
         )
         .children(
-            ui_state.hotkey_error.map(|key| div().text_size(s(10.0)).text_color(hsla(c.danger)).child(t(cx, key))),
+            ui_state.hotkey_error.map(|key| {
+                div().text_size(theme.text_size(TextSize::Small)).text_color(hsla(c.danger)).child(t(cx, key))
+            }),
         )
         .children(state_label)
         .child(divider(theme))
@@ -849,7 +856,7 @@ fn library(
                 .px(s(6.0))
                 .rounded(radius)
                 .bg(hsla(c.subtle_hover).opacity(i.hover))
-                .text_size(s(12.0))
+                .text_size(theme.text_size(TextSize::Caption))
                 .text_color(ink)
                 .child(glyph(action.icon(), 15.0, hsla(if added { c.text_tertiary } else { c.text_secondary }), theme))
                 .child(ui::ellipsis(name))
