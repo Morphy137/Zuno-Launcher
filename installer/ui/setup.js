@@ -80,14 +80,15 @@ function showOptions(on) {
 
 function screen(key) {
   const s = SCREENS[key]();
+  const initial = !current;
   current = key;
   $("#h").textContent = s.title;
   $("#p").textContent = s.hint;
-  swap($("#txt"));
+  if (!initial) swap($("#txt"));
   $("#acts").innerHTML = s.actions
     .map(([text, go, main]) => `<button class="b ${main ? "m" : "q"}" data-go="${go}">${T(text)}</button>`)
     .join("");
-  swap($("#acts"));
+  if (!initial) swap($("#acts"));
   $("#x").disabled = !!s.busy;
   const box = $("#opt");
   if (key === "install") {
@@ -102,7 +103,7 @@ function screen(key) {
   $("#seam i").style.opacity = s.busy ? 1 : 0;
   if (s.busy) progress.start();
   else progress.stop();
-  if (key === "done") {
+  if (key === "done" && !calm) {
     $("#logo").classList.remove("beat");
     void $("#logo").offsetWidth;
     $("#logo").classList.add("beat");
@@ -130,15 +131,19 @@ const progress = {
     this.end = null;
     const frame = (now) => {
       if (id !== this.id) return;
-      const dt = Math.min(50, now - last);
-      last = now;
-      const glide = (this.goal - shown_) * (1 - Math.exp(-dt / 260));
-      const creep = shown_ < Math.min(this.goal + 12, 96) ? dt * 0.004 : 0;
-      shown_ = Math.min(100, shown_ + Math.max(glide, creep, 0));
+      if (calm) {
+        shown_ = this.goal;
+      } else {
+        const dt = Math.min(50, now - last);
+        last = now;
+        const glide = (this.goal - shown_) * (1 - Math.exp(-dt / 260));
+        const creep = shown_ < Math.min(this.goal + 12, 96) ? dt * 0.004 : 0;
+        shown_ = Math.min(100, shown_ + Math.max(glide, creep, 0));
+      }
       $("#seam i").style.transform = `scaleX(${shown_ / 100})`;
       setText($("#p"), `${Math.round(shown_)} %`);
       /* Long enough to be read, even when the files are copied in an instant. */
-      if (this.end && shown_ > 99.4 && now - began > 2200) this.end();
+      if (this.end && (calm || (shown_ > 99.4 && now - began > 2200))) this.end();
       else requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);

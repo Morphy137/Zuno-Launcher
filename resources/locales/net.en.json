@@ -115,7 +115,7 @@
   "widgets.github.settings.showGraph": "Contribution graph",
   "widgets.github.settings.showGraph.hint": "Activity grid and current streak",
   "widgets.github.settings.signOut": "Sign out",
-  "widgets.github.settings.subtitle": "Your reviews, pull requests and CI, and when to be told about them.",
+  "widgets.github.settings.subtitle": "Reviews, pull requests, CI and notifications.",
   "widgets.github.settings.token": "Fine-grained token",
   "widgets.github.settings.tokenPlaceholder": "Paste the token, then Enter",
   "widgets.github.settings.updated": "updated {when}",
