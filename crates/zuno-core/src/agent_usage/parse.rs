@@ -155,6 +155,7 @@ struct CodexPayload {
     kind: Option<String>,
     id: Option<String>,
     session_id: Option<String>,
+    thread_id: Option<String>,
     cwd: Option<String>,
     model: Option<String>,
     info: Option<CodexInfo>,
@@ -219,6 +220,10 @@ impl CodexSession {
         Self { file: file.to_string(), ..Self::default() }
     }
 
+    fn session_key(&self) -> &str {
+        if self.session.is_empty() { &self.file } else { &self.session }
+    }
+
     /// A line of `~/.codex/sessions/**/rollout-*.jsonl`. Newer logs carry one usage record per
     /// response, written before its token count; in older ones the token counts are running
     /// totals, so each event counts what it added.
@@ -242,7 +247,7 @@ impl CodexSession {
         match line.kind.as_str() {
             "session_meta" => {
                 if self.session.is_empty() {
-                    self.session = payload.session_id.or(payload.id).unwrap_or_default();
+                    self.session = payload.session_id.filter(|id| !id.is_empty()).or(payload.id).unwrap_or_default();
                     self.project = project_name(payload.cwd.as_deref().unwrap_or_default());
                 }
                 None
@@ -257,19 +262,25 @@ impl CodexSession {
                 None
             }
             "token_usage_record" => {
-                self.by_response = true;
+                let response = payload.response_id.filter(|id| !id.is_empty())?;
+                let at = timestamp(&line.timestamp?)?;
                 let tokens = payload.usage?.tokens();
                 if tokens.total() == 0 {
                     return None;
                 }
+                if self.session.is_empty() {
+                    self.session =
+                        payload.session_id.filter(|id| !id.is_empty()).or(payload.thread_id).unwrap_or_default();
+                }
+                self.by_response = true;
                 Some(Entry {
-                    at: timestamp(&line.timestamp?)?,
+                    at,
                     model: payload.model.unwrap_or_else(|| self.model.clone()),
-                    session: self.session.clone(),
+                    session: self.session_key().into(),
                     project: self.project.clone(),
                     tokens,
                     cost: 0.0,
-                    identity: (payload.response_id?, String::new()),
+                    identity: (response, String::new()),
                 })
             }
             "event_msg" if payload.kind.as_deref() == Some("token_count") => {
@@ -303,14 +314,11 @@ impl CodexSession {
                 Some(Entry {
                     at: timestamp(&line.timestamp?)?,
                     model: self.model.clone(),
-                    session: self.session.clone(),
+                    session: self.session_key().into(),
                     project: self.project.clone(),
                     tokens,
                     cost: 0.0,
-                    identity: (
-                        if self.session.is_empty() { self.file.clone() } else { self.session.clone() },
-                        format!("{}:{}", total.input_tokens, total.output_tokens),
-                    ),
+                    identity: (self.session_key().into(), format!("{}:{}", total.input_tokens, total.output_tokens)),
                 })
             }
             _ => None,
@@ -494,6 +502,7 @@ mod tests {
         let a = CodexSession::for_file("a.jsonl").line(event).unwrap();
         let b = CodexSession::for_file("b.jsonl").line(event).unwrap();
         assert_ne!(a.identity, b.identity);
+        assert_ne!(a.session, b.session);
         assert!(a.model.is_empty());
         assert_eq!((a.tokens.reasoning, a.tokens.total()), (4, 15));
         // With a session id the copies of one session still count once.
@@ -502,6 +511,17 @@ mod tests {
         x.line(meta);
         y.line(meta);
         assert_eq!(x.line(event).unwrap().identity, y.line(event).unwrap().identity);
+    }
+
+    #[test]
+    fn codex_uses_response_session_without_header_and_keeps_totals_after_an_invalid_record() {
+        let mut session = CodexSession::for_file("rollout.jsonl");
+        let record = r#"{"type":"token_usage_record","timestamp":"2026-12-20T11:00:00Z","payload":{"session_id":"root","thread_id":"child","response_id":"r1","usage":{"input_tokens":10}}}"#;
+        assert_eq!(session.line(record).unwrap().session, "root");
+        let mut session = CodexSession::for_file("other.jsonl");
+        assert!(session.line(&record.replace("r1", "")).is_none());
+        let count = r#"{"type":"event_msg","timestamp":"2026-12-20T11:00:00Z","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":10}}}}"#;
+        assert_eq!(session.line(count).unwrap().tokens.total(), 10);
     }
 
     #[test]
