@@ -12,7 +12,7 @@ use super::{
 use crate::widgets::AgentUsageSettings;
 
 /// Bumped when [`Snapshot`] changes shape; older files are then ignored.
-const FORMAT: u32 = 4;
+const FORMAT: u32 = 5;
 
 /// The settings a snapshot depends on: one summed with others is not shown.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

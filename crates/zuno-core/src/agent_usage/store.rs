@@ -17,7 +17,7 @@ use super::{
     Agent, Record, databases, limits, opencode, others,
     parse::{self, CodexSession, Entry, GeminiSession},
 };
-use crate::widgets::AgentUsageSettings;
+use crate::{antigravity, widgets::AgentUsageSettings};
 
 /// The longest range (30 days) plus the period it is compared against.
 pub const HISTORY_DAYS: i64 = 62;
@@ -55,7 +55,6 @@ struct File {
 /// What a growing log said so far that its next lines need.
 #[derive(Clone)]
 enum Tail {
-    Telemetry(Agent),
     /// The windows its refused requests ran into.
     Claude(Vec<limits::Limit>),
     Codex(CodexSession),
@@ -66,23 +65,17 @@ enum Tail {
 
 impl Tail {
     fn new(agent: Agent, path: &Path, root: &Path) -> Self {
-        // Export roots point directly at a JSONL file, native roots at log directories.
-        if path == root {
-            return Self::Telemetry(agent);
-        }
         let file = path.to_string_lossy();
         match agent {
             Agent::Codex => Self::Codex(CodexSession::for_file(&file)),
             Agent::GeminiCli => Self::Gemini(GeminiSession::for_file(&file, gemini_project(path, root))),
             Agent::ClaudeCode | Agent::OpenCode => Self::Claude(Vec::new()),
-            Agent::Antigravity => Self::Telemetry(agent),
             _ => Self::Other(Box::new(others::Session::for_file(agent, path))),
         }
     }
 
     fn line(&mut self, text: &str) -> Option<Entry> {
         match self {
-            Self::Telemetry(agent) => super::telemetry::line(*agent, text),
             Self::Claude(used_up) => {
                 if let Some(limit) = parse::claude_limit(text) {
                     limits::observe(used_up, limit);
@@ -100,7 +93,7 @@ impl Tail {
         match self {
             Self::Claude(limits) => limits,
             Self::Codex(session) => &session.limits,
-            Self::Telemetry(_) | Self::Gemini(_) | Self::Other(_) => &[],
+            Self::Gemini(_) | Self::Other(_) => &[],
         }
     }
 }
@@ -128,6 +121,7 @@ pub struct Roots {
     pub opencode: Option<PathBuf>,
     pub gemini: Option<PathBuf>,
     pub antigravity: Option<PathBuf>,
+    pub conversations: Option<PathBuf>,
     pub claude_telemetry: Option<PathBuf>,
     pub gemini_telemetry: Option<PathBuf>,
     /// The places of the agents added from the catalog.
@@ -153,13 +147,14 @@ impl Roots {
             crate::catalog::CatalogCache::default_dir().filter(|_| enabled).map(|dir| dir.join("usage").join(file))
         };
         Self {
+            conversations: settings.antigravity.then(antigravity::root).flatten(),
             antigravity: export(settings.antigravity, "antigravity.jsonl"),
             claude_telemetry: export(settings.claude && settings.claude_telemetry, "claude.jsonl"),
             gemini_telemetry: export(settings.gemini && settings.gemini_telemetry, "gemini.jsonl"),
-            claude: on(settings.claude && !settings.claude_telemetry, "CLAUDE_CONFIG_DIR", ".claude", "projects"),
+            claude: on(settings.claude, "CLAUDE_CONFIG_DIR", ".claude", "projects"),
             codex: on(settings.codex, "CODEX_HOME", ".codex", "sessions"),
             opencode: on(settings.opencode, "XDG_DATA_HOME", ".local/share", "opencode/opencode.db"),
-            gemini: on(settings.gemini && !settings.gemini_telemetry, "GEMINI_CLI_HOME", "", ".gemini/tmp"),
+            gemini: on(settings.gemini, "GEMINI_CLI_HOME", "", ".gemini/tmp"),
             others: Agent::catalog()
                 .iter()
                 .filter(|agent| agent.is_on(settings))
@@ -191,7 +186,8 @@ pub struct Store {
     /// The databases of the added agents.
     databases: HashMap<PathBuf, databases::Cursor>,
     scans: u64,
-    telemetry: [bool; 2],
+    exports: HashMap<Agent, super::telemetry::Cursor>,
+    antigravity: antigravity::Reader,
     /// Unix seconds → seconds on the local clock.
     local: fn(i64) -> i64,
 }
@@ -207,9 +203,28 @@ impl Store {
             opencode: opencode::Cursor::default(),
             databases: HashMap::new(),
             scans: 0,
-            telemetry: [false; 2],
+            exports: HashMap::new(),
+            antigravity: Default::default(),
             local,
         }
+    }
+
+    pub fn snapshot(&self, settings: &AgentUsageSettings, now: i64) -> super::report::Snapshot {
+        let mut snapshot = super::report::snapshot(self.records(), self.names(), settings, now, (self.local)(now));
+        for (agent, requested) in
+            [(Agent::ClaudeCode, settings.claude_telemetry), (Agent::GeminiCli, settings.gemini_telemetry)]
+        {
+            if requested && agent.is_on(settings) && !self.importing(agent) && !snapshot.unavailable.contains(&agent) {
+                snapshot.fallback.push(agent);
+            }
+        }
+        snapshot.antigravity_sdk = settings.antigravity && self.importing(Agent::Antigravity);
+        snapshot.limits = self.limits(now, settings);
+        snapshot
+    }
+
+    fn importing(&self, agent: Agent) -> bool {
+        self.exports.get(&agent).is_some_and(|cursor| cursor.active())
     }
 
     pub fn records(&self) -> &[Record] {
@@ -237,31 +252,76 @@ impl Store {
         let mut stats = ScanStats::default();
         self.scans += 1;
         let cutoff = UNIX_EPOCH + Duration::from_secs((now - HISTORY_DAYS * 86_400).max(0) as u64);
-        let telemetry = [roots.claude_telemetry.is_some(), roots.gemini_telemetry.is_some()];
-        let previous = std::mem::replace(&mut self.telemetry, telemetry);
-        let logged = [
-            (Agent::ClaudeCode, &roots.claude, &roots.claude_telemetry),
-            (Agent::Codex, &roots.codex, &None),
-            (Agent::GeminiCli, &roots.gemini, &roots.gemini_telemetry),
-            (Agent::Antigravity, &None, &roots.antigravity),
-        ];
-        // Native and exported records may use different request IDs. Retire the old source first.
-        stats.changed |= self.evict(now, |agent| match agent {
-            Agent::ClaudeCode => previous[0] != telemetry[0],
-            Agent::GeminiCli => previous[1] != telemetry[1],
-            _ => false,
-        });
-        for (agent, root, export) in logged {
-            if let Some(path) = export {
-                if let Ok(meta) = path.metadata() {
-                    self.read(agent, path, path.clone(), &meta, cutoff, now, &mut stats);
-                }
+        let since = now - HISTORY_DAYS * 86_400;
+        let mut retired = Vec::new();
+        let mut turns = Vec::new();
+        for (agent, export) in [
+            (Agent::ClaudeCode, &roots.claude_telemetry),
+            (Agent::GeminiCli, &roots.gemini_telemetry),
+            (Agent::Antigravity, &roots.antigravity),
+        ] {
+            let cursor = self.exports.entry(agent).or_default();
+            let active = cursor.active();
+            let read = export
+                .as_ref()
+                .filter(|path| path.metadata().is_ok_and(|m| m.is_file() && m.modified().is_ok_and(|t| t >= cutoff)))
+                .and_then(|path| cursor.read(agent, path, since, &mut stats).ok());
+            let (reset, entries) = read.unwrap_or_else(|| {
+                *cursor = Default::default();
+                (false, Vec::new())
+            });
+            if active != cursor.active() || (active && reset) {
+                retired.push(agent);
+            }
+            turns.push((agent, entries));
+        }
+        stats.changed |= self.evict(now, |agent| retired.contains(&agent));
+        for (agent, entries) in turns {
+            for entry in entries {
+                stats.changed |= self.insert(agent, entry, now);
+            }
+        }
+        for (agent, root) in
+            [(Agent::ClaudeCode, &roots.claude), (Agent::Codex, &roots.codex), (Agent::GeminiCli, &roots.gemini)]
+        {
+            if self.importing(agent) {
                 continue;
             }
             let Some(root) = root else { continue };
             for (path, meta) in logs(root, agent) {
                 self.read(agent, root, path, &meta, cutoff, now, &mut stats);
             }
+        }
+        if let Some(root) = &roots.conversations
+            && !self.importing(Agent::Antigravity)
+        {
+            for conversation in self.antigravity.read(root, since, now, true) {
+                for generation in conversation.generations {
+                    let tokens = super::Tokens {
+                        input: generation.input,
+                        output: generation.output,
+                        reasoning: generation.reasoning,
+                        cache_read: generation.cache_read,
+                        cache_write: generation.cache_write,
+                        ..Default::default()
+                    };
+                    if tokens.total() == 0 {
+                        continue;
+                    }
+                    let entry = Entry {
+                        at: generation.at,
+                        model: generation.model,
+                        session: conversation.id.clone(),
+                        project: conversation.project.clone(),
+                        tokens,
+                        cost: 0.0,
+                        identity: (generation.id, String::new()),
+                    };
+                    stats.changed |= self.insert(Agent::Antigravity, entry, now);
+                }
+            }
+        } else {
+            self.antigravity = Default::default();
         }
         match &roots.opencode {
             Some(db) => {
@@ -808,11 +868,99 @@ mod tests {
         assert_eq!((second.agent, third.agent), (Agent::GeminiCli, Agent::Antigravity));
         assert_eq!((third.tokens.total(), third.tokens.reasoning, third.tokens.cache_read), (120, 8, 40));
         assert_ne!(second.session, third.session);
+        let settings = AgentUsageSettings { antigravity: true, ..Default::default() };
+        assert!(store.snapshot(&settings, NOW).antigravity_sdk);
         assert_eq!(store.scan(&roots, NOW).files_read, 0);
         roots.claude_telemetry = None;
         store.scan(&roots, NOW);
         assert_eq!(store.records().len(), 3);
         assert_eq!(store.records().last().unwrap().tokens.total(), 5);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn missing_invalid_and_partial_exports_keep_native_turns_until_a_valid_export_arrives() {
+        let dir = temp("usage-fallback");
+        let native = dir.join("project");
+        std::fs::write(native.join("native.jsonl"), format!("{}\n", line("m1", 4))).unwrap();
+        let file = dir.join("claude.jsonl");
+        let roots = Roots { claude: Some(native), claude_telemetry: Some(file.clone()), ..Default::default() };
+        let settings = AgentUsageSettings {
+            claude: true,
+            claude_telemetry: true,
+            gemini: true,
+            antigravity: true,
+            ..Default::default()
+        };
+        let mut store = Store::new(|time| time);
+        let turn = r#"{"id":"one","session":"s","timestamp":1796990400,"model":"claude","usage_metadata":{"output_tokens":12}}"#;
+        for contents in [None, Some(""), Some("invalid\n"), Some(turn)] {
+            if let Some(contents) = contents {
+                std::fs::write(&file, contents).unwrap();
+            }
+            store.scan(&roots, NOW);
+            let snapshot = store.snapshot(&settings, NOW);
+            assert_eq!(snapshot.fallback, [Agent::ClaudeCode]);
+            assert_eq!(snapshot.unavailable, [Agent::GeminiCli, Agent::Antigravity]);
+            assert!(!snapshot.antigravity_sdk);
+            assert_eq!(snapshot.today.totals.tokens, 5);
+        }
+        let mut writer = std::fs::OpenOptions::new().append(true).open(&file).unwrap();
+        writeln!(writer).unwrap();
+        store.scan(&roots, NOW);
+        assert!(store.snapshot(&settings, NOW).fallback.is_empty());
+        assert_eq!(store.records().len(), 1);
+        assert_eq!(store.records()[0].tokens.total(), 12);
+        let next = turn.replace("one", "two");
+        writeln!(writer, "{next}").unwrap();
+        assert_eq!(store.scan(&roots, NOW).bytes_read, next.len() as u64 + 1);
+        assert_eq!(store.records().len(), 2);
+        drop(writer);
+        std::fs::write(&file, "").unwrap();
+        store.scan(&roots, NOW);
+        assert_eq!(store.records().len(), 1);
+        assert_eq!(store.records()[0].tokens.total(), 5);
+        std::fs::write(&file, format!("{turn}\n")).unwrap();
+        store.scan(&roots, NOW);
+        assert_eq!(store.records()[0].tokens.total(), 12);
+        std::fs::remove_file(&file).unwrap();
+        store.scan(&roots, NOW);
+        assert_eq!(store.records().len(), 1);
+        assert_eq!(store.records()[0].tokens.total(), 5);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn antigravity_switches_between_conversations_and_sdk_without_counting_both() {
+        let dir = temp("antigravity");
+        let db = rusqlite::Connection::open(dir.join("conversation.db")).unwrap();
+        // Step timestamp NOW, 6 input, 4 output (including 1 reasoning), 2 cached and 3 written.
+        db.execute_batch(
+            "CREATE TABLE steps (idx INTEGER, step_type INTEGER, status INTEGER, metadata BLOB);
+             INSERT INTO steps VALUES (1, 15, 3, x'0a0608c0cbefd8064a0a10061804200328024801');",
+        )
+        .unwrap();
+        drop(db);
+        let sdk = dir.join("antigravity.jsonl");
+        let roots = Roots { conversations: Some(dir.clone()), antigravity: Some(sdk.clone()), ..Default::default() };
+        let mut store = Store::new(|time| time);
+        let settings = AgentUsageSettings { antigravity: true, ..Default::default() };
+        store.scan(&roots, NOW);
+        assert_eq!(store.records().len(), 1);
+        assert_eq!(store.records()[0].tokens.total(), 15);
+        assert_eq!(store.records()[0].tokens.reasoning, 1);
+        assert!(!store.snapshot(&settings, NOW).antigravity_sdk);
+        let turn = r#"{"id":"sdk","session":"s","timestamp":1796990400,"model":"gemini","usage_metadata":{"prompt_token_count":30}}"#;
+        std::fs::write(&sdk, format!("{turn}\n")).unwrap();
+        store.scan(&roots, NOW);
+        assert_eq!(store.records().len(), 1);
+        assert_eq!(store.records()[0].tokens.total(), 30);
+        assert!(store.snapshot(&settings, NOW).antigravity_sdk);
+        std::fs::remove_file(&sdk).unwrap();
+        store.scan(&roots, NOW);
+        assert_eq!(store.records().len(), 1);
+        assert_eq!(store.records()[0].tokens.total(), 15);
+        assert!(!store.scan(&roots, NOW).changed);
         let _ = std::fs::remove_dir_all(dir);
     }
 
