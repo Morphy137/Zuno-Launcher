@@ -625,7 +625,9 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
   - **Native Antigravity** (2026-12-28). Both widgets share a read-only SQLite reader for
     `~/.gemini/antigravity/conversations/*.db`. It tracks database and WAL changes, reads step metadata,
     model IDs and project folder names, and skips message payloads and credentials. Each generation counts once
-    by response ID, with a conversation and step fallback. Unknown models stay unpriced.
+    by response ID, with a conversation and step fallback. When the local conversation index provides
+    parent IDs, nested helpers contribute tokens to their root and appear as a count while active.
+    Unknown models stay unpriced.
   - **Sizes:** desktop Small is a 224 px card, Medium the designed 500 px card, Large the same at 120 %.
     **Usage**, **Limits** and **Costs** are local views of the desktop card, initially Usage. Usage and Costs
     cover seven days on the Small card. Medium and Large use the default range from Settings

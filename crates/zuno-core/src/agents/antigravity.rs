@@ -32,6 +32,7 @@ impl Reader {
             session.title =
                 if session.project.is_empty() { Agent::Antigravity.name().to_owned() } else { session.project.clone() };
             session.model = log.model;
+            session.helpers = log.helpers;
             session.updated = log.updated;
             if log.completed {
                 session.finish(log.updated);

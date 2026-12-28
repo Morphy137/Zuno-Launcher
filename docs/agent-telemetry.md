@@ -2,6 +2,8 @@
 
 Zuno reads Claude Code, Codex and Gemini CLI session files directly. For Antigravity, enable the provider to read conversation metadata from `~/.gemini/antigravity/conversations/*.db`. The reader opens SQLite databases read-only and uses local step timestamps, model identifiers and token counts. It skips message payloads and credentials. The local format can change between versions. Unrecognized formats may leave some sessions or models unavailable.
 
+When Antigravity records parent links in `conversation_summaries.db`, Zuno groups delegated conversations under the original session. Without that index, each conversation counts separately.
+
 In Agent usage settings, enable the provider. For Claude or Gemini, **also enable its telemetry source** after importing. Antigravity automatically detects its SDK export. When an export contains a valid turn within the 62-day history window it replaces that provider's native history, including periods before the first export. This prevents double counting. If the export is missing, unreadable or has no usable turns, Zuno returns to local records. The source rows show when that happens or when no usable history was found.
 
 To keep using native records, turn off the Claude or Gemini import, or move `antigravity.jsonl` outside the import folder. Live sessions in **Agents** always use native sources. Neither widget requires Python for normal use. The optional bridge needs Python 3.11+ and its standard library. Run the examples from this checkout in PowerShell.

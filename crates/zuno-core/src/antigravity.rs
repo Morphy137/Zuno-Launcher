@@ -15,6 +15,7 @@ pub fn root() -> Option<PathBuf> {
 #[derive(Clone, Debug, Default)]
 pub struct Conversation {
     pub id: String,
+    pub helpers: usize,
     pub project: String,
     pub updated: i64,
     pub working: bool,
@@ -49,12 +50,49 @@ struct Snapshot {
 #[derive(Default, Debug, Clone)]
 pub struct Reader {
     cache: HashMap<PathBuf, Snapshot>,
+    index_stamp: Option<(PathBuf, Stamp, Option<Stamp>)>,
+    parents: HashMap<String, String>,
 }
 
 impl Reader {
+    /// A delegated conversation has its own database. Its parent is recorded separately,
+    /// sometimes after the first response was written.
+    fn refresh_parents(&mut self, root: &Path) {
+        let Some(dir) = root.parent() else { return };
+        let path = dir.join("conversation_summaries.db");
+        let stamp = |path: &Path| {
+            let meta = path.metadata().ok()?;
+            Some((meta.len(), meta.modified().ok()?))
+        };
+        let Some(db) = stamp(&path) else { return };
+        let wal = stamp(&path.with_extension("db-wal")).filter(|s| s.0 > 0);
+        let key = (path, db, wal);
+        if self.index_stamp.as_ref() == Some(&key) {
+            return;
+        }
+        let Ok(index) = open(&key.0, wal.is_some()) else { return };
+        let Ok(mut query) = index.prepare(
+            "SELECT conversation_id, parent_conversation_id FROM conversation_summaries
+             WHERE parent_conversation_id <> '' AND parent_conversation_id <> conversation_id",
+        ) else {
+            return;
+        };
+        let Ok(rows) = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?))) else { return };
+        let Ok(parents) = rows.collect::<rusqlite::Result<HashMap<String, String>>>() else { return };
+        if parents != self.parents {
+            self.cache.retain(|_, s| {
+                let id = &s.conversation.id;
+                root_id(&self.parents, id) == root_id(&parents, id)
+            });
+            self.parents = parents;
+        }
+        self.index_stamp = Some(key);
+    }
+
     /// Usage returns changed databases only. Live sessions stay visible until they age out.
     pub fn read(&mut self, root: &Path, since: i64, now: i64, usage: bool) -> Vec<Conversation> {
         let Ok(files) = std::fs::read_dir(root) else { return Vec::new() };
+        self.refresh_parents(root);
         // Keep attribution deterministic when a fork repeats a response from another database.
         let mut stamps = BTreeMap::new();
         for entry in files.flatten() {
@@ -108,8 +146,49 @@ impl Reader {
                 result.push(c);
             }
         }
-        result
+        group_conversations(result, &self.parents)
     }
+}
+
+fn root_id<'a>(parents: &'a HashMap<String, String>, id: &'a str) -> &'a str {
+    let mut current = id;
+    // A malformed index must not make reading a conversation loop forever.
+    for _ in 0..32 {
+        let Some(parent) = parents.get(current) else { return current };
+        current = parent;
+    }
+    id
+}
+
+fn group_conversations(mut logs: Vec<Conversation>, parents: &HashMap<String, String>) -> Vec<Conversation> {
+    if parents.is_empty() {
+        return logs;
+    }
+    // A root's model, project and completion take precedence over those of its helpers.
+    logs.sort_by_key(|log| parents.contains_key(&log.id));
+    let mut groups = BTreeMap::new();
+    for mut log in logs {
+        let id = root_id(parents, &log.id);
+        if id == log.id {
+            groups.insert(log.id.clone(), log);
+            continue;
+        }
+        let parent = groups.entry(id.to_owned()).or_insert_with(|| Conversation {
+            id: id.to_owned(),
+            project: log.project.clone(),
+            model: log.model.clone(),
+            updated: log.updated,
+            ..Default::default()
+        });
+        parent.generations.append(&mut log.generations);
+        parent.updated = parent.updated.max(log.updated);
+        if log.working {
+            parent.helpers += 1;
+            parent.working = true;
+            parent.completed = false;
+        }
+    }
+    groups.into_values().collect()
 }
 
 fn open(path: &Path, journal: bool) -> rusqlite::Result<Connection> {

@@ -491,22 +491,26 @@ impl Store {
         let mut hasher = DefaultHasher::new();
         (agent, &entry.identity).hash(&mut hasher);
         let key = hasher.finish();
-        if let Some(&index) = self.seen.get(&key) {
-            let record = &mut self.records[index];
-            let grown = record.tokens.max(entry.tokens);
-            let reported = record.reported.max(entry.cost);
-            let changed = grown != record.tokens || reported != record.reported;
-            record.tokens = grown;
-            record.reported = reported;
-            return changed;
-        }
         let names = &mut self.names;
-        let model = intern(&mut names.model_ids, &mut names.models, entry.model);
-        let project = intern(&mut names.project_ids, &mut names.projects, entry.project);
         let session = *names.session_ids.entry((agent, entry.session)).or_insert_with(|| {
             names.sessions += 1;
             names.sessions - 1
         });
+        if let Some(&index) = self.seen.get(&key) {
+            let record = &mut self.records[index];
+            let grown = record.tokens.max(entry.tokens);
+            let reported = record.reported.max(entry.cost);
+            let regrouped = agent == Agent::Antigravity && record.session != session;
+            if regrouped {
+                record.session = session;
+            }
+            let changed = regrouped || grown != record.tokens || reported != record.reported;
+            record.tokens = grown;
+            record.reported = reported;
+            return changed;
+        }
+        let model = intern(&mut names.model_ids, &mut names.models, entry.model);
+        let project = intern(&mut names.project_ids, &mut names.projects, entry.project);
         self.seen.insert(key, self.records.len());
         self.keys.push(key);
         self.records.push(Record {
@@ -928,6 +932,40 @@ mod tests {
         assert_eq!(store.records().len(), 1);
         assert_eq!(store.records()[0].tokens.total(), 5);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn antigravity_groups_helpers_when_the_index_arrives_after_their_usage() {
+        let dir = crate::fsutil::TempDir::new("usage-antigravity-parents");
+        let root = dir.0.join("conversations");
+        crate::antigravity::fixture(&root, NOW);
+        std::fs::copy(root.join("test.db"), root.join("helper.db")).unwrap();
+        rusqlite::Connection::open(root.join("helper.db"))
+            .unwrap()
+            .execute_batch(
+                "UPDATE steps SET metadata = CAST(replace(metadata, 'reply', 'other') AS BLOB);
+             INSERT INTO steps SELECT 2,14,3,metadata FROM steps;",
+            )
+            .unwrap();
+        let settings = AgentUsageSettings { antigravity: true, ..Default::default() };
+        let roots = Roots { conversations: Some(root.clone()), ..Default::default() };
+        let mut store = Store::new(|t| t);
+        store.scan(&roots, NOW);
+        assert_eq!(store.snapshot(&settings, NOW).today.totals.sessions, 2);
+        rusqlite::Connection::open(dir.0.join("conversation_summaries.db"))
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE conversation_summaries(conversation_id TEXT, parent_conversation_id TEXT);
+             INSERT INTO conversation_summaries VALUES ('helper','nested'), ('nested','test');",
+            )
+            .unwrap();
+        assert!(store.scan(&roots, NOW).changed);
+        let totals = store.snapshot(&settings, NOW).today.totals;
+        assert_eq!((totals.sessions, totals.tokens), (1, 80));
+        assert!(!store.scan(&roots, NOW).changed);
+        let live = crate::antigravity::Reader::default().read(&root, NOW - 60, NOW, false);
+        assert_eq!(live.len(), 1);
+        assert_eq!((live[0].id.as_str(), live[0].helpers, live[0].working), ("test", 1, true));
     }
 
     #[test]
