@@ -709,18 +709,45 @@ const cam_ = (s, x = 520, y = 278) => {
   cam.style.transform =
     s == 1 ? "none" : `scale(${s}) translate(${-clamp(x - w / 2, 0, SW_ - w)}px,${-clamp(y - h / 2, 0, SH - h)}px)`;
 };
+let prevStep = -1;
+let pillAnim = null;
 function step(i) {
   const e = $("#steps");
   if (i < 0) {
     e.classList.remove("on");
     delete e.dataset.ready;
+    prevStep = -1;
+    pillAnim?.cancel();
+    pillAnim = null;
     return;
   }
   const opening = !e.classList.contains("on");
+  e.querySelectorAll("b").forEach((b, j) => {
+    const x = j < i ? j * 10 : j > i ? j * 10 + 15 : i * 10 + 7.5;
+    b.style.setProperty("--x", `${x}px`);
+    b.classList.toggle("on", j == i);
+  });
+  const pill = e.querySelector(".pill");
+  const targetX = i * 10;
+  pillAnim?.cancel();
+  pillAnim = null;
+  pill.style.transform = `translate3d(${targetX}px, 0, 0)`;
+  if (!opening && !calm && prevStep >= 0 && prevStep !== i) {
+    const fromX = prevStep * 10;
+    const midX = (fromX + targetX) / 2 + 6.5;
+    pillAnim = pill.animate(
+      [
+        { transform: `translate3d(${fromX}px, 0, 0) scaleX(1)` },
+        { transform: `translate3d(${midX}px, 0, 0) scaleX(0.35)`, offset: 0.42 },
+        { transform: `translate3d(${targetX}px, 0, 0) scaleX(1)` },
+      ],
+      { duration: 260, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+    );
+  }
+  prevStep = i;
   e.classList.add("on");
   const t = e.firstElementChild;
   t.textContent = STEPS[i];
-  e.querySelectorAll("b").forEach((b, j) => b.classList.toggle("on", j == i));
   if (!opening) swap(t);
   else requestAnimationFrame(() => e.classList.contains("on") && (e.dataset.ready = "true"));
 }

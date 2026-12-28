@@ -796,24 +796,40 @@ body.host {
   animation: swap 0.2s var(--enter);
 }
 #steps div {
-  display: flex;
-  gap: 5px;
+  position: relative;
+  width: 60px;
+  height: 5px;
 }
 #steps b {
+  position: absolute;
+  left: 0;
+  top: 0;
   width: 5px;
   height: 5px;
-  border-radius: 3px;
+  border-radius: 999px;
   background: #ffffff2e;
+  transform: translate3d(var(--x, 0px), 0, 0) scale(1);
   transition:
-    width 0.22s var(--enter),
-    background-color 0.22s var(--enter);
+    transform 0.24s var(--enter),
+    opacity 0.18s var(--enter);
+}
+#steps b.on {
+  opacity: 0;
+  transform: translate3d(var(--x, 0px), 0, 0) scale(0.4);
+}
+#steps .pill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 20px;
+  height: 5px;
+  border-radius: 999px;
+  background: #f1eff7;
+  transform-origin: left center;
+  will-change: transform;
 }
 #steps:not([data-ready="true"]) b {
   transition: none;
-}
-#steps b.on {
-  width: 20px;
-  background: #f1eff7;
 }
 #foot {
   position: relative;
