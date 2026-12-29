@@ -1057,7 +1057,7 @@
   "widgets.agents.helperCount.one": "{count} subagente",
   "widgets.agents.helperCount.other": "{count} subagentes",
   "widgets.agents.notice.pipe": "Otro Zuno responde a los agentes",
-  "widgets.agents.waitingTerminal": "Pregunta en su terminal",
+  "widgets.agents.waitingTerminal": "Espera tu respuesta en la aplicación",
   "widgets.agents.minutes": "{count} min",
   "widgets.agents.hours": "{count} h",
   "widgets.agents.notify.done": "{agent} terminó",

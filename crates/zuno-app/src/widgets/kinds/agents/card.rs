@@ -155,12 +155,13 @@ pub fn actions(look: &Look, session: &Session, id: &str, window: &mut Window, cx
     if question && id != "agents-dock" {
         return Some(row);
     }
+    let once = question || session.agent == zuno_core::agents::Agent::Codex;
     let always = t(cx, "widgets.agents.allowSession");
     let open = t(cx, "widgets.agents.open");
     let owned = session.clone();
     let id = |name: &str| format!("{id}:{rid}:{name}");
     Some(
-        row.when(!question, |row| {
+        row.when(!once, |row| {
             row.child(ui::button(
                 look,
                 id("session"),

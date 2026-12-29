@@ -30,6 +30,16 @@ pub fn verdict(settings: &AgentsSettings, category: Category, allowed_for_sessio
     }
 }
 
+/// A Codex escalation can lift the sandbox even for an otherwise allowed read or test.
+pub fn permission(agent: super::Agent, settings: &AgentsSettings, category: Category, allowed: &[Category]) -> Verdict {
+    let result = verdict(settings, category, allowed);
+    if agent == super::Agent::Codex && result == Verdict::Allow {
+        if settings.requests == Requests::Widget { Verdict::Ask } else { Verdict::Pass }
+    } else {
+        result
+    }
+}
+
 /// How severe a category is, to rank the parts of a compound command.
 fn severity(category: Category) -> u8 {
     match category {
@@ -177,6 +187,7 @@ pub fn describe(tool: &str, input: &Value) -> (Doing, String) {
         "Bash" | "PowerShell" | "shell" | "shell_command" | "exec_command" | "local_shell" => {
             (Doing::Command, command_text(input).lines().next().unwrap_or_default().to_string())
         }
+        "AskUserQuestion" => (Doing::Other, input["questions"][0]["question"].as_str().unwrap_or(tool).to_owned()),
         "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => (Doing::Edit, path()),
         "apply_patch" => (Doing::Edit, patch_files(&text("input")).into_iter().next().unwrap_or_default()),
         "Read" | "NotebookRead" => (Doing::Read, path()),
@@ -191,9 +202,18 @@ pub fn describe(tool: &str, input: &Value) -> (Doing, String) {
 /// What a permission request asks for: like [`describe`], but with every line of a command, since
 /// the first one alone may hide what would be allowed.
 pub fn request_text(tool: &str, input: &Value) -> String {
-    match describe(tool, input) {
+    let text = match describe(tool, input) {
         (Doing::Command, _) => command_text(input).trim().to_string(),
+        (Doing::Edit, _) if tool == "apply_patch" => {
+            input["command"].as_str().or_else(|| input["input"].as_str()).unwrap_or(tool).to_owned()
+        }
+        (Doing::Other, _) if tool.starts_with("mcp__") => format!("{tool}\n{input}"),
+        (_, text) if text.is_empty() => tool.to_owned(),
         (_, text) => text,
+    };
+    match input["description"].as_str().filter(|s| !s.trim().is_empty()) {
+        Some(reason) => format!("{text}\n\n{reason}"),
+        None => text,
     }
 }
 
@@ -258,6 +278,12 @@ mod tests {
     }
 
     #[test]
+    fn a_codex_permission_shows_the_full_patch_and_reason() {
+        let input = json!({"command":"*** Begin Patch\n+change\n*** End Patch","description":"Update settings"});
+        assert_eq!(request_text("apply_patch", &input), "*** Begin Patch\n+change\n*** End Patch\n\nUpdate settings");
+    }
+
+    #[test]
     fn tools_fall_in_their_category() {
         assert_eq!(classify("Read", &json!({ "file_path": "a.rs" })), Category::ReadFiles);
         assert_eq!(classify("Grep", &json!({})), Category::ReadFiles);
@@ -313,6 +339,16 @@ mod tests {
         assert_eq!(command_text(&input), "cargo test");
         assert_eq!(classify("shell", &input), Category::RunTests);
         assert_eq!(command_text(&json!({ "command": ["git", "status"] })), "git status");
+    }
+
+    #[test]
+    fn codex_escalations_require_an_explicit_choice() {
+        let mut settings = AgentsSettings::default();
+        let codex = crate::agents::Agent::Codex;
+        assert_eq!(permission(codex, &settings, Category::RunTests, &[]), Verdict::Ask);
+        assert_eq!(permission(codex, &settings, Category::Destructive, &[]), Verdict::Deny);
+        settings.requests = Requests::Terminal;
+        assert_eq!(permission(codex, &settings, Category::ReadFiles, &[]), Verdict::Pass);
     }
 
     #[test]

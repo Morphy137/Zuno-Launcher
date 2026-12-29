@@ -51,6 +51,7 @@ struct Thread {
     items: bool,
     /// It names each response with its usage, so the running totals are not used.
     records: bool,
+    waiting_call: Option<String>,
 }
 
 type Stamp = (u64, SystemTime);
@@ -213,11 +214,12 @@ fn is_fresh(path: &Path) -> bool {
 }
 
 /// The kinds of line that say something about a session, named near the start of each one.
-const KINDS: [&str; 6] = [
+const KINDS: [&str; 7] = [
     "\"session_meta\"",
     "\"turn_context\"",
     "\"event_msg\"",
     "\"function_call\"",
+    "\"function_call_output\"",
     "\"custom_tool_call\"",
     "\"token_usage_record\"",
 ];
@@ -226,6 +228,9 @@ impl Thread {
     fn line(&mut self, text: &str, now: i64) {
         let head = &text[..text.floor_char_boundary(300)];
         if !KINDS.iter().any(|kind| head.contains(kind)) {
+            return;
+        }
+        if self.waiting_call.is_none() && head.contains("\"function_call_output\"") {
             return;
         }
         let Ok(value) = serde_json::from_str::<Value>(text) else { return };
@@ -314,6 +319,15 @@ impl Thread {
                     session.updated = now;
                 }
             }
+            ("response_item", "function_call_output") => {
+                if self.waiting_call.as_deref().is_some_and(|id| payload["call_id"] == id) {
+                    self.waiting_call = None;
+                    if session.state == State::Waiting {
+                        session.work(now);
+                        session.doing = None;
+                    }
+                }
+            }
             ("response_item", "function_call" | "custom_tool_call") => {
                 let name = text(payload, "name");
                 let input = match payload["arguments"].as_str() {
@@ -321,6 +335,15 @@ impl Thread {
                     None => serde_json::json!({ "input": text(payload, "input") }),
                 };
                 session.work(now);
+                if name == "request_user_input"
+                    && let Some(id) = payload["call_id"].as_str()
+                    && let Some(question) = input["questions"][0]["question"].as_str()
+                {
+                    self.waiting_call = Some(id.to_owned());
+                    session.state = State::Waiting;
+                    session.doing = Some((Doing::Other, question.to_owned()));
+                    return;
+                }
                 if name == "exec" {
                     if let Some(doing) = script_doing(&text(payload, "input")) {
                         session.doing = Some(doing);
@@ -426,6 +449,28 @@ mod tests {
                 writeln!(file, "{line}").unwrap();
             }
             file
+        }
+    }
+
+    #[test]
+    fn native_question_waits_for_its_own_result() {
+        let mut t = thread(&[r#"{"type":"session_meta","payload":{"id":"one"}}"#]);
+        let args = serde_json::json!({"questions":[{"question":"Which option?"}]}).to_string();
+        t.apply(
+            &serde_json::json!({"type":"response_item","payload":{
+                "type":"function_call","name":"request_user_input","call_id":"call","arguments":args
+            }}),
+            11,
+        );
+        for (id, expected) in [("other", State::Waiting), ("call", State::Working)] {
+            t.line(
+                &serde_json::json!({"type":"response_item","payload":{"type":"function_call_output","call_id":id}})
+                    .to_string(),
+                12,
+            );
+            let session = t.session.as_ref().unwrap();
+            assert_eq!(session.state, expected);
+            assert!(session.request.is_none());
         }
     }
 

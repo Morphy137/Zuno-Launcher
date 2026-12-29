@@ -295,7 +295,17 @@ pub fn preview(theme: Theme, window: &mut Window, cx: &mut App) -> Option<Div> {
     };
     if let Some(session) = sessions.first_request().map(|(session, _)| session.clone()) {
         let request = session.request.as_ref()?;
-        let head = card::compact(&look, "agents-preview-request", &session, &settings, 32.0, window, cx);
+        let count = sessions.all().iter().map(|s| s.requests().count()).sum::<usize>();
+        let head = card::compact(&look, "agents-preview-request", &session, &settings, 32.0, window, cx)
+            .relative()
+            .when(count > 1, |head| {
+                head.child(div().absolute().left(look.px(-5.0)).top(look.px(-5.0)).child(ui::count(
+                    &look,
+                    count,
+                    look.card(),
+                    14.0,
+                )))
+            });
         let id = request.id;
         let body = form(&look, id, cx).unwrap_or_else(|| {
             div()

@@ -85,6 +85,7 @@ struct Transcript {
     removed: u32,
     files: BTreeSet<String>,
     doing: Option<(Doing, String)>,
+    asking: bool,
     /// The last thing in it is the user stopping the turn.
     stopped: bool,
     /// The last thing in it is the end of an answer.
@@ -252,6 +253,9 @@ impl Reader {
                     session.finish(transcript.at);
                 }
             } else {
+                if transcript.asking {
+                    session.state = State::Waiting;
+                }
                 session.doing = transcript.doing.clone().map(|(doing, text)| (doing, sessions::relative(&text, cwd)));
             }
             found.push(session);
@@ -360,15 +364,22 @@ impl Transcript {
         if let Some(model) = message["model"].as_str().filter(|model| !model.starts_with('<')) {
             self.model = model.to_string();
         }
+        self.asking = false;
         for block in message["content"].as_array().into_iter().flatten() {
+            self.asking = block["type"] == "tool_use" && block["name"] == "AskUserQuestion";
             self.doing = (block["type"] == "tool_use")
                 .then(|| rules::describe(block["name"].as_str().unwrap_or_default(), &block["input"]));
         }
     }
 
     fn said(&mut self, content: &Value, sidechain: bool, at: i64) {
+        if self.asking && content.as_array().is_some_and(|items| items.iter().any(|b| b["type"] == "tool_result")) {
+            self.asking = false;
+            self.doing = None;
+        }
         let text = content.as_str().or_else(|| content[0]["text"].as_str());
         let Some(text) = text else { return };
+        self.asking = false;
         self.stopped = text.starts_with("[Request interrupted by user");
         self.answered = false;
         self.doing = None;
@@ -529,6 +540,25 @@ mod tests {
         assert!(sessions.merge(&stale, Agent::Claude, Some(now)).is_empty());
         assert!(sessions.get(Agent::Claude, "b").unwrap().interrupted);
         assert!(!sessions.get(Agent::Claude, "a").unwrap().interrupted);
+    }
+
+    #[test]
+    fn unlisted_questions_return_to_work_on_tool_result() {
+        let files = Fixture::new("claude-questions");
+        let now = crate::agents::unix_now();
+        let mut line = answer(
+            "m",
+            2,
+            json!({"type":"tool_use","name":"AskUserQuestion","input":{"questions":[{"question":"Which?"}]}}),
+        );
+        line["sessionId"] = json!("q");
+        line["timestamp"] = json!(iso(now));
+        files.say("q.jsonl", &[line]);
+        let mut reader = Reader::default();
+        let found = reader.read(&files.0.0, &[], now);
+        assert_eq!(found.all()[0].state, State::Waiting);
+        files.say("q.jsonl", &[json!({"sessionId":"q","timestamp":iso(now+1),"type":"user","message":{"content":[{"type":"tool_result"}]}})]);
+        assert_eq!(reader.read(&files.0.0, &[], now + 1).all()[0].state, State::Working);
     }
 
     #[test]

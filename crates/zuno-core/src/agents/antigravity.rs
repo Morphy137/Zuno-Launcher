@@ -4,7 +4,7 @@ use std::{collections::HashMap, path::Path};
 
 use super::{
     Agent,
-    sessions::{Session, Sessions},
+    sessions::{Session, Sessions, State},
 };
 
 /// Includes the longest period a step can stay active, plus time to report its interruption.
@@ -38,6 +38,8 @@ impl Reader {
             } else if !log.working {
                 // A timeout, cancellation or error must never trigger a completion notification.
                 session.interrupt(log.updated);
+            } else if log.waiting {
+                session.state = State::Waiting;
             }
             self.turns.insert(log.id, (start, session.finished));
             found.push(session);
@@ -49,6 +51,21 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waiting_for_input_is_not_a_permission_channel() {
+        let dir = crate::fsutil::TempDir::new("agents-antigravity-waiting");
+        let root = dir.0.join("conversations");
+        crate::antigravity::fixture(&root, 1700000000);
+        let db = rusqlite::Connection::open(root.join("test.db")).unwrap();
+        db.execute("UPDATE steps SET status=9", []).unwrap();
+        let mut reader = Reader::default();
+        let found = reader.read(&root, 1700000001);
+        let session = found.get(Agent::Antigravity, "test").unwrap();
+        assert_eq!(session.state, State::Waiting);
+        assert!(session.request.is_none());
+        assert!(session.finished.is_none());
+    }
 
     #[test]
     fn refreshes_the_root_title_without_new_steps() {

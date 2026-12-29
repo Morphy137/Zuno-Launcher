@@ -90,6 +90,7 @@ struct Feed {
     sessions: Sessions,
     recent: Recent,
     visible: bool,
+    dock_enabled: bool,
     server: Option<pipe::Server>,
     /// Why the pipe could not be opened (another Zuno serves it).
     pipe_error: bool,
@@ -161,11 +162,13 @@ pub fn shown_changed(shown: bool, cx: &mut App) {
 pub fn sync(cx: &mut App) {
     let config = &Store::of(cx).config;
     let settings = config.widget_active(WidgetKind::Agents).then(|| config.agents().cloned()).flatten();
+    let dock_enabled = super::dock::enabled(cx);
     let feed = cx.default_global::<Feed>();
-    if feed.settings == settings {
+    if feed.settings == settings && feed.dock_enabled == dock_enabled {
         return;
     }
     let keep_changed = feed.settings.as_ref().map(|s| s.keep_minutes) != settings.as_ref().map(|s| s.keep_minutes);
+    feed.dock_enabled = dock_enabled;
     feed.settings = settings;
     let Some(settings) = feed.settings.clone() else {
         // Removed: stop listening; waiting requests fall back to the agents' own prompts.
@@ -189,6 +192,13 @@ pub fn sync(cx: &mut App) {
         }
     }
     release_abandoned(feed);
+    feed.pending.retain(|id, pending| {
+        if settings.requests == Requests::Terminal || (!dock_enabled && pending.questions.is_some()) {
+            feed.sessions.resolve(*id, unix_now());
+            return false;
+        }
+        true
+    });
     if feed.readers.is_none() {
         feed.readers = Some(Default::default());
     }
@@ -316,7 +326,7 @@ fn follow_up(agent: Agent, discover: bool, cx: &mut App) {
 }
 
 fn working(sessions: &Sessions, agent: Agent) -> bool {
-    sessions.all().iter().any(|s| s.agent == agent && s.state == State::Working)
+    sessions.all().iter().any(|s| s.agent == agent && s.state != State::Done && s.request.is_none())
 }
 
 /// Looks at OpenCode's database until its process `pid` ends.
@@ -446,7 +456,8 @@ fn request(
     let category = rules::classify(&event.tool_name, &event.tool_input);
     let feed = cx.default_global::<Feed>();
     let allowed = feed.sessions.get(agent, &event.session_id).map(|s| s.allowed.clone()).unwrap_or_default();
-    let verdict = if questions.is_some() { Verdict::Ask } else { rules::verdict(settings, category, &allowed) };
+    let verdict =
+        if questions.is_some() { Verdict::Ask } else { rules::permission(agent, settings, category, &allowed) };
     let reply = match verdict {
         Verdict::Allow => Reply { decision: Decision::Allow, ..Reply::default() },
         Verdict::Deny => Reply {
@@ -544,9 +555,20 @@ pub fn open(session: &Session, _cx: &mut App) {
         std::thread::spawn(|| native::open_window(&process::Processes::snapshot().matching("antigravity.exe")));
         return;
     }
-    let (pids, cwd) = (session.pids.clone(), session.cwd.clone());
+    let (agent, pids, cwd) = (session.agent, session.pids.clone(), session.cwd.clone());
     std::thread::spawn(move || {
-        if !native::open_window(&pids) && !cwd.is_empty() {
+        if native::open_window(&pids) {
+            return;
+        }
+        let exe = match agent {
+            Agent::Codex => Some("codex.exe"),
+            Agent::Claude => Some("claude.exe"),
+            _ => None,
+        };
+        if exe.is_some_and(|name| native::open_window(&process::Processes::snapshot().matching(name))) {
+            return;
+        }
+        if !cwd.is_empty() {
             let _ = std::process::Command::new("explorer.exe").arg(&cwd).spawn();
         }
     });

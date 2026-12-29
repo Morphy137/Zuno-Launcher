@@ -19,6 +19,7 @@ pub struct Conversation {
     pub project: String,
     pub updated: i64,
     pub working: bool,
+    pub waiting: bool,
     pub completed: bool,
     pub model: String,
     pub generations: Vec<Generation>,
@@ -198,6 +199,7 @@ fn group_conversations(mut logs: Vec<Conversation>, parents: &HashMap<String, St
         if log.working {
             parent.helpers += 1;
             parent.working = true;
+            parent.waiting |= log.waiting;
             parent.completed = false;
         }
     }
@@ -247,6 +249,7 @@ fn query(path: &Path, stamp: (Stamp, Option<Stamp>), usage: bool) -> rusqlite::R
             })
             .unwrap_or_default(),
         updated,
+        waiting: status == 9, // CORTEX_STEP_STATUS_WAITING
         completed: kind == 15 && status == 3,
         ..Default::default()
     };
