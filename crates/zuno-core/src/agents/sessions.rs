@@ -72,6 +72,8 @@ pub struct Session {
     /// When the current or last turn started.
     pub turn: i64,
     pub updated: i64,
+    /// Previous scan when this turn was first seen running. Later scans can still see a stale file.
+    live_since: Option<i64>,
     pub finished: Option<i64>,
     /// Done because a turn ended, not just opened and waiting for its first prompt.
     pub ran: bool,
@@ -129,6 +131,7 @@ impl Session {
             started: now,
             turn: now,
             updated: now,
+            live_since: None,
             finished: None,
             ran: false,
             interrupted: false,
@@ -225,6 +228,7 @@ impl Session {
 
     pub fn finish(&mut self, now: i64) {
         self.state = State::Done;
+        self.live_since = None;
         self.ran = true;
         self.interrupted = false;
         self.helpers = 0;
@@ -340,13 +344,18 @@ impl Sessions {
             if news {
                 ended.push(theirs.id.clone());
             }
-            match ours {
+            let session = match ours {
                 Some(ours) => {
                     ours.update(theirs);
                     ours.ran |= news;
+                    ours
                 }
-                None => self.list.push(theirs.clone()),
-            }
+                None => {
+                    self.list.push(theirs.clone());
+                    self.list.last_mut().unwrap()
+                }
+            };
+            session.live_since = if session.state == State::Done { None } else { session.live_since.or(since) };
         }
         ended
     }
@@ -581,7 +590,7 @@ fn has_ended(ours: Option<&Session>, theirs: &Session, at: i64, since: Option<i6
     match ours {
         Some(ours) if ours.state != State::Done => {
             let current = ours.request.is_none() && theirs.updated >= ours.updated;
-            current && since.is_none_or(|since| at + LATE >= since)
+            current && ours.live_since.or(since).is_none_or(|since| at + LATE >= since)
         }
         _ => {
             let told = ours.filter(|s| s.ran).and_then(|s| s.finished);
@@ -796,6 +805,20 @@ mod tests {
         a.finish(412);
         assert!(merge(&mut sessions, &a, Some(410)).is_empty());
         assert!(merge(&mut sessions, &a, Some(412)).is_empty());
+    }
+
+    #[test]
+    fn a_late_completion_of_an_observed_turn_is_told_once() {
+        for agent in [Agent::Claude, Agent::Codex, Agent::Antigravity] {
+            let mut sessions = Sessions::default();
+            let mut files = Sessions::default();
+            files.push(Session::new(agent, "live", "", 100));
+            sessions.merge(&files, agent, Some(99));
+            sessions.merge(&files, agent, Some(120));
+            files.list[0].finish(110);
+            assert_eq!(sessions.merge(&files, agent, Some(125)), ["live"]);
+            assert!(sessions.merge(&files, agent, Some(126)).is_empty());
+        }
     }
 
     /// Opening an app lists its last session as idle since that moment, or writes its log again.

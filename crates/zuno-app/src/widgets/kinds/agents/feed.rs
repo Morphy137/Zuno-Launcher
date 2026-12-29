@@ -37,11 +37,11 @@ use crate::{
 const SHOWING: Duration = Duration::from_secs(4);
 const HIDDEN: Duration = Duration::from_secs(30);
 /// A burst of writes is read once it stops, or while it goes on.
-const PACE: Pace = Pace { quiet: Duration::from_millis(80), max_wait: Duration::from_millis(400) };
+const PACE: Pace = Pace { quiet: Duration::from_millis(35), max_wait: Duration::from_millis(150) };
 /// Shortest wait between two reads; a slow one waits [`REST_TIMES`] what it took, so that following
 /// an agent at work stays a small part of one core.
-const REST: Duration = Duration::from_millis(200);
-const REST_MAX: Duration = Duration::from_secs(2);
+const REST: Duration = Duration::from_millis(100);
+const REST_MAX: Duration = Duration::from_millis(400);
 const REST_TIMES: u32 = 30;
 /// How often OpenCode's database is looked at while OpenCode runs: it keeps the journal open, and
 /// Windows does not tell of those writes.
@@ -109,6 +109,10 @@ struct Feed {
     /// What tells that an agent wrote something.
     watches: HashMap<Agent, Watch>,
     writes: Option<(async_channel::Sender<Agent>, Task<()>)>,
+    /// A missed write must not leave a running turn waiting for the hidden widget's timer.
+    follow_up: HashMap<Agent, (Task<()>, bool)>,
+    /// A directory changed, possibly outside the cached set of logs.
+    discover: BTreeSet<Agent>,
     /// Looks at OpenCode's database while it runs.
     pulse: Option<Task<()>>,
     expiry: Option<Task<()>>,
@@ -241,7 +245,12 @@ fn watch(settings: &AgentsSettings, cx: &mut App) {
         let (tx, rx) = async_channel::unbounded();
         let listener = cx.spawn(async move |cx| {
             while let Ok(agent) = rx.recv().await {
-                cx.update(|cx| scan(BTreeSet::from([agent]), cx));
+                cx.update(|cx| {
+                    if matches!(agent, Agent::Claude | Agent::Codex) {
+                        follow_up(agent, true, cx);
+                    }
+                    scan(BTreeSet::from([agent]), cx);
+                });
             }
         });
         cx.default_global::<Feed>().writes = Some((tx, listener));
@@ -251,6 +260,8 @@ fn watch(settings: &AgentsSettings, cx: &mut App) {
     for agent in READ {
         if !agent_on(settings, agent) {
             feed.watches.remove(&agent);
+            feed.follow_up.remove(&agent);
+            feed.discover.remove(&agent);
         } else if !feed.watches.contains_key(&agent)
             && let Some(watch) = Watch::start("agents-watch", PACE, move || sources(agent), agent, tx.clone())
         {
@@ -278,6 +289,34 @@ fn sources(agent: Agent) -> Sources {
         Agent::Gemini => None,
     };
     source.into_iter().collect()
+}
+
+/// Read known files immediately. Group the more expensive search for newly active logs,
+/// and check working sessions even when Windows does not signal the last write.
+fn follow_up(agent: Agent, discover: bool, cx: &mut App) {
+    let feed = cx.default_global::<Feed>();
+    if let Some((_, search)) = feed.follow_up.get_mut(&agent) {
+        *search |= discover;
+        return;
+    }
+    let task = cx.spawn(async move |cx| {
+        cx.background_executor().timer(PULSE).await;
+        cx.update(|cx| {
+            let feed = cx.default_global::<Feed>();
+            let Some((_, search)) = feed.follow_up.remove(&agent) else { return };
+            if search {
+                feed.discover.insert(agent);
+            }
+            if search || working(&feed.sessions, agent) {
+                scan(BTreeSet::from([agent]), cx);
+            }
+        });
+    });
+    cx.default_global::<Feed>().follow_up.insert(agent, (task, discover));
+}
+
+fn working(sessions: &Sessions, agent: Agent) -> bool {
+    sessions.all().iter().any(|s| s.agent == agent && s.state == State::Working)
 }
 
 /// Looks at OpenCode's database until its process `pid` ends.
@@ -562,6 +601,7 @@ fn scan(agents: BTreeSet<Agent>, cx: &mut App) {
         return;
     }
     feed.scanning = true;
+    let discover: BTreeSet<_> = agents.iter().copied().filter(|agent| feed.discover.remove(agent)).collect();
     let everything = READ.iter().all(|agent| agents.contains(agent));
     let known = feed.sessions.all().to_vec();
     let watched = if everything { feed.sessions.watched() } else { Vec::new() };
@@ -571,6 +611,12 @@ fn scan(agents: BTreeSet<Agent>, cx: &mut App) {
         let work = cx.background_spawn(async move {
             let begun = Instant::now();
             let mut readers = readers.lock().unwrap_or_else(PoisonError::into_inner);
+            if discover.contains(&Agent::Claude) {
+                readers.claude.rediscover();
+            }
+            if discover.contains(&Agent::Codex) {
+                readers.codex.rediscover();
+            }
             let on = agents.into_iter().filter(|agent| agent_on(&settings, *agent));
             let mut old = Vec::new();
             let read: Vec<(Agent, Sessions, bool)> = on
@@ -651,6 +697,11 @@ fn apply(read: Vec<(Agent, Sessions, bool)>, old: Vec<Session>, gone: &[Watched]
     }
     let old = old.into_iter().filter(|s| agent_on(&settings, s.agent)).collect();
     let different = feed.recent.remember(old) | (feed.sessions != before);
+    for (agent, found, _) in read {
+        if agent != Agent::OpenCode && agent_on(&settings, agent) && working(&found, agent) {
+            follow_up(agent, false, cx);
+        }
+    }
     for (agent, id) in ended {
         finished(agent, &id, &settings, cx);
     }
