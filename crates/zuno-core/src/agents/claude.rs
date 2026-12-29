@@ -112,6 +112,11 @@ pub fn list_folder() -> Option<PathBuf> {
 }
 
 impl Reader {
+    /// Include newly active logs outside the current candidate list on the next read.
+    pub fn rediscover(&mut self) {
+        self.searched = None;
+    }
+
     /// The sessions as their files tell them now. One that was open and is not listed any more
     /// ended at `now`. `hooked` are the sessions known from hooks: older versions keep no list,
     /// so theirs are followed by their transcript.
@@ -520,6 +525,10 @@ mod tests {
         let mut sessions = reader.read(&files.0.0, &[], now);
         assert_eq!(sessions.all().len(), 2);
         assert_eq!(sessions.get(Agent::Claude, "a").unwrap().project, "demo");
+
+        files.say("new.jsonl", &[prompt("new", now)]);
+        reader.rediscover();
+        assert!(reader.read(&files.0.0, sessions.all(), now).get(Agent::Claude, "new").is_some());
 
         let mut end = answer("m1", 5, json!({"type":"text"}));
         end["message"]["stop_reason"] = json!("end_turn");

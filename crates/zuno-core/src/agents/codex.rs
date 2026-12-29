@@ -63,6 +63,11 @@ pub struct Reader {
 }
 
 impl Reader {
+    /// Include newly active logs outside the current candidate list on the next read.
+    pub fn rediscover(&mut self) {
+        self.looked = None;
+    }
+
     /// The sessions as their files tell them now.
     pub fn read(&mut self, root: &Path, now: i64) -> Sessions {
         let files = self.recent_files(root);
@@ -552,5 +557,9 @@ mod tests {
         let mut reader = Reader::default();
         assert_eq!(reader.read(&logs.0.0, 1).all().len(), 3);
         assert_eq!(reader.read(&logs.0.0, 2).all().len(), 3);
+        logs.say("2026/10/01", "resumed", &[r#"{"type":"session_meta","payload":{"id":"resumed"}}"#]);
+        assert_eq!(reader.read(&logs.0.0, 3).all().len(), 3);
+        reader.rediscover();
+        assert!(reader.read(&logs.0.0, 4).get(Agent::Codex, "resumed").is_some());
     }
 }
