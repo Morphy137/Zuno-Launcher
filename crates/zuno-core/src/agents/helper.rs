@@ -83,7 +83,7 @@ mod tests {
                 Some("ls") => Decision::Allow,
                 _ => Decision::Pass,
             };
-            responder.send(&Reply { decision, message: None }.line());
+            responder.send(&Reply { decision, ..Reply::default() }.line());
         })
         .unwrap();
         let ask = |command: &str| {

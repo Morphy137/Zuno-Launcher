@@ -68,7 +68,7 @@ impl EventKind {
         }
     }
 
-    /// Only a permission request waits for an answer; every other event is reported and goes on.
+    /// Events that always wait. PreToolUse waits only for AskUserQuestion.
     pub fn waits(self) -> bool {
         self == Self::PermissionRequest
     }
@@ -152,6 +152,8 @@ pub struct Reply {
     /// Shown to the agent with a denial.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_input: Option<Value>,
 }
 
 impl Reply {
@@ -173,10 +175,25 @@ impl Reply {
 
 /// What the helper prints for the agent, or `None` to print nothing (no decision).
 pub fn hook_output(kind: EventKind, reply: &Reply) -> Option<String> {
+    if kind == EventKind::PreToolUse {
+        let mut output = json!({"hookEventName":"PreToolUse"});
+        match reply.decision {
+            Decision::Pass => return None,
+            Decision::Allow => {
+                output["permissionDecision"] = json!("allow");
+                output["updatedInput"] = reply.updated_input.clone()?;
+            }
+            Decision::Deny => {
+                output["permissionDecision"] = json!("deny");
+                output["permissionDecisionReason"] = json!(reply.message);
+            }
+        }
+        return Some(json!({"hookSpecificOutput":output}).to_string());
+    }
     if kind != EventKind::PermissionRequest {
         return None;
     }
-    let decision = match reply.decision {
+    let mut decision = match reply.decision {
         Decision::Pass => return None,
         Decision::Allow => json!({ "behavior": "allow" }),
         Decision::Deny => json!({
@@ -184,6 +201,9 @@ pub fn hook_output(kind: EventKind, reply: &Reply) -> Option<String> {
             "message": reply.message.clone().unwrap_or_else(|| "Denied in Zuno.".into()),
         }),
     };
+    if let (Decision::Allow, Some(input)) = (reply.decision, &reply.updated_input) {
+        decision["updatedInput"] = input.clone();
+    }
     Some(json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": decision } }).to_string())
 }
 
@@ -219,7 +239,7 @@ mod tests {
         let original = envelope(json!({ "a": 1 }));
         let line = serde_json::to_string(&original).unwrap();
         assert_eq!(serde_json::from_str::<Envelope>(&line).unwrap(), original);
-        let reply = Reply { decision: Decision::Deny, message: Some("no".into()) };
+        let reply = Reply { decision: Decision::Deny, message: Some("no".into()), ..Reply::default() };
         assert_eq!(Reply::parse(&reply.line()), reply);
         assert_eq!(Reply::parse("garbage"), Reply::pass());
         assert_eq!(Reply::parse("{}"), Reply::pass());
@@ -227,12 +247,12 @@ mod tests {
 
     #[test]
     fn only_a_decided_permission_request_prints_output() {
-        let allow = Reply { decision: Decision::Allow, message: None };
+        let allow = Reply { decision: Decision::Allow, ..Reply::default() };
         let out: Value = serde_json::from_str(&hook_output(EventKind::PermissionRequest, &allow).unwrap()).unwrap();
         assert_eq!(out["hookSpecificOutput"]["hookEventName"], "PermissionRequest");
         assert_eq!(out["hookSpecificOutput"]["decision"]["behavior"], "allow");
 
-        let deny = Reply { decision: Decision::Deny, message: Some("Destructive".into()) };
+        let deny = Reply { decision: Decision::Deny, message: Some("Destructive".into()), ..Reply::default() };
         let out: Value = serde_json::from_str(&hook_output(EventKind::PermissionRequest, &deny).unwrap()).unwrap();
         assert_eq!(out["hookSpecificOutput"]["decision"]["behavior"], "deny");
         assert_eq!(out["hookSpecificOutput"]["decision"]["message"], "Destructive");

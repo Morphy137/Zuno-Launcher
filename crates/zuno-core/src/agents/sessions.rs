@@ -1,7 +1,7 @@
 //! The sessions the widget shows, built from hook events and session files. Pure: time is passed
 //! in (Unix seconds).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
 use super::{
     Agent, project_name,
@@ -84,6 +84,7 @@ pub struct Session {
     pub helpers: usize,
     /// Asked in the widget, waiting for the user.
     pub request: Option<Request>,
+    queued: VecDeque<Request>,
     /// Categories the user allowed for the rest of this session.
     pub allowed: Vec<Category>,
     /// The agent's process and its ancestors: whether it is still there, and its terminal.
@@ -136,10 +137,15 @@ impl Session {
             model: String::new(),
             helpers: 0,
             request: None,
+            queued: VecDeque::new(),
             allowed: Vec::new(),
             pids: Vec::new(),
             transcript: String::new(),
         }
+    }
+
+    pub fn requests(&self) -> impl Iterator<Item = &Request> {
+        self.request.iter().chain(&self.queued)
     }
 
     pub fn key(&self) -> (Agent, &str) {
@@ -227,6 +233,7 @@ impl Session {
         self.finished = Some(now);
         self.updated = now;
         self.request = None;
+        self.queued.clear();
         self.doing = None;
     }
 
@@ -369,7 +376,7 @@ impl Sessions {
             if session.updated != lost.updated || session.state == State::Done {
                 continue;
             }
-            requests.extend(session.request.as_ref().map(|r| r.id));
+            requests.extend(session.requests().map(|r| r.id));
             session.interrupt(now);
         }
         requests
@@ -451,12 +458,21 @@ impl Sessions {
     ) -> u64 {
         self.next_request += 1;
         let id = self.next_request;
-        let text = rules::request_text(&event.tool_name, &event.tool_input);
+        let text = if event.tool_name == "AskUserQuestion" {
+            event.tool_input["questions"][0]["question"].as_str().unwrap_or(&event.tool_name).to_owned()
+        } else {
+            rules::request_text(&event.tool_name, &event.tool_input)
+        };
         let session = self.entry(agent, &event.session_id, &event.cwd, now);
         if !pids.is_empty() {
             session.pids = pids.to_vec();
         }
-        session.request = Some(Request { id, category, tool: event.tool_name.clone(), text, asked_at: now, wait });
+        let request = Request { id, category, tool: event.tool_name.clone(), text, asked_at: now, wait };
+        if session.request.is_some() {
+            session.queued.push_back(request);
+        } else {
+            session.request = Some(request);
+        }
         session.state = State::Waiting;
         session.finished = None;
         session.updated = now;
@@ -465,9 +481,15 @@ impl Sessions {
 
     /// Closes request `id` (answered, timed out or abandoned); the session goes on working.
     pub fn resolve(&mut self, id: u64, now: i64) -> Option<&mut Session> {
-        let session = self.list.iter_mut().find(|s| s.request.as_ref().is_some_and(|r| r.id == id))?;
-        session.request = None;
-        session.state = State::Working;
+        let session = self.list.iter_mut().find(|s| s.requests().any(|r| r.id == id))?;
+        if session.request.as_ref().is_some_and(|r| r.id == id) {
+            session.request = session.queued.pop_front();
+        } else {
+            session.queued.retain(|r| r.id != id);
+        }
+        if session.request.is_none() {
+            session.state = State::Working;
+        }
         session.updated = now;
         Some(session)
     }
@@ -492,7 +514,9 @@ impl Sessions {
         let mut list: Vec<&Session> = self.list.iter().collect();
         list.sort_by(|a, b| {
             rank(a).cmp(&rank(b)).then_with(|| match (&a.request, &b.request) {
-                (Some(x), Some(y)) => x.asked_at.cmp(&y.asked_at),
+                (Some(x), Some(y)) => x.id.cmp(&y.id),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
                 _ => b.updated.cmp(&a.updated),
             })
         });
@@ -590,6 +614,23 @@ mod tests {
 
     fn event(kind: EventKind, session: &str) -> HookEvent {
         HookEvent { kind: Some(kind), session_id: session.into(), cwd: r"C:\code\zuno".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn concurrent_requests_remain_ordered_even_when_another_expires() {
+        let mut sessions = Sessions::default();
+        let mut ask = |name| {
+            sessions.ask(Agent::Claude, &event(EventKind::PermissionRequest, name), Category::EditFiles, &[], 60, 5)
+        };
+        let (first, second, third, fourth) = (ask("a"), ask("b"), ask("a"), ask("a"));
+        sessions.resolve(third, 10);
+        assert_eq!(sessions.first_request().unwrap().1.id, first);
+        assert_eq!(sessions.resolve(first, 11).unwrap().state, State::Waiting);
+        assert_eq!(sessions.first_request().unwrap().1.id, second);
+        sessions.resolve(second, 11);
+        assert_eq!(sessions.first_request().unwrap().1.id, fourth);
+        assert!(sessions.resolve(first, 12).is_none());
+        assert_eq!(sessions.resolve(fourth, 13).unwrap().state, State::Working);
     }
 
     #[test]

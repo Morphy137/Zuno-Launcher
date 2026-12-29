@@ -19,6 +19,7 @@ pub mod opencode;
 pub mod pipe;
 pub mod process;
 pub mod protocol;
+pub mod questions;
 pub mod rules;
 pub mod sessions;
 mod tail;
