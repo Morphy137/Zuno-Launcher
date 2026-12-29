@@ -1087,6 +1087,7 @@
   "widgets.agents.settings.sound": "Sound on request",
   "widgets.agents.settings.notify": "Notify when done",
   "widgets.agents.settings.agents": "Agents",
+  "widgets.agents.settings.hooksDisabled": "Hooks disabled in Claude",
   "widgets.agents.settings.hooksInstalled": "Permission hooks installed",
   "widgets.agents.settings.hooksOutdated": "Hooks need reinstalling",
   "widgets.agents.settings.hooksMissing": "Permission hooks not installed",

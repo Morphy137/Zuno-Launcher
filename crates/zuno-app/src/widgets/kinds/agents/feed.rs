@@ -427,7 +427,17 @@ fn tick(cx: &mut App) {
     let Some(seconds) = next else { return };
     let clock = cx.spawn(async move |cx| {
         cx.background_executor().timer(Duration::from_secs(seconds as u64)).await;
-        cx.update(changed);
+        cx.update(|cx| {
+            let feed = cx.default_global::<Feed>();
+            feed.pending.retain(|id, request| {
+                if request.responder.connected() {
+                    return true;
+                }
+                feed.sessions.resolve(*id, unix_now());
+                false
+            });
+            changed(cx);
+        });
     });
     cx.default_global::<Feed>().clock = Some(clock);
 }

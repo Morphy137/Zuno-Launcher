@@ -143,11 +143,12 @@ fn parse(text: &str) -> Result<Map<String, Value>, Error> {
 
 fn is_ours(target: Target, handler: &Value) -> bool {
     if target == Target::Codex {
-        return handler["type"] == "command" && handler["command"].as_str().is_some_and(|c| {
-            c.contains(
+        return handler["type"] == "command"
+            && handler["command"].as_str().is_some_and(|c| {
+                c.contains(
                 r#"/System32/WindowsPowerShell/v1.0/powershell.exe -NoLogo -NoProfile -NonInteractive -Command "& "#,
             ) && c.contains(" --agent-hook PermissionRequest --agent codex")
-        });
+            });
     }
     let in_args =
         handler.get("args").and_then(Value::as_array).is_some_and(|a| a.iter().any(|v| v.as_str() == Some(HOOK_ARG)));
@@ -222,6 +223,9 @@ pub fn status(text: &str, command: &Command) -> Status {
         group.get("hooks").and_then(Value::as_array).into_iter().flatten().any(|h| is_ours(command.target, h))
     });
     match (command.target.events().iter().copied().all(ours), any) {
+        (true, _) if command.target == Target::Claude && root.get("disableAllHooks") == Some(&Value::Bool(true)) => {
+            Status::Disabled
+        }
         (true, _) => Status::Installed,
         (false, true) => Status::Outdated,
         (false, false) => Status::Missing,
@@ -231,6 +235,7 @@ pub fn status(text: &str, command: &Command) -> Status {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     Installed,
+    Disabled,
     /// Zuno's hooks are there but run another path or miss events.
     Outdated,
     Missing,
@@ -297,6 +302,12 @@ mod tests {
   },
   "permissions": { "allow": ["Bash(git status)"] }
 }"#;
+
+    #[test]
+    fn disabled_claude_hooks_are_not_reported_as_active() {
+        let (text, _) = install(r#"{"disableAllHooks":true}"#, &command()).unwrap();
+        assert_eq!(status(&text, &command()), Status::Disabled);
+    }
 
     #[test]
     fn install_merges_without_clobbering() {

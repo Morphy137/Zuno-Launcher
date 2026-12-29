@@ -319,6 +319,7 @@ fn hook_row(look: &Look, target: Target, on: bool, reading: Div, cx: &App) -> Di
     let (hooks, path) = hook_status(target);
     let detail = match hooks {
         Status::Installed => t(cx, "widgets.agents.settings.hooksInstalled"),
+        Status::Disabled => t(cx, "widgets.agents.settings.hooksDisabled"),
         Status::Outdated => t(cx, "widgets.agents.settings.hooksOutdated"),
         Status::Missing => t(cx, "widgets.agents.settings.hooksMissing"),
         Status::Unreadable => t(cx, "widgets.agents.settings.hooksUnreadable"),

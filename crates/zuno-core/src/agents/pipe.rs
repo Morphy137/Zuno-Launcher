@@ -5,7 +5,7 @@
 use std::{
     fs::File,
     io::{BufRead as _, BufReader, Write as _},
-    os::windows::io::{FromRawHandle as _, OwnedHandle},
+    os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -19,7 +19,7 @@ use windows::{
         Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX},
         System::Pipes::{
             ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
-            PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, WaitNamedPipeW,
+            PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, PeekNamedPipe, WaitNamedPipeW,
         },
     },
     core::HSTRING,
@@ -95,6 +95,13 @@ pub struct Responder {
 }
 
 impl Responder {
+    /// The agent may dismiss the prompt or terminate its helper while it waits in the queue.
+    pub fn connected(&self) -> bool {
+        let handle = HANDLE(self.file.as_raw_handle());
+        // The input line has already been consumed and no other thread uses this server handle.
+        unsafe { PeekNamedPipe(handle, None, 0, None, None, None) }.is_ok()
+    }
+
     pub fn send(mut self, line: &str) {
         let _ = self.file.write_all(line.as_bytes());
         let _ = self.file.flush();
@@ -230,6 +237,19 @@ mod tests {
                 responder.send(&line);
             }
         });
+    }
+
+    #[test]
+    fn a_cancelled_hook_can_be_removed_before_its_deadline() {
+        let pipe = name(Some(&format!("cancel-{}", std::process::id())));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _server = serve(&pipe, move |_, responder| tx.send(responder).unwrap()).unwrap();
+        let mut client = connect(&pipe).unwrap();
+        client.write_all(b"ask\n").unwrap();
+        let responder = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(responder.connected());
+        drop(client);
+        assert!(!responder.connected());
     }
 
     #[test]
