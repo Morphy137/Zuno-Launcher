@@ -13,7 +13,7 @@ use super::protocol::EventKind;
 
 /// The argument that marks Zuno's handlers.
 pub const HOOK_ARG: &str = "--agent-hook";
-/// Seconds Claude Code waits for a permission request: longer than any widget timeout (Zuno
+/// Seconds Claude Code waits for a permission request or question: longer than any widget timeout (Zuno
 /// answers within the user's own limit).
 const REQUEST_TIMEOUT: u64 = 900;
 /// Seconds for the other events, which Zuno answers at once.
@@ -51,7 +51,8 @@ impl Command {
     fn handler(&self, event: EventKind) -> Value {
         let mut args = vec![HOOK_ARG.to_string(), event.name().to_string()];
         args.extend(self.extra.iter().cloned());
-        let timeout = if event.waits() { REQUEST_TIMEOUT } else { EVENT_TIMEOUT };
+        // Claude starts the hook timer before the helper can inspect the tool name.
+        let timeout = if event.waits() || event == EventKind::PreToolUse { REQUEST_TIMEOUT } else { EVENT_TIMEOUT };
         json!({ "type": "command", "command": self.exe, "args": args, "timeout": timeout })
     }
 }
@@ -245,6 +246,25 @@ mod tests {
         // Keys keep their order: the user's file reads the same.
         assert!(text.find("\"model\"").unwrap() < text.find("\"hooks\"").unwrap());
         assert_eq!(status(&text, &command()), Status::Installed);
+    }
+
+    #[test]
+    fn an_old_pre_tool_timeout_needs_reinstallation_even_with_the_same_executable() {
+        let command = Command {
+            exe: "C:/Program Files/Zuno Launcher/zuno.exe".into(),
+            extra: vec!["--zuno-pipe".into(), "qa agents".into()],
+        };
+        let mut root: Value = serde_json::from_str(&preview(&command)).unwrap();
+        let handler = &mut root["hooks"]["PreToolUse"][0]["hooks"][0];
+        assert_eq!(handler["command"], command.exe);
+        assert_eq!(handler["args"], json!(["--agent-hook", "PreToolUse", "--zuno-pipe", "qa agents"]));
+        assert_eq!(handler["timeout"], REQUEST_TIMEOUT);
+        handler["timeout"] = json!(EVENT_TIMEOUT);
+        let old = root.to_string();
+        assert_eq!(status(&old, &command), Status::Outdated);
+        let (new, _) = install(&old, &command).unwrap();
+        assert_eq!(new, preview(&command));
+        assert_eq!(status(&new, &command), Status::Installed);
     }
 
     #[test]

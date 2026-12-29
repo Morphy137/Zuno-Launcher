@@ -10,7 +10,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use windows::{
@@ -72,13 +72,19 @@ pub fn request(pipe: &str, line: &str, wait: Option<Duration>) -> Option<String>
 
 fn connect(pipe: &str) -> Option<File> {
     let open = || std::fs::OpenOptions::new().read(true).write(true).open(pipe);
-    match open() {
-        Ok(file) => Some(file),
-        // Every instance is taken: wait briefly for a free one.
-        Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) => {
-            unsafe { WaitNamedPipeW(&HSTRING::from(pipe), 500) }.as_bool().then(open)?.ok()
+    let deadline = Instant::now() + Duration::from_millis(500);
+    loop {
+        match open() {
+            Ok(file) => return Some(file),
+            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) => {
+                // WaitNamedPipe does not reserve the instance. A concurrent hook can take it first.
+                let remaining = deadline.saturating_duration_since(Instant::now()).as_millis() as u32;
+                if remaining == 0 || !unsafe { WaitNamedPipeW(&HSTRING::from(pipe), remaining) }.as_bool() {
+                    return None;
+                }
+            }
+            Err(_) => return None,
         }
-        Err(_) => None,
     }
 }
 
@@ -201,6 +207,29 @@ mod tests {
         drop(server);
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(request(&pipe, "ask\n", Some(Duration::from_millis(300))), None);
+    }
+
+    #[test]
+    fn concurrent_hooks_receive_their_own_replies_in_reverse_order() {
+        let pipe = name(Some(&format!("burst-{}", std::process::id())));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _server = serve(&pipe, move |line, responder| tx.send((line, responder)).unwrap()).unwrap();
+        const COUNT: usize = 12;
+        let start = std::sync::Barrier::new(COUNT);
+        std::thread::scope(|scope| {
+            for i in 0..COUNT {
+                let (pipe, start) = (&pipe, &start);
+                scope.spawn(move || {
+                    let line = format!("{i}\n");
+                    start.wait();
+                    assert_eq!(request(pipe, &line, Some(Duration::from_secs(5))), Some(line));
+                });
+            }
+            let pending: Vec<_> = (0..COUNT).map(|_| rx.recv_timeout(Duration::from_secs(3)).unwrap()).collect();
+            for (line, responder) in pending.into_iter().rev() {
+                responder.send(&line);
+            }
+        });
     }
 
     #[test]
