@@ -54,7 +54,8 @@ pub fn handle(pipe: &str, agent: Agent, event: &str, input: &str, pids: Vec<u32>
     line.push('\n');
     // A request waits for the user (Zuno applies their timeout); the agent's own hook timeout is
     // the outer bound.
-    let wait = if kind.waits() { None } else { Some(EVENT_WAIT) };
+    let question = kind == EventKind::PreToolUse && envelope.payload["tool_name"] == "AskUserQuestion";
+    let wait = if kind.waits() || question { None } else { Some(EVENT_WAIT) };
     let reply = Reply::parse(&pipe::request(pipe, &line, wait)?);
     hook_output(kind, &reply)
 }
@@ -97,6 +98,20 @@ mod tests {
         assert_eq!(ask("cargo build"), None);
         // Other events print nothing, whatever Zuno answers.
         assert_eq!(handle(&pipe, Agent::Claude, "Stop", "{}", vec![]), None);
+    }
+
+    #[test]
+    fn a_question_waits_beyond_the_normal_event_deadline() {
+        let pipe = pipe::name(Some(&format!("question-{}", std::process::id())));
+        let _server = pipe::serve(&pipe, |_, responder| {
+            std::thread::sleep(EVENT_WAIT + Duration::from_millis(250));
+            responder.send(&Reply::pass().line());
+        })
+        .unwrap();
+        let started = std::time::Instant::now();
+        let input = r#"{"tool_name":"AskUserQuestion","tool_input":{"questions":[]}}"#;
+        assert_eq!(handle(&pipe, Agent::Claude, "PreToolUse", input, vec![]), None);
+        assert!(started.elapsed() >= EVENT_WAIT + Duration::from_millis(250));
     }
 
     #[test]
