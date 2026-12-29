@@ -846,15 +846,21 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
 
 - **Agents widget** (2026-12-12): live coding-agent sessions and their permission requests (feature `agents`;
   nothing starts until the widget is placed).
+  - **Session names** (2026-12-28). Use Claude Code's custom title or session name, Codex's
+    thread name from its state database or session index, and Antigravity's conversation title.
+    Fall back to the project or the agent. Never derive a name from the first prompt.
   - **Claude Code sessions come from its own files** (2026-12-24): `~/.claude/sessions` lists the open ones and their
     transcripts say what they do, appended bytes only. Clients without a session list are followed from up to
     16 recent primary project logs, initially reading the last MiB of each. Listed sessions and hooks take
     precedence. Five minutes of silence in an unfinished unlisted session ends tracking without a completion
-    notification. Hooks are only needed for permission requests. A session whose
+    notification. Hooks enable replies to permissions and questions. A session whose
     process is gone ends as interrupted.
   - **The end of a turn is told at once** (2026-12-27; before, up to 30 s later, the period of the reads). Windows tells
-    of what Claude Code (its session list) and Codex (its logs) write, and only that agent is read, with a rest
-    between reads. OpenCode keeps its database journal open and Windows does not tell of those writes, so while
+    of changes to Claude Code sessions and projects, Codex logs and Antigravity conversations.
+    Group writes for 35–150 ms and rest 100–400 ms between reads. Recheck active agents after one second
+    while Windows may buffer writes, including a fresh search after changes to Claude or Codex logs.
+    For a turn observed in progress, compare a late completion with when it was first seen.
+    OpenCode keeps its database journal open and Windows does not tell of those writes, so while
     `opencode.exe` runs the journal's size and time are looked at once a second. The full read, every 4 s while a
     surface shows and 30 s otherwise, stays for what is on screen and as a safety net.
   - **Only turns seen going are told** (2026-12-27): a session that Zuno saw working and then ends, or a turn that starts
@@ -869,8 +875,10 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     `args`, no shell quoting); the helper reads the hook JSON from stdin, sends one line to the running Zuno over
     the named pipe `\\.\pipe\zuno-agents[-<ZUNO_ISOLATED tag>]` (local clients only, first instance only) and
     prints the answer. Events: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest,
-    Notification, Stop, SessionEnd. Only PermissionRequest waits for an answer (hook timeout 900 s; the others
-    10 s and the helper gives up after 2 s).
+    Notification, Stop, SessionEnd. PermissionRequest and AskUserQuestion in PreToolUse wait for
+    answers. Both hook registrations use 900 s to cover the widget timeout. Other PreToolUse events
+    return immediately, with the same two-second helper deadline as other non-interactive events.
+    Earlier registrations with a short PreToolUse timeout are marked for reinstallation.
   - **Never blocks the agent:** with no pipe (Zuno closed, widget not placed) the helper exits 0 at once with no
     output, so Claude Code does what it would without Zuno; the same when Zuno quits mid-request. A Zuno-side
     pass also prints nothing.
@@ -878,15 +886,27 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
     Claude Code's `settings.json` (honours `CLAUDE_CONFIG_DIR`) keeping key order and every other hook, replaces
     older Zuno entries, writes atomically and keeps `settings.json.zuno-backup`; an unreadable file is never
     touched. Remove hooks takes out only Zuno's handlers (and the groups/events they leave empty). Status:
-    installed / outdated (another exe path) / missing. Risk: a Claude Code too old to read `args` would run
+    installed / disabled in user settings / outdated (another path, missing event or old timeout) / missing.
+    A Claude Code version too old to read `args` would run
     `zuno.exe` bare (it just opens or focuses Zuno).
   - **Antigravity sessions** (2026-12-28). A missing live toggle inherits the prior Agent usage opt-in.
     The two settings can then change independently. Recent steps determine activity. Timeouts do not send
-    completion notifications. Opening a session focuses the editor when available.
+    completion notifications. A waiting step (status 9) opens a notice in the dock. The user
+    answers in Antigravity. Opening a session focuses the editor when available.
   - **Codex: read-only session files** (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl`, the two newest days
     plus periodic checks of older folders, appended bytes only). Active subagents have a separate count on
-    their parent card. Usage totals keep the parent session ID. Codex has hooks too, but Zuno does
-    not install them (Windows shell and args unverified); no permission answers for Codex.
+    their parent card. Usage totals keep the parent session ID. A synchronous request_user_input
+    call offers to open Codex until its result arrives. On explicit installation, the separate
+    PermissionRequest handler in $CODEX_HOME/hooks.json can receive decisions from Zuno after
+    the user reviews and trusts it in Codex. An escalation always needs an explicit decision,
+    even for an otherwise allowed read or test. Deny rules still apply.
+  - **Dock requests** (2026-12-28). With Agents placed in the dock and widget requests selected,
+    a waiting session reveals its preview even in click mode. Respect fullscreen suppression.
+    Pending requests queue in arrival order, including simultaneous requests in the same session.
+    Buttons target the displayed request ID. The visible queue discards disconnected helpers. Claude Code questions show the options and descriptions,
+    support multiple questions and selections, and return the original input plus answers. An
+    unsupported form or absent dock hands the question back to Claude. A read-only signal offers
+    to open the client instead of presenting a decision the client cannot receive.
   - **Gemini CLI** is "Not installed" unless `gemini` is on PATH (`~/.gemini` alone is not a signal); its
     sessions are not followed yet.
   - **Rules:** Allow / Ask / Deny per category (read files, run tests, edit files, other commands, network,
