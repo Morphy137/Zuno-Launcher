@@ -94,7 +94,7 @@ pub fn widget_of(control: Control) -> Option<WidgetKind> {
         Control::Focus | Control::FocusToggle | Control::FocusStop => Some(WidgetKind::Focus),
         Control::Discord => Some(WidgetKind::Discord),
         Control::Usage => Some(WidgetKind::AgentUsage),
-        Control::Agents | Control::AgentsAllow | Control::AgentsDeny => Some(WidgetKind::Agents),
+        Control::Agents | Control::AgentsAllow(_) | Control::AgentsDeny(_) => Some(WidgetKind::Agents),
         Control::Games | Control::GamesDone => Some(WidgetKind::GameReminders),
         Control::Github | Control::GithubRerun => Some(WidgetKind::Github),
         Control::Actions | Control::Action(_) => Some(WidgetKind::ZunoActions),

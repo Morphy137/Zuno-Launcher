@@ -75,7 +75,7 @@ impl Kind {
             Control::Usage => Self::Usage,
             Control::Actions | Control::Action(_) => Self::Actions,
             Control::Games | Control::GamesDone => Self::Games,
-            Control::Agents | Control::AgentsAllow | Control::AgentsDeny => Self::Agents,
+            Control::Agents | Control::AgentsAllow(_) | Control::AgentsDeny(_) => Self::Agents,
             Control::Renewal => Self::Subs,
             Control::Github | Control::GithubRerun => Self::Github,
             _ => return None,

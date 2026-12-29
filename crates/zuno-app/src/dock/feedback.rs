@@ -16,7 +16,7 @@ use super::{Control, Dock};
 fn parent(control: Control) -> Option<Control> {
     match control {
         Control::GamesDone => Some(Control::Games),
-        Control::AgentsAllow | Control::AgentsDeny => Some(Control::Agents),
+        Control::AgentsAllow(_) | Control::AgentsDeny(_) => Some(Control::Agents),
         Control::GithubRerun => Some(Control::Github),
         Control::OpenAppsIcon(_) => Some(Control::OpenApps),
         _ => None,
@@ -47,7 +47,7 @@ impl Dock {
         }
         match control {
             Control::Discord | Control::Github | Control::GithubRerun => true,
-            Control::AgentsAllow | Control::AgentsDeny | Control::GamesDone => true,
+            Control::AgentsAllow(_) | Control::AgentsDeny(_) | Control::GamesDone => true,
             Control::Previous | Control::PlayPause | Control::Next | Control::Shuffle | Control::Repeat => true,
             Control::FocusToggle | Control::FocusStop | Control::Action(_) | Control::OpenAppsIcon(_) => true,
             Control::Track => self.track_opens(cx),

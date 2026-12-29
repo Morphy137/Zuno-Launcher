@@ -808,11 +808,11 @@ impl Render for Dock {
                     .into_any_element(),
             ));
             // The buttons first: the first hit wins.
-            if let Some((allow, deny)) = buttons {
+            if let Some((id, allow, deny)) = buttons {
                 let side = crate::widgets::kinds::agents::dock::BUTTON_SIZE + 4.0;
                 let y = well_y + u((WELL_HEIGHT - side) / 2.0);
-                hits.push((Control::AgentsAllow, rect(x + u(allow - 2.0), y, u(side), u(side))));
-                hits.push((Control::AgentsDeny, rect(x + u(deny - 2.0), y, u(side), u(side))));
+                hits.push((Control::AgentsAllow(id), rect(x + u(allow - 2.0), y, u(side), u(side))));
+                hits.push((Control::AgentsDeny(id), rect(x + u(deny - 2.0), y, u(side), u(side))));
             }
             hits.push((Control::Agents, rect(x, well_y, w, u(WELL_HEIGHT))));
         }
@@ -979,7 +979,12 @@ impl Render for Dock {
         let mut overlay_animating = false;
         if self.mode == Mode::Expanded {
             let mut wanted = self.wanted_flyout();
+            #[cfg(feature = "agents")]
+            let alert = self.agent_alert.is_some() && wanted == Some(Kind::Agents);
+            #[cfg(not(feature = "agents"))]
+            let alert = false;
             if let Some(kind) = wanted
+                && !alert
                 && !is_visible_part(part_of_flyout(kind), self)
             {
                 self.close_flyout_kind(kind, cx);

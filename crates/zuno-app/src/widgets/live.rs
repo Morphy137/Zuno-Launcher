@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use zuno_core::widgets::WidgetKind;
-use zuno_shell::gpui::{App, AppContext as _, Context, Entity, Global};
+use zuno_shell::gpui::{App, AppContext as _, Context, Entity, Global, Window};
 
 /// A surface that can show a widget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +51,17 @@ pub fn observe<V: 'static>(kind: WidgetKind, showing: impl Fn(&V) -> bool + 'sta
 pub fn follow<V: 'static>(kind: WidgetKind, changed: impl Fn(&mut V, &mut Context<V>) + 'static, cx: &mut Context<V>) {
     let pulse = pulse(kind, cx);
     cx.observe(&pulse, move |view, _, cx| changed(view, cx)).detach();
+}
+
+#[cfg(feature = "agents")]
+pub fn follow_in<V: 'static>(
+    kind: WidgetKind,
+    window: &mut Window,
+    changed: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) {
+    let pulse = pulse(kind, cx);
+    cx.observe_in(&pulse, window, move |view, _, window, cx| changed(view, window, cx)).detach();
 }
 
 /// [`observe`] for a condition that needs the app.

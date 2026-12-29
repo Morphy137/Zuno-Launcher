@@ -15,13 +15,14 @@ use zuno_core::{
     agents::{
         Agent, antigravity, claude, codex, native, opencode, pipe, process,
         protocol::{Decision, Envelope, EventKind, HookEvent, Reply},
+        questions::Questions,
         rules::{self, Verdict},
         sessions::{Change, Recent, Session, Sessions, State, Watched},
         unix_now,
     },
     widgets::{
         WidgetKind,
-        agents::{AgentsSettings, Then},
+        agents::{AgentsSettings, Requests, Then},
     },
 };
 use zuno_shell::gpui::{App, AppContext as _, Global, Task};
@@ -54,6 +55,7 @@ struct Incoming {
 }
 
 struct Pending {
+    questions: Option<Questions>,
     responder: pipe::Responder,
     _timeout: Task<()>,
 }
@@ -182,6 +184,7 @@ pub fn sync(cx: &mut App) {
             feed.unavailable.remove(&agent);
         }
     }
+    release_abandoned(feed);
     if feed.readers.is_none() {
         feed.readers = Some(Default::default());
     }
@@ -326,12 +329,20 @@ fn receive(incoming: Incoming, cx: &mut App) {
         return responder.send(&Reply::pass().line());
     }
     let event = HookEvent::of(&envelope);
+    if event.session_id.is_empty() {
+        return responder.send(&Reply::pass().line());
+    }
     let now = unix_now();
-    if event.kind == Some(EventKind::PermissionRequest) {
+    if event.kind == Some(EventKind::PermissionRequest)
+        || (event.kind == Some(EventKind::PreToolUse) && event.tool_name == "AskUserQuestion")
+    {
         return request(envelope.agent, &event, &envelope.pids, responder, &settings, cx);
     }
     responder.send(&Reply::pass().line());
     let change = feed.sessions.apply(envelope.agent, &event, &envelope.pids, now);
+    if matches!(event.kind, Some(EventKind::Stop | EventKind::SessionEnd)) {
+        release_abandoned(feed);
+    }
     if change == Change::Finished {
         finished(envelope.agent, &event.session_id, &settings, cx);
     }
@@ -339,6 +350,10 @@ fn receive(incoming: Incoming, cx: &mut App) {
         expire(cx);
         changed(cx);
     }
+}
+
+fn release_abandoned(feed: &mut Feed) {
+    feed.pending.retain(|id, _| feed.sessions.all().iter().any(|s| s.requests().any(|r| r.id == *id)));
 }
 
 /// The sessions changed: the surfaces redraw and their clock follows.
@@ -377,12 +392,29 @@ fn request(
     settings: &AgentsSettings,
     cx: &mut App,
 ) {
+    // Only the dock can present a complete questionnaire. Without it Claude keeps the prompt.
+    let questions = if event.tool_name == "AskUserQuestion" {
+        if agent != Agent::Claude || settings.requests != Requests::Widget || !super::dock::enabled(cx) {
+            return responder.send(&Reply::pass().line());
+        }
+        let Some(form) = Questions::parse(&event.tool_input) else {
+            return responder.send(&Reply::pass().line());
+        };
+        Some(form)
+    } else {
+        None
+    };
     let category = rules::classify(&event.tool_name, &event.tool_input);
     let feed = cx.default_global::<Feed>();
     let allowed = feed.sessions.get(agent, &event.session_id).map(|s| s.allowed.clone()).unwrap_or_default();
-    let reply = match rules::verdict(settings, category, &allowed) {
-        Verdict::Allow => Reply { decision: Decision::Allow, message: None },
-        Verdict::Deny => Reply { decision: Decision::Deny, message: Some(t(cx, "widgets.agents.denied.rule").into()) },
+    let verdict = if questions.is_some() { Verdict::Ask } else { rules::verdict(settings, category, &allowed) };
+    let reply = match verdict {
+        Verdict::Allow => Reply { decision: Decision::Allow, ..Reply::default() },
+        Verdict::Deny => Reply {
+            decision: Decision::Deny,
+            message: Some(t(cx, "widgets.agents.denied.rule").into()),
+            ..Reply::default()
+        },
         Verdict::Pass => Reply::pass(),
         Verdict::Ask => {
             let id = feed.sessions.ask(agent, event, category, pids, settings.timeout_secs.max(5), unix_now());
@@ -391,7 +423,7 @@ fn request(
                 cx.background_executor().timer(wait).await;
                 cx.update(|cx| timed_out(id, cx));
             });
-            cx.default_global::<Feed>().pending.insert(id, Pending { responder, _timeout: timeout });
+            cx.default_global::<Feed>().pending.insert(id, Pending { responder, questions, _timeout: timeout });
             if settings.sound {
                 std::thread::spawn(native::play_request_sound);
             }
@@ -404,6 +436,17 @@ fn request(
     let feed = cx.default_global::<Feed>();
     feed.sessions.entry(agent, &event.session_id, &event.cwd, unix_now()).work(unix_now());
     changed(cx);
+}
+
+pub fn questions(id: u64, cx: &App) -> Option<&Questions> {
+    cx.try_global::<Feed>()?.pending.get(&id)?.questions.as_ref()
+}
+
+pub fn choose(id: u64, question: usize, option: usize, cx: &mut App) {
+    if let Some(form) = cx.default_global::<Feed>().pending.get_mut(&id).and_then(|p| p.questions.as_mut()) {
+        form.choose(question, option);
+        changed(cx);
+    }
 }
 
 fn timed_out(id: u64, cx: &mut App) {
@@ -421,14 +464,25 @@ pub fn answer(id: u64, decision: Decision, cx: &mut App) {
 fn reply(id: u64, decision: Decision, denied: &str, cx: &mut App) {
     let message = (decision == Decision::Deny).then(|| t(cx, denied).to_string());
     let feed = cx.default_global::<Feed>();
+    let updated_input = if decision == Decision::Allow
+        && let Some(form) = feed.pending.get(&id).and_then(|p| p.questions.as_ref())
+    {
+        let Some(input) = form.answered() else { return };
+        Some(input)
+    } else {
+        None
+    };
     let Some(pending) = feed.pending.remove(&id) else { return };
-    pending.responder.send(&Reply { decision, message }.line());
+    pending.responder.send(&Reply { decision, message, updated_input }.line());
     feed.sessions.resolve(id, unix_now());
     changed(cx);
 }
 
 /// Allows request `id` and the rest of its category in that session (the shield).
 pub fn allow_for_session(id: u64, cx: &mut App) {
+    if questions(id, cx).is_some() {
+        return;
+    }
     let feed = cx.default_global::<Feed>();
     if let Some(session) = feed
         .sessions

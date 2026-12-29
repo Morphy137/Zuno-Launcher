@@ -154,7 +154,7 @@ pub fn text(dock: &Dock, control: Control, cx: &App) -> (SharedString, Option<Sh
         },
         // The preview says it all.
         Control::Games | Control::GamesDone => (SharedString::default(), None),
-        Control::Agents | Control::AgentsAllow | Control::AgentsDeny => (SharedString::default(), None),
+        Control::Agents | Control::AgentsAllow(_) | Control::AgentsDeny(_) => (SharedString::default(), None),
         Control::Github | Control::GithubRerun => (SharedString::default(), None),
         Control::Previous => (t(cx, "dock.media.previous"), None),
         // Never shown: the actions well has its preview.
@@ -360,8 +360,8 @@ impl Dock {
                 | Control::GamesDone
                 | Control::Renewal
                 | Control::Agents
-                | Control::AgentsAllow
-                | Control::AgentsDeny
+                | Control::AgentsAllow(_)
+                | Control::AgentsDeny(_)
                 | Control::Discord
                 | Control::Usage
         );

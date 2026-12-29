@@ -99,21 +99,42 @@ pub fn answers(
 ) -> Option<Div> {
     let rid = session.request.as_ref()?.id;
     let row = div().flex_none().w_full().flex().items_center().gap(look.px(6.0));
-    let allow = t(cx, "widgets.agents.allow");
+    let question = feed::questions(rid, cx);
+    let dock = id == "agents-dock";
+    let handoff = question.is_some() && !dock;
+    let ready = handoff || question.is_none_or(|form| form.ready());
+    let allow = t(
+        cx,
+        if handoff {
+            "widgets.agents.open"
+        } else if question.is_some() {
+            "widgets.agents.submit"
+        } else {
+            "widgets.agents.allow"
+        },
+    );
     let deny = t(cx, "widgets.agents.deny");
-    let id = |name: &str| format!("{id}:{name}");
-    Some(
-        row.child(ui::button(
-            look,
-            id("allow"),
-            if narrow { "" } else { "check" },
-            Tone::Allow,
-            allow,
-            move |cx| feed::answer(rid, Decision::Allow, cx),
-            window,
-            cx,
-        ))
-        .child(ui::button(
+    let id = |name: &str| format!("{id}:{rid}:{name}");
+    let owned = handoff.then(|| session.clone());
+    let submit = ui::button(
+        look,
+        id("allow"),
+        if narrow { "" } else { "check" },
+        Tone::Allow,
+        allow,
+        move |cx| {
+            if let Some(session) = &owned {
+                feed::answer(rid, Decision::Pass, cx);
+                feed::open(session, cx);
+            } else {
+                feed::answer(rid, Decision::Allow, cx);
+            }
+        },
+        window,
+        cx,
+    );
+    Some(row.child(div().flex_1().min_w_0().flex().opacity(if ready { 1.0 } else { 0.45 }).child(submit)).child(
+        ui::button(
             look,
             id("deny"),
             if narrow { "" } else { "close" },
@@ -122,36 +143,47 @@ pub fn answers(
             move |cx| feed::answer(rid, Decision::Deny, cx),
             window,
             cx,
-        )),
-    )
+        ),
+    ))
 }
 
 /// Allow, Deny, allow for the session and open.
 pub fn actions(look: &Look, session: &Session, id: &str, window: &mut Window, cx: &mut App) -> Option<Div> {
     let rid = session.request.as_ref()?.id;
     let row = answers(look, session, id, false, window, cx)?;
+    let question = feed::questions(rid, cx).is_some();
+    if question && id != "agents-dock" {
+        return Some(row);
+    }
     let always = t(cx, "widgets.agents.allowSession");
     let open = t(cx, "widgets.agents.open");
     let owned = session.clone();
-    let id = |name: &str| format!("{id}:{name}");
+    let id = |name: &str| format!("{id}:{rid}:{name}");
     Some(
-        row.child(ui::button(
-            look,
-            id("session"),
-            "shield",
-            Tone::Quiet,
-            always,
-            move |cx| feed::allow_for_session(rid, cx),
-            window,
-            cx,
-        ))
+        row.when(!question, |row| {
+            row.child(ui::button(
+                look,
+                id("session"),
+                "shield",
+                Tone::Quiet,
+                always,
+                move |cx| feed::allow_for_session(rid, cx),
+                window,
+                cx,
+            ))
+        })
         .child(ui::button(
             look,
             id("open"),
             "open",
             Tone::Quiet,
             open,
-            move |cx| feed::open(&owned, cx),
+            move |cx| {
+                if question {
+                    feed::answer(rid, Decision::Pass, cx);
+                }
+                feed::open(&owned, cx);
+            },
             window,
             cx,
         )),

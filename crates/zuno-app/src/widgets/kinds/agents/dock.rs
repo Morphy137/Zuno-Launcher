@@ -4,10 +4,14 @@
 use zuno_core::{
     agents::sessions::{Session, State},
     tokens::sizes,
-    widgets::{WidgetKind, agents::DockShows},
+    widgets::{
+        WidgetKind,
+        agents::{DockShows, Requests},
+    },
 };
 use zuno_shell::gpui::{
-    App, Div, Hsla, ParentElement as _, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
+    App, Div, ElementId, Hsla, InteractiveElement as _, MouseButton, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use zuno_ui::{
     Theme,
@@ -54,13 +58,18 @@ fn button_xs(well_w: f32) -> (f32, f32) {
 
 /// Width of the request preview and of the session list preview.
 pub const REQUEST_WIDTH: f32 = sizes::preview::REGULAR;
-/// Characters of the command that fit in one line of the request.
-const REQUEST_COLUMNS: usize = 35;
 pub const LIST_WIDTH: f32 = sizes::preview::REGULAR;
 /// Sessions the list preview shows.
 const LIST_MAX: usize = 5;
 const LIST_ROW: f32 = 32.0;
 const LIST_GAP: f32 = 12.0;
+
+pub fn attention(cx: &App) -> Option<&Session> {
+    if !enabled(cx) || Store::of(cx).config.agents()?.requests != Requests::Widget {
+        return None;
+    }
+    feed::sessions(cx)?.most_urgent().filter(|s| s.state == State::Waiting)
+}
 
 /// The session the well follows, when the widget is shown in the dock.
 pub fn followed(cx: &App) -> Option<Session> {
@@ -70,6 +79,9 @@ pub fn followed(cx: &App) -> Option<Session> {
     }
     let settings = config.agents()?;
     let sessions = feed::sessions(cx)?;
+    if let Some(waiting) = attention(cx) {
+        return Some(waiting.clone());
+    }
     let session = match settings.dock {
         DockShows::Hidden => return None,
         DockShows::MostUrgent => sessions.most_urgent(),
@@ -107,9 +119,10 @@ fn doing_label(look: &Look, session: &Session, cx: &App) -> SharedString {
 }
 
 /// Left edges of Allow and Deny in the well, unscaled, when it shows a request.
-pub fn buttons(session: &Session, cx: &App) -> Option<(f32, f32)> {
-    session.request.as_ref()?;
-    Some(button_xs(width(cx)))
+pub fn buttons(session: &Session, cx: &App) -> Option<(u64, f32, f32)> {
+    let request = session.request.as_ref()?;
+    let (allow, deny) = button_xs(width(cx));
+    (request.tool != "AskUserQuestion").then_some((request.id, allow, deny))
 }
 
 pub const BUTTON_SIZE: f32 = BUTTON;
@@ -127,7 +140,9 @@ pub fn well(
 ) -> Div {
     let key = (session.agent, session.id.clone(), session.request.as_ref().map(|r| r.id));
     let shown = swap("agents-well", key, session.clone(), window, cx);
-    let session = &shown.value;
+    // Never leave an old command under a new request's active buttons.
+    let immediate = session.request.is_some() || shown.value.request.is_some();
+    let session = if immediate { session } else { &shown.value };
     let look = Look::of(theme);
     let well_w = width(cx);
     let well: Hsla = hsla(look.theme.tokens().dock.well);
@@ -147,7 +162,7 @@ pub fn well(
         .gap(look.px(GAP))
         .pl(look.px(PAD_LEFT))
         .pr(look.px(PAD_RIGHT))
-        .opacity(shown.opacity)
+        .opacity(if immediate { 1.0 } else { shown.opacity })
         .child(ring);
     if session.request.is_some() {
         let pill = div()
@@ -161,6 +176,9 @@ pub fn well(
             .rounded(look.px(5.0))
             .bg(ui::color(ui::TERMINAL))
             .child(look.mono(command_label(session), 10.0, ui::color(0xE6E9EF)));
+        if session.request.as_ref().is_some_and(|r| r.tool == "AskUserQuestion") {
+            return row.child(pill);
+        }
         let mut button = |index: usize, glyph: &str, tint: u32| {
             let lit = if hot == Some(index) { 1.0 } else { 0.0 };
             let lit = animate(("agents-well-button", index), lit, Transition::hover(cx), window, cx);
@@ -208,6 +226,64 @@ pub fn well(
     })
 }
 
+fn form(look: &Look, id: u64, cx: &App) -> Option<Div> {
+    let form = feed::questions(id, cx)?;
+    let mut body = div().flex().flex_col().gap(look.px(6.0));
+    for (q, item) in form.items.iter().enumerate() {
+        body = body.child(
+            look.text(item.question.clone(), 12.0, look.primary()).whitespace_normal().font_weight(look.semibold()),
+        );
+        if item.multi_select {
+            body = body.child(look.text(t(cx, "widgets.agents.multiple"), 10.0, look.secondary()));
+        }
+        for (i, option) in item.options.iter().enumerate() {
+            let selected = item.selected(i);
+            let row = div()
+                .id(ElementId::from(SharedString::from(format!("option:{id}:{q}:{i}"))))
+                .w_full()
+                .flex_none()
+                .flex()
+                .gap(look.px(6.0))
+                .p(look.px(7.0))
+                .rounded(look.px(6.0))
+                .cursor_pointer()
+                .bg(if selected { ui::color(ui::ALLOW).opacity(0.16) } else { look.ink(0.05) })
+                .hover(|style| style.bg(look.ink(0.12)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    feed::choose(id, q, i, cx);
+                })
+                .child(
+                    div()
+                        .flex_none()
+                        .size(look.px(14.0))
+                        .border_1()
+                        .border_color(look.secondary())
+                        .rounded(look.px(if item.multi_select { 3.0 } else { 7.0 }))
+                        .when(selected, |el| el.child(ui::icon(look, "check", 12.0, look.primary()))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            look.text(option.label.clone(), 12.0, look.primary())
+                                .whitespace_normal()
+                                .font_weight(look.semibold()),
+                        )
+                        .when(!option.description.is_empty(), |el| {
+                            el.child(look.text(option.description.clone(), 11.0, look.secondary()).whitespace_normal())
+                        }),
+                );
+            body = body.child(row);
+        }
+    }
+    Some(body)
+}
+
 /// The preview under the well: the request with its command and buttons, else the sessions. The
 /// dock's preview card draws its background (`popup`), corners, stroke and shadow.
 pub fn preview(theme: Theme, window: &mut Window, cx: &mut App) -> Option<Div> {
@@ -220,9 +296,54 @@ pub fn preview(theme: Theme, window: &mut Window, cx: &mut App) -> Option<Div> {
     if let Some(session) = sessions.first_request().map(|(session, _)| session.clone()) {
         let request = session.request.as_ref()?;
         let head = card::compact(&look, "agents-preview-request", &session, &settings, 32.0, window, cx);
-        let command = ui::terminal(&look, &ui::wrap(&request.text, REQUEST_COLUMNS, 5), 11.0);
+        let id = request.id;
+        let body = form(&look, id, cx).unwrap_or_else(|| {
+            div()
+                .p(look.px(10.0))
+                .rounded(look.px(6.0))
+                .bg(ui::color(ui::TERMINAL))
+                .font_family(ui::MONO)
+                .text_color(ui::color(0xE6E9EF))
+                .text_size(look.px(11.0))
+                .line_height(look.px(15.0))
+                .whitespace_normal()
+                .child(request.text.clone())
+        });
+        let scroll = div()
+            .id(ElementId::from(SharedString::from(format!("agents-scroll:{id}"))))
+            .max_h(look.px(210.0))
+            .overflow_y_scroll()
+            .child(body);
         let actions = card::actions(&look, &session, "agents-dock", window, cx);
-        return Some(base(REQUEST_WIDTH).gap(look.px(10.0)).child(head).child(command).children(actions));
+        return Some(base(REQUEST_WIDTH).gap(look.px(10.0)).child(head).child(scroll).children(actions));
+    }
+    if let Some(session) = attention(cx).cloned() {
+        let head = card::compact(&look, "agents-native", &session, &settings, 32.0, window, cx);
+        let text = session.doing.as_ref().map(|(_, text)| text.clone()).unwrap_or_default();
+        let open = ui::button(
+            &look,
+            "agents-native-open".into(),
+            "open",
+            ui::Tone::Allow,
+            t(cx, "widgets.agents.open"),
+            move |cx| feed::open(&session, cx),
+            window,
+            cx,
+        );
+        return Some(
+            base(REQUEST_WIDTH)
+                .gap(look.px(10.0))
+                .child(head)
+                .when(!text.is_empty(), |el| {
+                    el.child(
+                        look.text(text, 12.0, look.primary())
+                            .whitespace_normal()
+                            .max_h(look.px(130.0))
+                            .overflow_hidden(),
+                    )
+                })
+                .child(div().flex().child(open)),
+        );
     }
     let list: Vec<Session> =
         ui::listed(sessions, settings.group_by_project).into_iter().take(LIST_MAX).cloned().collect();

@@ -215,9 +215,9 @@ pub enum Control {
     #[cfg_attr(not(feature = "agents"), allow(dead_code))]
     Agents,
     #[cfg_attr(not(feature = "agents"), allow(dead_code))]
-    AgentsAllow,
+    AgentsAllow(u64),
     #[cfg_attr(not(feature = "agents"), allow(dead_code))]
-    AgentsDeny,
+    AgentsDeny(u64),
 }
 
 impl Control {
@@ -307,6 +307,8 @@ pub struct Dock {
     games: games::State,
     #[cfg(feature = "agents")]
     agents: agents::State,
+    #[cfg(feature = "agents")]
+    agent_alert: Option<agents::Alert>,
     subs: subs::State,
     github: github::State,
     #[cfg_attr(not(feature = "discord"), allow(dead_code))]
@@ -431,6 +433,8 @@ impl Dock {
             games: Default::default(),
             #[cfg(feature = "agents")]
             agents: Default::default(),
+            #[cfg(feature = "agents")]
+            agent_alert: None,
             subs: Default::default(),
             github: Default::default(),
             discord: Default::default(),
@@ -471,6 +475,8 @@ impl Dock {
         for kind in WidgetKind::ALL {
             live::observe(kind, |dock: &Self| dock.mode != Mode::Hidden || dock.leaving, cx);
         }
+        #[cfg(feature = "agents")]
+        live::follow_in(WidgetKind::Agents, window, Self::agent_alert, cx);
         dock
     }
 
@@ -1615,6 +1621,10 @@ impl Dock {
             self.hide_notch();
             // Nothing of Zuno stays over a fullscreen app, not even the empty dock window.
             self.surface.hide();
+            #[cfg(feature = "agents")]
+            {
+                self.agent_alert = None;
+            }
         } else if self.mode == Mode::Hidden {
             self.surface.show(window);
             if self.auto_hide(cx) {
@@ -1622,6 +1632,8 @@ impl Dock {
             } else {
                 self.reveal(true, window, cx);
             }
+            #[cfg(feature = "agents")]
+            self.agent_alert(window, cx);
         }
     }
 
@@ -1956,13 +1968,12 @@ impl Dock {
             #[cfg(not(feature = "game-reminders"))]
             Control::GamesDone => {}
             #[cfg(feature = "agents")]
-            Control::AgentsAllow | Control::AgentsDeny => {
-                self.close_agents(cx);
+            Control::AgentsAllow(_) | Control::AgentsDeny(_) => {
                 self.hide_tooltip(cx);
                 self.agents_click(control, cx);
             }
             #[cfg(not(feature = "agents"))]
-            Control::AgentsAllow | Control::AgentsDeny => {}
+            Control::AgentsAllow(_) | Control::AgentsDeny(_) => {}
             Control::Action(i) => self.actions_click(i, cx),
             Control::OpenAppsIcon(i) => {
                 self.close_all_previews(cx);
@@ -2417,8 +2428,8 @@ mod tests {
             (Control::FocusToggle, Kind::Focus),
             (Control::FocusStop, Kind::Focus),
             (Control::GamesDone, Kind::Games),
-            (Control::AgentsAllow, Kind::Agents),
-            (Control::AgentsDeny, Kind::Agents),
+            (Control::AgentsAllow(7), Kind::Agents),
+            (Control::AgentsDeny(7), Kind::Agents),
             (Control::GithubRerun, Kind::Github),
             (Control::Action(0), Kind::Actions),
         ];

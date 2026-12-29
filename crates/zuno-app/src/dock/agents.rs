@@ -1,7 +1,10 @@
 //! The dock side of Agents: the well with Allow and Deny, and the preview that opens under it while
 //! the pointer is on either. The look lives in `widgets::kinds::agents::dock`.
 
-use zuno_core::{agents::protocol::Decision, config::PreviewMode};
+use zuno_core::{
+    agents::{Agent, protocol::Decision},
+    config::PreviewMode,
+};
 use zuno_shell::gpui::{App, Bounds, Context, IntoElement, Pixels, Point, Window, point, px, size};
 use zuno_ui::{
     Theme,
@@ -15,15 +18,22 @@ use super::{
 use crate::widgets::kinds::agents::{dock as look, feed};
 
 /// The well's content, its accessible label and its Allow / Deny left edges.
-type Well = (zuno_shell::gpui::Div, zuno_shell::gpui::SharedString, Option<(f32, f32)>);
+type Well = (zuno_shell::gpui::Div, zuno_shell::gpui::SharedString, Option<(u64, f32, f32)>);
 
 pub(super) const TIMER_AGENTS: usize = 22;
 /// Time to travel from the well into the preview.
 const GRACE_MS: u32 = super::tokens::LEAVE_GRACE_MS;
 
+#[derive(PartialEq)]
+pub(super) enum Alert {
+    Request(u64),
+    Native(Agent, String),
+}
+
 #[derive(Default)]
 pub(super) struct State {
     pub open: bool,
+    revealed: bool,
     /// The preview and the way to it, window px.
     area: Option<Bounds<Pixels>>,
 }
@@ -34,13 +44,38 @@ pub(super) fn width(cx: &App) -> Option<f32> {
 }
 
 impl Dock {
+    pub(super) fn agent_alert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.suppressed {
+            return;
+        }
+        let alert = look::attention(cx).map(|s| match &s.request {
+            Some(r) => Alert::Request(r.id),
+            None => Alert::Native(s.agent, s.id.clone()),
+        });
+        if self.agent_alert == alert {
+            return;
+        }
+        self.agent_alert = alert;
+        if self.agent_alert.is_some() {
+            self.agents.revealed |= self.mode == super::Mode::Hidden;
+            self.reveal(true, window, cx);
+            self.open_flyout_kind(Kind::Agents, cx);
+        } else if self.agents.open {
+            let revealed = self.agents.revealed;
+            self.close_agents(cx);
+            if revealed && self.auto_hide(cx) && !self.pointer_over_dock() {
+                self.collapse(true, window, cx);
+            }
+        }
+    }
+
     /// The well's content, its label and its Allow / Deny hit boxes (`x` from the well, unscaled).
     pub(super) fn agents_well(&self, theme: &Theme, height: f32, window: &mut Window, cx: &mut App) -> Option<Well> {
         let session = look::followed(cx)?;
         let total = feed::sessions(cx).map_or(0, |s| s.all().len());
         let hot = match self.pointer_on {
-            Some(Control::AgentsAllow) => Some(0),
-            Some(Control::AgentsDeny) => Some(1),
+            Some(Control::AgentsAllow(_)) => Some(0),
+            Some(Control::AgentsDeny(_)) => Some(1),
             _ => None,
         };
         let well = look::well(theme.clone(), &session, total, height, hot, window, cx);
@@ -48,8 +83,11 @@ impl Dock {
     }
 
     pub(super) fn agents_click(&mut self, control: Control, cx: &mut Context<Self>) {
-        let Some(id) = feed::sessions(cx).and_then(|s| s.first_request()).map(|(_, r)| r.id) else { return };
-        let decision = if control == Control::AgentsAllow { Decision::Allow } else { Decision::Deny };
+        let (id, decision) = match control {
+            Control::AgentsAllow(id) => (id, Decision::Allow),
+            Control::AgentsDeny(id) => (id, Decision::Deny),
+            _ => return,
+        };
         feed::answer(id, decision, cx);
     }
 
