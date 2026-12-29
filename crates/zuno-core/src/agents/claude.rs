@@ -78,7 +78,6 @@ struct Transcript {
     /// The session's own log and those of its sub-agents.
     logs: HashMap<PathBuf, Tail>,
     title: Option<String>,
-    named: bool,
     model: String,
     /// Tokens of each answer (its lines repeat them), by the hash of its id.
     answers: HashMap<u64, u64>,
@@ -319,9 +318,7 @@ impl Transcript {
         let at = value["timestamp"].as_str().and_then(parse_iso8601).unwrap_or(0);
         match value["type"].as_str() {
             Some("custom-title") if own => {
-                if let Some(title) = value["customTitle"].as_str().and_then(sessions::title_of) {
-                    (self.title, self.named) = (Some(title), true);
-                }
+                self.title = value["customTitle"].as_str().and_then(sessions::title_of);
             }
             Some("assistant") => {
                 self.answer(&value["message"]);
@@ -373,9 +370,6 @@ impl Transcript {
         if !self.stopped && !sidechain {
             self.turn = at;
         }
-        if self.title.is_none() && !self.named && !self.stopped && !sidechain {
-            self.title = sessions::title_of(text);
-        }
     }
 
     /// Lines an edit added and removed, as Claude Code reports them with the tool's result.
@@ -398,12 +392,7 @@ impl Transcript {
 
     /// Writes what the transcript knows into `session`. `name`: how Claude Code calls it.
     fn fill(&self, session: &mut Session, name: &str) {
-        // The user's own name for it, else the one Claude Code gave it, else the first prompt.
-        let name = sessions::title_of(name);
-        let title = if self.named { self.title.clone().or(name) } else { name.or_else(|| self.title.clone()) };
-        if let Some(title) = title {
-            session.title = title;
-        }
+        session.set_title(self.title.as_deref().unwrap_or(name));
         session.model.clone_from(&self.model);
         session.transcript = self.path.to_string_lossy().into_owned();
         session.tokens = (!self.answers.is_empty()).then(|| self.answers.values().sum());
@@ -567,10 +556,7 @@ mod tests {
         let mut reader = Reader::default();
         let found = reader.read(&files.0.0, &[], 2_000);
         let s = found.get(Agent::Claude, "s1").unwrap();
-        assert_eq!(
-            (s.title.as_str(), s.project.as_str(), s.model.as_str()),
-            ("Fix the parser", "demo", "claude-opus-5-6")
-        );
+        assert_eq!((s.title.as_str(), s.project.as_str(), s.model.as_str()), ("demo", "demo", "claude-opus-5-6"));
         assert_eq!((s.state, s.doing.clone()), (State::Working, Some((Doing::Edit, "src/a.rs".into()))));
         assert_eq!((s.tokens, s.pids[0]), (Some(38), me));
 
@@ -587,7 +573,12 @@ mod tests {
         let s = found.get(Agent::Claude, "s1").unwrap();
         assert_eq!((s.added, s.removed, s.files.len(), s.tokens), (2, 1, 1, Some(38 + 31)));
         assert_eq!((s.state, s.finished, s.interrupted), (State::Done, Some(1_500), false));
-        assert_eq!(s.title, "Fix the parser");
+        assert_eq!(s.title, "demo");
+        for name in ["Parser", "Parser cleanup"] {
+            files.say("s1.jsonl", &[json!({"type":"custom-title", "customTitle":name})]);
+            let found = reader.read(&files.0.0, &[], 2_000);
+            assert_eq!(found.get(Agent::Claude, "s1").unwrap().title, name);
+        }
     }
 
     fn end(at: &str) -> Value {
@@ -651,7 +642,7 @@ mod tests {
         let found = Reader::default().read(&files.0.0, sessions.all(), 1_100);
         assert!(sessions.merge(&found, Agent::Claude, Some(0)).is_empty());
         let s = sessions.get(Agent::Claude, "old").unwrap();
-        assert_eq!((s.title.as_str(), s.tokens, s.state, s.updated), ("Rename it", Some(35), State::Working, 1_000));
+        assert_eq!((s.title.as_str(), s.tokens, s.state, s.updated), ("demo", Some(35), State::Working, 1_000));
     }
 
     #[test]
