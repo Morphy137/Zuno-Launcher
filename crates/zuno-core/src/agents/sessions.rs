@@ -10,8 +10,6 @@ use super::{
 };
 use crate::widgets::agents::Category;
 
-/// Longest title kept, in characters.
-const TITLE_MAX: usize = 60;
 /// A session that works without a word for this long (seconds) and whose process is unknown is
 /// taken as closed; it comes back with its next event.
 const SILENT_FOR: i64 = 30 * 60;
@@ -61,7 +59,7 @@ pub struct Session {
     pub id: String,
     pub cwd: String,
     pub project: String,
-    /// The first prompt's first line, else the project.
+    /// The agent's session name, else its project or the agent itself.
     pub title: String,
     pub state: State,
     /// What it is doing now.
@@ -119,7 +117,7 @@ impl Session {
             agent,
             id: id.to_string(),
             cwd: cwd.to_string(),
-            title: project.clone(),
+            title: fallback_title(agent, &project).to_owned(),
             project,
             state: State::Working,
             doing: None,
@@ -146,13 +144,13 @@ impl Session {
         (self.agent, &self.id)
     }
 
-    /// Whether the title came from a prompt (else it is the project's name).
+    /// Whether the agent supplied a distinct session name.
     pub fn titled(&self) -> bool {
-        self.title != self.project
+        self.title != fallback_title(self.agent, &self.project)
     }
 
-    pub fn set_title(&mut self, prompt: &str) {
-        if let Some(title) = title_of(prompt) {
+    pub fn set_title(&mut self, name: &str) {
+        if let Some(title) = title_of(name) {
             self.title = title;
         }
     }
@@ -165,15 +163,15 @@ impl Session {
         self.cwd = cwd.to_string();
         self.project = project_name(cwd);
         if !titled {
-            self.title = self.project.clone();
+            self.title = fallback_title(self.agent, &self.project).to_owned();
         }
     }
 
     /// Takes what the agent's files say about this session.
     fn update(&mut self, read: &Session) {
         self.set_cwd(&read.cwd);
-        if read.titled() {
-            self.title = read.title.clone();
+        if read.titled() || !read.project.is_empty() || self.project.is_empty() {
+            self.title.clone_from(&read.title);
         }
         (self.added, self.removed, self.files) = (read.added, read.removed, read.files.clone());
         self.tokens = read.tokens.or(self.tokens);
@@ -258,14 +256,13 @@ pub(super) fn relative(text: &str, cwd: &str) -> String {
     rest.unwrap_or_else(|| text.to_string())
 }
 
-/// A prompt's first non-empty line, shortened.
-pub fn title_of(prompt: &str) -> Option<String> {
-    let line = prompt.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('<'))?;
-    let mut title: String = line.chars().take(TITLE_MAX).collect();
-    if line.chars().count() > TITLE_MAX {
-        title.push('…');
-    }
-    Some(title)
+fn fallback_title(agent: Agent, project: &str) -> &str {
+    if project.is_empty() { agent.name() } else { project }
+}
+
+pub fn title_of(name: &str) -> Option<String> {
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// What a hook event changed, for the app's notifications.
@@ -403,9 +400,6 @@ impl Sessions {
             EventKind::SessionStart if known => {}
             EventKind::SessionStart => session.rest(now),
             EventKind::UserPromptSubmit => {
-                if !session.titled() {
-                    session.set_title(&event.prompt);
-                }
                 session.work(now);
                 session.doing = None;
             }
@@ -627,10 +621,7 @@ mod tests {
         prompt.prompt = "\nWidget registry refactor\nmore detail".into();
         assert_eq!(sessions.apply(Agent::Claude, &prompt, &[7, 8], 100), Change::Updated);
         let s = sessions.get(Agent::Claude, "s1").unwrap();
-        assert_eq!(
-            (s.title.as_str(), s.project.as_str(), s.state),
-            ("Widget registry refactor", "zuno", State::Working)
-        );
+        assert_eq!((s.title.as_str(), s.project.as_str(), s.state), ("zuno", "zuno", State::Working));
         assert_eq!(s.pids, [7, 8]);
 
         let mut tool = event(EventKind::PreToolUse, "s1");
@@ -657,7 +648,7 @@ mod tests {
         assert_eq!(sessions.apply(Agent::Claude, &event(EventKind::Stop, "s1"), &[], 131), Change::Updated);
         sessions.apply(Agent::Claude, &event(EventKind::UserPromptSubmit, "s1"), &[], 140);
         let s = sessions.get(Agent::Claude, "s1").unwrap();
-        assert_eq!((s.state, s.finished, s.title.as_str()), (State::Working, None, "Widget registry refactor"));
+        assert_eq!((s.state, s.finished, s.title.as_str()), (State::Working, None, "zuno"));
     }
 
     #[test]
@@ -715,11 +706,15 @@ mod tests {
     }
 
     #[test]
-    fn titles_skip_markup_and_shorten() {
-        assert_eq!(title_of("<command-name>x</command-name>\nFix it"), Some("Fix it".into()));
-        assert_eq!(title_of("   \n "), None);
+    fn session_names_are_preserved_and_can_be_removed() {
+        let mut session = Session::new(Agent::Codex, "id", "", 0);
+        assert_eq!(session.title, Agent::Codex.name());
+        session.set_cwd("/work/demo");
         let long = "a".repeat(80);
-        assert_eq!(title_of(&long).unwrap().chars().count(), TITLE_MAX + 1);
+        session.set_title(&long);
+        assert_eq!(session.title, long);
+        session.update(&Session::new(Agent::Codex, "id", "/work/demo", 1));
+        assert_eq!(session.title, "demo");
     }
 
     fn read(id: &str, updated: i64) -> Session {

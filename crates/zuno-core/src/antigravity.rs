@@ -52,12 +52,17 @@ pub struct Reader {
     cache: HashMap<PathBuf, Snapshot>,
     index_stamp: Option<(PathBuf, Stamp, Option<Stamp>)>,
     parents: HashMap<String, String>,
+    titles: HashMap<String, String>,
 }
 
 impl Reader {
+    pub fn title(&self, id: &str) -> Option<&str> {
+        self.titles.get(id).map(String::as_str)
+    }
+
     /// A delegated conversation has its own database. Its parent is recorded separately,
     /// sometimes after the first response was written.
-    fn refresh_parents(&mut self, root: &Path) {
+    fn refresh_index(&mut self, root: &Path) {
         let Some(dir) = root.parent() else { return };
         let path = dir.join("conversation_summaries.db");
         let stamp = |path: &Path| {
@@ -79,6 +84,14 @@ impl Reader {
         };
         let Ok(rows) = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?))) else { return };
         let Ok(parents) = rows.collect::<rusqlite::Result<HashMap<String, String>>>() else { return };
+        // Older indexes may only describe parentage.
+        if let Ok(mut names) = index.prepare(
+            "SELECT conversation_id, title FROM conversation_summaries WHERE title IS NOT NULL AND title <> ''",
+        ) {
+            let Ok(rows) = names.query_map([], |row| Ok((row.get(0)?, row.get(1)?))) else { return };
+            let Ok(titles) = rows.collect::<rusqlite::Result<_>>() else { return };
+            self.titles = titles;
+        }
         if parents != self.parents {
             self.cache.retain(|_, s| {
                 let id = &s.conversation.id;
@@ -92,7 +105,7 @@ impl Reader {
     /// Usage returns changed databases only. Live sessions stay visible until they age out.
     pub fn read(&mut self, root: &Path, since: i64, now: i64, usage: bool) -> Vec<Conversation> {
         let Ok(files) = std::fs::read_dir(root) else { return Vec::new() };
-        self.refresh_parents(root);
+        self.refresh_index(root);
         // Keep attribution deterministic when a fork repeats a response from another database.
         let mut stamps = BTreeMap::new();
         for entry in files.flatten() {
@@ -191,11 +204,13 @@ fn group_conversations(mut logs: Vec<Conversation>, parents: &HashMap<String, St
     groups.into_values().collect()
 }
 
-fn open(path: &Path, journal: bool) -> rusqlite::Result<Connection> {
+pub(crate) fn open(path: &Path, journal: bool) -> rusqlite::Result<Connection> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     // Even a read-only SQLite connection can create -wal and -shm files on a closed database.
     let db = if journal {
-        if !path.with_extension("db-shm").exists() {
+        let mut shm = path.as_os_str().to_owned();
+        shm.push("-shm");
+        if !Path::new(&shm).exists() {
             return Err(rusqlite::Error::QueryReturnedNoRows);
         }
         Connection::open_with_flags(path, flags)?

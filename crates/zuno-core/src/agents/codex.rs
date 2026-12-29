@@ -53,10 +53,61 @@ struct Thread {
     records: bool,
 }
 
+type Stamp = (u64, SystemTime);
+
+#[derive(Default)]
+struct Names {
+    index: HashMap<String, String>,
+    tail: Tail,
+    database: HashMap<String, String>,
+    stamp: Option<(Stamp, Option<Stamp>)>,
+}
+
+impl Names {
+    fn get(&self, id: &str) -> Option<&String> {
+        self.database.get(id).or_else(|| self.index.get(id))
+    }
+
+    fn refresh(&mut self, home: &Path) {
+        let path = home.join("session_index.jsonl");
+        if !self.tail.read(&path, |line| {
+            let Ok(row) = serde_json::from_str::<Value>(line) else { return };
+            if let (Some(id), Some(name)) = (row["id"].as_str(), row["thread_name"].as_str()) {
+                self.index.insert(id.to_owned(), name.to_owned());
+            }
+        }) {
+            self.index.clear();
+        }
+
+        let path = home.join("state_5.sqlite");
+        let stamp = |path: &Path| {
+            let metadata = path.metadata().ok()?;
+            Some((metadata.len(), metadata.modified().ok()?))
+        };
+        let Some(db) = stamp(&path) else { return };
+        let wal = stamp(&path.with_extension("sqlite-wal")).filter(|s| s.0 > 0);
+        if self.stamp == Some((db, wal)) {
+            return;
+        }
+        // Codex stores the first prompt in threads.title even for unnamed threads.
+        let Ok(db_file) = crate::antigravity::open(&path, wal.is_some()) else { return };
+        let Ok(mut names) = db_file.prepare("SELECT id, name FROM threads WHERE name IS NOT NULL AND name <> ''")
+        else {
+            return;
+        };
+        let Ok(rows) = names.query_map([], |row| Ok((row.get(0)?, row.get(1)?))) else { return };
+        if let Ok(names) = rows.collect::<rusqlite::Result<_>>() {
+            self.database = names;
+            self.stamp = Some((db, wal));
+        }
+    }
+}
+
 /// Remembers how far each file was read.
 #[derive(Default)]
 pub struct Reader {
     threads: HashMap<PathBuf, Thread>,
+    names: Names,
     looked: Option<Instant>,
     /// Files outside the newest folders that were still in use at the last full look.
     old: Vec<PathBuf>,
@@ -76,6 +127,11 @@ impl Reader {
                 *thread = Thread::default();
             }
         }
+        if !self.threads.is_empty()
+            && let Some(home) = root.parent()
+        {
+            self.names.refresh(home);
+        }
         let mut found = self.sessions();
         let quiet = |s: &Session| s.state != State::Done && now - s.updated > QUIET_FOR;
         if found.all().iter().any(quiet) && !Processes::snapshot().runs("codex.exe") {
@@ -90,7 +146,11 @@ impl Reader {
         let (roots, helpers): (Vec<_>, Vec<_>) = self.threads.values().partition(|t| t.root.is_none());
         for session in roots.iter().filter_map(|t| t.session.as_ref()) {
             if found.get(Agent::Codex, &session.id).is_none() {
-                found.push(session.clone());
+                let mut session = session.clone();
+                if let Some(name) = self.names.get(&session.id) {
+                    session.set_title(name);
+                }
+                found.push(session);
             }
         }
         for thread in helpers {
@@ -212,9 +272,6 @@ impl Thread {
                 }
             }
             ("event_msg", "user_message") => {
-                if !session.titled() {
-                    session.set_title(&text(payload, "message"));
-                }
                 session.work(now);
             }
             ("event_msg", "task_started" | "turn_started") => {
@@ -235,30 +292,18 @@ impl Thread {
             ("event_msg", "item_completed") => {
                 self.items = true;
                 let item = &payload["item"];
-                match item["type"].as_str() {
-                    Some("UserMessage") if !session.titled() => {
-                        let texts = item["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str());
-                        for prompt in texts {
-                            session.set_title(prompt);
-                            if session.titled() {
-                                break;
+                if item["type"] == "FileChange" {
+                    for (file, change) in item["changes"].as_object().into_iter().flatten() {
+                        let (added, removed) = match change["type"].as_str() {
+                            Some("add") => (text(change, "content").lines().count() as u32, 0),
+                            Some("delete") => (0, text(change, "content").lines().count() as u32),
+                            _ => {
+                                let (added, removed, _) = rules::patch_diff(&text(change, "unified_diff"));
+                                (added, removed)
                             }
-                        }
+                        };
+                        session.add_diff(added, removed, [file.clone()]);
                     }
-                    Some("FileChange") => {
-                        for (file, change) in item["changes"].as_object().into_iter().flatten() {
-                            let (added, removed) = match change["type"].as_str() {
-                                Some("add") => (text(change, "content").lines().count() as u32, 0),
-                                Some("delete") => (0, text(change, "content").lines().count() as u32),
-                                _ => {
-                                    let (added, removed, _) = rules::patch_diff(&text(change, "unified_diff"));
-                                    (added, removed)
-                                }
-                            };
-                            session.add_diff(added, removed, [file.clone()]);
-                        }
-                    }
-                    _ => {}
                 }
                 if session.state != State::Done {
                     session.updated = now;
@@ -380,6 +425,38 @@ mod tests {
     }
 
     #[test]
+    fn refreshes_thread_names_without_new_messages() {
+        let dir = TempDir::new("codex-titles");
+        let root = dir.0.join("sessions");
+        let day = root.join("2026/01/01");
+        std::fs::create_dir_all(&day).unwrap();
+        std::fs::write(
+            day.join("rollout-test.jsonl"),
+            concat!(
+                "{\"type\":\"session_meta\",\"payload\":{\"id\":\"c1\",\"cwd\":\"/work/demo\"}}\n",
+                "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Prompt\"}}\n",
+            ),
+        )
+        .unwrap();
+        let db = rusqlite::Connection::open(dir.0.join("state_5.sqlite")).unwrap();
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             CREATE TABLE threads(id TEXT, name TEXT, title TEXT);
+             INSERT INTO threads VALUES('c1',NULL,'Prompt');",
+        )
+        .unwrap();
+        let mut reader = Reader::default();
+        let mut title = || reader.read(&root, 10).get(Agent::Codex, "c1").unwrap().title.clone();
+        assert_eq!(title(), "demo");
+        std::fs::write(dir.0.join("session_index.jsonl"), "{\"id\":\"c1\",\"thread_name\":\"Indexed\"}\n").unwrap();
+        assert_eq!(title(), "Indexed");
+        for name in ["First", "Renamed"] {
+            db.execute("UPDATE threads SET name=?", [name]).unwrap();
+            assert_eq!(title(), name);
+        }
+    }
+
+    #[test]
     fn an_old_log_builds_a_session() {
         let thread = thread(&[
             r#"{"type":"session_meta","payload":{"id":"c1","cwd":"C:\\code\\api-server"}}"#,
@@ -390,7 +467,7 @@ mod tests {
             "not json",
         ]);
         let s = thread.session.unwrap();
-        assert_eq!((s.title.as_str(), s.project.as_str()), ("Billing endpoints", "api-server"));
+        assert_eq!((s.title.as_str(), s.project.as_str()), ("api-server", "api-server"));
         assert_eq!(s.doing, Some((Doing::Edit, "a.rs".into())));
         assert_eq!((s.state, s.added, s.removed, s.tokens), (State::Working, 2, 1, Some(60)));
     }
@@ -410,7 +487,7 @@ mod tests {
             r#"{"type":"token_usage_record","payload":{"thread_id":"other","usage":{"input_tokens":999,"output_tokens":5}}}"#,
         ]);
         let s = thread.session.clone().unwrap();
-        assert_eq!((s.title.as_str(), s.model.as_str(), s.state), ("Add a sitemap", "gpt-6.1-terra", State::Working));
+        assert_eq!((s.title.as_str(), s.model.as_str(), s.state), ("site", "gpt-6.1-terra", State::Working));
         assert_eq!((s.added, s.removed, s.files.len(), s.tokens), (5, 1, 2, Some(30)));
         assert_eq!(s.doing, Some((Doing::Edit, "a.ts".into())));
         thread.line(r#"{"type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}"#, 20);
