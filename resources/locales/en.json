@@ -1097,6 +1097,8 @@
   "widgets.agents.settings.geminiDetected": "Installed · sessions not followed yet",
   "widgets.agents.settings.notInstalled": "Not installed",
   "widgets.agents.settings.installHooks": "Install hooks",
+  "widgets.agents.settings.codexInstalled": "Codex permission hook installed.",
+  "widgets.agents.settings.codexTrust": "After installing or changing the hook, open /hooks in the Codex CLI. Review the Zuno command and mark it as trusted to enable permission requests.",
   "widgets.agents.settings.reinstall": "Reinstall hooks",
   "widgets.agents.settings.uninstall": "Remove hooks",
   "widgets.agents.settings.install": "Install",

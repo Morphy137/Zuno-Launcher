@@ -1,10 +1,10 @@
-//! Settings › Widgets › Agents: which agents the widget follows (and Claude Code's hooks), the
+//! Settings › Widgets › Agents: which agents the widget follows (and their hooks), the
 //! permission rules, and what the sessions show. Self-contained so the settings view only places it.
 
 use zuno_core::{
     agents::{
         Agent, gemini_installed,
-        install::{self, Command, Status},
+        install::{self, Command, Status, Target},
     },
     widgets::{
         WidgetKind,
@@ -34,8 +34,8 @@ fn set(cx: &mut App, f: impl FnOnce(&mut AgentsSettings)) {
 /// The install panel's state: showing what Install adds, and the last outcome.
 #[derive(Default)]
 struct InstallUi {
-    previewing: bool,
-    message: Option<SharedString>,
+    previewing: Option<Target>,
+    message: Option<(Target, SharedString)>,
 }
 
 impl Global for InstallUi {}
@@ -182,16 +182,25 @@ fn count_of(agent: Agent, cx: &App) -> usize {
     feed::sessions(cx).map_or(0, |s| s.all().iter().filter(|x| x.agent == agent).count())
 }
 
-/// Claude Code's hooks as they are in its settings file now.
-fn hook_status() -> (Status, Option<String>) {
-    let (Some(path), Some(command)) = (install::claude_settings_path(), Command::current()) else {
+fn hook_status(target: Target) -> (Status, Option<String>) {
+    let (Some(path), Some(command)) = (target.path(), Command::current(target)) else {
         return (Status::Unreadable, None);
     };
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
-    (install::status(&text, &command), Some(path.display().to_string()))
+    let status = match std::fs::read_to_string(&path) {
+        Ok(text) => install::status(&text, &command),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Status::Missing,
+        Err(_) => Status::Unreadable,
+    };
+    (status, Some(path.display().to_string()))
 }
 
-fn link(look: &Look, id: &'static str, glyph: &str, text: SharedString, action: fn(&mut App)) -> AnyElement {
+fn link(
+    look: &Look,
+    id: impl Into<ElementId>,
+    glyph: &str,
+    text: SharedString,
+    action: impl Fn(&mut App) + 'static,
+) -> AnyElement {
     let accent = zuno_ui::theme::hsla(look.theme.tokens().colors.accent);
     div()
         .id(id)
@@ -205,29 +214,24 @@ fn link(look: &Look, id: &'static str, glyph: &str, text: SharedString, action: 
         .into_any_element()
 }
 
-fn install_hooks(cx: &mut App) {
-    let result = match (install::claude_settings_path(), Command::current()) {
-        (Some(path), Some(command)) => install::edit_file(&path, |text| install::install(text, &command)),
-        _ => Err(install::Error::Io("no settings path".into())),
-    };
+fn edit_hooks(target: Target, remove: bool, cx: &mut App) {
+    let result = target.path().zip(Command::current(target)).map(|(path, command)| {
+        install::edit_file(&path, |text| {
+            if remove {
+                install::uninstall(text, target)
+            } else {
+                install::install(text, &command).map(|(text, events)| (text, events.len()))
+            }
+        })
+    });
     let message = match result {
-        Ok(added) => t_with(cx, "widgets.agents.settings.installed", &[("count", &added.len())]),
-        Err(e) => t_with(cx, "widgets.agents.settings.failed", &[("error", &e)]),
+        Some(Ok(count)) if remove => t_with(cx, "widgets.agents.settings.removed", &[("count", &count)]),
+        Some(Ok(_)) if target == Target::Codex => t(cx, "widgets.agents.settings.codexInstalled"),
+        Some(Ok(count)) => t_with(cx, "widgets.agents.settings.installed", &[("count", &count)]),
+        Some(Err(error)) => t_with(cx, "widgets.agents.settings.failed", &[("error", &error)]),
+        None => t(cx, "widgets.agents.settings.hooksUnreadable"),
     };
-    *cx.default_global::<InstallUi>() = InstallUi { previewing: false, message: Some(message) };
-    live::changed(WidgetKind::Agents, cx);
-}
-
-fn uninstall_hooks(cx: &mut App) {
-    let result = match install::claude_settings_path() {
-        Some(path) => install::edit_file(&path, install::uninstall),
-        None => Err(install::Error::Io("no settings path".into())),
-    };
-    let message = match result {
-        Ok(removed) => t_with(cx, "widgets.agents.settings.removed", &[("count", &removed)]),
-        Err(e) => t_with(cx, "widgets.agents.settings.failed", &[("error", &e)]),
-    };
-    *cx.default_global::<InstallUi>() = InstallUi { previewing: false, message: Some(message) };
+    *cx.default_global::<InstallUi>() = InstallUi { previewing: None, message: Some((target, message)) };
     live::changed(WidgetKind::Agents, cx);
 }
 
@@ -265,7 +269,6 @@ fn agent_row(
 }
 
 fn agents(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
-    let (hooks, path) = hook_status();
     let reading = |agent: Agent, enabled: bool| {
         if !enabled {
             return status(look, false, t(cx, "widgets.agents.settings.sourceOff"));
@@ -276,38 +279,15 @@ fn agents(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
         let sessions = plural(cx, "widgets.agents.sessions", count_of(agent, cx) as u64, &[]);
         status(look, true, t_with(cx, "widgets.agents.settings.codexReading", &[("sessions", &sessions)]))
     };
-    let claude_detail = match hooks {
-        Status::Installed => t(cx, "widgets.agents.settings.hooksInstalled"),
-        Status::Outdated => t(cx, "widgets.agents.settings.hooksOutdated"),
-        Status::Missing => t(cx, "widgets.agents.settings.hooksMissing"),
-        Status::Unreadable => t(cx, "widgets.agents.settings.hooksUnreadable"),
-    };
     let gemini = gemini_installed();
     let gemini_detail = if gemini {
         t(cx, "widgets.agents.settings.geminiDetected")
     } else {
         t(cx, "widgets.agents.settings.notInstalled")
     };
-    let ui_state = cx.try_global::<InstallUi>();
-    let previewing = ui_state.is_some_and(|u| u.previewing);
-    let message = ui_state.and_then(|u| u.message.clone());
-
     let mut column = column(look, t(cx, "widgets.agents.settings.agents"), None, 240.0)
-        .child(agent_row(
-            look,
-            Agent::Claude,
-            div().flex().flex_col().child(reading(Agent::Claude, settings.claude)).child(status(
-                look,
-                hooks == Status::Installed,
-                claude_detail,
-            )),
-            settings.claude,
-            true,
-            |s, v| s.claude = v,
-        ))
-        .child(agent_row(look, Agent::Codex, reading(Agent::Codex, settings.codex), settings.codex, true, |s, v| {
-            s.codex = v
-        }))
+        .child(hook_row(look, Target::Claude, settings.claude, reading(Agent::Claude, settings.claude), cx))
+        .child(hook_row(look, Target::Codex, settings.codex, reading(Agent::Codex, settings.codex), cx))
         .child(agent_row(
             look,
             Agent::Antigravity,
@@ -332,11 +312,35 @@ fn agents(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
             look.text(t(cx, "widgets.agents.settings.pipeFailed"), 11.0, ui::color(ui::DENY)).whitespace_normal(),
         );
     }
-    if previewing {
-        let preview = Command::current().map(|c| install::preview(&c)).unwrap_or_default();
-        let target = t_with(cx, "widgets.agents.settings.previewTitle", &[("path", &path.unwrap_or_default())]);
+    column
+}
+
+fn hook_row(look: &Look, target: Target, on: bool, reading: Div, cx: &App) -> Div {
+    let (hooks, path) = hook_status(target);
+    let detail = match hooks {
+        Status::Installed => t(cx, "widgets.agents.settings.hooksInstalled"),
+        Status::Outdated => t(cx, "widgets.agents.settings.hooksOutdated"),
+        Status::Missing => t(cx, "widgets.agents.settings.hooksMissing"),
+        Status::Unreadable => t(cx, "widgets.agents.settings.hooksUnreadable"),
+    };
+    let (agent, apply): (Agent, fn(&mut AgentsSettings, bool)) = match target {
+        Target::Claude => (Agent::Claude, |s, v| s.claude = v),
+        Target::Codex => (Agent::Codex, |s, v| s.codex = v),
+    };
+    let detail = div().flex().flex_col().child(reading).child(status(look, hooks == Status::Installed, detail));
+    let mut column = div().flex().flex_col().gap(look.px(6.0)).child(agent_row(look, agent, detail, on, true, apply));
+    let ui_state = cx.try_global::<InstallUi>();
+    let previewing = ui_state.is_some_and(|u| u.previewing == Some(target));
+    let message = ui_state.and_then(|u| u.message.as_ref()).filter(|(t, _)| *t == target).map(|(_, m)| m.clone());
+    if target == Target::Codex && (previewing || hooks == Status::Installed) {
         column = column
-            .child(look.text(target, 11.0, look.secondary()).whitespace_normal())
+            .child(look.text(t(cx, "widgets.agents.settings.codexTrust"), 11.0, look.secondary()).whitespace_normal());
+    }
+    if previewing && hooks != Status::Unreadable {
+        let preview = Command::current(target).map(|c| install::preview(&c)).unwrap_or_default();
+        let heading = t_with(cx, "widgets.agents.settings.previewTitle", &[("path", &path.unwrap_or_default())]);
+        column = column
+            .child(look.text(heading, 11.0, look.secondary()).whitespace_normal())
             .child(
                 div()
                     .id("agents-preview")
@@ -357,63 +361,40 @@ fn agents(look: &Look, settings: &AgentsSettings, cx: &App) -> Div {
                     .gap(look.px(8.0))
                     .child(
                         Button::primary("agents-install", t(cx, "widgets.agents.settings.install"))
-                            .on_click(|_, cx| install_hooks(cx)),
+                            .on_click(move |_, cx| edit_hooks(target, false, cx)),
                     )
                     .child(
                         Button::secondary("agents-install-cancel", t(cx, "widgets.agents.settings.cancel")).on_click(
                             |_, cx| {
-                                cx.default_global::<InstallUi>().previewing = false;
+                                cx.default_global::<InstallUi>().previewing = None;
                                 live::changed(WidgetKind::Agents, cx);
                             },
                         ),
                     ),
             );
-    } else {
-        let open_preview: fn(&mut App) = |cx| {
-            *cx.default_global::<InstallUi>() = InstallUi { previewing: true, message: None };
-            live::changed(WidgetKind::Agents, cx);
-        };
-        let mut links = div().flex().flex_wrap().gap(look.px(16.0));
-        links = match hooks {
-            Status::Installed => links
-                .child(link(
-                    look,
-                    "agents-reinstall",
-                    "restart",
-                    t(cx, "widgets.agents.settings.reinstall"),
-                    open_preview,
-                ))
-                .child(link(
-                    look,
-                    "agents-uninstall",
-                    "close",
-                    t(cx, "widgets.agents.settings.uninstall"),
-                    uninstall_hooks,
-                )),
-            Status::Outdated => links
-                .child(link(
-                    look,
-                    "agents-reinstall",
-                    "restart",
-                    t(cx, "widgets.agents.settings.reinstall"),
-                    open_preview,
-                ))
-                .child(link(
-                    look,
-                    "agents-uninstall",
-                    "close",
-                    t(cx, "widgets.agents.settings.uninstall"),
-                    uninstall_hooks,
-                )),
-            Status::Missing => links.child(link(
+    } else if hooks != Status::Unreadable {
+        let installed = hooks != Status::Missing;
+        let title =
+            if installed { "widgets.agents.settings.reinstall" } else { "widgets.agents.settings.installHooks" };
+        let mut links = div().flex().flex_wrap().gap(look.px(10.0)).child(link(
+            look,
+            ("agents-install-open", target as usize),
+            "restart",
+            t(cx, title),
+            move |cx| {
+                *cx.default_global::<InstallUi>() = InstallUi { previewing: Some(target), message: None };
+                live::changed(WidgetKind::Agents, cx);
+            },
+        ));
+        if installed {
+            links = links.child(link(
                 look,
-                "agents-install-open",
-                "restart",
-                t(cx, "widgets.agents.settings.installHooks"),
-                open_preview,
-            )),
-            Status::Unreadable => links,
-        };
+                ("agents-uninstall", target as usize),
+                "close",
+                t(cx, "widgets.agents.settings.uninstall"),
+                move |cx| edit_hooks(target, true, cx),
+            ));
+        }
         column = column.child(links);
     }
     column.children(message.map(|m| look.text(m, 11.0, look.secondary()).whitespace_normal()))
