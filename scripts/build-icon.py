@@ -1,4 +1,4 @@
-"""Builds resources/windows/zuno.ico from resources/brand/*.svg.
+"""Builds the Windows icon and notification PNG from resources/brand/*.svg.
 
 Needs Pillow and Microsoft Edge (its headless mode draws each size on its own, so none is a
 resampled copy of another). Sizes up to 24 px use zuno-small.svg, drawn for the pixel grid.
@@ -44,6 +44,7 @@ def main() -> None:
     assert all(icon.getchannel("A").getextrema() == (0, 255) for icon in icons), "an icon came out empty or opaque"
     out = ROOT / "resources" / "windows" / "zuno.ico"
     icons[-1].save(out, sizes=[(s, s) for s in SIZES], append_images=icons[:-1])
+    icons[SIZES.index(128)].save(out.with_suffix(".png"))
     print(out)
 
 

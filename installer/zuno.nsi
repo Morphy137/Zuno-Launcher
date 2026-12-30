@@ -34,6 +34,7 @@ RequestExecutionLevel user
 !define STILL_RUNNING 3
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT}"
 !define APP_KEY "Software\${PRODUCT}\${PRODUCT}"
+!define TOAST_KEY "Software\Classes\AppUserModelId\Morphy137.${PRODUCT}"
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 !define APPROVED_KEY "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 ; Tauri's WebView2 data folder (named after its bundle id).
@@ -207,6 +208,7 @@ Section "$(programSection)" SecProgram
   ${Progress} 40
   File "/oname=${EXE}" "${BINARY}"
   File "/oname=${WINDOW_EXE}" "${WINDOW}"
+  File "..\resources\windows\zuno.png"
   ${Progress} 75
   SetOutPath "$INSTDIR\docs"
   File "..\docs\agent-quotas.md"
@@ -224,6 +226,8 @@ Section "$(programSection)" SecProgram
 
   WriteRegStr HKCU "${APP_KEY}" "" "$INSTDIR"
   WriteRegStr HKCU "${APP_KEY}" "Installer Language" "$LANGUAGE"
+  WriteRegStr HKCU "${TOAST_KEY}" "DisplayName" "${PRODUCT}"
+  WriteRegStr HKCU "${TOAST_KEY}" "IconUri" "$INSTDIR\zuno.png"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${PRODUCT}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" '"$INSTDIR\${EXE}"'
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
@@ -311,6 +315,7 @@ Section "un.$(programSection)" UnSecProgram
   ${Progress} 45
   Delete "$INSTDIR\${EXE}"
   Delete "$INSTDIR\${WINDOW_EXE}"
+  Delete "$INSTDIR\zuno.png"
   Delete "$INSTDIR\uninstall.exe"
   Delete "$INSTDIR\docs\agent-quotas.md"
   Delete "$INSTDIR\docs\agent-telemetry.md"
@@ -329,6 +334,7 @@ Section "un.$(programSection)" UnSecProgram
   DeleteRegValue HKCU "${RUN_KEY}" "${PRODUCT}"
   DeleteRegValue HKCU "${APPROVED_KEY}" "${PRODUCT}"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
+  DeleteRegKey HKCU "${TOAST_KEY}"
   DeleteRegKey HKCU "${APP_KEY}"
   DeleteRegKey /ifempty HKCU "Software\${PRODUCT}"
   ${Progress} 80

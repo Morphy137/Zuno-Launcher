@@ -1,26 +1,40 @@
 //! Windows toasts for every widget that notifies. An unpackaged app shows them under one
-//! AppUserModelID registered for the user, written the first time one is sent.
+//! AppUserModelID registered by setup and refreshed on the first notification.
+
+use std::{ffi::OsStr, os::windows::ffi::OsStrExt, sync::Once};
 
 use windows::{
     Data::Xml::Dom::XmlDocument,
     UI::Notifications::{ToastNotification, ToastNotificationManager},
     Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW},
-    core::{HSTRING, w},
+    core::{HSTRING, PCWSTR, w},
 };
 
 const APP_ID: &str = "Morphy137.Zuno";
 
 fn register() {
-    let name: Vec<u16> = "Zuno".encode_utf16().chain([0]).collect();
-    // SAFETY: the data pointer and its length in bytes describe `name`, which outlives the call.
+    static REGISTER: Once = Once::new();
+    REGISTER.call_once(|| {
+        set_property(w!("DisplayName"), OsStr::new("Zuno"));
+        // A development build must never point the installed app's icon at its build folder.
+        if let Some(icon) = zuno_core::platform::installed_dir().map(|dir| dir.join("zuno.png")).filter(|p| p.is_file())
+        {
+            set_property(w!("IconUri"), icon.as_os_str());
+        }
+    });
+}
+
+fn set_property(key: PCWSTR, value: &OsStr) {
+    let data: Vec<u16> = value.encode_wide().chain([0]).collect();
+    // SAFETY: the null-terminated data and property name live through the call.
     let _ = unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
             w!("Software\\Classes\\AppUserModelId\\Morphy137.Zuno"),
-            w!("DisplayName"),
+            key,
             REG_SZ.0,
-            Some(name.as_ptr().cast()),
-            std::mem::size_of_val(name.as_slice()) as u32,
+            Some(data.as_ptr().cast()),
+            std::mem::size_of_val(data.as_slice()) as u32,
         )
     };
 }

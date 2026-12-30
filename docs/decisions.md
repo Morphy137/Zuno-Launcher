@@ -594,6 +594,8 @@ Living record of decisions agreed with the project owner. Newest at the bottom o
       change is applied from a spawned task outside the update (else GPUI keeps clipping at the old size). Dock
       timer ids are unique per widget preview.
     - One toast helper (`zuno-app/src/toast.rs`) under the AppUserModelID `Morphy137.Zuno`.
+      Setup registers the name and absolute path to `zuno.png` for this user on install and update.
+      Zuno restores them on the first notification. Windows draws the logo in the notification header.
 - **Agent usage widget** (2026-12-11): tokens and cost of Claude Code (`~/.claude/projects`) and Codex
   (`~/.codex/sessions`, compressed logs included) read from their local logs. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are honoured.
   - **Reading:** per-file offsets, so a refresh reads only what was appended; files untouched for 62 days (the
