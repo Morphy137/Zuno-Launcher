@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-30
+
 ### Changes
 - The main window keeps its theme and artwork without moving background lights.
 - App names in the attached tooltip share the dock's material, gradient and border.
