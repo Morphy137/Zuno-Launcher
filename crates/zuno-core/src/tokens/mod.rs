@@ -429,8 +429,7 @@ pub struct DockLook {
     pub artwork_shadows: Shadows,
     /// The engraved separator: a 1 px `strokeStrong` rim and a 1 px `highlight` beside it.
     pub divider: [Rgba; 2],
-    /// The slab's colour along its lower edge: `surfaceTop` under the full sheen. The drip label,
-    /// which grows out of that edge, is painted in it so the two read as one surface.
+    /// The slab's colour along its lower edge, including the full sheen over `surfaceTop`.
     pub edge: Rgba,
     pub drip_shadow: Shadow,
 }

@@ -32,7 +32,7 @@ user themes ──────────────┘        Appearance pref
 | `radii` | `Radii { window, control }` px | `radius` |
 | `motion` | `Motion`: `faster/fast/normal/slow` as `Duration`, `enter/exit/standard/spring/bounce` as `CubicBezier`, `enabled` | `motion` + motion option |
 | `gradients` | `Gradients`: `window_backdrop`, `window_solid`, `popup`, `card`, `accent`, `mark` (vertical, top → bottom) | derived |
-| `dock` | `DockLook`: D2 slab gradient, sheen, rim, body/icon/drip shadows, wells, divider, drip joint, shoulder/corner | derived |
+| `dock` | `DockLook`: D2 slab gradient, sheen, rim, body/icon/drip shadows, wells, divider, shoulder/corner | derived |
 | `layout` | `Layout`: tile size, labels, density, `TileMetrics`, row height/gap | prefs |
 | `icons`, `ui_scale` | `IconStyle`, factor (1.25 = 125 %) | prefs |
 
@@ -69,7 +69,7 @@ Computed only in CSS / TypeScript and now ported to Rust:
 | `calc(duration-normal * 0.4)`, `calc(duration-faster / 12)` (dock content delay, stagger) | `Motion::dock_content_delay`, `Motion::stagger` |
 | `linear-gradient(...)` of windows, popups, cards, accent, mark | `Gradients` |
 | Dock D2: slab gradient, sheen, rim, well and artwork shadows, icon `drop-shadow`s, divider | `DockLook` |
-| Drip label `color-mix(in srgb, surface-top 70%, surface-solid)` | `DockLook::drip_joint` (`Rgba::mix`) |
+| Drip label `color-mix(in srgb, surface-top 70%, surface-solid)` | The label shares the dock's gradient, sheen and material inside one outline. |
 | `data-icons` + `.on` rules of `Glyph.svelte` (which set, accent tint) | `icons::glyph_look(name, style, on)` |
 | `-light` app icon suffix in `icon-scheme.svelte.ts` | `Scheme::app_icon_file` |
 

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changes
+- The main window keeps its theme and artwork without moving background lights.
+- App names in the attached tooltip share the dock's material, gradient and border.
+
+### Fixes
+- Set indicators stay in place on hover and highlight the first and last sets at opposite ends.
+- Windows notifications show the Zuno logo only in the header.
+
 ## [0.6.2] - 2026-12-30
 
 ### Features
