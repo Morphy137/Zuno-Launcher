@@ -36,13 +36,22 @@ use zuno_shell::backdrop::Cut;
 
 const DOT_ACTIVE_DIAMETER: f32 = 6.0;
 const DOT_INACTIVE_DIAMETER: f32 = 4.5;
-const DOT_GAP: f32 = 4.5;
-/// With more than three sets the two outer dots always reach the adjacent sets.
-fn visible_sections(count: usize, active: usize) -> Vec<usize> {
-    if count <= 3 {
-        return (0..count).collect();
-    }
-    vec![(active + count - 1) % count, active, (active + 1) % count]
+const DOT_PITCH: f32 = 10.0;
+
+/// Keep three fixed slots at most, with the first and last sets at the ends of the column.
+fn section_slots(
+    count: usize,
+    active: usize,
+    left: f32,
+    body_h: f32,
+    zoom: f32,
+) -> impl Iterator<Item = (usize, Bounds<Pixels>)> {
+    let len = count.min(3);
+    let start = active.saturating_sub(1).min(count - len);
+    let pitch = DOT_PITCH * zoom;
+    let top = (body_h - len as f32 * pitch) / 2.0;
+    let x = left + (layout::DOTS_X + layout::DOTS_W / 2.0) * zoom;
+    (0..len).map(move |slot| (start + slot, rect(x - 8.0 * zoom, top + slot as f32 * pitch, 16.0 * zoom, pitch)))
 }
 
 /// Width of `text` in CSS px at `size` px, measured as it is drawn: at `weight`, with tabular
@@ -261,8 +270,7 @@ impl Dock {
 }
 
 impl Dock {
-    /// The dots of the sets, centred in their column: the active one is bigger and lit, and with
-    /// more sets than fit they turn like a wheel, the next one coming in at the end.
+    /// Animate the highlight by slot so changing the visible sets never slides the dots.
     #[allow(clippy::too_many_arguments)]
     fn section_dots(
         &self,
@@ -277,64 +285,33 @@ impl Dock {
     ) {
         let tokens = theme.tokens();
         let c = &tokens.colors;
-        let u = |v: f32| v * tokens.ui_scale;
-        let count = self.view.sections.len();
-        let visible = visible_sections(count, self.view.active);
-        let size = |i: usize| if i == self.view.active { DOT_ACTIVE_DIAMETER } else { DOT_INACTIVE_DIAMETER };
-        let total = visible.iter().map(|&i| size(i)).sum::<f32>() + DOT_GAP * visible.len().saturating_sub(1) as f32;
-        let mut centres = Vec::with_capacity(visible.len());
-        let mut y = -total / 2.0;
-        for &i in &visible {
-            centres.push(y + size(i) / 2.0);
-            y += size(i) + DOT_GAP;
-        }
-        let x = left + u(layout::DOTS_X + layout::DOTS_W / 2.0);
-        let (enter, exit) = (Transition::enter(cx), Transition::exit(cx));
-        for i in 0..count {
-            let place = visible.iter().position(|&v| v == i);
-            let shown = animate(
-                ("dot-shown", i),
-                f32::from(u8::from(place.is_some())),
-                if place.is_some() { enter } else { exit },
-                window,
-                cx,
-            );
-            if place.is_none() && shown <= 0.0 {
-                continue;
-            }
+        let active = self.view.active;
+        let slots = section_slots(self.view.sections.len(), active, left, body_h, tokens.ui_scale);
+        let enter = Transition::enter(cx);
+        let inactive = mix(hsla(c.section_dot), hsla(c.text_secondary), 0.35);
+        for (slot, (i, bounds)) in slots.enumerate() {
             let control = Control::Dot(i);
-            // One that comes in or goes out does it past the end it is next to.
-            let after = (i + count - self.view.active) % count.max(1) <= count / 2;
-            let end = if after { y + DOT_INACTIVE_DIAMETER / 2.0 } else { -y - DOT_INACTIVE_DIAMETER / 2.0 };
-            let centre = place.map_or(end, |at| centres[at]);
-            let centre = body_h / 2.0 + u(animate(("dot-y", i), centre, enter, window, cx));
-            let d = animate(("dot-d", i), size(i), enter, window, cx);
-            let lit = animate(("dot-lit", i), f32::from(u8::from(i == self.view.active)), enter, window, cx);
-            let hover = self.touch.hover(control, now);
-            let rest = mix(hsla(c.section_dot), hsla(c.text_secondary), hover);
-            let side = u(d) * (1.0 + 0.2 * hover) * self.touch.scale(control, press::GLYPH, now);
-            let name = self.view.sections[i].name.clone();
+            let lit = animate(("dot-lit", slot), f32::from(u8::from(i == active)), enter, window, cx);
+            let rest = mix(inactive, hsla(c.text_secondary), self.touch.hover(control, now));
+            let diameter = DOT_INACTIVE_DIAMETER + (DOT_ACTIVE_DIAMETER - DOT_INACTIVE_DIAMETER) * lit;
+            let side = theme.px(diameter);
+            let centre = bounds.center();
+            let name = &self.view.sections[i].name;
             parts.push(
                 div()
-                    .id(("dot", i))
+                    .id(("dot", slot))
                     .role(Role::Button)
-                    .aria_label(t_with(cx, "dock.section.switch", &[("name", &name)]))
+                    .aria_label(t_with(cx, "dock.section.switch", &[("name", name)]))
                     .absolute()
-                    .left(px(x - side / 2.0))
-                    .top(px(centre - side / 2.0))
-                    .size(px(side))
-                    .rounded(px(side / 2.0))
+                    .left(centre.x - side / 2.0)
+                    .top(centre.y - side / 2.0)
+                    .size(side)
+                    .rounded(side / 2.0)
                     .bg(mix(rest, hsla(c.accent), lit))
-                    .opacity(shown)
                     .when_active(lit > 0.5, |d| d.shadow(theme.shadows(&tokens.shadows.indicator)))
                     .into_any_element(),
             );
-            if let Some(at) = place {
-                // A bigger hit target than the dot, without changing the layout.
-                let half = size(i) / 2.0 + (DOT_GAP / 2.0).min(2.25);
-                let top = body_h / 2.0 + u(centres[at] - half);
-                hits.push((control, rect(x - u(8.0), top, u(16.0), u(2.0 * half))));
-            }
+            hits.push((control, bounds));
         }
     }
 }
@@ -1304,18 +1281,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pagination_dots_wrap_and_reach_every_section() {
+    fn pagination_highlights_the_first_middle_and_last_slots_without_wrapping() {
+        let indices = |n, active| section_slots(n, active, 0.0, 48.0, 1.0).map(|(i, _)| i).collect::<Vec<_>>();
         for n in 0..=3 {
-            assert_eq!(visible_sections(n, 0), (0..n).collect::<Vec<_>>());
+            assert_eq!(indices(n, 0), (0..n).collect::<Vec<_>>());
         }
         for n in [4, 9, 1000] {
-            let mut index = 0;
-            for expected in 0..n {
-                let visible = visible_sections(n, index);
-                assert_eq!(visible, [(expected + n - 1) % n, expected, (expected + 1) % n]);
-                index = visible[2];
+            assert_eq!(indices(n, 0), [0, 1, 2]);
+            for active in 1..n - 1 {
+                assert_eq!(indices(n, active), [active - 1, active, active + 1]);
             }
-            assert_eq!(index, 0);
+            assert_eq!(indices(n, n - 1), [n - 3, n - 2, n - 1]);
+        }
+    }
+
+    #[test]
+    fn pagination_hit_boxes_stay_fixed_and_centered_when_the_set_changes() {
+        for zoom in [1.0, 1.25, 1.5] {
+            for count in 1..=5 {
+                let bounds =
+                    |active| section_slots(count, active, 23.0, 48.0, zoom).map(|(_, b)| b).collect::<Vec<_>>();
+                let initial = bounds(0);
+                for active in 1..count {
+                    assert_eq!(bounds(active), initial);
+                }
+                assert_eq!(initial[0].top() + initial.last().unwrap().bottom(), px(48.0));
+                for pair in initial.windows(2) {
+                    assert_eq!(pair[0].center().x, pair[1].center().x);
+                    assert_eq!(pair[0].bottom(), pair[1].top());
+                }
+            }
         }
     }
 
