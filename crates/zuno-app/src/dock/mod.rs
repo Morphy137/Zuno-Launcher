@@ -1727,7 +1727,7 @@ impl Dock {
 
     /// Shows the set at `index`, which comes in from the side its dot is on.
     fn switch_to(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let direction = switch_direction(self.view.active, index, self.view.sections.len());
+        let direction = if index > self.view.active { 1.0 } else { -1.0 };
         self.roll_to(index, direction, window, cx);
     }
 
@@ -1996,16 +1996,6 @@ impl Dock {
         }
         cx.notify();
     }
-}
-
-/// The side set `to` comes from when `from` is shown: 1 below, -1 above. More than three sets turn
-/// like a wheel, so the first one follows the last.
-fn switch_direction(from: usize, to: usize, count: usize) -> f32 {
-    let next = match count {
-        0..=3 => to > from,
-        _ => (to + count - from) % count <= count / 2,
-    };
-    if next { 1.0 } else { -1.0 }
 }
 
 /// Preview kind whose well body toggles on left-click in [`PreviewMode::Click`].
