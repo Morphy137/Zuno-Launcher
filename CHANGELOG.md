@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-30
+
+### Features
+- The dock opens for pending requests when Agents is enabled there.
+- Answer Claude Code questions with one or more choices directly in the dock.
+- Approve or deny Codex permissions after installing and trusting the optional hook.
+- Open Codex or Antigravity from the dock for questions that need a reply in the app.
+
+### Fixes
+- Windows notifications now show the Zuno logo.
+- Agents uses session names from Claude Code, Codex and Antigravity instead of the first prompt.
+- Agents detects completed turns sooner and picks up resumed sessions in older logs.
+- Simultaneous requests wait in order and canceled requests leave the queue.
+- Agents flags disabled or outdated Claude Code hooks.
+
+### Setup
+- To answer questions, reinstall the Claude Code hooks in Settings → Widgets → Agents and start a new session.
+- For Codex permissions, install the hook in the same settings and trust it in Codex CLI with `/hooks`.
+
 ## [0.6.1] - 2026-12-28
 
 ### Features
