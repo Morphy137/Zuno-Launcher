@@ -292,7 +292,7 @@ pub struct Dock {
     last_scroll_x: f32,
     gate: Gate,
     tip: TipState,
-    hanging: Option<tip::Hanging>,
+    hanging: Option<Outline>,
     #[cfg_attr(not(feature = "zuno-actions"), allow(dead_code))]
     actions: zuno_actions::Preview,
     /// The control under the pointer now.

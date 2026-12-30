@@ -504,8 +504,6 @@ impl Render for Dock {
 
         // ---- Slab ----
         let alpha = self.surface_alpha.at(now);
-        let slab = shape::slab(c.surface_solid, c.surface_top, outline.height, full.height);
-        let sheen = shape::sheen(c.sheen, outline.height, full.height);
         let rim = look.rim;
         // ---- Content, clipped to the live body ----
         let (b0, b1) = outline.body();
@@ -1026,8 +1024,9 @@ impl Render for Dock {
         // A wanted preview, a menu or a drag takes over from the label, which slides away under them
         // instead of vanishing; the app card only shows without a preview.
         let preview = self.flyouts.wanted().is_some();
+        let tip_anchor = if self.tip_kind() == super::tip::Kind::Drip { &outline } else { &full };
         if let Some((el, bounds, animating)) =
-            self.render_tip(&full, &theme, !preview && !suppress_overlays, now, window, cx)
+            self.render_tip(tip_anchor, &theme, !preview && !suppress_overlays, now, window, cx)
         {
             children.push(el);
             // Also while the dock collapses, so the label's own exit is not cut by the region.
@@ -1037,31 +1036,31 @@ impl Render for Dock {
             overlay_animating |= animating;
         }
         // ---- Slab, under everything; last, as it goes on into the label ----
-        let mut shapes = vec![outline.material()];
-        shapes.extend(self.hanging.as_ref().map(|hanging| hanging.outline.clone()));
+        let shape::Contour { fill, rim: rim_path } = outline.contour(self.hanging);
+        let extension = self.hanging.map_or(0.0, |tab| tab.height);
+        let height = outline.height + extension;
+        let expanded = full.height + extension;
+        let slab = shape::slab(c.surface_solid, c.surface_top, height, expanded);
+        let sheen = shape::sheen(c.sheen, height, expanded);
         let shift = self.offset;
         let cut = Cut {
             // Labels hang below the body.
             bounds: [outline.left - shift, outline.top, outline.width, outline.height],
             below: super::tip::TIP_HEIGHT * z,
             radius: outline.corner,
-            outlines: shapes.into_iter().map(|s| s.into_iter().map(|(x, y)| (x - shift, y)).collect()).collect(),
+            outlines: vec![outline.material(&fill, shift)],
             shoulder: outline.shoulder,
             opacity: alpha,
         };
         let glass = self.behind.show(tokens, [c.surface_solid, c.surface_top], cut, window);
-        let rims = match &self.hanging {
-            Some(hanging) if glass => outline.rim_around(hanging.gap),
-            _ => vec![outline.rim()],
-        };
-        let closed = outline.rim_closed() && !(glass && self.hanging.is_some());
+        let closed = outline.rim_closed();
         let decoration_theme = theme.clone();
         children.insert(
             0,
             canvas(
                 |_, _, _| (),
                 move |bounds, _, window, _| {
-                    let pts = points(&outline.points(), bounds.origin);
+                    let pts = points(&fill, bounds.origin);
                     let mut fill = PathBuilder::fill();
                     fill.add_polygon(&pts, true);
                     if !glass && let Ok(path) = fill.build() {
@@ -1081,12 +1080,10 @@ impl Render for Dock {
                         let opacity = (outline.height / full.height.max(1.0)).clamp(0.0, 1.0);
                         zuno_ui::surface::paint_dock(window, artwork, decoration_theme.tokens(), alpha * opacity);
                     }
-                    for part in &rims {
-                        let mut stroke = PathBuilder::stroke(px(1.0));
-                        stroke.add_polygon(&points(part, bounds.origin), closed);
-                        if let Ok(path) = stroke.build() {
-                            window.paint_path(path, hsla(rim.with_opacity(alpha)));
-                        }
+                    let mut stroke = PathBuilder::stroke(px(1.0));
+                    stroke.add_polygon(&points(&rim_path, bounds.origin), closed);
+                    if let Ok(path) = stroke.build() {
+                        window.paint_path(path, hsla(rim.with_opacity(alpha)));
                     }
                 },
             )
