@@ -114,7 +114,7 @@ impl Store {
             resolved
         };
         Themes {
-            window: self.window_theme(prefs),
+            window: self.window_theme(prefs.clone()),
             dock: surface(platform::uses_dark_mode(false), prefs.dock_scale, false),
             widget: surface(platform::uses_dark_mode(true), prefs.widget_scale, true),
         }
@@ -122,10 +122,12 @@ impl Store {
 
     /// The hub's theme with other personalization options than the saved ones (a slider being
     /// dragged, a material on offer).
-    pub fn window_theme(&self, prefs: &Appearance) -> ResolvedTheme {
+    pub fn window_theme(&self, mut prefs: Appearance) -> ResolvedTheme {
+        // The moving background belongs only to the dock and desktop widgets.
+        prefs.background_motion = false;
         let dark = platform::uses_dark_mode(true);
         let palette = ThemeChoice::parse(&prefs.theme, &self.user_themes).resolve(dark, &self.user_themes);
-        ResolvedTheme::resolve(&palette, prefs, platform::animations_enabled())
+        ResolvedTheme::resolve(&palette, &prefs, platform::animations_enabled())
     }
 
     pub fn theme_store(&self) -> &ThemeStore {
@@ -239,6 +241,39 @@ fn read_config(store: &ConfigStore) -> Option<Config> {
         Err(e) => {
             eprintln!("config {} not read: {e:?}", store.path().display());
             None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zuno_core::config::{MaterialPref, MotionPref};
+
+    #[test]
+    fn only_the_dock_and_desktop_widgets_use_background_motion() {
+        let store = Store {
+            config_store: ConfigStore::new(PathBuf::new()),
+            cache: CatalogCache::new(PathBuf::new()),
+            theme_store: ThemeStore::new(PathBuf::new()),
+            recent_path: PathBuf::new(),
+            system_languages: vec![],
+            config: Config::default(),
+            first_run: false,
+            apps: vec![],
+            recent: RecentList::default(),
+            user_themes: vec![],
+        };
+        for material in [MaterialPref::Solid, MaterialPref::Mica, MaterialPref::Aurora] {
+            let prefs =
+                Appearance { material, motion: MotionPref::Full, background_motion: true, ..Default::default() };
+            let themes = store.themes_with(&prefs);
+            let still = store.themes_with(&Appearance { background_motion: false, ..prefs });
+            assert_eq!(themes.window, still.window);
+            assert_eq!(themes.window.recipe.is_none(), material == MaterialPref::Solid);
+            assert!(themes.window.recipe.is_none_or(|r| !r.moving && r.drift.iter().all(|light| light.a == 0)));
+            assert!(themes.dock.recipe.is_some_and(|r| r.moving));
+            assert!(themes.widget.recipe.is_some_and(|r| r.moving));
         }
     }
 }

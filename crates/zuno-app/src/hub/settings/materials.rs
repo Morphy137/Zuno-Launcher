@@ -67,7 +67,7 @@ impl Previews {
     pub fn update(&mut self, prefs: &Appearance, store: &Store) {
         let looks: Vec<_> = OFFERS
             .iter()
-            .map(|offer| store.window_theme(&Appearance { material: offer.material, ..prefs.clone() }))
+            .map(|offer| store.window_theme(Appearance { material: offer.material, ..prefs.clone() }))
             .collect();
         if looks != self.looks {
             self.looks = looks;
