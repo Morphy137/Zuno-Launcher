@@ -6,13 +6,10 @@
 
 use std::time::{Duration, Instant};
 
-use zuno_core::{
-    config::{PreviewMode, TooltipStyle},
-    tokens::Shadow,
-};
+use zuno_core::config::{PreviewMode, TooltipStyle};
 use zuno_shell::gpui::{
-    AnyElement, App, Bounds, Context, FontWeight, IntoElement as _, ParentElement as _, PathBuilder, SharedString,
-    Styled as _, Window, canvas, div, point, prelude::FluentBuilder as _, px, size,
+    AnyElement, App, Bounds, Context, FontWeight, IntoElement as _, ParentElement as _, SharedString, Styled as _,
+    Window, div, point, px, size,
 };
 use zuno_ui::{
     Theme,
@@ -54,13 +51,6 @@ pub struct Tip {
     pub control: Control,
     /// Centre of the control, logical px of the window.
     pub anchor_x: f32,
-}
-
-/// A drip label hanging from a see-through dock: its outline on the canvas, and the part of the
-/// dock's lower edge it flows out of.
-pub(super) struct Hanging {
-    pub outline: Vec<(f32, f32)>,
-    pub gap: (f32, f32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -250,7 +240,7 @@ pub(super) fn drip_outline(width: f32, height: f32, z: f32) -> Outline {
     let raw_shoulder = DRIP_FILLET * z;
     let raw_corner = DRIP_ROUND * z;
     let min_span = 2.0 * (raw_shoulder + raw_corner);
-    let k = if min_span > 0.0 && width < min_span { (width / min_span).clamp(0.0, 1.0) } else { 1.0 };
+    let k = (width.min(2.0 * height) / min_span).min(1.0);
     Outline { left: 0.0, width, height, shoulder: raw_shoulder * k, corner: raw_corner * k, top: 0.0, top_corner: 0.0 }
 }
 
@@ -637,63 +627,27 @@ impl Dock {
             .children(sub_el);
         let (element, top) = match frame.layout.kind {
             Kind::Drip => {
-                let top = body_bottom - z;
-                let look = &theme.tokens().dock;
-                // The dock's own lower edge and rim: the tab reads as the slab flowing down.
-                let (edge, rim) = (look.edge, look.rim);
-                let outline = drip_outline(width, h, z);
-                let shadow = box_shadow(&Shadow { ..look.drip_shadow }, z);
-                // On a see-through dock the slab's own material goes on into the tab.
-                let glass = self.behind.composed();
-                let rise = (1.0 - p) * h;
-                let tucked = outline.shoulder * (rise / outline.shoulder.max(1.0)).clamp(0.0, 1.0).sqrt();
-                self.hanging = glass.then(|| Hanging {
-                    outline: Outline { left, top: top - rise, ..outline }.points(),
-                    gap: (left + tucked, left + width - tucked),
-                });
+                let top = body_bottom;
+                let visible = h * p.clamp(0.0, 1.0);
+                let tab = Outline { left, top, ..drip_outline(width, visible, z) };
+                // Only the text slides. The visible tab is part of the slab's fill and rim.
+                self.hanging = (visible > 0.5 && width > 1.0).then_some(tab);
+                let shadow = box_shadow(&theme.tokens().dock.drip_shadow, z);
                 let body = div()
                     .absolute()
                     .left(px(40.0 * z))
-                    .top(px(-(1.0 - p) * h))
+                    .top(px(visible - h))
                     .w(px(width))
                     .h(px(h))
-                    // Offset by more than its blur: no shadow reaches above the joint.
                     .child(
                         div()
                             .absolute()
-                            .left(px(outline.shoulder))
+                            .left(px(tab.shoulder))
                             .top_0()
-                            .w(px((width - 2.0 * outline.shoulder).max(0.0)))
+                            .w(px((width - 2.0 * tab.shoulder).max(0.0)))
                             .h(px(h))
-                            .rounded_b(px(outline.corner))
-                            .when(!glass, |el| el.shadow(vec![shadow.clone()]))
-                            .when(glass, |el| el.child(hollow_shadow(shadow, px(outline.corner)))),
-                    )
-                    .child(
-                        canvas(
-                            |_, _, _| (),
-                            move |bounds, _, window, _| {
-                                let o = Outline { left: f32::from(bounds.origin.x), ..outline };
-                                let y0 = f32::from(bounds.origin.y);
-                                let pts: Vec<_> = o.points().iter().map(|&(x, y)| point(px(x), px(y + y0))).collect();
-                                let mut fill = PathBuilder::fill();
-                                fill.add_polygon(&pts, true);
-                                if !glass && let Ok(path) = fill.build() {
-                                    window.paint_path(path, hsla(edge));
-                                }
-                                let rim_pts: Vec<_> = o.rim().iter().map(|&(x, y)| point(px(x), px(y + y0))).collect();
-                                let mut stroke = PathBuilder::stroke(px(1.0));
-                                stroke.add_polygon(&rim_pts, false);
-                                if let Ok(path) = stroke.build() {
-                                    window.paint_path(path, hsla(rim));
-                                }
-                            },
-                        )
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .w(px(width))
-                        .h(px(h)),
+                            .opacity(p)
+                            .child(hollow_shadow(shadow, px(tab.corner))),
                     )
                     .child(text);
                 let frame = div()
@@ -976,9 +930,12 @@ mod tests {
     #[test]
     fn drip_outline_never_self_intersects_on_narrow_widths() {
         for width in [10.0, 30.0, 46.0, 90.0] {
-            let o = drip_outline(width, TIP_HEIGHT, 1.0);
-            assert_eq!(o.width, width);
-            assert!(2.0 * (o.shoulder + o.corner) <= o.width + 1e-4, "width={width}");
+            for height in [0.0, 1.0, 7.25, 14.0, TIP_HEIGHT] {
+                let o = drip_outline(width, height, 1.0);
+                assert!(o.shoulder + o.corner <= height + 1e-4);
+                assert_eq!(o.width, width);
+                assert!(2.0 * (o.shoulder + o.corner) <= o.width + 1e-4, "width={width}");
+            }
         }
     }
 

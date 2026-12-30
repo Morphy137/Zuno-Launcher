@@ -23,6 +23,11 @@ pub struct Outline {
     pub top_corner: f32,
 }
 
+pub struct Contour {
+    pub fill: Vec<(f32, f32)>,
+    pub rim: Vec<(f32, f32)>,
+}
+
 impl Outline {
     #[cfg(test)]
     pub fn new(left: f32, spec: &zuno_core::geometry::NotchSpec) -> Self {
@@ -120,33 +125,28 @@ impl Outline {
         pts
     }
 
-    /// [`Outline::points`] for the material: a docked shape goes on above the screen, so that light
-    /// along its edge never draws a line at the top.
-    pub fn material(&self) -> Vec<(f32, f32)> {
-        let mut pts = self.points();
-        if !self.rim_closed() {
-            pts.extend([(self.left, self.top - ABOVE), (self.right(), self.top - ABOVE)]);
+    /// Both paths traverse the flat lower edge halfway through, in opposite directions.
+    /// Inserting the tab here leaves no seam for the glass, fill, sheen or stroke to cross.
+    pub fn contour(&self, tab: Option<Outline>) -> Contour {
+        let mut fill = self.points();
+        let mut rim = self.rim();
+        if let Some(tab) = tab {
+            let mid = fill.len() / 2;
+            fill.splice(mid..mid, tab.points());
+            let mid = rim.len() / 2;
+            rim.splice(mid..mid, tab.rim());
         }
-        pts
+        Contour { fill, rim }
     }
 
-    /// The lower edge left open between `from` and `to`, where something hangs from it: the rim
-    /// in two parts. The whole rim when the opening is not within that edge.
-    pub fn rim_around(&self, (from, to): (f32, f32)) -> Vec<Vec<(f32, f32)>> {
-        let rim = self.rim();
-        let low = self.bottom() - 0.5;
-        let edge = rim.windows(2).position(|pair| {
-            pair.iter().all(|p| (p.1 - low).abs() < 0.01) && pair[0].0 <= from && pair[1].0 >= to && from < to
-        });
-        let Some(edge) = edge else { return vec![rim] };
-        let (mut before, mut after) = (rim[..=edge].to_vec(), rim[edge + 1..].to_vec());
-        before.push((from, low));
-        after.insert(0, (to, low));
-        if self.rim_closed() {
-            after.append(&mut before);
-            return vec![after];
+    /// A docked shape goes on above the screen, so its material never lights the top edge.
+    pub fn material(&self, fill: &[(f32, f32)], shift: f32) -> Vec<(f32, f32)> {
+        let mut path = Vec::with_capacity(fill.len() + 2);
+        path.extend(fill.iter().map(|&(x, y)| (x - shift, y)));
+        if !self.rim_closed() {
+            path.extend([(self.left - shift, self.top - ABOVE), (self.right() - shift, self.top - ABOVE)]);
         }
-        vec![before, after]
+        path
     }
 
     /// The 1 px rim light along the outline (closed for detached shapes, open along the screen edge
@@ -255,15 +255,32 @@ mod tests {
     }
 
     #[test]
-    fn the_rim_opens_where_a_label_hangs() {
-        let parts = dock().rim_around((250.0, 330.0));
-        assert_eq!(parts.len(), 2);
-        assert_eq!((parts[0].last(), parts[1].first()), (Some(&(250.0, 47.5)), Some(&(330.0, 47.5))));
-        // A closed one stays one line, open there.
-        let closed = island().rim_around((250.0, 330.0));
-        assert_eq!((closed.len(), closed[0][0], closed[0].last()), (1, (330.0, 53.5), Some(&(250.0, 53.5))));
-        assert_eq!(dock().rim_around((0.0, 0.0)), vec![dock().rim()]);
-        assert!(dock().material().iter().any(|p| p.1 < 0.0) && island().material() == island().points());
+    fn a_label_extends_the_same_fill_and_rim_without_a_horizontal_seam() {
+        for body in [dock(), island(), flush()] {
+            let tab = Outline {
+                left: 250.0,
+                top: body.bottom(),
+                width: 80.0,
+                height: 30.0,
+                shoulder: 10.0,
+                corner: 13.0,
+                top_corner: 0.0,
+            };
+            let Contour { fill, rim } = body.contour(Some(tab));
+            for (path, inset) in [(&fill, 0.0), (&rim, 0.5)] {
+                let joint = body.bottom() - inset;
+                let bottom = tab.bottom() - inset;
+                assert!(path.iter().any(|p| (p.1 - bottom).abs() < 0.001));
+                assert!(!path.windows(2).any(|pair| pair.iter().all(|p| (p.1 - joint).abs() < 0.001)
+                    && pair[0].0.min(pair[1].0) < 290.0
+                    && pair[0].0.max(pair[1].0) > 290.0));
+            }
+            let material = body.material(&fill, 0.0);
+            assert!(material.starts_with(&fill));
+            assert_eq!(material.iter().any(|p| p.1 < 0.0), !body.rim_closed());
+            assert_eq!(body.contour(None).fill, body.points());
+            assert_eq!(body.contour(None).rim, body.rim());
+        }
     }
 
     #[test]
