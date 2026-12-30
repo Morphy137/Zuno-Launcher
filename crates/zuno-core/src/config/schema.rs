@@ -256,7 +256,7 @@ pub struct Appearance {
     /// Panels and cards: 0 (opaque) to 100 (most see-through); `None` keeps the theme's (v9).
     #[serde(deserialize_with = "lenient")]
     pub transparency: Option<u8>,
-    /// The window material moves slowly by itself (additive, no version bump).
+    /// Slow background lights on the dock and desktop widgets.
     #[serde(deserialize_with = "lenient_true")]
     pub background_motion: bool,
     #[serde(deserialize_with = "lenient")]
